@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.82 reflows guest action controls at large text and shows the current blocker in one pinned notice. See the [guest action footer milestone](docs/125-implementation-guest-action-footer.md).
+
 VirtHelm 0.1.81 separates guest browsing, saved views, and VM/container creation on phones. See the [guest browsing milestone](docs/124-implementation-guest-browsing-controls.md).
 
 VirtHelm 0.1.80 adds a direct guest section menu and compacts Home, Storage, Settings, and Connections. See the [compact phone layout milestone](docs/123-implementation-compact-phone-layouts.md).

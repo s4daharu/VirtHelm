@@ -25,6 +25,10 @@ class _Controller extends AppController {
   @override
   int get connectionGeneration => generation;
 
+  bool blockActions = false;
+  @override
+  bool isGuestActionBlocked(Guest guest) => blockActions;
+
   Completer<GuestRestorePlanPreflight?>? restoreGate;
   int migrations = 0;
 
@@ -91,6 +95,8 @@ class _Controller extends AppController {
 Future<_Controller> _openGuest(
   WidgetTester tester, {
   bool largeText = false,
+  bool template = false,
+  bool running = false,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
@@ -110,7 +116,8 @@ Future<_Controller> _openGuest(
       'node': 'pve1',
       'vmid': 101,
       'name': 'Web',
-      'status': 'stopped',
+      'status': running ? 'running' : 'stopped',
+      if (template) 'template': 1,
     },
   ]);
   controller.storages = const [
@@ -199,6 +206,115 @@ Future<void> _openDialog(WidgetTester tester, String operation) async {
 }
 
 void main() {
+  testWidgets('large power footer reflows and shows each blocker once', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _openGuest(tester, largeText: true, running: true);
+    final notice = find.byKey(const Key('guest-action-notice'));
+    final primary = find.byKey(const Key('guest-primary-action'));
+    final more = find.byKey(const Key('guest-more-actions'));
+    final migrate = find.byKey(const Key('guest-migrate'));
+    final delete = find.byKey(const Key('guest-delete'));
+    expect(find.text('Shut down'), findsOneWidget);
+    expect(tester.getSize(primary).width, 288);
+    expect(
+      tester.getTopLeft(more).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(primary).dy),
+    );
+    for (final action in [primary, more, migrate, delete]) {
+      expect(action.hitTestable(), findsOneWidget);
+      expect(tester.getSize(action).height, greaterThanOrEqualTo(48));
+    }
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(find.text('Force stop').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    final previous = controller.inventory!;
+    controller.inventory = Inventory(
+      nodes: previous.nodes,
+      guests: previous.guests,
+      fetchedAt: previous.fetchedAt,
+      malformedGuestRecords: 1,
+    );
+    const partial = 'One malformed record. Refresh to re-enable actions.';
+    controller.inventoryWarning = partial;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text(partial), findsOneWidget);
+    expect(
+      find.descendant(of: notice, matching: find.text(partial)),
+      findsOneWidget,
+    );
+    expect(tester.widget<Semantics>(notice).properties.liveRegion, isTrue);
+    expect(tester.widget<FilledButton>(primary).onPressed, isNull);
+
+    controller.blockActions = true;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    const pending = 'Operation pending or outcome uncertain. Check Tasks.';
+    expect(find.text(pending), findsOneWidget);
+    expect(
+      find.descendant(of: notice, matching: find.text(pending)),
+      findsOneWidget,
+    );
+    expect(find.text(partial), findsOneWidget);
+    expect(tester.widget<PopupMenuButton<GuestAction>>(more).enabled, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('template footer reports stale and pending clone blockers', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _openGuest(
+      tester,
+      largeText: true,
+      template: true,
+    );
+    final clone = find.byKey(const Key('guest-clone-template'));
+    final note = find.text('Templates can be cloned, not powered on.');
+    expect(note, findsOneWidget);
+    expect(tester.widget<FilledButton>(clone).onPressed, isNotNull);
+    expect(find.byKey(const Key('guest-primary-action')), findsNothing);
+
+    final previous = controller.inventory!;
+    controller.inventory = Inventory(
+      nodes: previous.nodes,
+      guests: previous.guests,
+      fetchedAt: DateTime.now().subtract(const Duration(minutes: 3)),
+    );
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('A fresh inventory is required — actions are disabled.'),
+      findsOneWidget,
+    );
+    expect(note, findsNothing);
+    expect(tester.widget<FilledButton>(clone).onPressed, isNull);
+
+    controller.inventory = previous;
+    controller.blockActions = true;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Operation pending or outcome uncertain. Check Tasks.'),
+      findsOneWidget,
+    );
+    expect(note, findsNothing);
+    expect(tester.widget<FilledButton>(clone).onPressed, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final operation in [
     'snapshot',
     'backup',

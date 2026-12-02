@@ -1922,30 +1922,38 @@ class _GuestPageState extends State<GuestPage> {
     GuestAction.stop => Icons.warning_amber_rounded,
   };
 
-  String? _guardReason(Guest? guest, bool operationBlocked) {
+  static const _templatePowerNote =
+      'Template power actions are unavailable. Use the reviewed clone wizard for a full same-node clone.';
+
+  String get _inventoryWriteWarning =>
+      widget.controller.inventoryWarning ??
+      'Inventory verification is incomplete — actions disabled.';
+
+  // The footer uses the write blocker even for templates; the explanatory
+  // clone note must not mask stale inventory or an in-flight operation.
+  String? _writeBlockReason(Guest? guest, bool operationBlocked) {
     if (guest == null) {
       return 'Guest is not present in the current inventory.';
     }
-    if (guest.isTemplate) {
-      return 'Template power actions are unavailable. Use the reviewed clone wizard for a full same-node clone.';
-    }
     if (operationBlocked) {
-      return 'An operation is pending or its outcome is uncertain. Check server Tasks before another action.';
+      return 'Operation pending or outcome uncertain. Check Tasks.';
     }
     if (!widget.controller.isInventoryFresh) {
       return widget.controller.isDeviceOffline
           ? 'No default network — actions are disabled.'
           : 'A fresh inventory is required — actions are disabled.';
     }
-    if (!widget.controller.isInventoryWriteSafe) {
-      return widget.controller.inventoryWarning ??
-          'Inventory verification is incomplete — actions disabled.';
-    }
+    if (!widget.controller.isInventoryWriteSafe) return _inventoryWriteWarning;
     if (widget.controller.refreshing) {
       return 'Refreshing inventory — actions are temporarily disabled.';
     }
     return null;
   }
+
+  String? _guardReason(Guest? guest, bool operationBlocked) =>
+      guest?.isTemplate == true
+      ? _templatePowerNote
+      : _writeBlockReason(guest, operationBlocked);
 
   Widget _tabList({required Key key, required List<Widget> children}) =>
       RefreshIndicator(
@@ -2002,7 +2010,11 @@ class _GuestPageState extends State<GuestPage> {
     lastObserved: guest != null && !widget.controller.isInventoryFresh,
   );
 
-  Widget _identityCard(Guest? guest, ColorScheme scheme) => Card(
+  Widget _identityCard(
+    Guest? guest,
+    ColorScheme scheme, {
+    required bool showPartialInventory,
+  }) => Card(
     child: Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -2048,24 +2060,10 @@ class _GuestPageState extends State<GuestPage> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
-          if (widget.controller.isInventoryFresh &&
-              !widget.controller.isInventoryWriteSafe) ...[
+          if (showPartialInventory) ...[
             const SizedBox(height: 10),
             Text(
-              widget.controller.inventoryWarning ??
-                  'Inventory verification is incomplete — operations disabled.',
-              style: TextStyle(
-                color: scheme.error,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-          if (guest != null &&
-              widget.controller.isGuestActionBlocked(guest)) ...[
-            const SizedBox(height: 10),
-            Text(
-              'An operation is pending or its outcome is uncertain. '
-              'Check server Tasks before attempting another action.',
+              _inventoryWriteWarning,
               style: TextStyle(
                 color: scheme.error,
                 fontWeight: FontWeight.w700,
@@ -2083,10 +2081,14 @@ class _GuestPageState extends State<GuestPage> {
     ),
   );
 
-  Widget _overviewTab(Guest? guest, ColorScheme scheme) => _tabList(
+  Widget _overviewTab(
+    Guest? guest,
+    ColorScheme scheme, {
+    required bool showPartialInventory,
+  }) => _tabList(
     key: const Key('guest-overview-list'),
     children: [
-      _identityCard(guest, scheme),
+      _identityCard(guest, scheme, showPartialInventory: showPartialInventory),
       const SizedBox(height: 22),
       Text(
         widget.controller.utilizationLabel(hasTarget: guest != null),
@@ -3177,6 +3179,46 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
+  Widget _actionFooter({
+    required String? notice,
+    required bool warning,
+    required ColorScheme scheme,
+    required Widget controls,
+  }) => SafeArea(
+    top: false,
+    child: Container(
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardTheme.color ?? scheme.surface,
+        border: Border(
+          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (notice != null) ...[
+            Semantics(
+              key: const Key('guest-action-notice'),
+              container: true,
+              liveRegion: warning,
+              child: Text(
+                notice,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: warning ? scheme.error : scheme.onSurfaceVariant,
+                  fontWeight: warning ? FontWeight.w600 : FontWeight.normal,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+          controls,
+        ],
+      ),
+    ),
+  );
+
   Widget _actionBar(
     Guest? guest,
     bool allowed,
@@ -3185,138 +3227,107 @@ class _GuestPageState extends State<GuestPage> {
   ) {
     final primary = _primaryAction(guest);
     final canSubmit = allowed && guest != null && primary.allowedFor(guest);
-    return SafeArea(
-      top: false,
-      child: Container(
-        decoration: BoxDecoration(
-          color:
-              Theme.of(context).cardTheme.color ??
-              Theme.of(context).colorScheme.surface,
-          border: Border(
-            top: BorderSide(
-              color: scheme.outlineVariant.withValues(alpha: 0.45),
-            ),
+    final hasMigrationTarget =
+        guest != null && _migrationTargets(guest).isNotEmpty;
+    final powerButton = FilledButton.icon(
+      key: const Key('guest-primary-action'),
+      onPressed: canSubmit ? () => execute(guest, primary) : null,
+      icon: submitting
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Icon(_actionIcon(primary)),
+      label: Text(submitting ? 'Submitting…' : primary.label),
+    );
+    final secondaryActions = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        IconButton(
+          key: const Key('guest-migrate'),
+          tooltip: hasMigrationTarget
+              ? 'Migrate guest'
+              : 'No online migration target',
+          onPressed: allowed && guest != null && hasMigrationTarget
+              ? () => _openMigration(guest)
+              : null,
+          icon: const Icon(Icons.swap_horiz_rounded),
+        ),
+        IconButton(
+          key: const Key('guest-delete'),
+          tooltip: guest == null
+              ? 'Guest unavailable'
+              : guest.isTemplate
+              ? 'Template deletion unavailable here'
+              : !guest.isStopped
+              ? 'Stop guest before deletion'
+              : 'Delete guest permanently',
+          onPressed:
+              allowed && guest != null && guest.isStopped && !guest.isTemplate
+              ? () => _openDeletion(guest)
+              : null,
+          icon: Icon(
+            Icons.delete_forever_outlined,
+            color: allowed && guest?.isStopped == true ? scheme.error : null,
           ),
         ),
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (guardReason != null) ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.warning_amber_rounded,
-                    size: 18,
-                    color: scheme.error,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      guardReason,
-                      style: TextStyle(
-                        color: scheme.error,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
+        PopupMenuButton<GuestAction>(
+          key: const Key('guest-more-actions'),
+          enabled: allowed && guest != null,
+          tooltip: 'More power actions',
+          onSelected: (action) {
+            if (guest != null) execute(guest, action);
+          },
+          itemBuilder: (context) => [
+            for (final action in GuestAction.values.where(
+              (option) => option != primary,
+            ))
+              PopupMenuItem<GuestAction>(
+                value: action,
+                enabled: allowed && guest != null && action.allowedFor(guest),
+                child: Row(
+                  children: [
+                    Icon(
+                      _actionIcon(action),
+                      size: 20,
+                      color: action == GuestAction.stop ? scheme.error : null,
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-            ],
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    key: const Key('guest-primary-action'),
-                    onPressed: canSubmit ? () => execute(guest, primary) : null,
-                    icon: submitting
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(_actionIcon(primary)),
-                    label: Text(submitting ? 'Submitting…' : primary.label),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton(
-                  key: const Key('guest-migrate'),
-                  tooltip: guest == null || _migrationTargets(guest).isEmpty
-                      ? 'No online migration target'
-                      : 'Migrate guest',
-                  onPressed:
-                      allowed &&
-                          guest != null &&
-                          _migrationTargets(guest).isNotEmpty
-                      ? () => _openMigration(guest)
-                      : null,
-                  icon: const Icon(Icons.swap_horiz_rounded),
-                ),
-                IconButton(
-                  key: const Key('guest-delete'),
-                  tooltip: guest == null
-                      ? 'Guest unavailable'
-                      : guest.isTemplate
-                      ? 'Template deletion unavailable here'
-                      : !guest.isStopped
-                      ? 'Stop guest before deletion'
-                      : 'Delete guest permanently',
-                  onPressed:
-                      allowed &&
-                          guest != null &&
-                          guest.isStopped &&
-                          !guest.isTemplate
-                      ? () => _openDeletion(guest)
-                      : null,
-                  icon: Icon(
-                    Icons.delete_forever_outlined,
-                    color: allowed && guest?.isStopped == true
-                        ? scheme.error
-                        : null,
-                  ),
-                ),
-                PopupMenuButton<GuestAction>(
-                  key: const Key('guest-more-actions'),
-                  enabled: allowed && guest != null,
-                  tooltip: 'More power actions',
-                  onSelected: (action) {
-                    if (guest != null) execute(guest, action);
-                  },
-                  itemBuilder: (context) => [
-                    for (final action in GuestAction.values.where(
-                      (option) => option != primary,
-                    ))
-                      PopupMenuItem<GuestAction>(
-                        value: action,
-                        enabled:
-                            allowed &&
-                            guest != null &&
-                            action.allowedFor(guest),
-                        child: Row(
-                          children: [
-                            Icon(
-                              _actionIcon(action),
-                              size: 20,
-                              color: action == GuestAction.stop
-                                  ? scheme.error
-                                  : null,
-                            ),
-                            const SizedBox(width: 10),
-                            Text(action.label),
-                          ],
-                        ),
-                      ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(action.label)),
                   ],
-                  icon: const Icon(Icons.more_horiz_rounded),
                 ),
-              ],
-            ),
+              ),
           ],
+          icon: const Icon(Icons.more_horiz_rounded),
         ),
+      ],
+    );
+    return _actionFooter(
+      notice: guardReason,
+      warning: guardReason != null,
+      scheme: scheme,
+      controls: LayoutBuilder(
+        builder: (context, constraints) {
+          // Leave three 48dp action targets plus a gap before allocating
+          // width for the scaled power label and icon.
+          final labelScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          final minimumInlineWidth =
+              3 * kMinInteractiveDimension + 8 + 125 * labelScale;
+          if (constraints.maxWidth < minimumInlineWidth) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [powerButton, secondaryActions],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: powerButton),
+              const SizedBox(width: 8),
+              secondaryActions,
+            ],
+          );
+        },
       ),
     );
   }
@@ -3326,41 +3337,15 @@ class _GuestPageState extends State<GuestPage> {
     bool allowed,
     String? guardReason,
     ColorScheme scheme,
-  ) => SafeArea(
-    top: false,
-    child: Container(
-      decoration: BoxDecoration(
-        color:
-            Theme.of(context).cardTheme.color ??
-            Theme.of(context).colorScheme.surface,
-        border: Border(
-          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
-        ),
-      ),
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (guardReason != null) ...[
-            Text(
-              guardReason,
-              style: TextStyle(
-                color: allowed ? scheme.onSurfaceVariant : scheme.error,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-          FilledButton.icon(
-            key: const Key('guest-clone-template'),
-            onPressed: allowed ? () => _openTemplateClone(guest) : null,
-            icon: const Icon(Icons.copy_all_rounded),
-            label: const Text('Clone template'),
-          ),
-        ],
-      ),
+  ) => _actionFooter(
+    notice: guardReason ?? 'Templates can be cloned, not powered on.',
+    warning: guardReason != null,
+    scheme: scheme,
+    controls: FilledButton.icon(
+      key: const Key('guest-clone-template'),
+      onPressed: allowed ? () => _openTemplateClone(guest) : null,
+      icon: const Icon(Icons.copy_all_outlined),
+      label: const Text('Clone template'),
     ),
   );
 
@@ -3401,7 +3386,11 @@ class _GuestPageState extends State<GuestPage> {
           !widget.controller.refreshing &&
           !submitting &&
           !operationBlocked;
-      final guardReason = _guardReason(guest, operationBlocked);
+      final guardReason = _writeBlockReason(guest, operationBlocked);
+      final showPartialInventory =
+          widget.controller.isInventoryFresh &&
+          !widget.controller.isInventoryWriteSafe &&
+          guardReason != _inventoryWriteWarning;
       return DefaultTabController(
         length: 6,
         child: Scaffold(
@@ -3430,7 +3419,11 @@ class _GuestPageState extends State<GuestPage> {
           ),
           body: TabBarView(
             children: [
-              _overviewTab(guest, scheme),
+              _overviewTab(
+                guest,
+                scheme,
+                showPartialInventory: showPartialInventory,
+              ),
               _accessTab(guest),
               _configurationTab(guest),
               _metricsTab(),

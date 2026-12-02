@@ -2075,9 +2075,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Template'), findsOneWidget);
       expect(
-        find.text(
-          'Template power actions are unavailable. Use the reviewed clone wizard for a full same-node clone.',
-        ),
+        find.text('Templates can be cloned, not powered on.'),
         findsOneWidget,
       );
       expect(find.byKey(const Key('guest-primary-action')), findsNothing);

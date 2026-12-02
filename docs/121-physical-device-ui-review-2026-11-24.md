@@ -95,6 +95,13 @@ separates search and filters, saved views, and VM/container provisioning.
 The remaining pinned guest detail warning review and physical sign-off are
 not part of this change.
 
+## 0.1.82 guest action footer follow-up (source)
+
+The [guest action footer milestone](125-implementation-guest-action-footer.md)
+reflows the primary and secondary controls at large text, presents each
+active warning once, and explains why template cloning is disabled.
+Spoken TalkBack and physical-device sign-off remain open.
+
 ## Next checks
 
 - Reproduce the P1 items and build widget regressions at 320dp, 360dp and
