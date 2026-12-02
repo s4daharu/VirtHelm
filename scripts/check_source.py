@@ -148,7 +148,8 @@ required = [
   'docs/119-implementation-cross-node-guest-history-comparison.md',
    'app/test/guest_backup_start_test.dart',
    'app/test/guest_snapshot_lifecycle_test.dart',
-   'app/lib/ui/snapshot_action_dialog.dart']
+   'app/lib/ui/snapshot_action_dialog.dart',
+   'app/lib/ui/operation_review_dialog.dart']
 assert all((root/p).is_file() for p in required), 'Required app source missing'
 files = {p: (root/p).read_text(encoding='utf-8') for p in required}
 version_match = re.search(r'^version: (\d+\.\d+\.\d+)\+', files['app/pubspec.yaml'], re.MULTILINE)
@@ -426,7 +427,8 @@ assert "keyPrefix: 'qemu-create'" in files['app/lib/ui/qemu_create_page.dart']
 assert "keyPrefix: 'lxc-create'" in files['app/lib/ui/lxc_create_page.dart']
 assert 'default 4 GiB' in files['app/lib/ui/lxc_create_page.dart']
 assert "Key('${widget.keyPrefix}-confirm-vmid')" in files['app/lib/ui/provisioning_confirmation_dialog.dart']
-assert 'Confirmation expired' in files['app/lib/ui/provisioning_confirmation_dialog.dart']
+assert 'OperationReviewExpired(' in files['app/lib/ui/provisioning_confirmation_dialog.dart']
+assert 'Confirmation expired' in files['app/lib/ui/operation_review_dialog.dart']
 assert 'animation: widget.controller' in files['app/lib/ui/provisioning_confirmation_dialog.dart']
 assert "'provision:$vmid'" in files['app/lib/core/app_controller.dart']
 assert 'No disk, NIC, storage, ISO, start, HA, pool or restore fields' in files['app/lib/ui/qemu_create_page.dart']

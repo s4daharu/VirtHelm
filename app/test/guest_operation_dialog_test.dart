@@ -7,6 +7,7 @@ import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/guest_page.dart';
+import 'package:virthelm/ui/snapshot_action_dialog.dart';
 
 class _Vault implements CredentialVault {
   @override
@@ -25,6 +26,38 @@ class _Controller extends AppController {
   int get connectionGeneration => generation;
 
   Completer<GuestRestorePlanPreflight?>? restoreGate;
+  int migrations = 0;
+
+  @override
+  Future<void> runGuestMigration(
+    Guest source,
+    GuestMigrationRequest request, {
+    required String profileId,
+    required int generation,
+  }) async {
+    migrations++;
+  }
+
+  int snapshotMutations = 0;
+
+  @override
+  Future<GuestSnapshotInventory?> inspectGuestSnapshots({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) async => const GuestSnapshotInventory(
+    snapshots: [GuestSnapshot(name: 'before-upgrade', includesMemory: false)],
+  );
+
+  @override
+  Future<void> runGuestSnapshotRollback(
+    Guest source,
+    GuestSnapshot snapshot, {
+    required String profileId,
+    required int generation,
+  }) async {
+    snapshotMutations++;
+  }
 
   @override
   Future<GuestBackupArchiveInventory?> inspectGuestBackupArchives({
@@ -324,6 +357,294 @@ void main() {
     expect(dialog, findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  for (final width in [320.0, 360.0, 412.0]) {
+    testWidgets('migration review stays readable and expires at ${width}dp', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 690);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _openGuest(tester, largeText: true);
+      await _openDialog(tester, 'migration');
+
+      final target = find.textContaining('pve1 → pve2');
+      final impact = find.textContaining('Requests offline migration');
+      final input = find.byKey(const Key('guest-migration-confirmation'));
+      final submit = find.byKey(const Key('guest-migration-submit'));
+      final cancel = find.text('Cancel');
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(target.hitTestable(), findsOneWidget);
+      expect(impact.hitTestable(), findsOneWidget);
+      expect(cancel.hitTestable(), findsOneWidget);
+      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      await tester.ensureVisible(input);
+      await tester.enterText(input, '101');
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+
+      final previous = controller.inventory!;
+      controller.inventory = Inventory(
+        nodes: previous.nodes,
+        guests: previous.guests,
+        fetchedAt: DateTime.now().subtract(const Duration(minutes: 3)),
+      );
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(
+        find
+            .text('A fresh inventory is required — actions are disabled.')
+            .hitTestable(),
+        findsOneWidget,
+      );
+      expect(input, findsNothing);
+      expect(submit, findsNothing);
+      expect(cancel.hitTestable(), findsOneWidget);
+
+      controller.inventory = previous;
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Confirmation expired'), findsOneWidget);
+      expect(submit, findsNothing);
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(controller.migrations, 0);
+      await _openDialog(tester, 'migration');
+      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('migration destination chooser expires before selection', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    await _openDialog(tester, 'destination');
+    final target = find.byKey(const Key('guest-migration-target-pve2'));
+    expect(target, findsOneWidget);
+    final previous = controller.inventory!;
+    controller.inventory = Inventory(
+      nodes: previous.nodes,
+      guests: previous.guests,
+      fetchedAt: DateTime.now(),
+    );
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(target, findsNothing);
+    expect(find.text('Confirmation expired'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(controller.migrations, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('changed destination invalidates a typed migration review', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    await _openDialog(tester, 'migration');
+    final submit = find.byKey(const Key('guest-migration-submit'));
+    await tester.enterText(
+      find.byKey(const Key('guest-migration-confirmation')),
+      '101',
+    );
+    await tester.pump();
+    expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+    final previous = controller.inventory!;
+    controller.inventory = Inventory(
+      nodes: previous.nodes.where((node) => node.name != 'pve2').toList(),
+      guests: previous.guests,
+      fetchedAt: DateTime.now(),
+    );
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Confirmation expired'), findsOneWidget);
+    expect(submit, findsNothing);
+    expect(controller.migrations, 0);
+  });
+
+  testWidgets('small phone snapshot sheet scrolls into a guarded rollback', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _openGuest(tester, largeText: true);
+    final recovery = find.byKey(const Key('guest-recovery-tab'));
+    await tester.ensureVisible(recovery);
+    await tester.pumpAndSettle();
+    await tester.tap(recovery);
+    await tester.pumpAndSettle();
+    final list = find.byKey(const Key('guest-recovery-list'));
+    final scroll = find.descendant(of: list, matching: find.byType(Scrollable));
+    final load = find.byKey(const Key('guest-load-snapshots'));
+    await tester.scrollUntilVisible(load, 150, scrollable: scroll);
+    await tester.ensureVisible(load);
+    await tester.pumpAndSettle();
+    await tester.tap(load);
+    await tester.pumpAndSettle();
+    final snapshot = find.byKey(const Key('guest-snapshot-before-upgrade'));
+    await tester.scrollUntilVisible(snapshot, 120, scrollable: scroll);
+    await tester.ensureVisible(snapshot);
+    await tester.pumpAndSettle();
+    await tester.tap(snapshot);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final remove = find.byKey(const Key('guest-snapshot-delete-action'));
+    await tester.ensureVisible(remove);
+    await tester.pumpAndSettle();
+    expect(remove.hitTestable(), findsOneWidget);
+    final beforeChoice = controller.inventory!;
+    controller.inventory = Inventory(
+      nodes: beforeChoice.nodes,
+      guests: beforeChoice.guests,
+      fetchedAt: DateTime.now(),
+    );
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Snapshot actions expired'), findsOneWidget);
+    expect(remove, findsNothing);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(snapshot);
+    await tester.pumpAndSettle();
+    await tester.tap(snapshot);
+    await tester.pumpAndSettle();
+
+    final rollback = find.byKey(const Key('guest-snapshot-rollback-action'));
+    await Scrollable.ensureVisible(tester.element(rollback), alignment: 0.5);
+    await tester.pumpAndSettle();
+    expect(rollback.hitTestable(), findsOneWidget);
+    await tester.tap(rollback);
+    await tester.pumpAndSettle();
+
+    final submit = find.byKey(const Key('snapshot-rollback-submit'));
+    final input = find.byKey(const Key('snapshot-rollback-confirm-name'));
+    await tester.ensureVisible(input);
+    await tester.enterText(input, 'before-upgrade');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+    final old = controller.inventory!;
+    controller.inventory = Inventory(
+      nodes: old.nodes,
+      guests: old.guests,
+      fetchedAt: DateTime.now(),
+    );
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(
+      find
+          .textContaining('Inventory changed. Review the snapshot')
+          .hitTestable(),
+      findsOneWidget,
+    );
+    expect(submit, findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(controller.snapshotMutations, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final action in GuestSnapshotAction.values) {
+    for (final width in [320.0, 360.0, 412.0]) {
+      testWidgets('${action.name} reviews at ${width}dp and cannot re-arm', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(width, 640);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final controller = await _openGuest(tester);
+        final guest = controller.inventory!.guests.single;
+        String? blocked;
+        var confirmed = false;
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(width == 412 ? 1 : 2)),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    confirmed =
+                        await showDialog<bool>(
+                          context: context,
+                          builder: (_) => GuestSnapshotActionDialog(
+                            controller: controller,
+                            isCurrent: () => true,
+                            blockedReason: () => blocked,
+                            guest: guest,
+                            snapshot: const GuestSnapshot(
+                              name: 'before-upgrade',
+                              description:
+                                  'Synthetic description for an upgrade '
+                                  'with enough detail to require scrolling.',
+                            ),
+                            action: action,
+                          ),
+                        ) ??
+                        false;
+                  },
+                  child: const Text('Review snapshot'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Review snapshot'));
+        await tester.pumpAndSettle();
+
+        final prefix = 'snapshot-${action.name}';
+        final submit = find.byKey(Key('$prefix-submit'));
+        final input = find.byKey(Key('$prefix-confirm-name'));
+        final cancel = find.text('Cancel');
+        final target = find.textContaining('Snapshot: before-upgrade');
+        final warning = find.textContaining(
+          action == GuestSnapshotAction.delete
+              ? 'Deletion is permanent.'
+              : 'Changes will be lost.',
+        );
+        expect(tester.testTextInput.isVisible, isFalse);
+        expect(target.hitTestable(), findsOneWidget);
+        expect(warning.hitTestable(), findsOneWidget);
+        expect(cancel.hitTestable(), findsOneWidget);
+        expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+        await tester.ensureVisible(input);
+        await tester.enterText(input, 'wrong-snapshot');
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+        await tester.enterText(input, 'before-upgrade');
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+
+        blocked = 'Refresh a clean live inventory before acting on a snapshot.';
+        controller.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(find.text(blocked).hitTestable(), findsOneWidget);
+        expect(submit, findsNothing);
+        expect(input, findsNothing);
+        blocked = null;
+        controller.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(find.text('Confirmation expired'), findsOneWidget);
+        expect(submit, findsNothing);
+        expect(cancel.hitTestable(), findsOneWidget);
+        await tester.tap(cancel);
+        await tester.pumpAndSettle();
+        expect(confirmed, isFalse);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 
   testWidgets('refreshing archives discards an in-flight restore plan result', (
     tester,

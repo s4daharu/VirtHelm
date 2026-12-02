@@ -129,32 +129,43 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
   }
 
   Future<bool> _confirm(Guest source, GuestCloneRequest request) async {
-    return await showDialog<bool>(
+    FocusScope.of(context).unfocus();
+    final reviewedInventory = widget.controller.inventory;
+    bool canSubmit() =>
+        identical(widget.controller.inventory, reviewedInventory) &&
+        (reviewedInventory?.guests.every(
+              (guest) => guest.vmid != request.newVmid,
+            ) ??
+            false) &&
+        widget.controller.isInventoryWriteSafe &&
+        !widget.controller.refreshing &&
+        !widget.controller.isGuestActionBlocked(source) &&
+        !widget.controller.isProvisioningTargetBlocked(
+          source.kind,
+          source.node,
+          request.newVmid,
+        );
+    final confirmed =
+        await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (_) => ProvisioningConfirmationDialog(
             controller: widget.controller,
             isCurrent: () =>
                 mounted && _currentSession && _currentSource != null,
-            canSubmit: () =>
-                widget.controller.isInventoryWriteSafe &&
-                !widget.controller.refreshing &&
-                !widget.controller.isGuestActionBlocked(source) &&
-                !widget.controller.isProvisioningTargetBlocked(
-                  source.kind,
-                  source.node,
-                  request.newVmid,
-                ),
+            canSubmit: canSubmit,
             vmid: request.newVmid,
             title: 'Confirm full template clone',
             keyPrefix: 'clone',
-            submitLabel: 'Submit clone',
+            submitLabel: 'Clone',
+            target:
+                'Destination: ${request.name.trim()} '
+                '(VMID ${request.newVmid})\nNode: ${source.node}',
+            impact: 'Full clone uses storage.',
             details: [
               Text(
                 'Source: ${source.kind.toUpperCase()} ${source.vmid} '
-                'on ${source.node}\n'
-                'Destination: ${request.name.trim()} '
-                '(VMID ${request.newVmid})\n\n'
+                'on ${source.node}\n\n'
                 'VirtHelm will request one full clone on the same node. '
                 'Proxmox will choose the destination storage using its '
                 'default clone behavior.',
@@ -170,6 +181,7 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
           ),
         ) ??
         false;
+    return confirmed && mounted && _currentSession && canSubmit();
   }
 
   Future<void> _reviewAndSubmit() async {

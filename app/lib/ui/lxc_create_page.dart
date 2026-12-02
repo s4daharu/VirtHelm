@@ -190,6 +190,23 @@ class _LxcCreatePageState extends State<LxcCreatePage> {
       );
       return;
     }
+    FocusScope.of(context).unfocus();
+    final reviewedInventory = widget.controller.inventory;
+    bool canSubmit() =>
+        identical(widget.controller.inventory, reviewedInventory) &&
+        (reviewedInventory?.guests.every(
+              (guest) => guest.vmid != request.vmid,
+            ) ??
+            false) &&
+        widget.controller.isInventoryWriteSafe &&
+        !widget.controller.refreshing &&
+        _nodes.contains(request.node) &&
+        (_options?.supports(request) ?? false) &&
+        !widget.controller.isProvisioningTargetBlocked(
+          'lxc',
+          request.node,
+          request.vmid,
+        );
     final confirmed =
         await showDialog<bool>(
           context: context,
@@ -197,24 +214,17 @@ class _LxcCreatePageState extends State<LxcCreatePage> {
           builder: (_) => ProvisioningConfirmationDialog(
             controller: widget.controller,
             isCurrent: () => mounted && _current,
-            canSubmit: () =>
-                widget.controller.isInventoryWriteSafe &&
-                !widget.controller.refreshing &&
-                _nodes.contains(request.node) &&
-                (_options?.supports(request) ?? false) &&
-                !widget.controller.isProvisioningTargetBlocked(
-                  'lxc',
-                  request.node,
-                  request.vmid,
-                ),
+            canSubmit: canSubmit,
             vmid: request.vmid,
             title: 'Confirm LXC container creation',
             keyPrefix: 'lxc-create',
             submitLabel: 'Create container',
+            target:
+                'Container: ${request.hostname} (VMID ${request.vmid})\n'
+                'Node: ${request.node}',
+            impact: 'Creates a container and root disk.',
             details: [
               Text(
-                'Node: ${request.node}\n'
-                'Container: ${request.hostname} (${request.vmid})\n'
                 'Template: ${request.templateVolid}\n'
                 'Rootfs storage: ${request.rootfsStorage}\n'
                 'CPU: ${request.cores} - Memory: ${request.memoryMiB} MiB',
@@ -229,7 +239,7 @@ class _LxcCreatePageState extends State<LxcCreatePage> {
           ),
         ) ??
         false;
-    if (!confirmed || !mounted || !_current) return;
+    if (!confirmed || !mounted || !_current || !canSubmit()) return;
     setState(() => _submitting = true);
     try {
       await widget.controller.runLxcCreate(

@@ -5,6 +5,7 @@ import '../core/guest_history_comparison.dart';
 import '../core/models.dart';
 import 'components.dart';
 import 'inventory_presentation.dart';
+import 'operation_review_dialog.dart';
 import 'snapshot_action_dialog.dart';
 import 'template_clone_page.dart';
 import 'theme.dart';
@@ -737,120 +738,130 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   Future<void> _openSnapshotActions(Guest guest, GuestSnapshot snapshot) async {
-    if (snapshot.isCurrent || !_currentSession || submitting) return;
+    final reviewedInventory = widget.controller.inventory;
+    if (reviewedInventory == null) return;
+    bool isReviewCurrent() =>
+        identical(widget.controller.inventory, reviewedInventory) &&
+        identical(currentGuest(), guest);
+    if (snapshot.isCurrent || !isReviewCurrent() || submitting) return;
     final action = await showModalBottomSheet<GuestSnapshotAction>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => AnimatedBuilder(
         animation: widget.controller,
         builder: (context, _) {
-          if (!_currentSession || currentGuest() == null) {
+          if (!isReviewCurrent()) {
             return SafeArea(
               key: const Key('guest-snapshot-actions-expired'),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Snapshot actions expired'),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Connection or guest changed. Reopen the guest from the '
-                      'active connection.',
-                    ),
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () => Navigator.pop(sheetContext),
-                        child: const Text('Close'),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Flexible(
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(20, 8, 20, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Snapshot actions expired'),
+                          SizedBox(height: 8),
+                          Text(
+                            'Guest or inventory changed. Reopen snapshot actions.',
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      child: const Text('Close'),
+                    ),
+                  ),
+                ],
               ),
             );
           }
           final scheme = Theme.of(context).colorScheme;
-          final current = currentGuest() ?? guest;
           final rollbackReason = _snapshotMutationBlockedReason(
-            current,
+            guest,
             snapshot,
             GuestSnapshotAction.rollback,
           );
           final deleteReason = _snapshotMutationBlockedReason(
-            current,
+            guest,
             snapshot,
             GuestSnapshotAction.delete,
           );
           return SafeArea(
-            child: Column(
+            child: SingleChildScrollView(
               key: const Key('guest-snapshot-actions'),
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.history_rounded),
-                  title: Text(snapshot.name),
-                  subtitle: Text(_snapshotSubtitle(snapshot)),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  key: const Key('guest-snapshot-rollback-action'),
-                  enabled: rollbackReason == null,
-                  leading: Icon(
-                    Icons.settings_backup_restore_rounded,
-                    color: rollbackReason == null ? scheme.error : null,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.history_rounded),
+                    title: Text(snapshot.name),
+                    subtitle: Text(_snapshotSubtitle(snapshot)),
                   ),
-                  title: const Text('Roll back to this snapshot'),
-                  subtitle: Text(
-                    rollbackReason ??
-                        'Discards changes made after this snapshot. The guest '
-                            'must stay stopped.',
+                  const Divider(height: 1),
+                  ListTile(
+                    key: const Key('guest-snapshot-rollback-action'),
+                    enabled: rollbackReason == null,
+                    leading: Icon(
+                      Icons.settings_backup_restore_rounded,
+                      color: rollbackReason == null ? scheme.error : null,
+                    ),
+                    title: const Text('Roll back to this snapshot'),
+                    subtitle: Text(
+                      rollbackReason ??
+                          'Requires a stopped guest. Later changes are lost.',
+                    ),
+                    onTap: rollbackReason == null
+                        ? () => Navigator.pop(
+                            sheetContext,
+                            GuestSnapshotAction.rollback,
+                          )
+                        : null,
                   ),
-                  onTap: rollbackReason == null
-                      ? () => Navigator.pop(
-                          sheetContext,
-                          GuestSnapshotAction.rollback,
-                        )
-                      : null,
-                ),
-                ListTile(
-                  key: const Key('guest-snapshot-delete-action'),
-                  enabled: deleteReason == null,
-                  leading: Icon(
-                    Icons.delete_outline_rounded,
-                    color: deleteReason == null ? scheme.error : null,
+                  ListTile(
+                    key: const Key('guest-snapshot-delete-action'),
+                    enabled: deleteReason == null,
+                    leading: Icon(
+                      Icons.delete_outline_rounded,
+                      color: deleteReason == null ? scheme.error : null,
+                    ),
+                    title: const Text('Delete this snapshot'),
+                    subtitle: Text(
+                      deleteReason ?? 'Permanently removes the snapshot.',
+                    ),
+                    onTap: deleteReason == null
+                        ? () => Navigator.pop(
+                            sheetContext,
+                            GuestSnapshotAction.delete,
+                          )
+                        : null,
                   ),
-                  title: const Text('Delete this snapshot'),
-                  subtitle: Text(
-                    deleteReason ??
-                        'Permanently removes the snapshot point. This cannot be '
-                            'undone.',
-                  ),
-                  onTap: deleteReason == null
-                      ? () => Navigator.pop(
-                          sheetContext,
-                          GuestSnapshotAction.delete,
-                        )
-                      : null,
-                ),
-                const SizedBox(height: 8),
-              ],
+                  const SizedBox(height: 8),
+                ],
+              ),
             ),
           );
         },
       ),
     );
-    if (!mounted || !_currentSession || action == null) return;
-    await _openSnapshotConfirmation(guest, snapshot, action);
+    if (!mounted || !isReviewCurrent() || action == null) return;
+    await _openSnapshotConfirmation(guest, snapshot, action, reviewedInventory);
   }
 
   Future<void> _openSnapshotConfirmation(
     Guest guest,
     GuestSnapshot snapshot,
     GuestSnapshotAction action,
+    Inventory reviewedInventory,
   ) async {
     final initialBlocked = _snapshotMutationBlockedReason(
       guest,
@@ -865,24 +876,35 @@ class _GuestPageState extends State<GuestPage> {
       }
       return;
     }
+    FocusScope.of(context).unfocus();
+    String? confirmationBlock() {
+      final current = currentGuest();
+      if (current == null) return 'Guest is no longer current.';
+      if (!identical(widget.controller.inventory, reviewedInventory) ||
+          !identical(current, guest)) {
+        return 'Inventory changed. Review the snapshot again.';
+      }
+      return _snapshotMutationBlockedReason(current, snapshot, action);
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => GuestSnapshotActionDialog(
         controller: widget.controller,
         isCurrent: () => _currentSession && currentGuest() != null,
-        blockedReason: () {
-          final current = currentGuest();
-          return current == null
-              ? 'Guest is no longer current.'
-              : _snapshotMutationBlockedReason(current, snapshot, action);
-        },
+        blockedReason: confirmationBlock,
         guest: guest,
         snapshot: snapshot,
         action: action,
       ),
     );
-    if (!mounted || !_currentSession || confirmed != true) return;
+    if (!mounted ||
+        !_currentSession ||
+        confirmed != true ||
+        confirmationBlock() != null) {
+      return;
+    }
     final current = currentGuest();
     if (current == null) return;
 
@@ -1539,18 +1561,16 @@ class _GuestPageState extends State<GuestPage> {
     return targets;
   }
 
-  String _migrationImpact(Guest guest) {
-    if (guest.kind == 'lxc' && guest.isRunning) {
-      return 'Restart migration will stop the container, move it, and start it on the destination. Downtime is expected.';
-    }
-    if (guest.kind == 'qemu' && guest.isRunning) {
-      return 'VirtHelm will request live QEMU migration. This guarded slice allows only server-preflighted guests on shared storage with no local host resources.';
-    }
-    return 'The guest is stopped, so VirtHelm will request an offline migration.';
-  }
+  String _migrationImpact(Guest guest) =>
+      switch ((guest.kind, guest.isRunning)) {
+        ('lxc', true) => 'Downtime is expected during restart migration.',
+        ('qemu', true) => 'Requests live migration on shared storage.',
+        _ => 'Requests offline migration of this stopped guest.',
+      };
 
   Future<void> _openMigration(Guest source) async {
     if (!_currentSession || submitting) return;
+    final reviewedInventory = widget.controller.inventory;
     final targets = _migrationTargets(source);
     if (targets.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1561,77 +1581,71 @@ class _GuestPageState extends State<GuestPage> {
       return;
     }
 
+    var destinationExpired = false;
     final target = await _showGuestDialog<String>(
       barrierDismissible: true,
-      builder: (dialogContext) => SimpleDialog(
-        title: const Text('Choose destination node'),
-        children: [
-          for (final node in targets)
-            SimpleDialogOption(
-              key: Key('guest-migration-target-${node.name}'),
-              onPressed: () => Navigator.of(dialogContext).pop(node.name),
-              child: ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.dns_rounded),
-                title: Text(node.name),
-                subtitle: const Text('Online'),
+      builder: (dialogContext) {
+        if (destinationExpired ||
+            !identical(widget.controller.inventory, reviewedInventory) ||
+            !widget.controller.isInventoryWriteSafe ||
+            widget.controller.refreshing) {
+          destinationExpired = true;
+          return const OperationReviewExpired(
+            reason: 'Inventory changed. Choose a destination again.',
+          );
+        }
+        return SimpleDialog(
+          title: const Text('Choose destination node'),
+          children: [
+            for (final node in targets)
+              SimpleDialogOption(
+                key: Key('guest-migration-target-${node.name}'),
+                onPressed: () => Navigator.of(dialogContext).pop(node.name),
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.dns_rounded),
+                  title: Text(node.name),
+                  subtitle: const Text('Online'),
+                ),
               ),
-            ),
-        ],
-      ),
+          ],
+        );
+      },
     );
     if (!mounted || !_currentSession || target == null) return;
 
     var confirmation = '';
+    String? expiration;
+    String? confirmationBlock() {
+      final current = currentGuest();
+      final guard = _guardReason(
+        current,
+        current != null && widget.controller.isGuestActionBlocked(current),
+      );
+      if (guard != null) return guard;
+      if (!identical(widget.controller.inventory, reviewedInventory) ||
+          !identical(current, source) ||
+          (!source.isRunning && !source.isStopped)) {
+        return 'Guest or inventory changed. Cancel and review migration again.';
+      }
+      final targetNodes = reviewedInventory!.nodes.where(
+        (node) => node.name == target,
+      );
+      if (targetNodes.length != 1 || targetNodes.single.status != 'online') {
+        return 'The destination node is no longer uniquely online.';
+      }
+      return null;
+    }
+
+    FocusScope.of(context).unfocus();
     final confirmed = await _showGuestDialog<bool>(
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
+          final blocked = expiration ??= confirmationBlock();
+          if (blocked != null) return OperationReviewExpired(reason: blocked);
           final matches = confirmation.trim() == source.vmid.toString();
-          return AlertDialog(
-            title: Text('Migrate ${source.name}?'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _operationConnectionContext(),
-                  Text(
-                    '${source.node} → $target',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(_migrationImpact(source)),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'The destination, guest state, VM.Migrate privilege, and server migration preflight are revalidated immediately before one POST. VirtHelm never retries a migration POST automatically.',
-                  ),
-                  if (source.kind == 'lxc') ...[
-                    const SizedBox(height: 8),
-                    const Text(
-                      'LXC storage transfer and final authorization remain Proxmox-authoritative; storage remapping and force options are not exposed.',
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  Text(
-                    'Type VMID ${source.vmid} to confirm.',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  TextFormField(
-                    key: const Key('guest-migration-confirmation'),
-                    initialValue: confirmation,
-                    keyboardType: TextInputType.number,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      labelText: 'VMID confirmation',
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (value) =>
-                        setDialogState(() => confirmation = value),
-                  ),
-                ],
-              ),
-            ),
+          return OperationReviewDialog(
+            title: 'Migrate guest?',
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -1640,16 +1654,75 @@ class _GuestPageState extends State<GuestPage> {
               FilledButton(
                 key: const Key('guest-migration-submit'),
                 onPressed: matches
-                    ? () => Navigator.of(dialogContext).pop(true)
+                    ? () {
+                        final blocked = confirmationBlock();
+                        if (blocked == null) {
+                          Navigator.of(dialogContext).pop(true);
+                        } else {
+                          setDialogState(() => expiration = blocked);
+                        }
+                      }
                     : null,
                 child: const Text('Migrate'),
+              ),
+            ],
+            children: [
+              Text(
+                '${source.kind.toUpperCase()} ${source.vmid} • ${source.name}\n'
+                '${source.node} → $target',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 12),
+              Text(_migrationImpact(source)),
+              const SizedBox(height: 12),
+              _operationConnectionContext(),
+              if (source.isRunning && source.kind == 'lxc')
+                const Text(
+                  'The container stops, moves and starts on the destination.',
+                ),
+              if (source.isRunning && source.kind == 'qemu')
+                const Text(
+                  'Only server-preflighted guests without local host '
+                  'resources are allowed in this workflow.',
+                ),
+              const SizedBox(height: 12),
+              const Text(
+                'The destination, guest state, VM.Migrate privilege, and server migration preflight are revalidated immediately before one POST. VirtHelm never retries a migration POST automatically.',
+              ),
+              if (source.kind == 'lxc') ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'LXC storage transfer and final authorization remain Proxmox-authoritative; storage remapping and force options are not exposed.',
+                ),
+              ],
+              const SizedBox(height: 16),
+              Text(
+                'Type VMID ${source.vmid} to confirm.',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
+                key: const Key('guest-migration-confirmation'),
+                initialValue: confirmation,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'VMID confirmation',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (value) =>
+                    setDialogState(() => confirmation = value),
               ),
             ],
           );
         },
       ),
     );
-    if (!mounted || !_currentSession || confirmed != true) return;
+    if (!mounted ||
+        !_currentSession ||
+        confirmed != true ||
+        confirmationBlock() != null) {
+      return;
+    }
 
     setState(() => submitting = true);
     try {

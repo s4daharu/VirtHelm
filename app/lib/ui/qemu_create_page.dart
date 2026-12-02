@@ -134,39 +134,48 @@ class _QemuCreatePageState extends State<QemuCreatePage> {
   bool _nodeStillOnline(String node) => _onlineNodes.contains(node);
 
   Future<bool> _confirm(QemuCreateRequest request) async {
-    return await showDialog<bool>(
+    FocusScope.of(context).unfocus();
+    final reviewedInventory = widget.controller.inventory;
+    bool canSubmit() =>
+        identical(widget.controller.inventory, reviewedInventory) &&
+        (reviewedInventory?.guests.every(
+              (guest) => guest.vmid != request.vmid,
+            ) ??
+            false) &&
+        widget.controller.isInventoryWriteSafe &&
+        !widget.controller.refreshing &&
+        _nodeStillOnline(request.node) &&
+        !widget.controller.isProvisioningTargetBlocked(
+          'qemu',
+          request.node,
+          request.vmid,
+        );
+    final confirmed =
+        await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (_) => ProvisioningConfirmationDialog(
             controller: widget.controller,
             isCurrent: () => mounted && _currentSession,
-            canSubmit: () =>
-                widget.controller.isInventoryWriteSafe &&
-                !widget.controller.refreshing &&
-                _nodeStillOnline(request.node) &&
-                !widget.controller.isProvisioningTargetBlocked(
-                  'qemu',
-                  request.node,
-                  request.vmid,
-                ),
+            canSubmit: canSubmit,
             vmid: request.vmid,
-            title: 'Confirm QEMU VM creation',
+            title: 'Create QEMU VM?',
             keyPrefix: 'qemu-create',
             submitLabel: 'Create VM',
+            target:
+                'VM: ${request.name.trim()} (VMID ${request.vmid})\n'
+                'Node: ${request.node}',
+            impact: 'Empty VM, no disk or network.',
             details: [
               Text(
-                'Node: ${request.node}\n'
-                'VM: ${request.name.trim()} (VMID ${request.vmid})\n'
                 'CPU: ${request.cores} cores\n'
                 'Memory: ${request.memoryMiB} MiB\n'
                 'Start at boot: ${request.onBoot ? 'Yes' : 'No'}',
               ),
               const SizedBox(height: 12),
               const Text(
-                'This creates an empty, stopped QEMU VM configuration. '
-                'It does not allocate a disk, attach a network, mount '
-                'installation media, join a pool, enable HA, or start '
-                'the VM.',
+                'This does not allocate a disk, attach a network, mount '
+                'installation media, join a pool, enable HA, or start the VM.',
               ),
               const SizedBox(height: 12),
               const Text(
@@ -178,6 +187,7 @@ class _QemuCreatePageState extends State<QemuCreatePage> {
           ),
         ) ??
         false;
+    return confirmed && mounted && _currentSession && canSubmit();
   }
 
   Future<void> _reviewAndSubmit() async {

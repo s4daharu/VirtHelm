@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
+import 'package:virthelm/ui/lxc_create_page.dart';
 import 'package:virthelm/ui/qemu_create_page.dart';
 import 'package:virthelm/ui/template_clone_page.dart';
 
@@ -51,6 +52,37 @@ class _Controller extends AppController {
     required int generation,
     required Guest source,
   }) async => 901;
+
+  @override
+  Future<int?> suggestLxcCreateVmid({
+    required String profileId,
+    required int generation,
+  }) async => 901;
+
+  @override
+  Future<LxcCreateOptions?> inspectLxcCreateOptions({
+    required String profileId,
+    required int generation,
+    required String node,
+  }) async => LxcCreateOptions(
+    rootfsStorages: const ['local-lvm'],
+    templates: [
+      LxcTemplate(
+        node: node,
+        storage: 'local',
+        volid: 'local:vztmpl/debian-synthetic.tar.zst',
+      ),
+    ],
+  );
+
+  @override
+  Future<void> runLxcCreate(
+    LxcCreateRequest request, {
+    required String profileId,
+    required int generation,
+  }) async {
+    submissions++;
+  }
 
   @override
   Future<void> runQemuCreate(
@@ -212,36 +244,34 @@ void main() {
     );
   }
 
-  testWidgets(
-    'open confirmation disables submit when live inventory disappears',
-    (tester) async {
-      await open(tester);
-      await review(tester);
-      await tester.enterText(
-        find.byKey(const Key('qemu-create-confirm-vmid')),
-        '901',
-      );
-      await tester.pump();
-      controller.loseInventory();
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<FilledButton>(
-              find.byKey(const Key('qemu-create-confirm-submit')),
-            )
-            .onPressed,
-        isNull,
-      );
-      expect(
-        find.textContaining('Live inventory or target availability changed'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      expect(controller.submissions, 0);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('open confirmation stays expired when live inventory returns', (
+    tester,
+  ) async {
+    await open(tester);
+    await review(tester);
+    await tester.enterText(
+      find.byKey(const Key('qemu-create-confirm-vmid')),
+      '901',
+    );
+    await tester.pump();
+    final previous = controller.inventory;
+    controller.loseInventory();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('qemu-create-confirm-submit')), findsNothing);
+    expect(find.byKey(const Key('qemu-create-confirm-vmid')), findsNothing);
+    controller.inventory = previous;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('qemu-create-confirm-submit')), findsNothing);
+    expect(
+      find.textContaining('Live inventory or target availability changed'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(controller.submissions, 0);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('late VMID suggestion never overwrites manual input', (
     tester,
@@ -330,7 +360,14 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('qemu-create-review-submit')));
       await tester.pumpAndSettle();
-      expect(find.text('Confirm QEMU VM creation'), findsOneWidget);
+      expect(find.text('Create QEMU VM?'), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.textContaining('VMID 901').hitTestable(), findsOneWidget);
+      expect(
+        find.textContaining('Empty VM, no disk').hitTestable(),
+        findsOneWidget,
+      );
+      expect(find.text('Cancel').hitTestable(), findsOneWidget);
       await tester.ensureVisible(
         find.byKey(const Key('qemu-create-confirm-vmid')),
       );
@@ -346,4 +383,89 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  for (final kind in ['lxc-create', 'clone']) {
+    testWidgets('$kind puts target and impact before typing, and expires', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final clone = kind == 'clone';
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: clone
+              ? TemplateClonePage(
+                  controller: controller,
+                  profileId: 'lab',
+                  generation: 1,
+                  source: controller.inventory!.guests.single,
+                )
+              : LxcCreatePage(
+                  controller: controller,
+                  profileId: 'lab',
+                  generation: 1,
+                ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final review = find.byKey(Key('$kind-review-submit'));
+      await tester.scrollUntilVisible(
+        review,
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(review);
+      await tester.pumpAndSettle();
+      await tester.tap(review);
+      await tester.pumpAndSettle();
+      final modal = find.byType(AlertDialog);
+      final target = find.descendant(
+        of: modal,
+        matching: find.textContaining('VMID 901'),
+      );
+      final impact = find.textContaining(
+        clone
+            ? 'Full clone uses storage.'
+            : 'Creates a container and root disk.',
+      );
+      final input = find.byKey(Key('$kind-confirm-vmid'));
+      final submit = find.byKey(Key('$kind-confirm-submit'));
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(target.hitTestable(), findsOneWidget);
+      expect(impact.hitTestable(), findsOneWidget);
+      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      await tester.ensureVisible(input);
+      await tester.enterText(input, '901');
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+      final original = controller.inventory!;
+      controller.inventory = Inventory(
+        nodes: original.nodes,
+        fetchedAt: DateTime.now(),
+        guests: [
+          ...original.guests,
+          Inventory.fromResources([
+            {'type': 'qemu', 'node': 'pve1', 'vmid': 901, 'status': 'stopped'},
+          ]).guests.single,
+        ],
+      );
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(submit, findsNothing);
+      expect(input, findsNothing);
+      expect(find.text('Confirmation expired'), findsOneWidget);
+      expect(find.text('Cancel').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(controller.submissions, 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
