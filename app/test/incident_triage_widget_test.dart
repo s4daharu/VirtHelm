@@ -188,10 +188,7 @@ void main() {
         ),
       ),
     );
-    expect(
-      find.textContaining('Current incidents come from'),
-      findsNothing,
-    );
+    expect(find.textContaining('Current incidents come from'), findsNothing);
     await tester.tap(find.byKey(const Key('incident-evidence-help')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Task UPIDs and task logs'), findsOneWidget);

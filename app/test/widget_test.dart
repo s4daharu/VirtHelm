@@ -2217,12 +2217,16 @@ void main() {
       );
       final label = destination.label;
       expect(
-        tester.widget<Text>(
-          find.byKey(const Key('shell-selected-destination')),
-        ).data,
+        tester
+            .widget<Text>(find.byKey(const Key('shell-selected-destination')))
+            .data,
         label,
       );
-      expect(tester.takeException(), isNull, reason: '$label must not overflow');
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: '$label must not overflow',
+      );
       if (index == 1) {
         await tester.tap(find.byKey(const Key('guest-filter-button')));
         await tester.pumpAndSettle();
@@ -2294,10 +2298,7 @@ void main() {
             ).copyWith(textScaler: const TextScaler.linear(2)),
             child: child!,
           ),
-          home: ShellPage(
-            key: ValueKey(width),
-            controller: controller,
-          ),
+          home: ShellPage(key: ValueKey(width), controller: controller),
         ),
       );
       final destinations = find.byType(NavigationDestination);
@@ -2313,10 +2314,7 @@ void main() {
       final tile = find.ancestor(of: name, matching: find.byType(ListTile));
       expect(tester.widget<ListTile>(tile).trailing, isNull);
       expect(
-        find.descendant(
-          of: tile,
-          matching: find.byTooltip('Add to favorites'),
-        ),
+        find.descendant(of: tile, matching: find.byTooltip('Add to favorites')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

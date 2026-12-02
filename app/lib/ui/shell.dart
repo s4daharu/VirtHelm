@@ -1073,7 +1073,9 @@ class _GuestTile extends StatelessWidget {
             ? null
             : CircleAvatar(
                 backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+                foregroundColor: Theme.of(
+                  context,
+                ).colorScheme.onPrimaryContainer,
                 child: Icon(
                   guest.kind == 'qemu'
                       ? Icons.computer_rounded
