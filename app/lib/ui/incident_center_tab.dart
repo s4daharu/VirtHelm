@@ -369,26 +369,42 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                 ),
               ),
               const SizedBox(width: 6),
-              Badge.count(
-                count: incidents.length,
-                isLabelVisible: incidents.isNotEmpty,
-                child: const Icon(Icons.notifications_active_outlined),
+              IconButton(
+                key: const Key('incident-evidence-help'),
+                tooltip: 'About incident evidence',
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    scrollable: true,
+                    title: const Text('About incident evidence'),
+                    content: const Text(
+                      'Current incidents come from the unlocked foreground session. '
+                      'Acknowledgement changes only your local review state, not server '
+                      'health or task outcomes. Earlier is session-only; History keeps up '
+                      'to $maxPersistedIncidentHistory profile-scoped occurrence summaries '
+                      'on this device. When the same live incident also matches opaque '
+                      'scheduled Android evidence, History records only that observation '
+                      'time. Task UPIDs and task logs are never stored in History. '
+                      'Current cross-source signals that share one exact node may show '
+                      'a bounded related-signal hint; that is context only and never a '
+                      'causality claim. Saved and scheduled evidence is context, not '
+                      'recovery proof or continuous monitoring.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Close'),
+                      ),
+                    ],
+                  ),
+                ),
+                icon: const Icon(Icons.help_outline_rounded),
               ),
             ],
           ),
           const SizedBox(height: 6),
           Text(
-            'Current incidents come from the unlocked foreground session. '
-            'Acknowledgement changes only your local review state, not server '
-            'health or task outcomes. Earlier is session-only; History keeps up '
-            'to $maxPersistedIncidentHistory profile-scoped occurrence summaries '
-            'on this device. When the same live incident also matches opaque '
-            'scheduled Android evidence, History records only that observation '
-            'time. Task UPIDs and task logs are never stored in History. '
-            'Current cross-source signals that share one exact node may show '
-            'a bounded related-signal hint; that is context only and never a '
-            'causality claim. Saved and scheduled evidence is context, not '
-            'recovery proof or continuous monitoring.',
+            'Local review only; not continuous monitoring.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           if (_focusedIncidentKey != null) ...[

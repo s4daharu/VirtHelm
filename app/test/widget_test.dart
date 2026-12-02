@@ -2200,11 +2200,34 @@ void main() {
     );
     await tester.pump();
     expect(tester.takeException(), isNull);
-    for (final tab in ['Guests', 'Tasks', 'Settings']) {
-      await tester.tap(find.text(tab));
+    final destinations = find.byType(NavigationDestination);
+    for (final index in [1, 2, 3, 4, 0]) {
+      await tester.tap(destinations.at(index));
       await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull, reason: '$tab must not overflow');
-      if (tab == 'Guests') {
+      final navigation = tester.widget<NavigationBar>(
+        find.byType(NavigationBar),
+      );
+      expect(navigation.selectedIndex, index);
+      expect(
+        navigation.labelBehavior,
+        NavigationDestinationLabelBehavior.alwaysHide,
+      );
+      final destination = tester.widget<NavigationDestination>(
+        destinations.at(index),
+      );
+      final label = destination.label;
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('shell-selected-destination')))
+            .data,
+        label,
+      );
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: '$label must not overflow',
+      );
+      if (index == 1) {
         await tester.tap(find.byKey(const Key('guest-filter-button')));
         await tester.pumpAndSettle();
         expect(find.text('Filter guests'), findsOneWidget);
@@ -2224,6 +2247,88 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Filter guests'), findsNothing);
       }
+    }
+  });
+
+  testWidgets('large-text guest and task rows keep identity readable', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final controller = AppController(
+      repository: ProfileRepository(prefs, _EmptyVault()),
+    );
+    addTearDown(controller.dispose);
+    controller.active = const ConnectionProfile(
+      id: 'lab',
+      name: 'Lab',
+      endpoint: 'https://pve.local',
+    );
+    const guestName = 'Long guest name for responsive browsing';
+    controller.inventory = Inventory.fromResources([
+      {'type': 'node', 'node': 'pve1', 'status': 'online'},
+      {
+        'type': 'qemu',
+        'node': 'pve1',
+        'vmid': 101,
+        'name': guestName,
+        'status': 'running',
+      },
+    ]);
+    controller.serverTasks = const [
+      RecentServerTask(
+        node: 'pve1',
+        upid: 'UPID:pve1:1:2:3:qmstart:101:user@pve:',
+        operation: 'qmstart',
+        resourceId: '101',
+        status: 'stopped',
+        exitStatus: 'OK',
+      ),
+    ];
+    for (final width in [320.0, 360.0, 412.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: ShellPage(key: ValueKey(width), controller: controller),
+        ),
+      );
+      final destinations = find.byType(NavigationDestination);
+      await tester.tap(destinations.at(1));
+      await tester.pumpAndSettle();
+      final name = find.text(guestName);
+      await tester.scrollUntilVisible(
+        name,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(tester.widget<Text>(name).maxLines, isNull);
+      final tile = find.ancestor(of: name, matching: find.byType(ListTile));
+      expect(tester.widget<ListTile>(tile).trailing, isNull);
+      expect(
+        find.descendant(of: tile, matching: find.byTooltip('Add to favorites')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tap(destinations.at(2));
+      await tester.pumpAndSettle();
+      final title = find.text('Start VM • 101');
+      await tester.scrollUntilVisible(
+        title,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(tester.widget<Text>(title).maxLines, isNull);
+      expect(find.textContaining('UPID:'), findsNothing);
+      expect(tester.takeException(), isNull);
     }
   });
 

@@ -82,6 +82,8 @@ class _ShellPageState extends State<ShellPage> {
     final insecure = profile?.allowInvalidCertificates == true;
     final inventory = controller.inventory;
     final textScaler = MediaQuery.textScalerOf(context);
+    final compactNavigation = textScaler.scale(12) >= 18;
+    const labels = ['Home', 'Guests', 'Tasks', 'Incidents', 'Settings'];
     return Scaffold(
       appBar: AppBar(
         toolbarHeight:
@@ -272,42 +274,63 @@ class _ShellPageState extends State<ShellPage> {
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: selectedIndex,
-        onDestinationSelected: (value) => setState(() => selectedIndex = value),
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard_rounded),
-            label: 'Home',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.dns_outlined),
-            selectedIcon: Icon(Icons.dns_rounded),
-            label: 'Guests',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.timeline_outlined),
-            selectedIcon: Icon(Icons.timeline_rounded),
-            label: 'Tasks',
-          ),
-          NavigationDestination(
-            icon: Badge.count(
-              count: controller.incidents.length,
-              isLabelVisible: controller.incidents.isNotEmpty,
-              child: const Icon(Icons.notifications_outlined),
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (compactNavigation)
+            ExcludeSemantics(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  labels[selectedIndex],
+                  key: const Key('shell-selected-destination'),
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+              ),
             ),
-            selectedIcon: Badge.count(
-              count: controller.incidents.length,
-              isLabelVisible: controller.incidents.isNotEmpty,
-              child: const Icon(Icons.notifications_rounded),
-            ),
-            label: 'Incidents',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded),
-            label: 'Settings',
+          NavigationBar(
+            selectedIndex: selectedIndex,
+            labelBehavior: compactNavigation
+                ? NavigationDestinationLabelBehavior.alwaysHide
+                : NavigationDestinationLabelBehavior.alwaysShow,
+            height: compactNavigation ? 56 : null,
+            onDestinationSelected: (value) =>
+                setState(() => selectedIndex = value),
+            destinations: [
+              const NavigationDestination(
+                icon: Icon(Icons.dashboard_outlined),
+                selectedIcon: Icon(Icons.dashboard_rounded),
+                label: 'Home',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.dns_outlined),
+                selectedIcon: Icon(Icons.dns_rounded),
+                label: 'Guests',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.timeline_outlined),
+                selectedIcon: Icon(Icons.timeline_rounded),
+                label: 'Tasks',
+              ),
+              NavigationDestination(
+                icon: Badge.count(
+                  count: controller.incidents.length,
+                  isLabelVisible: controller.incidents.isNotEmpty,
+                  child: const Icon(Icons.notifications_outlined),
+                ),
+                selectedIcon: Badge.count(
+                  count: controller.incidents.length,
+                  isLabelVisible: controller.incidents.isNotEmpty,
+                  child: const Icon(Icons.notifications_rounded),
+                ),
+                label: 'Incidents',
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.settings_outlined),
+                selectedIcon: Icon(Icons.settings_rounded),
+                label: 'Settings',
+              ),
+            ],
           ),
         ],
       ),
@@ -1017,49 +1040,70 @@ class _GuestTile extends StatelessWidget {
   Widget build(BuildContext context) {
     // Capture scope when this tile is rendered, not later when a route builds.
     final profileId = controller.active?.id;
+    final stacked = MediaQuery.textScalerOf(context).scale(14) >= 21;
+    final favorite = IconButton(
+      tooltip: controller.isGuestFavorite(guest)
+          ? 'Remove from favorites'
+          : 'Add to favorites',
+      onPressed: profileId == null
+          ? null
+          : () => _toggleFavorite(context, profileId),
+      icon: Icon(
+        controller.isGuestFavorite(guest)
+            ? Icons.star_rounded
+            : Icons.star_border_rounded,
+      ),
+    );
+    final status = StatusChip(
+      status: guest.status,
+      lastObserved: !controller.isInventoryFresh,
+    );
+    final identity = Text(
+      '${guest.isTemplate ? 'TEMPLATE • ' : ''}'
+      '${guest.kind.toUpperCase()} • ${guest.vmid} • ${guest.node}'
+      '${guest.pool == null ? '' : '\nPool: ${guest.pool}'}'
+      '${guest.tags.isEmpty ? '' : '\nTags: ${guest.tags.join(', ')}'}',
+      maxLines: stacked ? null : 3,
+      overflow: stacked ? null : TextOverflow.ellipsis,
+    );
     return Card(
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        leading: CircleAvatar(
-          backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-          foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
-          child: Icon(
-            guest.kind == 'qemu'
-                ? Icons.computer_rounded
-                : Icons.view_in_ar_rounded,
-          ),
-        ),
-        title: Text(guest.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(
-          '${guest.isTemplate ? 'TEMPLATE • ' : ''}'
-          '${guest.kind.toUpperCase()} • ${guest.vmid} • ${guest.node}'
-          '${guest.pool == null ? '' : '\nPool: ${guest.pool}'}'
-          '${guest.tags.isEmpty ? '' : '\nTags: ${guest.tags.join(', ')}'}',
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              tooltip: controller.isGuestFavorite(guest)
-                  ? 'Remove from favorites'
-                  : 'Add to favorites',
-              onPressed: profileId == null
-                  ? null
-                  : () => _toggleFavorite(context, profileId),
-              icon: Icon(
-                controller.isGuestFavorite(guest)
-                    ? Icons.star_rounded
-                    : Icons.star_border_rounded,
+        leading: stacked
+            ? null
+            : CircleAvatar(
+                backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                foregroundColor: Theme.of(
+                  context,
+                ).colorScheme.onPrimaryContainer,
+                child: Icon(
+                  guest.kind == 'qemu'
+                      ? Icons.computer_rounded
+                      : Icons.view_in_ar_rounded,
+                ),
               ),
-            ),
-            StatusChip(
-              status: guest.status,
-              lastObserved: !controller.isInventoryFresh,
-            ),
-          ],
+        title: Text(
+          guest.name,
+          maxLines: stacked ? null : 1,
+          overflow: stacked ? null : TextOverflow.ellipsis,
         ),
+        subtitle: stacked
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  identity,
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    children: [status, favorite],
+                  ),
+                ],
+              )
+            : identity,
+        trailing: stacked
+            ? null
+            : Row(mainAxisSize: MainAxisSize.min, children: [favorite, status]),
         onTap: profileId == null
             ? null
             : () {
@@ -1957,6 +2001,10 @@ class _TasksTabState extends State<_TasksTab> {
                             label: 'Filter recent tasks by node',
                             child: DropdownButton<String>(
                               key: const Key('task-node-filter'),
+                              isExpanded:
+                                  MediaQuery.textScalerOf(context).scale(14) >=
+                                  21,
+                              itemHeight: null,
                               value: activeNode,
                               items: [
                                 const DropdownMenuItem(
@@ -1977,6 +2025,10 @@ class _TasksTabState extends State<_TasksTab> {
                             label: 'Filter recent tasks by state',
                             child: DropdownButton<ServerTaskStateFilter>(
                               key: const Key('task-state-filter'),
+                              isExpanded:
+                                  MediaQuery.textScalerOf(context).scale(14) >=
+                                  21,
+                              itemHeight: null,
                               value: stateFilter,
                               items: const [
                                 DropdownMenuItem(
@@ -2128,8 +2180,10 @@ class _TaskCount extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       border: Border.all(color: color.withValues(alpha: 0.18)),
     ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
+    child: Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
           '$count',
@@ -2139,7 +2193,6 @@ class _TaskCount extends StatelessWidget {
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
-        const SizedBox(width: 6),
         Text(
           label,
           style: TextStyle(
@@ -2182,9 +2235,10 @@ class _SessionTaskCard extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
-                StatusChip(status: task.outcome.name),
               ],
             ),
+            const SizedBox(height: 8),
+            StatusChip(status: task.outcome.name),
             const SizedBox(height: 10),
             Text(
               '${task.node} • ${formatAge(task.startedAt)}',
@@ -2194,13 +2248,6 @@ class _SessionTaskCard extends StatelessWidget {
               const SizedBox(height: 6),
               Text(task.detail!, style: Theme.of(context).textTheme.bodySmall),
             ],
-            const SizedBox(height: 6),
-            Text(
-              'UPID: ${task.upid}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall,
-            ),
             const SizedBox(height: 8),
             TextButton.icon(
               onPressed: () => _openTaskDetails(
@@ -2260,20 +2307,12 @@ class _ServerTaskCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${task.operationLabel}$resource',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        StatusChip(status: task.stateLabel),
-                      ],
+                    Text(
+                      '${task.operationLabel}$resource',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
+                    const SizedBox(height: 6),
+                    StatusChip(status: task.stateLabel),
                     const SizedBox(height: 6),
                     Text(
                       '${task.node} • '
@@ -2289,13 +2328,6 @@ class _ServerTaskCard extends StatelessWidget {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
-                    const SizedBox(height: 4),
-                    Text(
-                      'UPID: ${task.upid}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
                   ],
                 ),
               ),
