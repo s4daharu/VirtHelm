@@ -442,6 +442,11 @@ Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
   await tester.tap(finder);
 }
 
+Future<void> _tapAndSettle(WidgetTester tester, Finder finder) async {
+  await _tapVisible(tester, finder);
+  await tester.pumpAndSettle();
+}
+
 Future<void> _advanceConnectionWizard(
   WidgetTester tester, {
   String name = 'Lab',
@@ -1881,9 +1886,17 @@ void main() {
       await tester.tap(find.text('Guests'));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('guest-create-qemu')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('guest-create-qemu')));
-      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('guest-create-qemu')), findsNothing);
+      await _tapAndSettle(
+        tester,
+        find.byKey(const Key('guest-provision-button')),
+      );
+      expect(find.text('Create workload'), findsOneWidget);
+      expect(
+        find.byKey(const Key('guest-create-lxc')).hitTestable(),
+        findsOneWidget,
+      );
+      await _tapAndSettle(tester, find.byKey(const Key('guest-create-qemu')));
 
       expect(find.text('Create QEMU VM'), findsOneWidget);
       expect(find.text('Empty VM shell'), findsOneWidget);
@@ -1912,6 +1925,105 @@ void main() {
         scrollable: createScroll,
       );
       expect(find.text('Safety boundary'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'guest browsing and provisioning stay separate on a narrow phone',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final controller = AppController(
+        repository: ProfileRepository(prefs, _EmptyVault()),
+      );
+      addTearDown(controller.dispose);
+      controller.active = const ConnectionProfile(
+        id: 'lab',
+        name: 'Lab',
+        endpoint: 'https://pve.example',
+      );
+      List<Map<String, dynamic>> resources(String status) => [
+        {'type': 'node', 'node': 'pve1', 'status': status},
+        {
+          'type': 'qemu',
+          'vmid': 101,
+          'node': 'pve1',
+          'name': 'Production workload',
+          'status': 'running',
+        },
+      ];
+      controller.inventory = Inventory.fromResources(resources('online'));
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (_, _) => ShellPage(controller: controller),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(NavigationDestination).at(1));
+      await tester.pumpAndSettle();
+      final create = find.byKey(const Key('guest-provision-button'));
+      final views = find.byKey(const Key('guest-views-button'));
+      final filters = find.byKey(const Key('guest-filter-button'));
+      final qemu = find.byKey(const Key('guest-create-qemu'));
+      final lxc = find.byKey(const Key('guest-create-lxc'));
+      for (final control in [create, views, filters]) {
+        expect(control.hitTestable(), findsOneWidget);
+        final size = tester.getSize(control);
+        expect(size.width, greaterThanOrEqualTo(48));
+        expect(size.height, greaterThanOrEqualTo(48));
+      }
+      expect(qemu, findsNothing);
+      expect(lxc, findsNothing);
+      expect(tester.takeException(), isNull);
+      await _tapAndSettle(tester, views);
+      expect(find.text('No saved views on this connection.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await _tapAndSettle(tester, create);
+      expect(qemu.hitTestable(), findsOneWidget);
+      expect(lxc.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      controller.inventory = Inventory.fromResources(resources('offline'));
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      for (final tile in [qemu, lxc]) {
+        expect(tester.widget<ListTile>(tile).enabled, isFalse);
+        expect(tester.widget<ListTile>(tile).onTap, isNull);
+      }
+      expect(find.textContaining('Creation needs a fresh'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(create).onPressed, isNull);
+      expect(filters.hitTestable(), findsOneWidget);
+      controller.inventory = Inventory.fromResources(
+        resources('online'),
+        fetchedAt: DateTime.now().subtract(const Duration(hours: 1)),
+      );
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(tester.widget<IconButton>(create).onPressed, isNull);
+
+      controller.inventory = Inventory.fromResources(resources('online'));
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      await _tapAndSettle(tester, create);
+      await _tapAndSettle(tester, lxc);
+      expect(find.text('Create LXC container'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -1947,13 +2059,16 @@ void main() {
       await tester.tap(find.text('Guests'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Templates'), findsOneWidget);
       expect(
         find.textContaining('TEMPLATE • QEMU • 900 • pve1'),
         findsOneWidget,
       );
-      await tester.tap(find.text('Templates'));
-      await tester.pumpAndSettle();
+      await _tapAndSettle(tester, find.byKey(const Key('guest-filter-button')));
+      await _tapAndSettle(
+        tester,
+        find.byKey(const Key('guest-filter-status-templates')),
+      );
+      await _tapAndSettle(tester, find.byKey(const Key('guest-filter-apply')));
       expect(find.text('1 templates'), findsOneWidget);
 
       await tester.tap(find.text('Ubuntu template'));
@@ -2237,8 +2352,6 @@ void main() {
           isNull,
           reason: 'guest filter sheet must not overflow at large text',
         );
-        await tester.ensureVisible(find.byKey(const Key('guest-filter-apply')));
-        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('guest-filter-apply')).hitTestable(),
           findsOneWidget,
@@ -2664,7 +2777,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('guest-filter-button')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Containers'));
+    await _tapAndSettle(tester, find.text('Containers'));
     await tester.ensureVisible(find.byKey(const Key('guest-filter-apply')));
     await tester.tap(find.byKey(const Key('guest-filter-apply')));
     await tester.pumpAndSettle();
@@ -2673,7 +2786,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('guest-filter-button')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Any type'));
+    await _tapAndSettle(tester, find.text('Any type'));
     await tester.ensureVisible(find.byKey(const Key('guest-filter-node-pve2')));
     await tester.tap(find.byKey(const Key('guest-filter-node-pve2')));
     await tester.pumpAndSettle();
@@ -2690,8 +2803,13 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('guest-filter-apply')));
     await tester.tap(find.byKey(const Key('guest-filter-apply')));
     await tester.pumpAndSettle();
-    expect(find.text('Sort: VMID'), findsOneWidget);
+    expect(find.text('Filters (2)'), findsOneWidget);
 
+    await _tapAndSettle(tester, find.byKey(const Key('guest-filter-button')));
+    await _tapAndSettle(
+      tester,
+      find.byKey(const Key('guest-filter-status-stopped')),
+    );
     controller.active = const ConnectionProfile(
       id: 'b',
       name: 'B',
@@ -2710,10 +2828,11 @@ void main() {
       MaterialApp(home: ShellPage(controller: controller)),
     );
     await tester.pumpAndSettle();
+    await _tapAndSettle(tester, find.byKey(const Key('guest-filter-apply')));
     expect(find.text('1 workloads'), findsOneWidget);
     expect(find.text('New profile workload'), findsOneWidget);
-    expect(find.byKey(const Key('guest-filter-button')), findsOneWidget);
-    expect(find.text('Sort: VMID'), findsNothing);
+    expect(find.text('Filters'), findsOneWidget);
+    expect(find.text('Stopped'), findsNothing);
   });
 
   testWidgets('guest filters can be saved and restored as a named view', (
@@ -2741,7 +2860,7 @@ void main() {
         'node': 'pve1',
         'name': 'Alpha',
         'status': 'running',
-        'tags': 'prod;web',
+        'tags': 'all;prod;web',
         'pool': 'team-a',
       },
       {
@@ -2770,10 +2889,14 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField).first, 'Beta');
-    await tester.tap(find.text('Stopped'));
-    await tester.tap(find.byKey(const Key('guest-filter-button')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Containers'));
+    await _tapAndSettle(tester, find.byKey(const Key('guest-filter-button')));
+    await _tapAndSettle(
+      tester,
+      find.byKey(const Key('guest-filter-status-stopped')),
+    );
+    await _tapAndSettle(tester, find.text('Containers'));
+    expect(find.byKey(const Key('guest-filter-all-tag')), findsOneWidget);
+    expect(find.byKey(const Key('guest-filter-tag-all')), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('guest-filter-node-pve2')));
     await tester.tap(find.byKey(const Key('guest-filter-node-pve2')));
     await tester.pumpAndSettle();
@@ -2793,33 +2916,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1 workloads'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Save view'));
-    await tester.tap(find.text('Save view'));
-    await tester.pumpAndSettle();
+    final viewsButton = find.byKey(const Key('guest-views-button'));
+    await _tapAndSettle(tester, viewsButton);
+    await _tapAndSettle(tester, find.text('Save current view'));
     await tester.enterText(find.byType(TextField).last, 'PVE2 stopped');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(find.text('PVE2 stopped'), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Save'));
+    expect(find.text('View: PVE2 stopped'), findsOneWidget);
+    final saved = repo.readGuestViews(profile.id).single;
+    expect(saved.status, 'stopped');
+    expect(saved.kind.name, 'lxc');
+    expect(saved.node, 'pve2');
+    expect(saved.tag, 'dev');
+    expect(saved.pool, 'team-a');
+    expect(saved.sort.name, 'vmid');
 
-    await tester.enterText(find.byType(TextField).first, '');
-    await tester.tap(find.text('All'));
-    await tester.tap(find.text('Clear filters'));
-    await tester.pumpAndSettle();
+    await _tapAndSettle(tester, find.byKey(const Key('guest-clear-filters')));
     expect(find.text('3 workloads'), findsOneWidget);
+    expect(find.text('View: PVE2 stopped'), findsNothing);
 
-    await tester.ensureVisible(find.text('PVE2 stopped'));
-    await tester.tap(find.text('PVE2 stopped'));
-    await tester.pumpAndSettle();
+    await _tapAndSettle(tester, viewsButton);
+    await _tapAndSettle(tester, find.text('PVE2 stopped'));
     expect(find.text('1 workloads'), findsOneWidget);
     expect(find.widgetWithText(ListTile, 'Beta'), findsOneWidget);
-    expect(find.text('Sort: VMID'), findsOneWidget);
-    expect(find.text('Node: pve2'), findsOneWidget);
-    expect(find.text('Tag: dev'), findsOneWidget);
-    expect(find.text('Pool: team-a'), findsOneWidget);
+    expect(find.text('Filters (6)'), findsOneWidget);
+    expect(find.text('Stopped'), findsOneWidget);
     expect(
-      tester.widget<TextField>(find.byType(TextField).first).controller?.text,
+      tester
+          .widget<TextField>(find.byKey(const Key('guest-search')))
+          .controller
+          ?.text,
       'Beta',
     );
+
+    final filterButton = find.byKey(const Key('guest-filter-button'));
+    await _tapAndSettle(tester, filterButton);
+    await _tapAndSettle(tester, find.byKey(const Key('guest-filter-apply')));
+    expect(find.text('View: PVE2 stopped'), findsOneWidget);
+    await _tapAndSettle(tester, filterButton);
+    await _tapAndSettle(tester, find.text('Reset'));
+    await _tapAndSettle(tester, find.byKey(const Key('guest-filter-cancel')));
+    expect(find.text('View: PVE2 stopped'), findsOneWidget);
+    expect(find.text('Filters (6)'), findsOneWidget);
+
+    await _tapAndSettle(tester, viewsButton);
+    final view = tester.widget<ListTile>(
+      find.byKey(ValueKey('guest-saved-view-${saved.id}')),
+    );
+    expect(view.selected, isTrue);
+    await _tapAndSettle(
+      tester,
+      find.byTooltip('Remove saved view PVE2 stopped'),
+    );
+    expect(repo.readGuestViews(profile.id), isEmpty);
+    expect(find.text('View: PVE2 stopped'), findsNothing);
+    expect(find.text('Filters (6)'), findsOneWidget);
   });
 
   testWidgets('saved profiles without an active selection show chooser', (

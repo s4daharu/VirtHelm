@@ -1155,13 +1155,7 @@ class _GuestsTabState extends State<_GuestsTab> {
   }
 
   bool get _hasActiveFilters =>
-      query.isNotEmpty ||
-      filter != 'all' ||
-      kind != GuestKindFilter.all ||
-      nodeFilter != null ||
-      tagFilter != null ||
-      poolFilter != null ||
-      sort != GuestSort.favorites;
+      query.trim().isNotEmpty || _filterCount > 0 || activeViewId != null;
 
   void _clearFilters() {
     search.clear();
@@ -1177,18 +1171,27 @@ class _GuestsTabState extends State<_GuestsTab> {
     });
   }
 
-  int get _sheetFilterCount =>
+  int get _filterCount =>
+      (filter == 'all' ? 0 : 1) +
       (kind == GuestKindFilter.all ? 0 : 1) +
       (nodeFilter == null ? 0 : 1) +
       (tagFilter == null ? 0 : 1) +
       (poolFilter == null ? 0 : 1) +
       (sort == GuestSort.favorites ? 0 : 1);
 
-  String _kindLabel(GuestKindFilter value) => switch (value) {
-    GuestKindFilter.all => 'Any type',
-    GuestKindFilter.qemu => 'VMs',
-    GuestKindFilter.lxc => 'Containers',
-  };
+  bool _isCurrentSession(String? id, int generation) =>
+      mounted &&
+      widget.controller.active?.id == id &&
+      widget.controller.connectionGeneration == generation;
+
+  bool get _canCreateWorkload {
+    final controller = widget.controller;
+    return controller.active != null &&
+        controller.isInventoryWriteSafe &&
+        !controller.refreshing &&
+        (controller.inventory?.nodes.any((node) => node.status == 'online') ??
+            false);
+  }
 
   Future<void> _openFilters(
     BuildContext context, {
@@ -1196,12 +1199,16 @@ class _GuestsTabState extends State<_GuestsTab> {
     required List<String> tags,
     required List<String> pools,
   }) async {
+    final id = profileId;
+    final generation = widget.controller.connectionGeneration;
+    FocusScope.of(context).unfocus();
     final selection = await showModalBottomSheet<_GuestFilterSelection>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
       builder: (_) => _GuestFilterSheet(
+        status: filter,
         kind: kind,
         node: nodeFilter,
         tag: tagFilter,
@@ -1212,8 +1219,17 @@ class _GuestsTabState extends State<_GuestsTab> {
         pools: pools,
       ),
     );
-    if (selection == null || !mounted) return;
+    if (selection == null || !_isCurrentSession(id, generation)) return;
+    if (selection.status == filter &&
+        selection.kind == kind &&
+        selection.node == nodeFilter &&
+        selection.tag == tagFilter &&
+        selection.pool == poolFilter &&
+        selection.sort == sort) {
+      return;
+    }
     _manualChange(() {
+      filter = selection.status;
       kind = selection.kind;
       nodeFilter = selection.node;
       tagFilter = selection.tag;
@@ -1222,74 +1238,169 @@ class _GuestsTabState extends State<_GuestsTab> {
     });
   }
 
-  Future<void> _openQemuCreate(BuildContext context) async {
-    final scopedProfileId = widget.controller.active?.id;
-    if (scopedProfileId == null || !widget.controller.isInventoryWriteSafe) {
+  Future<void> _openProvisioning(BuildContext context) async {
+    final controller = widget.controller;
+    final id = controller.active?.id;
+    if (id == null || !_canCreateWorkload) return;
+    final generation = controller.connectionGeneration;
+    FocusScope.of(context).unfocus();
+    final choice = await showModalBottomSheet<_GuestProvisioning>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => AnimatedBuilder(
+        animation: controller,
+        builder: (_, _) {
+          final enabled =
+              _isCurrentSession(id, generation) && _canCreateWorkload;
+          return _GuestControlsSheet(
+            title: 'Create workload',
+            children: [
+              if (!enabled)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Creation needs a fresh, complete inventory and an online node on this connection.',
+                  ),
+                ),
+              for (final option in _GuestProvisioning.values)
+                ListTile(
+                  key: ValueKey('guest-create-${option.name}'),
+                  enabled: enabled,
+                  leading: Icon(option.icon),
+                  title: Text(option.label),
+                  onTap: enabled
+                      ? () => Navigator.pop(sheetContext, option)
+                      : null,
+                ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!context.mounted ||
+        choice == null ||
+        !_isCurrentSession(id, generation) ||
+        !_canCreateWorkload) {
       return;
     }
-    final generation = widget.controller.connectionGeneration;
     final submitted = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => QemuCreatePage(
-          controller: widget.controller,
-          profileId: scopedProfileId,
-          generation: generation,
-        ),
+        builder: (_) => switch (choice) {
+          _GuestProvisioning.qemu => QemuCreatePage(
+            controller: controller,
+            profileId: id,
+            generation: generation,
+          ),
+          _GuestProvisioning.lxc => LxcCreatePage(
+            controller: controller,
+            profileId: id,
+            generation: generation,
+          ),
+        },
       ),
     );
     if (!context.mounted ||
         submitted != true ||
-        widget.controller.active?.id != scopedProfileId ||
-        widget.controller.connectionGeneration != generation) {
+        !_isCurrentSession(id, generation)) {
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
+      SnackBar(
         content: Text(
-          'QEMU create task submitted. Check Tasks for its final result.',
+          '${choice.name.toUpperCase()} create task submitted. Check Tasks for its final result.',
         ),
       ),
     );
   }
 
-  Future<void> _openLxcCreate(BuildContext context) async {
-    final scopedProfileId = widget.controller.active?.id;
-    if (scopedProfileId == null || !widget.controller.isInventoryWriteSafe) {
-      return;
-    }
-    final generation = widget.controller.connectionGeneration;
-    final submitted = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => LxcCreatePage(
-          controller: widget.controller,
-          profileId: scopedProfileId,
-          generation: generation,
-        ),
+  Future<void> _openSavedViews(BuildContext context) async {
+    final controller = widget.controller;
+    final id = profileId;
+    if (id == null) return;
+    final generation = controller.connectionGeneration;
+    FocusScope.of(context).unfocus();
+    final choice = await showModalBottomSheet<_GuestViewAction>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => AnimatedBuilder(
+        animation: controller,
+        builder: (_, _) {
+          final current = _isCurrentSession(id, generation);
+          final views = current
+              ? controller.guestSavedViews
+              : const <SavedGuestView>[];
+          return _GuestControlsSheet(
+            title: 'Saved guest views',
+            children: [
+              if (!current)
+                const Text('The connection changed. Reopen saved views.')
+              else ...[
+                ListTile(
+                  leading: const Icon(Icons.bookmark_add_outlined),
+                  title: const Text('Save current view'),
+                  onTap: () => Navigator.pop(
+                    sheetContext,
+                    const _GuestViewAction(_GuestViewActionKind.save),
+                  ),
+                ),
+                if (views.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text('No saved views on this connection.'),
+                  ),
+                for (final view in views)
+                  ListTile(
+                    key: ValueKey('guest-saved-view-${view.id}'),
+                    selected: activeViewId == view.id,
+                    title: Text(view.name),
+                    onTap: () => Navigator.pop(
+                      sheetContext,
+                      _GuestViewAction(_GuestViewActionKind.apply, view),
+                    ),
+                    trailing: IconButton(
+                      tooltip: 'Remove saved view ${view.name}',
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      onPressed: () => Navigator.pop(
+                        sheetContext,
+                        _GuestViewAction(_GuestViewActionKind.remove, view),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          );
+        },
       ),
     );
     if (!context.mounted ||
-        submitted != true ||
-        widget.controller.active?.id != scopedProfileId ||
-        widget.controller.connectionGeneration != generation) {
+        choice == null ||
+        !_isCurrentSession(id, generation)) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'LXC create task submitted. Check Tasks for its final result.',
-        ),
-      ),
-    );
+    switch (choice.kind) {
+      case _GuestViewActionKind.save:
+        await _saveCurrentView(context);
+      case _GuestViewActionKind.apply:
+        _applyView(choice.view!);
+      case _GuestViewActionKind.remove:
+        await _deleteView(context, choice.view!);
+    }
   }
 
   Future<void> _saveCurrentView(BuildContext context) async {
     final scopedProfileId = profileId;
     if (scopedProfileId == null) return;
+    final generation = widget.controller.connectionGeneration;
     var viewName = '';
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Save guest view'),
+        scrollable: true,
         content: TextField(
           autofocus: true,
           maxLength: maxSavedGuestViewNameLength,
@@ -1313,7 +1424,9 @@ class _GuestsTabState extends State<_GuestsTab> {
         ],
       ),
     );
-    if (name == null || !mounted) return;
+    if (name == null || !_isCurrentSession(scopedProfileId, generation)) {
+      return;
+    }
     try {
       final view = SavedGuestView.create(
         name: name,
@@ -1329,7 +1442,9 @@ class _GuestsTabState extends State<_GuestsTab> {
         view,
         expectedProfileId: scopedProfileId,
       );
-      if (!mounted || saved == null) return;
+      if (saved == null || !_isCurrentSession(scopedProfileId, generation)) {
+        return;
+      }
       setState(() => activeViewId = saved.id);
     } on FormatException {
       if (context.mounted) {
@@ -1355,12 +1470,14 @@ class _GuestsTabState extends State<_GuestsTab> {
   Future<void> _deleteView(BuildContext context, SavedGuestView view) async {
     final scopedProfileId = profileId;
     if (scopedProfileId == null) return;
+    final generation = widget.controller.connectionGeneration;
     try {
       await widget.controller.deleteGuestView(
         view.id,
         expectedProfileId: scopedProfileId,
       );
-      if (mounted && activeViewId == view.id) {
+      if (_isCurrentSession(scopedProfileId, generation) &&
+          activeViewId == view.id) {
         setState(() => activeViewId = null);
       }
     } on StateError {
@@ -1514,11 +1631,10 @@ class _GuestsTabState extends State<_GuestsTab> {
             .toSet()
             .toList()
           ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    final canCreateQemu =
-        profileId != null &&
-        controller.isInventoryWriteSafe &&
-        !controller.refreshing &&
-        (inv?.nodes.any((node) => node.status == 'online') ?? false);
+    final selectedView = controller.guestSavedViews
+        .where((view) => view.id == activeViewId)
+        .firstOrNull;
+    final canCreate = _canCreateWorkload;
     final guests = visibleGuests(
       allGuests,
       isFavorite: controller.isGuestFavorite,
@@ -1539,156 +1655,66 @@ class _GuestsTabState extends State<_GuestsTab> {
             child: Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
+                  child: TextField(
+                    key: const Key('guest-search'),
+                    controller: search,
+                    onChanged: (value) => _manualChange(() => query = value),
+                    decoration: const InputDecoration(
+                      labelText: 'Search guests',
+                      prefixIcon: Icon(Icons.search_rounded),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
                   child: Row(
                     children: [
                       Expanded(
-                        child: TextField(
-                          controller: search,
-                          onChanged: (value) =>
-                              _manualChange(() => query = value),
-                          decoration: const InputDecoration(
-                            hintText: 'Search guests, VMID, node, tag, or pool',
-                            prefixIcon: Icon(Icons.search_rounded),
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton.icon(
+                            key: const Key('guest-filter-button'),
+                            onPressed: () => _openFilters(
+                              context,
+                              nodes: nodes,
+                              tags: tags,
+                              pools: pools,
+                            ),
+                            icon: const Icon(Icons.tune_rounded),
+                            label: Text(
+                              _filterCount == 0
+                                  ? 'Filters'
+                                  : 'Filters ($_filterCount)',
+                            ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Badge.count(
-                        count: _sheetFilterCount,
-                        isLabelVisible: _sheetFilterCount > 0,
-                        child: IconButton.filledTonal(
-                          key: const Key('guest-filter-button'),
-                          tooltip: 'Filter guests',
-                          onPressed: () => _openFilters(
-                            context,
-                            nodes: nodes,
-                            tags: tags,
-                            pools: pools,
-                          ),
-                          icon: const Icon(Icons.tune_rounded),
+                      IconButton(
+                        key: const Key('guest-views-button'),
+                        tooltip: 'Saved guest views',
+                        icon: Icon(
+                          selectedView == null
+                              ? Icons.bookmark_border_rounded
+                              : Icons.bookmark_rounded,
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: Row(
-                    children: [
-                      ActionChip(
-                        key: const Key('guest-create-qemu'),
-                        avatar: const Icon(Icons.add_box_outlined, size: 18),
-                        label: const Text('Create VM'),
-                        onPressed: canCreateQemu
-                            ? () => _openQemuCreate(context)
-                            : null,
-                      ),
-                      const SizedBox(width: 8),
-                      ActionChip(
-                        key: const Key('guest-create-lxc'),
-                        avatar: const Icon(
-                          Icons.inventory_2_outlined,
-                          size: 18,
-                        ),
-                        label: const Text('Create CT'),
-                        onPressed: canCreateQemu
-                            ? () => _openLxcCreate(context)
-                            : null,
-                      ),
-                      const SizedBox(width: 8),
-                      ActionChip(
-                        avatar: const Icon(
-                          Icons.bookmark_add_outlined,
-                          size: 18,
-                        ),
-                        label: const Text('Save view'),
                         onPressed: profileId == null
                             ? null
-                            : () => _saveCurrentView(context),
+                            : () => _openSavedViews(context),
                       ),
-                      for (final view in controller.guestSavedViews) ...[
-                        const SizedBox(width: 8),
-                        InputChip(
-                          label: Text(view.name),
-                          selected: activeViewId == view.id,
-                          onPressed: () => _applyView(view),
-                          onDeleted: profileId == null
-                              ? null
-                              : () => _deleteView(context, view),
-                        ),
-                      ],
+                      IconButton.filledTonal(
+                        key: const Key('guest-provision-button'),
+                        tooltip: canCreate
+                            ? 'Create workload'
+                            : 'Create workload unavailable: a fresh, complete inventory and an online node are required',
+                        onPressed: canCreate
+                            ? () => _openProvisioning(context)
+                            : null,
+                        icon: const Icon(Icons.add_rounded),
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: Row(
-                    children: [
-                      for (final option in const [
-                        ('all', 'All'),
-                        ('favorites', 'Favorites'),
-                        ('running', 'Running'),
-                        ('stopped', 'Stopped'),
-                        ('templates', 'Templates'),
-                      ]) ...[
-                        FilterChip(
-                          label: Text(option.$2),
-                          selected: filter == option.$1,
-                          onSelected: (_) =>
-                              _manualChange(() => filter = option.$1),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                    ],
-                  ),
-                ),
-                if (_sheetFilterCount > 0) ...[
-                  const SizedBox(height: 6),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 6),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        if (kind != GuestKindFilter.all)
-                          InputChip(
-                            label: Text('Type: ${_kindLabel(kind)}'),
-                            onDeleted: () =>
-                                _manualChange(() => kind = GuestKindFilter.all),
-                          ),
-                        if (nodeFilter != null)
-                          InputChip(
-                            label: Text('Node: $nodeFilter'),
-                            onDeleted: () =>
-                                _manualChange(() => nodeFilter = null),
-                          ),
-                        if (tagFilter != null)
-                          InputChip(
-                            label: Text('Tag: $tagFilter'),
-                            onDeleted: () =>
-                                _manualChange(() => tagFilter = null),
-                          ),
-                        if (poolFilter != null)
-                          InputChip(
-                            label: Text('Pool: $poolFilter'),
-                            onDeleted: () =>
-                                _manualChange(() => poolFilter = null),
-                          ),
-                        if (sort != GuestSort.favorites)
-                          InputChip(
-                            label: Text('Sort: ${sort.label}'),
-                            onDeleted: () =>
-                                _manualChange(() => sort = GuestSort.favorites),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 10),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   child: Wrap(
@@ -1713,8 +1739,12 @@ class _GuestsTabState extends State<_GuestsTab> {
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
+                      if (filter != 'all') Text(_guestStatusLabels[filter]!),
+                      if (selectedView != null)
+                        Text('View: ${selectedView.name}'),
                       if (_hasActiveFilters)
                         TextButton(
+                          key: const Key('guest-clear-filters'),
                           onPressed: _clearFilters,
                           child: const Text('Clear filters'),
                         ),
@@ -1747,12 +1777,6 @@ class _GuestsTabState extends State<_GuestsTab> {
                 title: 'No workloads found',
                 body:
                     'Try a different search or filter, or check token permissions.',
-                action: _hasActiveFilters
-                    ? TextButton(
-                        onPressed: _clearFilters,
-                        child: const Text('Clear filters'),
-                      )
-                    : null,
               ),
             )
           else
@@ -3000,8 +3024,60 @@ class _SettingsHeading extends StatelessWidget {
   );
 }
 
+const _guestStatusLabels = {
+  'all': 'All',
+  'favorites': 'Favorites',
+  'running': 'Running',
+  'stopped': 'Stopped',
+  'templates': 'Templates',
+};
+
+enum _GuestProvisioning {
+  qemu('Create VM', Icons.add_box_outlined),
+  lxc('Create container', Icons.inventory_2_outlined);
+
+  const _GuestProvisioning(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+enum _GuestViewActionKind { save, apply, remove }
+
+class _GuestViewAction {
+  const _GuestViewAction(this.kind, [this.view]);
+  final _GuestViewActionKind kind;
+  final SavedGuestView? view;
+}
+
+class _GuestControlsSheet extends StatelessWidget {
+  const _GuestControlsSheet({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+          ),
+          const SizedBox(height: 8),
+          ...children,
+        ],
+      ),
+    ),
+  );
+}
+
 class _GuestFilterSelection {
   const _GuestFilterSelection({
+    required this.status,
     required this.kind,
     required this.node,
     required this.tag,
@@ -3009,6 +3085,7 @@ class _GuestFilterSelection {
     required this.sort,
   });
 
+  final String status;
   final GuestKindFilter kind;
   final String? node;
   final String? tag;
@@ -3018,6 +3095,7 @@ class _GuestFilterSelection {
 
 class _GuestFilterSheet extends StatefulWidget {
   const _GuestFilterSheet({
+    required this.status,
     required this.kind,
     required this.node,
     required this.tag,
@@ -3028,6 +3106,7 @@ class _GuestFilterSheet extends StatefulWidget {
     required this.pools,
   });
 
+  final String status;
   final GuestKindFilter kind;
   final String? node;
   final String? tag;
@@ -3042,6 +3121,7 @@ class _GuestFilterSheet extends StatefulWidget {
 }
 
 class _GuestFilterSheetState extends State<_GuestFilterSheet> {
+  late String status;
   late GuestKindFilter kind;
   String? node;
   String? tag;
@@ -3051,6 +3131,7 @@ class _GuestFilterSheetState extends State<_GuestFilterSheet> {
   @override
   void initState() {
     super.initState();
+    status = widget.status;
     kind = widget.kind;
     node = widget.node;
     tag = widget.tag;
@@ -3060,6 +3141,7 @@ class _GuestFilterSheetState extends State<_GuestFilterSheet> {
 
   void _reset() {
     setState(() {
+      status = 'all';
       kind = GuestKindFilter.all;
       node = null;
       tag = null;
@@ -3068,143 +3150,183 @@ class _GuestFilterSheetState extends State<_GuestFilterSheet> {
     });
   }
 
+  Widget _options<T>(
+    BuildContext context,
+    String title, {
+    required T selected,
+    required Iterable<(T, String, String?)> choices,
+    required ValueChanged<T> onChanged,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(title, style: Theme.of(context).textTheme.labelLarge),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final (value, label, key) in choices)
+              ChoiceChip(
+                key: key == null ? null : ValueKey(key),
+                label: Text(label),
+                selected: selected == value,
+                onSelected: (_) => setState(() => onChanged(value)),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _dimension(
+    BuildContext context, {
+    required String title,
+    required String keyName,
+    required String allLabel,
+    required String? selected,
+    required List<String> available,
+    required ValueChanged<String?> onChanged,
+  }) => _options<String?>(
+    context,
+    title,
+    selected: selected,
+    choices: [
+      (null, allLabel, 'guest-filter-all-$keyName'),
+      for (final value in available)
+        (value, value, 'guest-filter-$keyName-$value'),
+      if (selected != null && !available.contains(selected))
+        (selected, selected, 'guest-filter-$keyName-$selected'),
+    ],
+    onChanged: onChanged,
+  );
+
   @override
   Widget build(BuildContext context) => SafeArea(
     child: Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Filter guests',
-                    style: Theme.of(context).textTheme.titleLarge,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            'Filter guests',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                        ),
+                      ),
+                      TextButton(onPressed: _reset, child: const Text('Reset')),
+                    ],
                   ),
-                ),
-                TextButton(onPressed: _reset, child: const Text('Reset')),
-              ],
-            ),
-            Text('Type', style: Theme.of(context).textTheme.labelLarge),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final option in const [
-                  (GuestKindFilter.all, 'Any type'),
-                  (GuestKindFilter.qemu, 'VMs'),
-                  (GuestKindFilter.lxc, 'Containers'),
-                ])
-                  ChoiceChip(
-                    label: Text(option.$2),
-                    selected: kind == option.$1,
-                    onSelected: (_) => setState(() => kind = option.$1),
+                  _options(
+                    context,
+                    'Status',
+                    selected: status,
+                    choices: [
+                      for (final option in _guestStatusLabels.entries)
+                        (
+                          option.key,
+                          option.value,
+                          'guest-filter-status-${option.key}',
+                        ),
+                    ],
+                    onChanged: (value) => status = value,
                   ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text('Node', style: Theme.of(context).textTheme.labelLarge),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ChoiceChip(
-                  key: const Key('guest-filter-node-all'),
-                  label: const Text('All nodes'),
-                  selected: node == null,
-                  onSelected: (_) => setState(() => node = null),
-                ),
-                for (final value in widget.nodes)
-                  ChoiceChip(
-                    key: ValueKey('guest-filter-node-$value'),
-                    label: Text(value),
-                    selected: node == value,
-                    onSelected: (_) => setState(() => node = value),
+                  _options(
+                    context,
+                    'Type',
+                    selected: kind,
+                    choices: const [
+                      (GuestKindFilter.all, 'Any type', null),
+                      (GuestKindFilter.qemu, 'VMs', null),
+                      (GuestKindFilter.lxc, 'Containers', null),
+                    ],
+                    onChanged: (value) => kind = value,
                   ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text('Tag', style: Theme.of(context).textTheme.labelLarge),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ChoiceChip(
-                  key: const Key('guest-filter-tag-all'),
-                  label: const Text('All tags'),
-                  selected: tag == null,
-                  onSelected: (_) => setState(() => tag = null),
-                ),
-                for (final value in widget.tags)
-                  ChoiceChip(
-                    key: ValueKey('guest-filter-tag-$value'),
-                    label: Text(value),
-                    selected: tag == value,
-                    onSelected: (_) => setState(() => tag = value),
+                  _dimension(
+                    context,
+                    title: 'Node',
+                    keyName: 'node',
+                    allLabel: 'All nodes',
+                    selected: node,
+                    available: widget.nodes,
+                    onChanged: (value) => node = value,
                   ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text('Pool', style: Theme.of(context).textTheme.labelLarge),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ChoiceChip(
-                  key: const Key('guest-filter-pool-all'),
-                  label: const Text('All pools'),
-                  selected: pool == null,
-                  onSelected: (_) => setState(() => pool = null),
-                ),
-                for (final value in widget.pools)
-                  ChoiceChip(
-                    key: ValueKey('guest-filter-pool-$value'),
-                    label: Text(value),
-                    selected: pool == value,
-                    onSelected: (_) => setState(() => pool = value),
+                  _dimension(
+                    context,
+                    title: 'Tag',
+                    keyName: 'tag',
+                    allLabel: 'All tags',
+                    selected: tag,
+                    available: widget.tags,
+                    onChanged: (value) => tag = value,
                   ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Text('Sort', style: Theme.of(context).textTheme.labelLarge),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final value in GuestSort.values)
-                  ChoiceChip(
-                    key: ValueKey('guest-filter-sort-${value.name}'),
-                    label: Text(value.label),
-                    selected: sort == value,
-                    onSelected: (_) => setState(() => sort = value),
+                  _dimension(
+                    context,
+                    title: 'Pool',
+                    keyName: 'pool',
+                    allLabel: 'All pools',
+                    selected: pool,
+                    available: widget.pools,
+                    onChanged: (value) => pool = value,
                   ),
-              ],
+                  _options(
+                    context,
+                    'Sort',
+                    selected: sort,
+                    choices: [
+                      for (final value in GuestSort.values)
+                        (value, value.label, 'guest-filter-sort-${value.name}'),
+                    ],
+                    onChanged: (value) => sort = value,
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              key: const Key('guest-filter-apply'),
-              onPressed: () => Navigator.pop(
-                context,
-                _GuestFilterSelection(
-                  kind: kind,
-                  node: node,
-                  tag: tag,
-                  pool: pool,
-                  sort: sort,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              TextButton(
+                key: const Key('guest-filter-cancel'),
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton(
+                  key: const Key('guest-filter-apply'),
+                  onPressed: () => Navigator.pop(
+                    context,
+                    _GuestFilterSelection(
+                      status: status,
+                      kind: kind,
+                      node: node,
+                      tag: tag,
+                      pool: pool,
+                      sort: sort,
+                    ),
+                  ),
+                  child: const Text('Apply filters'),
                 ),
               ),
-              icon: const Icon(Icons.check_rounded),
-              label: const Text('Apply filters'),
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
     ),
   );

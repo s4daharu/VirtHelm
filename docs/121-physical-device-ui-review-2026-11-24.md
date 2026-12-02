@@ -88,6 +88,13 @@ addresses Home priority and chrome, a direct guest section menu, compact
 Settings and Connections grouping, and wrapping Storage rows. Separate
 guest-list browse/provisioning controls and physical sign-off remain open.
 
+## 0.1.81 guest browsing follow-up (source)
+
+The [guest browsing milestone](124-implementation-guest-browsing-controls.md)
+separates search and filters, saved views, and VM/container provisioning.
+The remaining pinned guest detail warning review and physical sign-off are
+not part of this change.
+
 ## Next checks
 
 - Reproduce the P1 items and build widget regressions at 320dp, 360dp and

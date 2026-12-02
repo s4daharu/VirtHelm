@@ -40,7 +40,7 @@ VirtHelm does not yet expose a reviewed, bounded `vztmpl` content browser or roo
 
 ## UI and input boundary
 
-The Guests screen exposes **Create VM** only when:
+On Guests, **Create workload → Create VM** is available only when:
 
 - an active profile exists;
 - the current inventory is fresh and free of malformed guest records;
