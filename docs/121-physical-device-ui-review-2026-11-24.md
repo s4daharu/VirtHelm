@@ -71,7 +71,8 @@ on a Galaxy S25 Ultra running Android 17 (API 37). A separate synthetic
   state, with a full-width visible label for the selected destination.
 - Enlarged guest rows put status and favorites below the full name and
   identity. Task cards place status below the title and leave raw UPIDs
-  to Details.
+  to Details. Large-text task filters use available width and task-count
+  chips wrap their contents rather than overflowing.
 - The incident inbox starts with a short limitation and offers the original
   evidence, history, privacy and correlation explanation in a scrollable
   help dialog. Existing stale and incomplete-source warnings remain inline.

@@ -2001,6 +2001,10 @@ class _TasksTabState extends State<_TasksTab> {
                             label: 'Filter recent tasks by node',
                             child: DropdownButton<String>(
                               key: const Key('task-node-filter'),
+                              isExpanded:
+                                  MediaQuery.textScalerOf(context).scale(14) >=
+                                  21,
+                              itemHeight: null,
                               value: activeNode,
                               items: [
                                 const DropdownMenuItem(
@@ -2021,6 +2025,10 @@ class _TasksTabState extends State<_TasksTab> {
                             label: 'Filter recent tasks by state',
                             child: DropdownButton<ServerTaskStateFilter>(
                               key: const Key('task-state-filter'),
+                              isExpanded:
+                                  MediaQuery.textScalerOf(context).scale(14) >=
+                                  21,
+                              itemHeight: null,
                               value: stateFilter,
                               items: const [
                                 DropdownMenuItem(
@@ -2172,8 +2180,10 @@ class _TaskCount extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       border: Border.all(color: color.withValues(alpha: 0.18)),
     ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
+    child: Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
           '$count',
@@ -2183,7 +2193,6 @@ class _TaskCount extends StatelessWidget {
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
-        const SizedBox(width: 6),
         Text(
           label,
           style: TextStyle(
