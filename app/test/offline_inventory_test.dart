@@ -359,6 +359,16 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pump();
 
+    await tester.scrollUntilVisible(
+      find.text('Offline data'),
+      180,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('settings-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+
     expect(
       find.byKey(const Key('offline-overview-preference')),
       findsOneWidget,

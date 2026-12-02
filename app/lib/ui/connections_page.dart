@@ -240,7 +240,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     return Card(
       key: ValueKey('connection-card-${profile.id}'),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -272,22 +272,17 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
-            Align(alignment: Alignment.centerLeft, child: _stateChip(profile)),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 8,
-              runSpacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                _stateChip(profile),
                 Chip(
-                  avatar: const Icon(Icons.info_outline_rounded, size: 17),
-                  label: Text(
-                    profile.lastServerVersion == null
-                        ? 'PVE version not observed'
-                        : 'PVE ${profile.lastServerVersion} • last observed',
-                  ),
-                ),
-                Chip(
+                  backgroundColor: profile.allowInvalidCertificates
+                      ? Theme.of(context).colorScheme.errorContainer
+                      : null,
                   avatar: Icon(
                     profile.allowInvalidCertificates
                         ? Icons.warning_amber_rounded
@@ -298,9 +293,23 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                     profile.allowInvalidCertificates
                         ? 'TLS UNVERIFIED'
                         : 'TLS verification on',
+                    style: profile.allowInvalidCertificates
+                        ? TextStyle(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onErrorContainer,
+                          )
+                        : null,
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              profile.lastServerVersion == null
+                  ? 'PVE version not observed'
+                  : 'PVE ${profile.lastServerVersion} • last observed',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
             if (active && controller.message != null) ...[
               const SizedBox(height: 12),
@@ -343,18 +352,25 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                   icon: const Icon(Icons.edit_outlined),
                   label: const Text('Edit'),
                 ),
-                TextButton.icon(
-                  key: ValueKey('connection-remove-${profile.id}'),
-                  onPressed: disabled ? null : () => _remove(profile),
-                  icon: removing
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.delete_outline_rounded),
-                  label: Text(removing ? 'Removing…' : 'Remove'),
-                ),
               ],
+            ),
+            const Divider(height: 12),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: ValueKey('connection-remove-${profile.id}'),
+                onPressed: disabled ? null : () => _remove(profile),
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+                icon: removing
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.delete_outline_rounded),
+                label: Text(removing ? 'Removing…' : 'Remove'),
+              ),
             ),
           ],
         ),

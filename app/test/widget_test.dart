@@ -2377,6 +2377,36 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      final sections = find.byKey(const Key('guest-sections-menu'));
+      expect(sections.hitTestable(), findsOneWidget);
+      await tester.tap(sections);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<CheckedPopupMenuItem<int>>(
+              find.byKey(const ValueKey('guest-section-0')),
+            )
+            .checked,
+        isTrue,
+      );
+      final recovery = find.byKey(const ValueKey('guest-section-5'));
+      await tester.ensureVisible(recovery);
+      await tester.pumpAndSettle();
+      await tester.tap(recovery);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('guest-recovery-list')), findsOneWidget);
+      await tester.tap(sections);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<CheckedPopupMenuItem<int>>(recovery).checked,
+        isTrue,
+      );
+      final overview = find.byKey(const ValueKey('guest-section-0'));
+      await tester.ensureVisible(overview);
+      await tester.pumpAndSettle();
+      await tester.tap(overview);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('guest-overview-list')), findsOneWidget);
       controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
       await tester.pumpAndSettle();
       final guard = tester.widget<Text>(
@@ -2894,6 +2924,7 @@ void main() {
     expect(find.textContaining('CPU 10.0%'), findsOneWidget);
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
+    expect(find.text('Appearance & accessibility'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const Key('theme-preference')));
     await tester.tap(find.byKey(const Key('theme-preference')));
     await tester.pumpAndSettle();
@@ -2914,7 +2945,14 @@ void main() {
     await tester.tap(find.byKey(const Key('reduce-motion-preference')));
     await tester.pumpAndSettle();
     expect(repository.reduceMotion, isTrue);
-
+    await tester.scrollUntilVisible(
+      find.text('Refresh & Home'),
+      150,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('settings-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
     await tester.ensureVisible(find.byKey(const Key('refresh-preference')));
     await tester.tap(find.byKey(const Key('refresh-preference')));
     await tester.pumpAndSettle();
@@ -3031,15 +3069,15 @@ void main() {
     expect(find.textContaining('CACHED COUNTS'), findsOneWidget);
     expect(find.textContaining('Last-known counts only'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('1 / 2'),
+      find.text('Nodes online: 1 / 2'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
-    expect(find.text('1 / 2'), findsOneWidget);
-    expect(find.text('12'), findsOneWidget);
-    expect(find.text('8'), findsOneWidget);
-    expect(find.text('4'), findsOneWidget);
+    expect(find.text('Nodes online: 1 / 2'), findsOneWidget);
+    expect(find.text('Guests total: 12'), findsOneWidget);
+    expect(find.text('Running: 8'), findsOneWidget);
+    expect(find.text('Stopped: 4'), findsOneWidget);
     await tester.tap(find.text('Guests'));
     await tester.pumpAndSettle();
     expect(find.text('No live data'), findsOneWidget);

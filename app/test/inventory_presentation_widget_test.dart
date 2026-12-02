@@ -64,6 +64,109 @@ Future<AppController> _controller(DateTime Function() now) async {
 }
 
 void main() {
+  testWidgets('Home shows the infrastructure summary before capacity caveats', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _controller(DateTime.now);
+    await tester.pumpWidget(
+      MaterialApp(home: ShellPage(controller: controller)),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('home-observation-summary')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.text('Infrastructure').hitTestable(), findsOneWidget);
+    expect(find.text('lab-node').hitTestable(), findsOneWidget);
+    final scroll = find
+        .descendant(
+          of: find.byKey(const Key('home-overview-list')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final capacity = find.byKey(const Key('capacity-review'));
+    await tester.scrollUntilVisible(capacity, 140, scrollable: scroll);
+    expect(
+      tester.getTopLeft(find.text('Storage')).dy,
+      lessThan(tester.getTopLeft(capacity).dy),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final width in [320.0, 412.0]) {
+    testWidgets('Storage keeps capacity readable at ${width}dp', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _controller(DateTime.now);
+      const storage = StoragePool(
+        node: 'lab-node',
+        id: 'a-long-storage-pool-name',
+        type: 'dir',
+        active: true,
+        enabled: true,
+        used: 8 * 1024 * 1024 * 1024,
+        total: 16 * 1024 * 1024 * 1024,
+        contentTypes: [
+          'images',
+          'rootdir',
+          'vztmpl',
+          'backup',
+          'iso',
+          'snippets',
+        ],
+      );
+      controller.storages = const [storage];
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: ShellPage(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final list = find.byKey(const Key('home-overview-list'));
+      final scroll = find
+          .descendant(of: list, matching: find.byType(Scrollable))
+          .first;
+      final row = find.widgetWithText(Card, storage.id);
+      await tester.scrollUntilVisible(row, 230, scrollable: scroll);
+      final capacity = find.descendant(
+        of: row,
+        matching: find.byKey(const Key('storage-row-capacity')),
+      );
+      await Scrollable.ensureVisible(tester.element(capacity), alignment: 0.5);
+      await tester.pumpAndSettle();
+      expect(capacity.hitTestable(), findsOneWidget);
+      expect(tester.widget<Text>(capacity).data, '8.0 GiB / 16.0 GiB used');
+      expect(
+        find.descendant(of: row, matching: find.text('50.0%')),
+        findsOneWidget,
+      );
+      const types = 'images, rootdir, vztmpl, backup, iso, snippets';
+      expect(find.text(types), findsNothing);
+      await tester.tap(capacity);
+      await tester.pumpAndSettle();
+      final detail = find.byKey(const Key('storage-content-types'));
+      await tester.ensureVisible(detail);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(detail).data, types);
+      expect(tester.widget<Text>(detail).maxLines, isNull);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('manual-refresh shell relabels inventory when it expires', (
     tester,
   ) async {

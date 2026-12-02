@@ -81,6 +81,13 @@ on a Galaxy S25 Ultra running Android 17 (API 37). A separate synthetic
   guest/task identity at 320, 360 and 412dp and 200% text. Physical sign-off
   and exact-head Flutter validation remain required.
 
+## 0.1.80 compact phone layout follow-up (source)
+
+The [compact phone layout milestone](123-implementation-compact-phone-layouts.md)
+addresses Home priority and chrome, a direct guest section menu, compact
+Settings and Connections grouping, and wrapping Storage rows. Separate
+guest-list browse/provisioning controls and physical sign-off remain open.
+
 ## Next checks
 
 - Reproduce the P1 items and build widget regressions at 320dp, 360dp and

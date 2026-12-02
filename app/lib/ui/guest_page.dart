@@ -3406,24 +3406,25 @@ class _GuestPageState extends State<GuestPage> {
         length: 6,
         child: Scaffold(
           appBar: AppBar(
-            title: Text(guest?.name ?? widget.guest.name),
+            title: Text(
+              guest?.name ?? widget.guest.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             actions: [
+              const _GuestSectionMenu(),
               IconButton(
                 icon: const Icon(Icons.refresh_rounded),
                 tooltip: 'Refresh',
                 onPressed: widget.controller.refresh,
               ),
             ],
-            bottom: const TabBar(
+            bottom: TabBar(
               isScrollable: true,
               tabAlignment: TabAlignment.start,
               tabs: [
-                Tab(key: Key('guest-overview-tab'), text: 'Overview'),
-                Tab(key: Key('guest-access-tab'), text: 'Access'),
-                Tab(key: Key('guest-configuration-tab'), text: 'Configuration'),
-                Tab(key: Key('guest-metrics-tab'), text: 'Metrics'),
-                Tab(key: Key('guest-io-tab'), text: 'I/O'),
-                Tab(key: Key('guest-recovery-tab'), text: 'Recovery'),
+                for (final (key, label) in _GuestSectionMenu.sections)
+                  Tab(key: key, text: label),
               ],
             ),
           ),
@@ -3444,6 +3445,45 @@ class _GuestPageState extends State<GuestPage> {
       );
     },
   );
+}
+
+/// Keep the swipeable tabs and offer an always-visible, direct route to each
+/// section, including tabs that are currently out of view.
+class _GuestSectionMenu extends StatelessWidget {
+  const _GuestSectionMenu();
+
+  static const sections = [
+    (Key('guest-overview-tab'), 'Overview'),
+    (Key('guest-access-tab'), 'Access'),
+    (Key('guest-configuration-tab'), 'Configuration'),
+    (Key('guest-metrics-tab'), 'Metrics'),
+    (Key('guest-io-tab'), 'I/O'),
+    (Key('guest-recovery-tab'), 'Recovery'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = DefaultTabController.of(context);
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => PopupMenuButton<int>(
+        key: const Key('guest-sections-menu'),
+        icon: const Icon(Icons.list_alt_rounded),
+        tooltip: 'Guest sections',
+        initialValue: controller.index,
+        onSelected: controller.animateTo,
+        itemBuilder: (context) => [
+          for (final (index, (_, label)) in sections.indexed)
+            CheckedPopupMenuItem<int>(
+              key: ValueKey('guest-section-$index'),
+              value: index,
+              checked: controller.index == index,
+              child: Text(label),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _InfoPill extends StatelessWidget {

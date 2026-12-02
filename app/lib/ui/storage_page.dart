@@ -185,43 +185,36 @@ class _StoragePageState extends State<StoragePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _identityHeading(storage, scheme),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (storage?.shared == true)
-                      const _InfoPill(
-                        icon: Icons.share_outlined,
-                        label: 'Shared',
-                      ),
-                    _InfoPill(icon: Icons.category_outlined, label: content),
-                  ],
-                ),
                 if (storage != null) ...[
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          _storageLastObserved
-                              ? 'Last observed capacity'
-                              : 'Capacity',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      const Spacer(),
-                      Flexible(
-                        child: Text(
-                          '$capacity${usage == null ? '' : ' • ${formatPercent(usage)}'}',
-                          textAlign: TextAlign.end,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 12),
+                  Text(
+                    _storageLastObserved
+                        ? 'Last observed capacity'
+                        : 'Capacity',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '$capacity${usage == null ? '' : ' • ${formatPercent(usage)}'}',
+                    key: const Key('storage-detail-capacity'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
                   UsageBar(fraction: usage, semanticsLabel: 'Storage usage'),
+                ],
+                if (storage != null) ...[
+                  const SizedBox(height: 12),
+                  if (storage.shared == true)
+                    const _InfoPill(
+                      icon: Icons.share_outlined,
+                      label: 'Shared',
+                    ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Content types',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  Text(content, key: const Key('storage-content-types')),
                 ],
                 if (widget.controller.inventory != null &&
                     !_storageLastObserved) ...[

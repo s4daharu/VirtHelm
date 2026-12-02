@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.80 adds a direct guest section menu and compacts Home, Storage, Settings, and Connections. See the [compact phone layout milestone](docs/123-implementation-compact-phone-layouts.md).
+
 VirtHelm 0.1.79 makes migration, snapshot and provisioning confirmations easier to read at large text and expires them when the reviewed inventory changes. See the [operation review milestone](docs/122-implementation-operation-review-accessibility.md).
 
 VirtHelm 0.1.78 adds source-level responsive navigation, guest/task browsing and incident evidence help; physical accessibility verification remains open. See the [UI follow-up](docs/121-physical-device-ui-review-2026-11-24.md).

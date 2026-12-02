@@ -384,73 +384,34 @@ class _OverviewTab extends StatelessWidget {
       onRefresh: controller.refresh,
       child: ListView(
         key: const Key('home-overview-list'),
-        padding: const EdgeInsets.fromLTRB(18, 20, 18, 30),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          Container(
-            padding: const EdgeInsets.all(22),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(24),
-              gradient: LinearGradient(
-                colors: [
-                  scheme.primaryContainer,
-                  scheme.tertiaryContainer.withValues(alpha: 0.72),
+          Card(
+            key: const Key('home-observation-summary'),
+            color: scheme.surfaceContainerLow,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  Icon(
+                    live ? Icons.monitor_heart_outlined : Icons.history_rounded,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      inv == null
+                          ? cachedInventory != null
+                                ? 'CACHED INVENTORY • ${formatAge(cachedInventory.fetchedAt)} • not live'
+                                : cached == null
+                                ? 'Waiting for live inventory'
+                                : 'CACHED COUNTS • ${formatAge(cached.fetchedAt)} • not live'
+                          : '${controller.inventoryLabel} • ${formatAge(inv.fetchedAt)}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
                 ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
               ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.shield_outlined,
-                      color: scheme.onPrimaryContainer,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'CLUSTER OVERVIEW',
-                        style: TextStyle(
-                          color: scheme.onPrimaryContainer,
-                          fontSize: 11,
-                          letterSpacing: 1.2,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  controller.active?.name ?? 'Cluster',
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    color: scheme.onPrimaryContainer,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  inv == null
-                      ? cachedInventory != null
-                            ? 'CACHED INVENTORY • ${formatAge(cachedInventory.fetchedAt)} • not live'
-                            : cached == null
-                            ? 'Waiting for live inventory'
-                            : 'CACHED COUNTS • ${formatAge(cached.fetchedAt)} • not live'
-                      : '${controller.inventoryLabel} • ${formatAge(inv.fetchedAt)}',
-                  style: TextStyle(color: scheme.onPrimaryContainer),
-                ),
-                const SizedBox(height: 18),
-                Text(
-                  controller.active?.endpoint ?? '',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: scheme.onPrimaryContainer,
-                  ),
-                ),
-              ],
             ),
           ),
           if (controller.message != null) ...[
@@ -506,18 +467,6 @@ class _OverviewTab extends StatelessWidget {
               onTap: onOpenIncidents,
             ),
           ],
-          if (inv != null) ...[
-            const SizedBox(height: 18),
-            CapacityReviewSection(
-              inventory: inv,
-              storages: controller.storages,
-              isTrusted:
-                  controller.isInventoryFresh &&
-                  controller.inventoryWarning == null &&
-                  controller.storageMessage == null &&
-                  !controller.refreshing,
-            ),
-          ],
           const SizedBox(height: 24),
           SectionHeading(
             title: 'Infrastructure',
@@ -528,18 +477,9 @@ class _OverviewTab extends StatelessWidget {
                 : 'NO SNAPSHOT',
           ),
           const SizedBox(height: 12),
-          GridView(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              mainAxisExtent:
-                  112 +
-                  MediaQuery.textScalerOf(context).scale(26) +
-                  MediaQuery.textScalerOf(context).scale(11) * 2,
-            ),
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
               _MetricCard(
                 title: 'Nodes online',
@@ -670,6 +610,18 @@ class _OverviewTab extends StatelessWidget {
               ),
               const SizedBox(height: 8),
             ],
+          if (inv != null) ...[
+            const SizedBox(height: 18),
+            CapacityReviewSection(
+              inventory: inv,
+              storages: controller.storages,
+              isTrusted:
+                  controller.isInventoryFresh &&
+                  controller.inventoryWarning == null &&
+                  controller.storageMessage == null &&
+                  !controller.refreshing,
+            ),
+          ],
           const SizedBox(height: 22),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -878,50 +830,29 @@ class _MetricCard extends StatelessWidget {
   final String value;
   final IconData icon;
   final Color color;
+
   @override
   Widget build(BuildContext context) => Card(
+    margin: EdgeInsets.zero,
     child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Icon(icon, color: color, size: 20),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+          Icon(icon, color: color, size: 18),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text.rich(
+              TextSpan(
+                text: '$title: ',
+                children: [
+                  TextSpan(
+                    text: value,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              value,
-              style: const TextStyle(
-                fontSize: 26,
-                height: 1.1,
-                fontWeight: FontWeight.w800,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
         ],
@@ -943,27 +874,58 @@ class _StorageTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final usage = storage.usageFraction;
-    final content = storage.contentTypes.isEmpty
-        ? 'content unknown'
-        : storage.contentTypes.join(', ');
     final capacity = storage.used == null && storage.total == null
-        ? 'capacity unavailable'
-        : '${formatBytes(storage.used)} / ${formatBytes(storage.total)}';
+        ? 'Capacity unavailable'
+        : '${formatBytes(storage.used)} / ${formatBytes(storage.total)} used';
     return Card(
-      child: ListTile(
-        leading: const Icon(Icons.storage_outlined),
-        title: Text(storage.id, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(
-          '${storage.node} • ${storage.type} • $content\n'
-          '$capacity${usage == null ? '' : ' • ${formatPercent(usage)}'}',
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: StatusChip(
-          status: storage.stateLabel,
-          lastObserved: lastObserved,
-        ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
         onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.storage_outlined, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      storage.id,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  if (onTap != null) const Icon(Icons.chevron_right_rounded),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${storage.node} • ${storage.type}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                runSpacing: 4,
+                children: [
+                  StatusChip(
+                    status: storage.stateLabel,
+                    lastObserved: lastObserved,
+                  ),
+                  if (usage != null)
+                    Text(
+                      formatPercent(usage),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(capacity, key: const Key('storage-row-capacity')),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2551,7 +2513,7 @@ class _SettingsTab extends StatelessWidget {
     key: const Key('settings-list'),
     padding: const EdgeInsets.all(18),
     children: [
-      Text('Connections', style: Theme.of(context).textTheme.titleLarge),
+      const _SettingsHeading('Connection'),
       const SizedBox(height: 10),
       Card(
         child: ListTile(
@@ -2560,8 +2522,8 @@ class _SettingsTab extends StatelessWidget {
           title: const Text('Manage connections'),
           subtitle: Text(
             controller.profiles.isEmpty
-                ? 'Add and verify a Proxmox VE connection.'
-                : '${controller.profiles.length} saved • add, test, edit, switch or remove',
+                ? 'Add a Proxmox VE server.'
+                : '${controller.profiles.length} saved',
           ),
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: () => Navigator.of(context).push(
@@ -2571,15 +2533,12 @@ class _SettingsTab extends StatelessWidget {
           ),
         ),
       ),
-      const SizedBox(height: 28),
-      Text(
-        'Display & accessibility',
-        style: Theme.of(context).textTheme.titleLarge,
-      ),
+      const SizedBox(height: 18),
+      const _SettingsHeading('Appearance & accessibility'),
       const SizedBox(height: 10),
       Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2618,8 +2577,7 @@ class _SettingsTab extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('High contrast'),
                 subtitle: const Text(
-                  'Strengthen borders and semantic status contrast. '
-                  'Android high-contrast mode is also respected.',
+                  'Stronger borders and status contrast. Respects Android settings.',
                 ),
                 value: controller.highContrast,
                 onChanged: (value) =>
@@ -2631,14 +2589,25 @@ class _SettingsTab extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Reduce motion'),
                 subtitle: const Text(
-                  'Minimize theme and interface animation. '
-                  'Android remove-animations is also respected.',
+                  'Fewer animations. Respects Android settings.',
                 ),
                 value: controller.reduceMotion,
                 onChanged: (value) =>
                     unawaited(_updateReduceMotion(context, value)),
               ),
-              const Divider(),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 18),
+      const _SettingsHeading('Refresh & Home'),
+      const SizedBox(height: 8),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               const Text('Automatic read refresh'),
               DropdownButton<AutoRefreshPreference>(
                 key: const Key('refresh-preference'),
@@ -2669,9 +2638,7 @@ class _SettingsTab extends StatelessWidget {
                 },
               ),
               const Text(
-                'Refreshes reads only while the app is foregrounded. '
-                'Pauses after inventory/authentication errors; no background '
-                'monitoring or automatic guest actions.',
+                'Reads only while the app is open. Pauses on inventory or sign-in errors.',
               ),
               const Divider(),
               SwitchListTile(
@@ -2683,7 +2650,19 @@ class _SettingsTab extends StatelessWidget {
                 onChanged: (value) =>
                     unawaited(_updateNodeMetrics(context, value)),
               ),
-              const Divider(),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 18),
+      const _SettingsHeading('Offline data'),
+      const SizedBox(height: 8),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               SwitchListTile(
                 key: const Key('offline-overview-preference'),
                 contentPadding: EdgeInsets.zero,
@@ -2716,15 +2695,12 @@ class _SettingsTab extends StatelessWidget {
           ),
         ),
       ),
-      const SizedBox(height: 28),
-      Text(
-        'Incident notifications',
-        style: Theme.of(context).textTheme.titleLarge,
-      ),
+      const SizedBox(height: 18),
+      const _SettingsHeading('Monitoring & notifications'),
       const SizedBox(height: 10),
       Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2955,8 +2931,8 @@ class _SettingsTab extends StatelessWidget {
           ),
         ),
       ),
-      const SizedBox(height: 28),
-      Text('Security', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 18),
+      const _SettingsHeading('Security & privacy'),
       const SizedBox(height: 10),
       const Card(
         child: Padding(
@@ -2980,8 +2956,8 @@ class _SettingsTab extends StatelessWidget {
           ),
         ),
       ),
-      const SizedBox(height: 28),
-      Text('About', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 18),
+      const _SettingsHeading('About'),
       const SizedBox(height: 10),
       Card(
         child: Column(
@@ -3009,6 +2985,18 @@ class _SettingsTab extends StatelessWidget {
         ),
       ),
     ],
+  );
+}
+
+class _SettingsHeading extends StatelessWidget {
+  const _SettingsHeading(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: Text(label, style: Theme.of(context).textTheme.titleMedium),
   );
 }
 
