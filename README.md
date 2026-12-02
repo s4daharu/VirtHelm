@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.78 adds source-level responsive navigation, guest/task browsing and incident evidence help; physical accessibility verification remains open. See the [UI follow-up](docs/121-physical-device-ui-review-2026-11-24.md).
+
 VirtHelm 0.1.77 distinguishes last-observed inventory from network loss and invalidates open power and guest-deletion confirmations when their inventory is no longer safe. See the [physical Android UI review](docs/121-physical-device-ui-review-2026-11-24.md) for verification limits and remaining UI work.
 
 VirtHelm 0.1.76 hardens scheduled-check reconfiguration, node history comparison, and Android prerelease verification. See the [implementation cross-check](docs/120-whole-repository-cross-check-2026-11-24.md) for the fixes and remaining gates.
