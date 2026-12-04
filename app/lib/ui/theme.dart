@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-const Color _seedColor = Color(0xFF00B8AF);
+const Color _seedColor = Color(0xFF087F80);
 
 /// Semantic status colors shared by badges, meters and summary cards.
 ///
@@ -86,13 +86,14 @@ ThemeData virthelmTheme(
       : generatedScheme;
   final surface = amoled && dark
       ? Colors.black
-      : (dark ? const Color(0xFF0C1417) : const Color(0xFFF4F8F8));
+      : (dark ? const Color(0xFF10171D) : const Color(0xFFF3F6F8));
   final cardColor = amoled && dark
       ? const Color(0xFF050707)
-      : (dark ? const Color(0xFF162125) : Colors.white);
+      : (dark ? const Color(0xFF192329) : Colors.white);
   final navColor = amoled && dark
       ? Colors.black
-      : (dark ? const Color(0xFF111B1E) : Colors.white);
+      : (dark ? const Color(0xFF151D23) : Colors.white);
+  final focus = scheme.primary.withValues(alpha: dark ? .26 : .17);
   final border = highContrast
       ? scheme.outline
       : scheme.outlineVariant.withValues(alpha: dark ? 0.32 : 0.55);
@@ -134,6 +135,7 @@ ThemeData virthelmTheme(
     extensions: <ThemeExtension<dynamic>>[
       _statusColors(scheme, dark, highContrast: highContrast),
     ],
+    focusColor: focus,
     appBarTheme: AppBarTheme(
       backgroundColor: surface,
       surfaceTintColor: Colors.transparent,
@@ -142,8 +144,8 @@ ThemeData virthelmTheme(
       titleTextStyle: TextStyle(
         color: scheme.onSurface,
         fontSize: 20,
-        fontWeight: FontWeight.w700,
-        letterSpacing: -0.2,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.3,
       ),
     ),
     cardTheme: CardThemeData(
@@ -151,7 +153,7 @@ ThemeData virthelmTheme(
       color: cardColor,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         side: BorderSide(color: border),
       ),
     ),
@@ -208,6 +210,9 @@ ThemeData virthelmTheme(
     ),
     navigationBarTheme: NavigationBarThemeData(
       indicatorColor: scheme.primaryContainer,
+      indicatorShape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+      ),
       height: 72,
       backgroundColor: navColor,
       surfaceTintColor: Colors.transparent,
@@ -218,6 +223,23 @@ ThemeData virthelmTheme(
           color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
         );
       }),
+    ),
+    tabBarTheme: TabBarThemeData(
+      dividerColor: border,
+      indicatorColor: scheme.primary,
+      labelColor: scheme.primary,
+      unselectedLabelColor: scheme.onSurfaceVariant,
+      labelStyle: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+      unselectedLabelStyle: textTheme.titleSmall,
+      indicatorSize: TabBarIndicatorSize.label,
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: cardColor,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(color: border),
+      ),
     ),
     dividerTheme: DividerThemeData(color: border, thickness: 1, space: 24),
     snackBarTheme: SnackBarThemeData(

@@ -240,6 +240,86 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final (width, scale, brightness, highContrast, amoled) in [
+    (320.0, 2.0, Brightness.dark, true, true),
+    (412.0, 1.0, Brightness.light, false, false),
+    (700.0, 1.0, Brightness.dark, false, false),
+  ]) {
+    testWidgets('workspace reflows at ${width}dp / ${scale}x / $brightness', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _controller(DateTime.now);
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: virthelmTheme(
+              brightness,
+              highContrast: highContrast,
+              amoled: amoled,
+            ),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(scale),
+                disableAnimations: true,
+              ),
+              child: child!,
+            ),
+            home: ShellPage(controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final header = find.byKey(const Key('shell-workspace-title'));
+        final navigation = find.byType(NavigationBar);
+        final trust = find.text('TLS UNVERIFIED');
+        expect(tester.widget<Text>(header).data, 'VirtHelm');
+        final scroll = find
+            .descendant(
+              of: find.byKey(const Key('home-overview-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          find.text('Nodes online'),
+          120,
+          scrollable: scroll,
+        );
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel('Nodes online: 1 / 1'), findsOneWidget);
+        expect(trust.hitTestable(), findsOneWidget);
+
+        final titles = scale >= 1.5
+            ? const ['Inventory', 'Task log', 'Incidents', 'Settings']
+            : const [
+                'Guest inventory',
+                'Task history',
+                'Incident center',
+                'App settings',
+              ];
+        for (var index = 1; index <= titles.length; index++) {
+          final bar = tester.getRect(navigation);
+          await tester.tapAt(
+            Offset(bar.left + bar.width * (index + .5) / 5, bar.top + 24),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.widget<Text>(header).data, titles[index - 1]);
+          expect(trust.hitTestable(), findsOneWidget);
+          expect(
+            find.byTooltip('Switch connection').hitTestable(),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        }
+      } finally {
+        semantics.dispose();
+      }
+    });
+  }
+
   testWidgets('guest and node metrics distinguish stale data from no network', (
     tester,
   ) async {

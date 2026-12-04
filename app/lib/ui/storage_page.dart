@@ -112,60 +112,6 @@ class _StoragePageState extends State<StoragePage> {
         ),
       );
 
-  Widget _identityHeading(StoragePool? storage, ColorScheme scheme) {
-    final title = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          storage?.id ?? widget.storage.id,
-          style: Theme.of(context).textTheme.titleLarge,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        Text(
-          '${storage?.node ?? widget.storage.node} • '
-          '${storage?.type ?? widget.storage.type}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ],
-    );
-    final avatar = CircleAvatar(
-      radius: 26,
-      backgroundColor: scheme.primaryContainer,
-      foregroundColor: scheme.onPrimaryContainer,
-      child: const Icon(Icons.storage_rounded),
-    );
-    final status = StatusChip(
-      status: storage?.stateLabel ?? 'unavailable',
-      lastObserved: storage != null && _storageLastObserved,
-    );
-    if (MediaQuery.textScalerOf(context).scale(12) > 16) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              avatar,
-              const SizedBox(width: 12),
-              Expanded(child: title),
-            ],
-          ),
-          const SizedBox(height: 10),
-          status,
-        ],
-      );
-    }
-    return Row(
-      children: [
-        avatar,
-        const SizedBox(width: 12),
-        Expanded(child: title),
-        status,
-      ],
-    );
-  }
-
   Widget _overviewTab(StoragePool? storage, ColorScheme scheme) {
     final usage = storage?.usageFraction;
     final content = storage == null || storage.contentTypes.isEmpty
@@ -184,7 +130,17 @@ class _StoragePageState extends State<StoragePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _identityHeading(storage, scheme),
+                ResourceIdentity(
+                  icon: Icons.storage_rounded,
+                  title: storage?.id ?? widget.storage.id,
+                  subtitle:
+                      '${storage?.node ?? widget.storage.node} • '
+                      '${storage?.type ?? widget.storage.type}',
+                  status: StatusChip(
+                    status: storage?.stateLabel ?? 'unavailable',
+                    lastObserved: storage != null && _storageLastObserved,
+                  ),
+                ),
                 if (storage != null) ...[
                   const SizedBox(height: 12),
                   Text(

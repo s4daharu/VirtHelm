@@ -4,6 +4,126 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import 'theme.dart';
 
+/// A readable introduction for a top-level workflow, not a fixed-height hero.
+class WorkspaceIntro extends StatelessWidget {
+  const WorkspaceIntro({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.description,
+    this.eyebrow,
+  });
+
+  final IconData icon;
+  final String title;
+  final String description;
+  final String? eyebrow;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Icon(
+                      icon,
+                      size: 21,
+                      color: colors.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+                if (eyebrow != null)
+                  Text(
+                    eyebrow!,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Semantics(
+              header: true,
+              child: Text(title, style: theme.textTheme.headlineSmall),
+            ),
+            const SizedBox(height: 4),
+            Text(description, style: theme.textTheme.bodyMedium),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ResourceIdentity extends StatelessWidget {
+  const ResourceIdentity({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.status,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Widget status;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.primaryContainer,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Icon(icon, color: colors.onPrimaryContainer, size: 24),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(title, style: theme.textTheme.headlineSmall),
+              ),
+              const SizedBox(height: 3),
+              Text(subtitle, style: theme.textTheme.bodySmall),
+              const SizedBox(height: 8),
+              status,
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class SectionHeading extends StatelessWidget {
   const SectionHeading({
     super.key,
@@ -23,11 +143,14 @@ class SectionHeading extends StatelessWidget {
     spacing: 12,
     runSpacing: 4,
     children: [
-      Text(
-        title,
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-          fontSize: 19,
-          fontWeight: FontWeight.w700,
+      Semantics(
+        header: true,
+        child: Text(
+          title,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            fontSize: 19,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
       if (action != null)
@@ -147,6 +270,15 @@ class MetricBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final accent = color ?? scheme.primary;
+    final stacked = MediaQuery.textScalerOf(context).scale(14) >= 21;
+    final valueLabel = Text(
+      value,
+      textAlign: stacked ? TextAlign.start : TextAlign.end,
+      style: const TextStyle(
+        fontWeight: FontWeight.w700,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
+    );
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
@@ -165,15 +297,10 @@ class MetricBar extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ),
-                Flexible(
-                  child: Text(
-                    value,
-                    textAlign: TextAlign.end,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
+                if (!stacked) Expanded(child: valueLabel),
               ],
             ),
+            if (stacked) ...[const SizedBox(height: 4), valueLabel],
             const SizedBox(height: 9),
             UsageBar(
               fraction: fraction,

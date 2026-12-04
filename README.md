@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.84 adds local actor filtering to recent server tasks and keeps selected actor and node filters in place across refreshes. See the [task triage milestone](docs/127-implementation-task-actor-filters.md).
+VirtHelm 0.1.85 redesigns the mobile workspace with clearer server context, easier-to-scan infrastructure counts, streamlined connection setup, and consistent guest, node, and storage details. See the [mobile workspace redesign](docs/128-implementation-mobile-workspace-design.md).
 
 VirtHelm 0.1.83 speeds up search in large guest inventories and adds searchable node, tag and pool pickers when the filter lists are long. See the [large guest inventory milestone](docs/126-implementation-large-guest-inventory.md).
 

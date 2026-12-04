@@ -82,60 +82,37 @@ class _ShellPageState extends State<ShellPage> {
     final insecure = profile?.allowInvalidCertificates == true;
     final inventory = controller.inventory;
     final textScaler = MediaQuery.textScalerOf(context);
-    final compactNavigation = textScaler.scale(12) >= 18;
+    final compactNavigation =
+        textScaler.scale(12) >= 18 ||
+        (MediaQuery.sizeOf(context).width < 350 && textScaler.scale(12) >= 15);
+    final compactTitle = textScaler.scale(20) >= 30;
     const labels = ['Home', 'Guests', 'Tasks', 'Incidents', 'Settings'];
+    const titles = [
+      'VirtHelm',
+      'Guest inventory',
+      'Task history',
+      'Incident center',
+      'App settings',
+    ];
+    const shortTitles = [
+      'VirtHelm',
+      'Inventory',
+      'Task log',
+      'Incidents',
+      'Settings',
+    ];
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight:
-            32 +
-            textScaler.scale(20) +
-            textScaler.scale(12) +
-            (profile == null || inventory == null
-                ? 0
-                : textScaler.scale(12) + 4),
+        toolbarHeight: compactTitle
+            ? (textScaler.scale(20) * 1.25 + 14).clamp(56.0, 84.0)
+            : 56,
         titleSpacing: 16,
-        title: Row(
-          children: [
-            Icon(
-              Icons.hub_rounded,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('VirtHelm'),
-                  Text(
-                    '${insecure ? 'TLS UNVERIFIED • ' : ''}'
-                    '${profile?.name ?? 'No connection'}'
-                    '${profile?.lastServerVersion == null ? '' : ' • PVE ${profile!.lastServerVersion}'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w400,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  if (profile != null && inventory != null)
-                    Text(
-                      controller.isDeviceOffline
-                          ? 'No default network'
-                          : controller.inventoryLabel,
-                      key: const Key('shell-inventory-freshness'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w400,
-                        color: !controller.isInventoryFresh
-                            ? Theme.of(context).colorScheme.error
-                            : Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
+        title: Text(
+          (compactTitle ? shortTitles : titles)[selectedIndex],
+          key: const Key('shell-workspace-title'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
         actions: [
           if (controller.refreshing)
@@ -144,7 +121,10 @@ class _ShellPageState extends State<ShellPage> {
               child: SizedBox(
                 width: 18,
                 height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  semanticsLabel: 'Refreshing inventory',
+                ),
               ),
             )
           else
@@ -155,6 +135,7 @@ class _ShellPageState extends State<ShellPage> {
             ),
           PopupMenuButton<String>(
             tooltip: 'Switch connection',
+            icon: const Icon(Icons.dns_outlined),
             onSelected: (value) {
               if (value == '__manage') {
                 Navigator.of(context).push(
@@ -207,7 +188,7 @@ class _ShellPageState extends State<ShellPage> {
                   children: [
                     Icon(Icons.settings_input_component_outlined, size: 18),
                     SizedBox(width: 10),
-                    Text('Manage connections'),
+                    Flexible(child: Text('Manage connections')),
                   ],
                 ),
               ),
@@ -217,7 +198,7 @@ class _ShellPageState extends State<ShellPage> {
                   children: [
                     Icon(Icons.add_circle_outline, size: 18),
                     SizedBox(width: 10),
-                    Text('Add connection'),
+                    Flexible(child: Text('Add connection')),
                   ],
                 ),
               ),
@@ -227,6 +208,16 @@ class _ShellPageState extends State<ShellPage> {
       ),
       body: Column(
         children: [
+          _ConnectionStrip(
+            profile: profile,
+            insecure: insecure,
+            freshness: controller.isDeviceOffline
+                ? 'No default network'
+                : profile == null || inventory == null
+                ? null
+                : controller.inventoryLabel,
+            fresh: controller.isInventoryFresh,
+          ),
           if (controller.isDeviceOffline)
             const Padding(
               key: Key('device-network-unavailable'),
@@ -237,8 +228,7 @@ class _ShellPageState extends State<ShellPage> {
                   SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'NO DEFAULT NETWORK • Android cannot see a default network. '
-                      'Live actions are disabled; check Wi-Fi/VPN and refresh.',
+                      'Live actions are unavailable. Check Wi-Fi or VPN, then refresh.',
                     ),
                   ),
                 ],
@@ -274,64 +264,154 @@ class _ShellPageState extends State<ShellPage> {
           ),
         ],
       ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (compactNavigation)
-            ExcludeSemantics(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Text(
-                  labels[selectedIndex],
-                  key: const Key('shell-selected-destination'),
-                  style: Theme.of(context).textTheme.labelLarge,
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          color:
+              Theme.of(context).navigationBarTheme.backgroundColor ??
+              colors.surface,
+          border: Border(top: BorderSide(color: colors.outlineVariant)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (compactNavigation)
+              ExcludeSemantics(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Text(
+                    labels[selectedIndex],
+                    key: const Key('shell-selected-destination'),
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
                 ),
               ),
+            NavigationBar(
+              selectedIndex: selectedIndex,
+              labelBehavior: compactNavigation
+                  ? NavigationDestinationLabelBehavior.alwaysHide
+                  : NavigationDestinationLabelBehavior.alwaysShow,
+              height: compactNavigation ? 56 : null,
+              onDestinationSelected: (value) =>
+                  setState(() => selectedIndex = value),
+              destinations: [
+                const NavigationDestination(
+                  icon: Icon(Icons.dashboard_outlined),
+                  selectedIcon: Icon(Icons.dashboard_rounded),
+                  label: 'Home',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.dns_outlined),
+                  selectedIcon: Icon(Icons.dns_rounded),
+                  label: 'Guests',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.timeline_outlined),
+                  selectedIcon: Icon(Icons.timeline_rounded),
+                  label: 'Tasks',
+                ),
+                NavigationDestination(
+                  icon: Badge.count(
+                    count: controller.incidents.length,
+                    isLabelVisible: controller.incidents.isNotEmpty,
+                    child: const Icon(Icons.notifications_outlined),
+                  ),
+                  selectedIcon: Badge.count(
+                    count: controller.incidents.length,
+                    isLabelVisible: controller.incidents.isNotEmpty,
+                    child: const Icon(Icons.notifications_rounded),
+                  ),
+                  label: 'Incidents',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.settings_outlined),
+                  selectedIcon: Icon(Icons.settings_rounded),
+                  label: 'Settings',
+                ),
+              ],
             ),
-          NavigationBar(
-            selectedIndex: selectedIndex,
-            labelBehavior: compactNavigation
-                ? NavigationDestinationLabelBehavior.alwaysHide
-                : NavigationDestinationLabelBehavior.alwaysShow,
-            height: compactNavigation ? 56 : null,
-            onDestinationSelected: (value) =>
-                setState(() => selectedIndex = value),
-            destinations: [
-              const NavigationDestination(
-                icon: Icon(Icons.dashboard_outlined),
-                selectedIcon: Icon(Icons.dashboard_rounded),
-                label: 'Home',
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ConnectionStrip extends StatelessWidget {
+  const _ConnectionStrip({
+    required this.profile,
+    required this.insecure,
+    required this.freshness,
+    required this.fresh,
+  });
+
+  final ConnectionProfile? profile;
+  final bool insecure;
+  final String? freshness;
+  final bool fresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final style = theme.textTheme.bodySmall;
+    final status = theme.extension<VirtHelmStatusColors>();
+    final freshnessColor = fresh
+        ? (status?.positive ?? colors.primary)
+        : colors.error;
+    return Container(
+      key: const Key('shell-connection-context'),
+      alignment: AlignmentDirectional.centerStart,
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        border: Border(bottom: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 4,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.dns_outlined,
+                size: 15,
+                color: colors.onSurfaceVariant,
               ),
-              const NavigationDestination(
-                icon: Icon(Icons.dns_outlined),
-                selectedIcon: Icon(Icons.dns_rounded),
-                label: 'Guests',
-              ),
-              const NavigationDestination(
-                icon: Icon(Icons.timeline_outlined),
-                selectedIcon: Icon(Icons.timeline_rounded),
-                label: 'Tasks',
-              ),
-              NavigationDestination(
-                icon: Badge.count(
-                  count: controller.incidents.length,
-                  isLabelVisible: controller.incidents.isNotEmpty,
-                  child: const Icon(Icons.notifications_outlined),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  profile?.name ?? 'No connection',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style?.copyWith(
+                    color: colors.onSurface,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                selectedIcon: Badge.count(
-                  count: controller.incidents.length,
-                  isLabelVisible: controller.incidents.isNotEmpty,
-                  child: const Icon(Icons.notifications_rounded),
-                ),
-                label: 'Incidents',
-              ),
-              const NavigationDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings_rounded),
-                label: 'Settings',
               ),
             ],
           ),
+          if (profile?.lastServerVersion case final version?)
+            Text('PVE $version', style: style),
+          if (insecure)
+            Text(
+              'TLS UNVERIFIED',
+              style: style?.copyWith(
+                color: colors.error,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          if (freshness != null)
+            Text(
+              freshness!,
+              key: const Key('shell-inventory-freshness'),
+              style: style?.copyWith(
+                color: freshnessColor,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
         ],
       ),
     );
@@ -406,6 +486,8 @@ class _OverviewTab extends StatelessWidget {
                                 : cached == null
                                 ? 'Waiting for live inventory'
                                 : 'CACHED COUNTS • ${formatAge(cached.fetchedAt)} • not live'
+                          : live
+                          ? 'Updated ${formatAge(inv.fetchedAt)}'
                           : '${controller.inventoryLabel} • ${formatAge(inv.fetchedAt)}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
@@ -477,9 +559,7 @@ class _OverviewTab extends StatelessWidget {
                 : 'NO SNAPSHOT',
           ),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
+          _MetricGrid(
             children: [
               _MetricCard(
                 title: 'Nodes online',
@@ -487,25 +567,22 @@ class _OverviewTab extends StatelessWidget {
                     ? '$nodeOnline / ${inv?.nodes.length ?? cached?.totalNodes ?? cachedInventory?.nodes.length ?? 0}'
                     : '—',
                 icon: Icons.hub_outlined,
-                color: const Color(0xFF20BFAF),
               ),
               _MetricCard(
                 title: 'Guests total',
                 value: hasCounts ? '$countGuests' : '—',
                 icon: Icons.computer_outlined,
-                color: const Color(0xFF6498F8),
               ),
               _MetricCard(
                 title: 'Running',
                 value: hasCounts ? '$countRunning' : '—',
                 icon: Icons.play_circle_outline,
-                color: const Color(0xFF20BFAF),
               ),
               _MetricCard(
                 title: 'Stopped',
                 value: hasCounts ? '$countStopped' : '—',
                 icon: Icons.pause_circle_outline,
-                color: const Color(0xFFE9A95D),
+                warning: true,
               ),
             ],
           ),
@@ -818,46 +895,79 @@ class _IncidentCount extends StatelessWidget {
   );
 }
 
+class _MetricGrid extends StatelessWidget {
+  const _MetricGrid({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      const gap = 8.0;
+      final available = constraints.maxWidth;
+      final largeText = MediaQuery.textScalerOf(context).scale(14) >= 23;
+      final columns = !largeText && available >= 620
+          ? 4
+          : available >= (largeText ? 400 : 270)
+          ? 2
+          : 1;
+      final width = (available - (columns - 1) * gap) / columns;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final child in children) SizedBox(width: width, child: child),
+        ],
+      );
+    },
+  );
+}
+
 class _MetricCard extends StatelessWidget {
   const _MetricCard({
     required this.title,
     required this.value,
     required this.icon,
-    required this.color,
+    this.warning = false,
   });
   final String title;
   final String value;
   final IconData icon;
-  final Color color;
+  final bool warning;
 
   @override
-  Widget build(BuildContext context) => Card(
-    margin: EdgeInsets.zero,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, color: color, size: 18),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text.rich(
-              TextSpan(
-                text: '$title: ',
-                children: [
-                  TextSpan(
-                    text: value,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final status = theme.extension<VirtHelmStatusColors>();
+    final color = warning ? status?.warning ?? colors.primary : colors.primary;
+    return Semantics(
+      container: true,
+      label: '$title: $value',
+      child: ExcludeSemantics(
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                Icon(icon, color: color, size: 19),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: theme.textTheme.bodySmall),
+                      Text(value, style: theme.textTheme.titleLarge),
+                    ],
                   ),
-                ],
-              ),
-              style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _StorageTile extends StatelessWidget {
@@ -1668,9 +1778,19 @@ class _GuestsTabState extends State<_GuestsTab> {
                     key: const Key('guest-search'),
                     controller: search,
                     onChanged: (value) => _manualChange(() => query = value),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Search guests',
-                      prefixIcon: Icon(Icons.search_rounded),
+                      prefixIcon: const Icon(Icons.search_rounded),
+                      suffixIcon: query.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: 'Clear guest search',
+                              onPressed: () {
+                                search.clear();
+                                _manualChange(() => query = '');
+                              },
+                              icon: const Icon(Icons.close_rounded),
+                            ),
                     ),
                   ),
                 ),
@@ -2031,84 +2151,108 @@ class _TasksTabState extends State<_TasksTab> {
                         key: const Key('task-history-search'),
                         controller: search,
                         onChanged: (value) => setState(() => query = value),
-                        decoration: const InputDecoration(
-                          hintText: 'Search recent tasks, node, or resource',
-                          prefixIcon: Icon(Icons.search_rounded),
+                        decoration: InputDecoration(
+                          labelText: 'Search recent tasks',
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: query.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Clear task search',
+                                  onPressed: () {
+                                    search.clear();
+                                    setState(() => query = '');
+                                  },
+                                  icon: const Icon(Icons.close_rounded),
+                                ),
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 16,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Semantics(
-                            label: 'Filter recent tasks by node',
-                            child: DropdownButton<String>(
-                              key: const Key('task-node-filter'),
-                              isExpanded:
-                                  MediaQuery.textScalerOf(context).scale(14) >=
-                                  21,
-                              itemHeight: null,
-                              value: nodeFilter,
-                              items: [
-                                const DropdownMenuItem(
-                                  value: '',
-                                  child: Text('All nodes'),
-                                ),
-                                if (missingNode)
-                                  DropdownMenuItem(
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final largeText =
+                              MediaQuery.textScalerOf(context).scale(14) >= 21;
+                          final fullWidth = constraints.maxWidth;
+                          final width = largeText || fullWidth < 330
+                              ? fullWidth
+                              : (fullWidth - 12) / 2;
+                          return Wrap(
+                            spacing: 12,
+                            runSpacing: 8,
+                            children: [
+                              SizedBox(
+                                width: width,
+                                child: Semantics(
+                                  label: 'Filter recent tasks by node',
+                                  child: DropdownButton<String>(
+                                    key: const Key('task-node-filter'),
+                                    isExpanded: true,
+                                    itemHeight: null,
                                     value: nodeFilter,
-                                    child: Text('$nodeFilter (not visible)'),
+                                    items: [
+                                      const DropdownMenuItem(
+                                        value: '',
+                                        child: Text('All nodes'),
+                                      ),
+                                      if (missingNode)
+                                        DropdownMenuItem(
+                                          value: nodeFilter,
+                                          child: Text(
+                                            '$nodeFilter (not visible)',
+                                          ),
+                                        ),
+                                      for (final node in nodes)
+                                        DropdownMenuItem(
+                                          value: node,
+                                          child: Text(node),
+                                        ),
+                                    ],
+                                    onChanged: (value) => setState(
+                                      () => nodeFilter = value ?? '',
+                                    ),
                                   ),
-                                for (final node in nodes)
-                                  DropdownMenuItem(
-                                    value: node,
-                                    child: Text(node),
-                                  ),
-                              ],
-                              onChanged: (value) =>
-                                  setState(() => nodeFilter = value ?? ''),
-                            ),
-                          ),
-                          Semantics(
-                            label: 'Filter recent tasks by state',
-                            child: DropdownButton<ServerTaskStateFilter>(
-                              key: const Key('task-state-filter'),
-                              isExpanded:
-                                  MediaQuery.textScalerOf(context).scale(14) >=
-                                  21,
-                              itemHeight: null,
-                              value: stateFilter,
-                              items: const [
-                                DropdownMenuItem(
-                                  value: ServerTaskStateFilter.all,
-                                  child: Text('All states'),
                                 ),
-                                DropdownMenuItem(
-                                  value: ServerTaskStateFilter.running,
-                                  child: Text('Running'),
-                                ),
-                                DropdownMenuItem(
-                                  value: ServerTaskStateFilter.succeeded,
-                                  child: Text('Succeeded'),
-                                ),
-                                DropdownMenuItem(
-                                  value: ServerTaskStateFilter.failed,
-                                  child: Text('Failed'),
-                                ),
-                                DropdownMenuItem(
-                                  value: ServerTaskStateFilter.unknown,
-                                  child: Text('Unknown'),
-                                ),
-                              ],
-                              onChanged: (value) => setState(
-                                () => stateFilter =
-                                    value ?? ServerTaskStateFilter.all,
                               ),
-                            ),
-                          ),
-                        ],
+                              SizedBox(
+                                width: width,
+                                child: Semantics(
+                                  label: 'Filter recent tasks by state',
+                                  child: DropdownButton<ServerTaskStateFilter>(
+                                    key: const Key('task-state-filter'),
+                                    isExpanded: true,
+                                    itemHeight: null,
+                                    value: stateFilter,
+                                    items: const [
+                                      DropdownMenuItem(
+                                        value: ServerTaskStateFilter.all,
+                                        child: Text('All states'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: ServerTaskStateFilter.running,
+                                        child: Text('Running'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: ServerTaskStateFilter.succeeded,
+                                        child: Text('Succeeded'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: ServerTaskStateFilter.failed,
+                                        child: Text('Failed'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: ServerTaskStateFilter.unknown,
+                                        child: Text('Unknown'),
+                                      ),
+                                    ],
+                                    onChanged: (value) => setState(
+                                      () => stateFilter =
+                                          value ?? ServerTaskStateFilter.all,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                       if (index.actors.isNotEmpty || actorFilter.applied)
                         ListTile(
@@ -2619,7 +2763,7 @@ class _SettingsTab extends StatelessWidget {
     key: const Key('settings-list'),
     padding: const EdgeInsets.all(18),
     children: [
-      const _SettingsHeading('Connection'),
+      const _SettingsHeading('Connection', Icons.dns_outlined),
       const SizedBox(height: 10),
       Card(
         child: ListTile(
@@ -2640,7 +2784,10 @@ class _SettingsTab extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 18),
-      const _SettingsHeading('Appearance & accessibility'),
+      const _SettingsHeading(
+        'Appearance & accessibility',
+        Icons.palette_outlined,
+      ),
       const SizedBox(height: 10),
       Card(
         child: Padding(
@@ -2706,7 +2853,7 @@ class _SettingsTab extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 18),
-      const _SettingsHeading('Refresh & Home'),
+      const _SettingsHeading('Refresh & Home', Icons.refresh_rounded),
       const SizedBox(height: 8),
       Card(
         child: Padding(
@@ -2761,7 +2908,7 @@ class _SettingsTab extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 18),
-      const _SettingsHeading('Offline data'),
+      const _SettingsHeading('Offline data', Icons.save_outlined),
       const SizedBox(height: 8),
       Card(
         child: Padding(
@@ -2802,7 +2949,10 @@ class _SettingsTab extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 18),
-      const _SettingsHeading('Monitoring & notifications'),
+      const _SettingsHeading(
+        'Monitoring & notifications',
+        Icons.notifications_outlined,
+      ),
       const SizedBox(height: 10),
       Card(
         child: Padding(
@@ -3038,7 +3188,7 @@ class _SettingsTab extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 18),
-      const _SettingsHeading('Security & privacy'),
+      const _SettingsHeading('Security & privacy', Icons.shield_outlined),
       const SizedBox(height: 10),
       const Card(
         child: Padding(
@@ -3063,7 +3213,7 @@ class _SettingsTab extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 18),
-      const _SettingsHeading('About'),
+      const _SettingsHeading('About', Icons.info_outline_rounded),
       const SizedBox(height: 10),
       Card(
         child: Column(
@@ -3095,15 +3245,27 @@ class _SettingsTab extends StatelessWidget {
 }
 
 class _SettingsHeading extends StatelessWidget {
-  const _SettingsHeading(this.label);
+  const _SettingsHeading(this.label, this.icon);
 
   final String label;
+  final IconData icon;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    header: true,
-    child: Text(label, style: Theme.of(context).textTheme.titleMedium),
-  );
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: theme.colorScheme.primary),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(label, style: theme.textTheme.titleMedium),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 const _guestStatusLabels = {

@@ -325,59 +325,6 @@ class _NodePageState extends State<NodePage> {
         ),
       );
 
-  Widget _identityHeading(Node? node, ColorScheme scheme) {
-    final title = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          node?.name ?? widget.node.name,
-          style: Theme.of(context).textTheme.titleLarge,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        Text(
-          'Node • ${widget.node.name}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ],
-    );
-    final avatar = CircleAvatar(
-      radius: 26,
-      backgroundColor: scheme.primaryContainer,
-      foregroundColor: scheme.onPrimaryContainer,
-      child: const Icon(Icons.dns_rounded),
-    );
-    final status = StatusChip(
-      status: node?.status ?? 'unavailable',
-      lastObserved: node != null && !widget.controller.isInventoryFresh,
-    );
-    if (MediaQuery.textScalerOf(context).scale(12) > 16) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              avatar,
-              const SizedBox(width: 12),
-              Expanded(child: title),
-            ],
-          ),
-          const SizedBox(height: 10),
-          status,
-        ],
-      );
-    }
-    return Row(
-      children: [
-        avatar,
-        const SizedBox(width: 12),
-        Expanded(child: title),
-        status,
-      ],
-    );
-  }
-
   Widget _overviewTab(Node? node, ColorScheme scheme) => _tabList(
     key: const Key('node-overview-list'),
     children: [
@@ -387,7 +334,16 @@ class _NodePageState extends State<NodePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _identityHeading(node, scheme),
+              ResourceIdentity(
+                icon: Icons.dns_rounded,
+                title: node?.name ?? widget.node.name,
+                subtitle: 'Proxmox node',
+                status: StatusChip(
+                  status: node?.status ?? 'unavailable',
+                  lastObserved:
+                      node != null && !widget.controller.isInventoryFresh,
+                ),
+              ),
               if (widget.controller.inventory != null) ...[
                 const SizedBox(height: 14),
                 Text(

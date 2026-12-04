@@ -814,26 +814,37 @@ class _IncidentSeveritySummary extends StatelessWidget {
           (incident) => incident.severity == CockpitIncidentSeverity.warning,
         )
         .length;
-    return Row(
-      children: [
-        Expanded(
-          child: _IncidentSummaryTile(
-            label: 'Critical',
-            count: critical,
-            color: status.error,
-            icon: Icons.error_rounded,
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _IncidentSummaryTile(
-            label: 'Warnings',
-            count: warning,
-            color: status.warning,
-            icon: Icons.warning_amber_rounded,
-          ),
-        ),
-      ],
+    final tiles = [
+      _IncidentSummaryTile(
+        label: 'Critical',
+        count: critical,
+        color: status.error,
+        icon: Icons.error_rounded,
+      ),
+      _IncidentSummaryTile(
+        label: 'Warnings',
+        count: warning,
+        color: status.warning,
+        icon: Icons.warning_amber_rounded,
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(12);
+        final stack = scale >= 20 && constraints.maxWidth < 360;
+        if (stack) {
+          return Column(
+            children: [tiles.first, const SizedBox(height: 8), tiles.last],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: tiles.first),
+            const SizedBox(width: 8),
+            Expanded(child: tiles.last),
+          ],
+        );
+      },
     );
   }
 }
@@ -877,8 +888,6 @@ class _IncidentSummaryTile extends StatelessWidget {
               ),
               Text(
                 label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: color,
                   fontSize: 11,

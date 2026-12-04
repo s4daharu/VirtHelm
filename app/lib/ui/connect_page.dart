@@ -96,6 +96,7 @@ class _ConnectPageState extends State<ConnectPage> {
     if (busy) return;
     if (step == 0) {
       if (serverForm.currentState?.validate() != true) return;
+      FocusScope.of(context).unfocus();
       setState(() {
         step = 1;
         error = null;
@@ -105,6 +106,7 @@ class _ConnectPageState extends State<ConnectPage> {
     }
     if (step == 1) {
       if (credentialForm.currentState?.validate() != true) return;
+      FocusScope.of(context).unfocus();
       setState(() {
         step = 2;
         error = null;
@@ -115,6 +117,7 @@ class _ConnectPageState extends State<ConnectPage> {
 
   void _back() {
     if (busy || step == 0) return;
+    FocusScope.of(context).unfocus();
     setState(() {
       step--;
       error = null;
@@ -238,7 +241,24 @@ class _ConnectPageState extends State<ConnectPage> {
           style: Theme.of(context).textTheme.labelLarge,
         ),
         const SizedBox(height: 8),
-        LinearProgressIndicator(value: (step + 1) / 3),
+        ExcludeSemantics(
+          child: Row(
+            children: [
+              for (var index = 0; index < labels.length; index++) ...[
+                if (index != 0) const SizedBox(width: 6),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: index <= step ? 1 : 0,
+                      minHeight: 5,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -532,39 +552,19 @@ class _ConnectPageState extends State<ConnectPage> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 540),
               child: SingleChildScrollView(
+                key: ValueKey('connection-step-$step'),
                 padding: const EdgeInsets.fromLTRB(24, 24, 24, 36),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (!editing && !hasProfile) ...[
-                      Container(
-                        width: 68,
-                        height: 68,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primaryContainer,
-                          borderRadius: BorderRadius.circular(22),
-                        ),
-                        child: Icon(
-                          Icons.dns_rounded,
-                          size: 36,
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.onPrimaryContainer,
-                        ),
-                      ),
-                      const SizedBox(height: 22),
-                      Text(
-                        'Your infrastructure.\nIn your hands.',
-                        style: Theme.of(context).textTheme.headlineMedium
-                            ?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              height: 1.1,
-                            ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Connect securely to Proxmox VE using a least-privilege API token.',
+                    if (!editing && !hasProfile && step == 0) ...[
+                      const WorkspaceIntro(
+                        icon: Icons.hub_rounded,
+                        eyebrow: 'VIRTHELM',
+                        title: 'Connect to Proxmox VE',
+                        description:
+                            'Add a server with a least-privilege API token. '
+                            'VirtHelm verifies access before saving.',
                       ),
                       const SizedBox(height: 24),
                     ],

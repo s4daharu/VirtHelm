@@ -1966,45 +1966,6 @@ class _GuestPageState extends State<GuestPage> {
         ),
       );
 
-  Widget _identityHeading(
-    Guest? guest,
-    ColorScheme scheme, {
-    required bool includeStatus,
-  }) => Row(
-    children: [
-      CircleAvatar(
-        radius: 26,
-        backgroundColor: scheme.primaryContainer,
-        child: Icon(
-          widget.guest.kind == 'qemu'
-              ? Icons.computer_rounded
-              : Icons.view_in_ar_rounded,
-          color: scheme.onPrimaryContainer,
-        ),
-      ),
-      const SizedBox(width: 12),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              guest?.name ?? widget.guest.name,
-              style: Theme.of(context).textTheme.titleLarge,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            Text(
-              '${widget.guest.kind.toUpperCase()} • VMID ${widget.guest.vmid}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-      if (includeStatus) _inventoryStatus(guest),
-    ],
-  );
-
   Widget _inventoryStatus(Guest? guest) => StatusChip(
     status: guest?.status ?? 'unavailable',
     lastObserved: guest != null && !widget.controller.isInventoryFresh,
@@ -2020,12 +1981,15 @@ class _GuestPageState extends State<GuestPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (MediaQuery.textScalerOf(context).scale(12) > 16) ...[
-            _identityHeading(guest, scheme, includeStatus: false),
-            const SizedBox(height: 10),
-            _inventoryStatus(guest),
-          ] else
-            _identityHeading(guest, scheme, includeStatus: true),
+          ResourceIdentity(
+            icon: widget.guest.kind == 'qemu'
+                ? Icons.computer_rounded
+                : Icons.view_in_ar_rounded,
+            title: guest?.name ?? widget.guest.name,
+            subtitle:
+                '${widget.guest.kind.toUpperCase()} • VMID ${widget.guest.vmid}',
+            status: _inventoryStatus(guest),
+          ),
           const SizedBox(height: 16),
           Wrap(
             spacing: 8,
@@ -3231,6 +3195,12 @@ class _GuestPageState extends State<GuestPage> {
         guest != null && _migrationTargets(guest).isNotEmpty;
     final powerButton = FilledButton.icon(
       key: const Key('guest-primary-action'),
+      style: primary == GuestAction.start
+          ? null
+          : FilledButton.styleFrom(
+              backgroundColor: scheme.secondaryContainer,
+              foregroundColor: scheme.onSecondaryContainer,
+            ),
       onPressed: canSubmit ? () => execute(guest, primary) : null,
       icon: submitting
           ? const SizedBox.square(

@@ -393,12 +393,13 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
             padding: const EdgeInsets.fromLTRB(18, 18, 18, 30),
             children: [
               if (widget.chooserMode) ...[
-                const MessageCard(
-                  title: 'Choose where to connect',
-                  text:
-                      'A saved connection exists, but none is selected. '
-                      'Choose one explicitly or add another connection.',
+                const WorkspaceIntro(
                   icon: Icons.hub_outlined,
+                  eyebrow: 'CONNECTIONS',
+                  title: 'Choose where to connect',
+                  description:
+                      'Select a saved server or add a new one. '
+                      'VirtHelm won’t connect until you choose.',
                 ),
                 const SizedBox(height: 16),
               ],

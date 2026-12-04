@@ -1678,7 +1678,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(home: ConnectPage(controller: controller)),
     );
-    expect(find.text('Your infrastructure.\nIn your hands.'), findsOneWidget);
+    expect(find.text('Connect to Proxmox VE'), findsOneWidget);
     expect(find.text('Step 1 of 3 • Server'), findsOneWidget);
     expect(find.text('Server URL'), findsOneWidget);
     expect(find.text('API token identifier'), findsNothing);
@@ -1693,7 +1693,8 @@ void main() {
     );
     await _tapVisible(tester, find.byKey(const Key('connection-next')));
     await tester.pumpAndSettle();
-    expect(find.text('Step 2 of 3 • API token'), findsOneWidget);
+    expect(find.text('Step 2 of 3 • API token').hitTestable(), findsOneWidget);
+    expect(find.text('Connect to Proxmox VE'), findsNothing);
     expect(find.text('API token identifier'), findsOneWidget);
     expect(find.text('API token secret'), findsOneWidget);
 
@@ -1708,7 +1709,7 @@ void main() {
     await _tapVisible(tester, find.byKey(const Key('connection-next')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Step 3 of 3 • Verify'), findsOneWidget);
+    expect(find.text('Step 3 of 3 • Verify').hitTestable(), findsOneWidget);
     expect(find.text('Verify connection'), findsOneWidget);
     expect(find.text('https://pve.local:8006'), findsOneWidget);
     expect(find.byKey(const Key('connection-save')), findsOneWidget);
@@ -2669,10 +2670,15 @@ void main() {
         MaterialApp(home: ShellPage(controller: controller)),
       );
       expect(find.textContaining('TLS UNVERIFIED'), findsWidgets);
-      final tlsContext = tester.widget<Text>(
-        find.textContaining('TLS UNVERIFIED').first,
-      );
-      expect(tlsContext.data, startsWith('TLS UNVERIFIED • Lab'));
+      final contextStrip = find.byKey(const Key('shell-connection-context'));
+      for (final label in ['Lab', 'TLS UNVERIFIED']) {
+        expect(
+          find
+              .descendant(of: contextStrip, matching: find.text(label))
+              .hitTestable(),
+          findsOneWidget,
+        );
+      }
       expect(
         find.text('INSECURE: certificate verification disabled.'),
         findsNothing,
@@ -2934,6 +2940,7 @@ void main() {
         )
         .first;
     await tester.scrollUntilVisible(resized, 150, scrollable: guestScroll);
+    await tester.pumpAndSettle();
     expect(resized.hitTestable(), findsOneWidget);
     expect(find.text('Workload-137'), findsNothing);
 
@@ -3436,46 +3443,51 @@ void main() {
   testWidgets('Home labels cached counts without exposing a guest list', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final controller = AppController(
-      repository: ProfileRepository(prefs, _EmptyVault()),
-    );
-    addTearDown(controller.dispose);
-    controller.active = const ConnectionProfile(
-      id: 'cached-lab',
-      name: 'Lab',
-      endpoint: 'https://pve.local:8006',
-    );
-    controller.cachedOverview = OfflineOverview(
-      fetchedAt: DateTime.now().subtract(const Duration(hours: 1)),
-      totalNodes: 2,
-      onlineNodes: 1,
-      totalGuests: 12,
-      runningGuests: 8,
-      stoppedGuests: 4,
-    );
-    controller.message = 'Network unavailable to the server.';
-    await tester.pumpWidget(
-      MaterialApp(home: ShellPage(controller: controller)),
-    );
-    await tester.pumpAndSettle();
-    expect(find.textContaining('CACHED COUNTS'), findsOneWidget);
-    expect(find.textContaining('Last-known counts only'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Nodes online: 1 / 2'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Nodes online: 1 / 2'), findsOneWidget);
-    expect(find.text('Guests total: 12'), findsOneWidget);
-    expect(find.text('Running: 8'), findsOneWidget);
-    expect(find.text('Stopped: 4'), findsOneWidget);
-    await tester.tap(find.text('Guests'));
-    await tester.pumpAndSettle();
-    expect(find.text('No live data'), findsOneWidget);
-    expect(find.text('Web'), findsNothing);
+    final semantics = tester.ensureSemantics();
+    try {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final controller = AppController(
+        repository: ProfileRepository(prefs, _EmptyVault()),
+      );
+      addTearDown(controller.dispose);
+      controller.active = const ConnectionProfile(
+        id: 'cached-lab',
+        name: 'Lab',
+        endpoint: 'https://pve.local:8006',
+      );
+      controller.cachedOverview = OfflineOverview(
+        fetchedAt: DateTime.now().subtract(const Duration(hours: 1)),
+        totalNodes: 2,
+        onlineNodes: 1,
+        totalGuests: 12,
+        runningGuests: 8,
+        stoppedGuests: 4,
+      );
+      controller.message = 'Network unavailable to the server.';
+      await tester.pumpWidget(
+        MaterialApp(home: ShellPage(controller: controller)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('CACHED COUNTS'), findsOneWidget);
+      expect(find.textContaining('Last-known counts only'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.bySemanticsLabel('Nodes online: 1 / 2'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Nodes online: 1 / 2'), findsOneWidget);
+      expect(find.bySemanticsLabel('Guests total: 12'), findsOneWidget);
+      expect(find.bySemanticsLabel('Running: 8'), findsOneWidget);
+      expect(find.bySemanticsLabel('Stopped: 4'), findsOneWidget);
+      await tester.tap(find.text('Guests'));
+      await tester.pumpAndSettle();
+      expect(find.text('No live data'), findsOneWidget);
+      expect(find.text('Web'), findsNothing);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets(
