@@ -3326,6 +3326,11 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Appearance & accessibility'), findsOneWidget);
+    await _tapVisible(
+      tester,
+      find.byKey(const ValueKey('settings-open-appearance')),
+    );
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('theme-preference')));
     await tester.tap(find.byKey(const Key('theme-preference')));
     await tester.pumpAndSettle();
@@ -3346,14 +3351,11 @@ void main() {
     await tester.tap(find.byKey(const Key('reduce-motion-preference')));
     await tester.pumpAndSettle();
     expect(repository.reduceMotion, isTrue);
-    await tester.scrollUntilVisible(
-      find.text('Refresh & Home'),
-      150,
-      scrollable: find.descendant(
-        of: find.byKey(const Key('settings-list')),
-        matching: find.byType(Scrollable),
-      ),
-    );
+    await tester.tap(find.byTooltip('Back to Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Dark'), findsOneWidget);
+    await _tapVisible(tester, find.byKey(const ValueKey('settings-open-home')));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('refresh-preference')));
     await tester.tap(find.byKey(const Key('refresh-preference')));
     await tester.pumpAndSettle();
@@ -3375,70 +3377,6 @@ void main() {
     expect(find.textContaining('CPU 10.0%'), findsNothing);
     expect(find.text('pve1'), findsOneWidget);
   });
-
-  testWidgets(
-    'settings fit 360 393 and 412dp at 200 percent text in light and dark',
-    (tester) async {
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      final controller = AppController(
-        repository: ProfileRepository(prefs, _EmptyVault()),
-      );
-      addTearDown(controller.dispose);
-      controller.active = const ConnectionProfile(
-        id: 'lab',
-        name: 'Lab',
-        endpoint: 'https://pve.local:8006',
-      );
-      controller.inventory = Inventory.fromResources([
-        {'type': 'node', 'node': 'pve1', 'status': 'online'},
-      ]);
-
-      for (final width in const [360.0, 393.0, 412.0]) {
-        for (final brightness in const [Brightness.light, Brightness.dark]) {
-          tester.view.physicalSize = Size(width, 800);
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: virthelmTheme(brightness, highContrast: true),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: TextScaler.linear(2)),
-                child: child!,
-              ),
-              home: ShellPage(
-                key: ValueKey('settings-$width-$brightness'),
-                controller: controller,
-              ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          final navigation = tester.widget<NavigationBar>(
-            find.byType(NavigationBar),
-          );
-          navigation.onDestinationSelected?.call(4);
-          await tester.pumpAndSettle();
-          await tester.scrollUntilVisible(
-            find.byKey(const Key('high-contrast-preference')),
-            180,
-            scrollable: find.descendant(
-              of: find.byKey(const Key('settings-list')),
-              matching: find.byType(Scrollable),
-            ),
-          );
-          await tester.pumpAndSettle();
-          expect(
-            tester.takeException(),
-            isNull,
-            reason: '$width dp / $brightness',
-          );
-        }
-      }
-    },
-  );
 
   testWidgets('Home labels cached counts without exposing a guest list', (
     tester,

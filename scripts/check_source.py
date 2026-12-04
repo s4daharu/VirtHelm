@@ -27,7 +27,7 @@ required = [
   'app/lib/ui/components.dart',
   'app/lib/core/app_info.dart',
   'app/lib/ui/connect_page.dart','app/lib/ui/connections_page.dart','app/lib/ui/shell.dart',
-  'app/lib/ui/background_checks_page.dart',
+  'app/lib/ui/background_checks_page.dart','app/lib/ui/settings_page.dart',
   'app/lib/ui/guest_page.dart','app/lib/ui/node_page.dart','app/lib/ui/storage_page.dart',
   'app/lib/ui/alert_rules_page.dart','app/lib/ui/incident_center_tab.dart',
   'app/lib/ui/task_details_page.dart','app/lib/ui/template_clone_page.dart',
@@ -210,7 +210,7 @@ assert "'setMaintenanceUntil'" in files['app/lib/core/foreground_notifications.d
 assert 'incident_notification_maintenance_v1' in files['app/lib/core/profile_repository.dart']
 assert 'setIncidentNotificationMaintenanceUntil' in files['app/lib/core/app_controller.dart']
 assert 'isIncidentMaintenanceActive(incidentNotificationMaintenanceUntil, now)' in files['app/lib/core/app_controller.dart']
-assert "Key('incident-maintenance-24h')" in files['app/lib/ui/shell.dart']
+assert "Key('incident-maintenance-24h')" in files['app/lib/ui/settings_page.dart']
 assert 'MAINTENANCE_PREFIX = "maintenance-until:"' in files['scripts/android/BackgroundIncidentWorker.kt']
 assert 'maintenanceActive(storage, profileKey, nowMs)' in files['scripts/android/BackgroundIncidentWorker.kt']
 assert '"setMaintenanceUntil"' in files['scripts/android/MainActivity.kt']
@@ -225,10 +225,10 @@ assert 'incidentKey: targetIncidentKey' in files['app/lib/core/app_controller.da
 assert "Key('notification-target-focus')" in files['app/lib/ui/incident_center_tab.dart']
 assert 'bounded opaque incident notification target' in files['docs/109-implementation-notification-incident-targets.md'].lower()
 assert 'bounded scheduled incident notification target' in files['docs/110-implementation-scheduled-notification-targets.md'].lower()
-assert "Key('foreground-incident-notifications')" in files['app/lib/ui/shell.dart']
-assert "Key('incident-notification-quiet-hours')" in files['app/lib/ui/shell.dart']
-assert "Key('incident-notification-cooldown')" in files['app/lib/ui/shell.dart']
-assert "Key('incident-notification-lock-screen-privacy')" in files['app/lib/ui/shell.dart']
+assert "Key('foreground-incident-notifications')" in files['app/lib/ui/settings_page.dart']
+assert "Key('incident-notification-quiet-hours')" in files['app/lib/ui/settings_page.dart']
+assert "Key('incident-notification-cooldown')" in files['app/lib/ui/settings_page.dart']
+assert "Key('incident-notification-lock-screen-privacy')" in files['app/lib/ui/settings_page.dart']
 assert 'class BackgroundCheckPolicy' in files['app/lib/core/background_checks.dart']
 assert 'minimumBackgroundCheckIntervalMinutes = 15' in files['app/lib/core/background_checks.dart']
 assert 'com.s4daharu.virthelm/background_checks' in files['app/lib/core/background_checks.dart']
@@ -281,7 +281,7 @@ assert 'verifyConnectionConfiguration' in files['app/lib/core/app_controller.dar
 assert 'testSavedConnection' in files['app/lib/core/app_controller.dart']
 assert 'class ConnectionCheckResult' in files['app/lib/core/models.dart']
 assert 'class ConnectionsPage' in files['app/lib/ui/connections_page.dart']
-assert "Key('manage-connections')" in files['app/lib/ui/shell.dart']
+assert "Key('manage-connections')" in files['app/lib/ui/settings_page.dart']
 assert 'lastServerVersion' in files['app/lib/core/models.dart']
 assert 'Future<void> updateMetadata' in files['app/lib/core/profile_repository.dart']
 assert "last observed" in files['app/lib/ui/connections_page.dart']
@@ -298,7 +298,7 @@ assert 'offline_inventory_enabled_v1:' in files['app/lib/core/profile_repository
 assert 'clearOfflineInventory' in files['app/lib/core/profile_repository.dart']
 assert 'cachedInventory = null' in files['app/lib/core/app_controller.dart']
 assert 'repository.clearOfflineInventory(profileId)' in files['app/lib/core/app_controller.dart']
-assert "Key('offline-inventory-preference')" in files['app/lib/ui/shell.dart']
+assert "Key('offline-inventory-preference')" in files['app/lib/ui/settings_page.dart']
 assert "Key('offline-inventory-banner')" in files['app/lib/ui/shell.dart']
 assert 'class _OfflineGuestTile' in files['app/lib/ui/shell.dart']
 assert 'class _OfflineNodeTile' in files['app/lib/ui/shell.dart']
@@ -308,14 +308,14 @@ assert 'setThemePreference' in files['app/lib/core/app_controller.dart']
 assert 'AppThemePreference.amoled' in files['app/lib/main.dart']
 assert 'setHighContrast' in files['app/lib/core/app_controller.dart']
 assert 'setReduceMotion' in files['app/lib/core/app_controller.dart']
-assert "Key('high-contrast-preference')" in files['app/lib/ui/shell.dart']
-assert "Key('reduce-motion-preference')" in files['app/lib/ui/shell.dart']
+assert "Key('high-contrast-preference')" in files['app/lib/ui/settings_page.dart']
+assert "Key('reduce-motion-preference')" in files['app/lib/ui/settings_page.dart']
 assert 'View data table' in files['app/lib/ui/components.dart']
 assert '_scheduleAutoRefresh' in files['app/lib/core/app_controller.dart']
 assert 'setShowNodeMetrics' in files['app/lib/core/profile_repository.dart']
 assert 'themeMode: switch' in files['app/lib/main.dart']
 assert 'OfflineOverview.fromInventory' in files['app/lib/core/app_controller.dart']
-assert 'Keep offline overview counts' in files['app/lib/ui/shell.dart']
+assert 'Keep offline overview counts' in files['app/lib/ui/settings_page.dart']
 assert 'offlineOverviewEnabled' in files['app/lib/core/profile_repository.dart']
 assert 'enum PveTransportFailure' in files['app/lib/core/models.dart']
 assert '_transportFailure' in files['app/lib/core/pve_api.dart']

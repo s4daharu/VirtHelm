@@ -238,10 +238,17 @@ void main() {
     );
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
+    final section = find.byKey(const ValueKey('settings-open-notifications'));
+    await tester.ensureVisible(section);
+    await tester.tap(section);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('incident-maintenance-1h')),
       260,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('settings-detail-list')),
+        matching: find.byType(Scrollable),
+      ),
     );
 
     expect(find.byKey(const Key('incident-maintenance-1h')), findsOneWidget);

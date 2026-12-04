@@ -369,6 +369,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const Key('offline-overview-preference')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('settings-open-offline')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Offline data applies only to this connection.'),
+      findsOneWidget,
+    );
+
     expect(
       find.byKey(const Key('offline-overview-preference')),
       findsOneWidget,

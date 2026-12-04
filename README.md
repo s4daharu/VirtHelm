@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.87 reorganizes Settings into focused screens for appearance, Home refresh, notifications and offline data, with connection management still one tap away. See the [mobile Settings redesign](docs/130-implementation-mobile-settings.md).
+
 VirtHelm 0.1.86 makes task details easier to read on phones: log paging stays within reach, technical IDs stay collapsed until needed, and the incident inbox names the active filters. See the [task review redesign](docs/129-implementation-mobile-task-review.md).
 
 VirtHelm 0.1.83 speeds up search in large guest inventories and adds searchable node, tag and pool pickers when the filter lists are long. See the [large guest inventory milestone](docs/126-implementation-large-guest-inventory.md).
