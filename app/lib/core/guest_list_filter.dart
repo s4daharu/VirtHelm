@@ -79,26 +79,6 @@ class GuestListIndex {
   }
 }
 
-List<Guest> visibleGuests(
-  Iterable<Guest> inventory, {
-  required bool Function(Guest) isFavorite,
-  String search = '',
-  String status = 'all',
-  GuestKindFilter kind = GuestKindFilter.all,
-  String? node,
-  String? tag,
-  String? pool,
-  GuestSort sort = GuestSort.favorites,
-}) => GuestListIndex(inventory, isFavorite: isFavorite).visible(
-  search: search,
-  status: status,
-  kind: kind,
-  node: node,
-  tag: tag,
-  pool: pool,
-  sort: sort,
-);
-
 class _GuestIndexRow {
   _GuestIndexRow(this.guest, this.favorite, this.ordinal)
     : name = guest.name.toLowerCase(),

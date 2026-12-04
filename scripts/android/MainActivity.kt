@@ -122,6 +122,7 @@ class MainActivity : FlutterActivity() {
         incidentNavigationChannel?.invokeMethod(
             "openIncidents",
             incidentNavigationPayload(targetHash),
+            // An unhandled result stays pending for the Dart resume fallback.
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
                     if (incidentNavigationSequence == sequence) {
@@ -134,13 +135,9 @@ class MainActivity : FlutterActivity() {
                     errorCode: String,
                     errorMessage: String?,
                     errorDetails: Any?,
-                ) {
-                    // Keep the request pending for the Dart resume fallback.
-                }
+                ) {}
 
-                override fun notImplemented() {
-                    // Keep the request pending for the Dart resume fallback.
-                }
+                override fun notImplemented() {}
             },
         )
     }
@@ -350,7 +347,7 @@ class MainActivity : FlutterActivity() {
                 try {
                     manager.unregisterNetworkCallback(previous)
                 } catch (_: RuntimeException) {
-                    // Already unregistered by Android.
+                    // Local state is cleared even if native unregister fails.
                 }
             }
         }

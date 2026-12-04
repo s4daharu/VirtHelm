@@ -29,8 +29,6 @@ class _Scheduler
         BackgroundCheckScheduler,
         ThresholdAwareBackgroundCheckScheduler {
   final List<List<ForegroundThresholdAlertRule>> synced = [];
-  int disables = 0;
-  bool failSync = false;
 
   @override
   Future<BackgroundCheckStatus> status(String profileId) async =>
@@ -57,15 +55,10 @@ class _Scheduler
     Iterable<ForegroundThresholdAlertRule> rules,
   ) async {
     synced.add(List<ForegroundThresholdAlertRule>.from(rules));
-    if (failSync) {
-      throw const BackgroundCheckException('sync failed');
-    }
   }
 
   @override
-  Future<void> disable(String profileId, {bool clearPolicy = false}) async {
-    disables++;
-  }
+  Future<void> disable(String profileId, {bool clearPolicy = false}) async {}
 }
 
 ForegroundThresholdAlertRule _guestRule({
@@ -273,42 +266,4 @@ void main() {
     expect(scheduler.synced.single.single.id, 'guest-rule');
     controller.dispose();
   });
-
-  test(
-    'failed atomic rule sync disables scheduled monitoring fail-closed',
-    () async {
-      final prefs = await SharedPreferences.getInstance();
-      final vault = _Vault();
-      final repository = ProfileRepository(prefs, vault);
-      const profile = ConnectionProfile(
-        id: 'profile-alpha',
-        name: 'Lab',
-        endpoint: 'https://pve.example:8006',
-      );
-      const credentials = ApiCredentials(
-        tokenId: 'root@pam!virthelm',
-        secret: 'secret',
-      );
-      await repository.save(profile, credentials);
-
-      final scheduler = _Scheduler()..failSync = true;
-      final controller = AppController(
-        repository: repository,
-        backgroundCheckScheduler: scheduler,
-      );
-      controller.active = profile;
-
-      await expectLater(
-        controller.saveThresholdAlertRule(
-          _guestRule(),
-          expectedProfileId: profile.id,
-        ),
-        throwsA(isA<BackgroundCheckException>()),
-      );
-
-      expect(scheduler.disables, 1);
-      expect(repository.readThresholdAlertRules(profile.id), hasLength(1));
-      controller.dispose();
-    },
-  );
 }

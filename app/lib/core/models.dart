@@ -114,8 +114,7 @@ String? _storedServerVersion(Object? value) {
   }
 }
 
-/// First milestone only supports a direct PVE host:port (not reverse-proxy paths).
-/// No HTTP, URL-embedded credentials, redirects, query strings, or fragments.
+/// Canonicalizes an HTTPS PVE host with an optional port or /api2/json suffix.
 String normalizePveEndpoint(String input) {
   final trimmed = input.trim();
   final uri = Uri.tryParse(trimmed);
@@ -991,7 +990,6 @@ class GuestBackupValidationAssessment {
 
   bool get archiveReadCompleted =>
       confidence != BackupValidationConfidence.notAssessed;
-  bool get hasVisibleArchive => latestArchive != null;
 
   String get headline => switch (confidence) {
     BackupValidationConfidence.notAssessed => 'Not assessed',

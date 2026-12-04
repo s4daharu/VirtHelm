@@ -598,7 +598,7 @@ void main() {
     );
     expect(notAssessed.confidence, BackupValidationConfidence.notAssessed);
     expect(notAssessed.taskEvidence, BackupTaskEvidence.succeeded);
-    expect(notAssessed.hasVisibleArchive, isFalse);
+    expect(notAssessed.latestArchive, isNull);
 
     final empty = GuestBackupValidationAssessment.evaluate(
       archives: const GuestBackupArchiveInventory(

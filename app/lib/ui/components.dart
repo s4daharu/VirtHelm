@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import 'theme.dart';
 
-/// Section title used by scrollable screens.
 class SectionHeading extends StatelessWidget {
   const SectionHeading({
     super.key,

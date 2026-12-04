@@ -3476,7 +3476,6 @@ class _GuestFilterSheetState extends State<_GuestFilterSheet> {
   );
 }
 
-/// The draft filter remains in the sheet until Apply filters is pressed.
 class _FilterChoicePage extends StatefulWidget {
   const _FilterChoicePage({
     required this.title,

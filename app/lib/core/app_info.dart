@@ -1,7 +1,3 @@
-/// Display-only application identity.
-///
-/// `app/pubspec.yaml` remains the version source of truth. `check_source.py`
-/// enforces that this display constant matches its `MAJOR.MINOR.PATCH` value so
-/// screens never show a stale hand-maintained version again.
+// Display version mirrors pubspec.yaml and is checked by scripts/check_source.py.
 const String virthelmDisplayName = 'VirtHelm';
 const String virthelmDisplayVersion = '0.1.84';

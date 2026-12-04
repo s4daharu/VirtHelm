@@ -58,7 +58,7 @@ void main() {
   String identity(Guest guest) => '${guest.kind}/${guest.node}/${guest.vmid}';
 
   test('default highlights favorites and breaks duplicate-name ties', () {
-    final result = visibleGuests(guests, isFavorite: favorite);
+    final result = GuestListIndex(guests, isFavorite: favorite).visible();
     expect(result.first, same(guests.first));
     expect(result.skip(1).map(identity).toList(), [
       'qemu/pve1/104',
@@ -71,84 +71,93 @@ void main() {
 
   test('search is trimmed, case-insensitive and includes node and VMID', () {
     expect(
-      visibleGuests(guests, isFavorite: favorite, search: ' WEB ').length,
+      GuestListIndex(
+        guests,
+        isFavorite: favorite,
+      ).visible(search: ' WEB ').length,
       3,
     );
     expect(
-      visibleGuests(guests, isFavorite: favorite, search: 'pve2').length,
+      GuestListIndex(
+        guests,
+        isFavorite: favorite,
+      ).visible(search: 'pve2').length,
       2,
     );
     expect(
-      visibleGuests(guests, isFavorite: favorite, search: '101').length,
+      GuestListIndex(
+        guests,
+        isFavorite: favorite,
+      ).visible(search: '101').length,
       2,
     );
   });
 
   test('search plus tag and pool filters compose from inventory metadata', () {
     expect(
-      visibleGuests(
+      GuestListIndex(
         guests,
         isFavorite: favorite,
-        search: 'customer-b',
-      ).map(identity),
+      ).visible(search: 'customer-b').map(identity),
       ['qemu/pve2/99'],
     );
     expect(
-      visibleGuests(guests, isFavorite: favorite, search: 'DB').map(identity),
+      GuestListIndex(
+        guests,
+        isFavorite: favorite,
+      ).visible(search: 'DB').map(identity),
       ['qemu/pve2/99'],
     );
     expect(
-      visibleGuests(guests, isFavorite: favorite, tag: 'prod').map(identity),
+      GuestListIndex(
+        guests,
+        isFavorite: favorite,
+      ).visible(tag: 'prod').map(identity),
       ['qemu/pve1/101', 'qemu/pve2/99'],
     );
     expect(
-      visibleGuests(
+      GuestListIndex(
         guests,
         isFavorite: favorite,
-        tag: 'prod',
-        pool: 'customer-b',
-      ).map(identity),
+      ).visible(tag: 'prod', pool: 'customer-b').map(identity),
       ['qemu/pve2/99'],
     );
     expect(
-      visibleGuests(guests, isFavorite: favorite, tag: 'Prod'),
+      GuestListIndex(guests, isFavorite: favorite).visible(tag: 'Prod'),
       isEmpty,
       reason: 'tag identity remains case-sensitive',
     );
   });
 
   test('kind, node and status filters compose without changing writes', () {
-    final result = visibleGuests(
+    final result = GuestListIndex(
       guests,
       isFavorite: favorite,
-      kind: GuestKindFilter.qemu,
-      node: 'pve2',
-      status: 'running',
-    );
+    ).visible(kind: GuestKindFilter.qemu, node: 'pve2', status: 'running');
     expect(result.map(identity), ['qemu/pve2/99']);
     expect(
-      visibleGuests(
+      GuestListIndex(
         guests,
         isFavorite: favorite,
-        kind: GuestKindFilter.lxc,
-        status: 'stopped',
-      ).map(identity),
+      ).visible(kind: GuestKindFilter.lxc, status: 'stopped').map(identity),
       ['lxc/pve1/102'],
     );
     expect(
-      visibleGuests(
+      GuestListIndex(
         guests,
         isFavorite: favorite,
-        status: 'favorites',
-      ).map(identity),
+      ).visible(status: 'favorites').map(identity),
       ['qemu/pve1/101'],
     );
     expect(
-      visibleGuests(guests, isFavorite: favorite, status: 'stopped').length,
+      GuestListIndex(
+        guests,
+        isFavorite: favorite,
+      ).visible(status: 'stopped').length,
       1,
     );
     expect(
-      visibleGuests(guests, isFavorite: favorite, node: 'not-visible'),
+      GuestListIndex(guests, isFavorite: favorite).visible(node: 'not-visible'),
       isEmpty,
     );
   });
@@ -165,34 +174,31 @@ void main() {
     final inventory = [...guests, template];
 
     expect(
-      visibleGuests(
+      GuestListIndex(
         inventory,
         isFavorite: favorite,
-        status: 'templates',
-      ).map(identity),
+      ).visible(status: 'templates').map(identity),
       ['qemu/pve3/900'],
     );
     expect(
-      visibleGuests(
+      GuestListIndex(
         inventory,
         isFavorite: favorite,
-        status: 'stopped',
-      ).map(identity),
+      ).visible(status: 'stopped').map(identity),
       ['lxc/pve1/102'],
     );
     expect(
-      visibleGuests(inventory, isFavorite: favorite, status: 'all'),
+      GuestListIndex(inventory, isFavorite: favorite).visible(status: 'all'),
       hasLength(6),
     );
   });
 
   test('numeric VMID and metric sorts are stable with absent telemetry', () {
     expect(
-      visibleGuests(
+      GuestListIndex(
         guests,
         isFavorite: favorite,
-        sort: GuestSort.vmid,
-      ).map(identity),
+      ).visible(sort: GuestSort.vmid).map(identity),
       [
         'qemu/pve2/99',
         'lxc/pve2/101',
@@ -202,11 +208,10 @@ void main() {
       ],
     );
     expect(
-      visibleGuests(
+      GuestListIndex(
         guests,
         isFavorite: favorite,
-        sort: GuestSort.cpu,
-      ).map(identity),
+      ).visible(sort: GuestSort.cpu).map(identity),
       [
         'qemu/pve2/99',
         'qemu/pve1/101',
@@ -216,11 +221,10 @@ void main() {
       ],
     );
     expect(
-      visibleGuests(
+      GuestListIndex(
         guests,
         isFavorite: favorite,
-        sort: GuestSort.memory,
-      ).map(identity),
+      ).visible(sort: GuestSort.memory).map(identity),
       [
         'lxc/pve2/101',
         'qemu/pve2/99',
@@ -230,11 +234,10 @@ void main() {
       ],
     );
     expect(
-      visibleGuests(
+      GuestListIndex(
         guests,
         isFavorite: favorite,
-        sort: GuestSort.name,
-      ).map(identity).first,
+      ).visible(sort: GuestSort.name).map(identity).first,
       'qemu/pve1/104',
     );
   });

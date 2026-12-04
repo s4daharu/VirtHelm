@@ -67,14 +67,6 @@ class TaskHistoryIndex {
   }
 }
 
-List<RecentServerTask> visibleServerTasks(
-  List<RecentServerTask> tasks, {
-  String search = '',
-  String node = '',
-  ServerTaskStateFilter status = ServerTaskStateFilter.all,
-}) =>
-    TaskHistoryIndex(tasks).visible(search: search, node: node, status: status);
-
 class _TaskSearchRow {
   _TaskSearchRow(this.task) : state = task.stateLabel;
   final RecentServerTask task;

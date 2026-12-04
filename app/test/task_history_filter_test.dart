@@ -37,7 +37,7 @@ void main() {
   ];
 
   test('default view preserves backend ordering without modifying inputs', () {
-    final visible = visibleServerTasks(tasks);
+    final visible = TaskHistoryIndex(tasks).visible();
     expect(visible, orderedEquals(tasks));
     expect(identical(visible, tasks), isFalse);
     expect(() => visible.clear(), throwsUnsupportedError);
@@ -48,28 +48,28 @@ void main() {
     'search trims and matches operation labels, raw types, nodes and ids',
     () {
       expect(
-        visibleServerTasks(
+        TaskHistoryIndex(
           tasks,
-          search: '  START VM  ',
-        ).map((t) => t.resourceId),
+        ).visible(search: '  START VM  ').map((t) => t.resourceId),
         ['101'],
       );
       expect(
-        visibleServerTasks(
+        TaskHistoryIndex(
           tasks,
-          search: 'vzshutdown',
-        ).map((t) => t.resourceId),
+        ).visible(search: 'vzshutdown').map((t) => t.resourceId),
         ['202'],
       );
       expect(
-        visibleServerTasks(tasks, search: 'PVE1').map((t) => t.resourceId),
+        TaskHistoryIndex(
+          tasks,
+        ).visible(search: 'PVE1').map((t) => t.resourceId),
         ['101', '103'],
       );
       expect(
-        visibleServerTasks(tasks, search: '202').map((t) => t.resourceId),
+        TaskHistoryIndex(tasks).visible(search: '202').map((t) => t.resourceId),
         ['202'],
       );
-      expect(visibleServerTasks(tasks, search: 'not-present'), isEmpty);
+      expect(TaskHistoryIndex(tasks).visible(search: 'not-present'), isEmpty);
     },
   );
 
@@ -81,7 +81,7 @@ void main() {
       (ServerTaskStateFilter.running, '104'),
     ]) {
       expect(
-        visibleServerTasks(tasks, status: filter).single.resourceId,
+        TaskHistoryIndex(tasks).visible(status: filter).single.resourceId,
         expectedId,
       );
     }
@@ -89,23 +89,22 @@ void main() {
 
   test('node, state and text compose without restoring hidden tasks', () {
     expect(
-      visibleServerTasks(
-        tasks,
-        node: 'pve1',
-        search: '103',
-        status: ServerTaskStateFilter.unknown,
-      ).map((task) => task.resourceId),
+      TaskHistoryIndex(tasks)
+          .visible(
+            node: 'pve1',
+            search: '103',
+            status: ServerTaskStateFilter.unknown,
+          )
+          .map((task) => task.resourceId),
       ['103'],
     );
     expect(
-      visibleServerTasks(
+      TaskHistoryIndex(
         tasks,
-        node: 'pve2',
-        status: ServerTaskStateFilter.succeeded,
-      ),
+      ).visible(node: 'pve2', status: ServerTaskStateFilter.succeeded),
       isEmpty,
     );
-    expect(visibleServerTasks(tasks, node: 'pve404'), isEmpty);
+    expect(TaskHistoryIndex(tasks).visible(node: 'pve404'), isEmpty);
   });
 
   test('server actor identities are validated and never guessed from UPID', () {

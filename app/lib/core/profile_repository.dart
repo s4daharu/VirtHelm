@@ -881,9 +881,6 @@ class ProfileRepository {
     if (!saved) throw StateError('Could not clear guest views.');
   }
 
-  Future<void> clearGuestFavorites(String profileId) =>
-      _mutate(() => _clearGuestFavorites(profileId));
-
   Future<void> _clearGuestFavorites(String profileId) async {
     final raw = _prefs.get(_favoritesKey);
     if (raw == null) return;

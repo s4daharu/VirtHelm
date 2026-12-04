@@ -63,7 +63,6 @@ required = [
   'scripts/bootstrap_android.sh','scripts/harden_android.py',
   'scripts/check_android_generated.py','scripts/android/BackgroundIncidentWorker.kt',
   'scripts/android/MainActivity.kt',
-  'scripts/android/branding/virthelm_icon.svg',
   'scripts/android/launcher/drawable/virthelm_icon_background.xml',
   'scripts/android/launcher/drawable/virthelm_icon_foreground.xml',
   'scripts/android/launcher/drawable/virthelm_notification.xml',
@@ -270,7 +269,7 @@ assert 'minSdk = 26' in files['scripts/harden_android.py']
 assert 'debug release signing' in files['scripts/harden_android.py']
 assert "launcher_resources = root / 'scripts/android/launcher'" in files['scripts/harden_android.py']
 assert "('android:roundIcon', '@mipmap/ic_launcher_round')" in files['scripts/harden_android.py']
-assert '#00B8AF' in files['scripts/android/branding/virthelm_icon.svg']
+assert '#00B8AF' in files['scripts/android/launcher/drawable/virthelm_icon_foreground.xml']
 assert '@drawable/virthelm_icon_foreground' in files['scripts/android/launcher/mipmap-anydpi-v26/ic_launcher.xml']
 assert '@drawable/virthelm_icon_background' in files['scripts/android/launcher/mipmap-anydpi-v26/ic_launcher_round.xml']
 assert 'PVEAPIToken=' in files['app/lib/core/models.dart']
