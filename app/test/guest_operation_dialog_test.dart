@@ -18,6 +18,15 @@ class _Vault implements CredentialVault {
   Future<void> remove(String id) async {}
 }
 
+const _secondBackup = StoragePool(
+  node: 'pve1',
+  id: 'pbs-secondary',
+  type: 'pbs',
+  enabled: true,
+  active: true,
+  contentTypes: ['backup'],
+);
+
 class _Controller extends AppController {
   _Controller(ProfileRepository repository) : super(repository: repository);
 
@@ -40,6 +49,33 @@ class _Controller extends AppController {
     required int generation,
   }) async {
     migrations++;
+  }
+
+  final backups =
+      <
+        ({
+          String profile,
+          int generation,
+          String node,
+          int vmid,
+          String storage,
+        })
+      >[];
+
+  @override
+  Future<void> runGuestBackup(
+    Guest source,
+    GuestBackupRequest request, {
+    required String profileId,
+    required int generation,
+  }) async {
+    backups.add((
+      profile: profileId,
+      generation: generation,
+      node: source.node,
+      vmid: source.vmid,
+      storage: request.storage,
+    ));
   }
 
   int snapshotMutations = 0;
@@ -169,7 +205,14 @@ Future<void> _openDialog(WidgetTester tester, String operation) async {
   } else if (operation == 'delete') {
     await tester.tap(find.byKey(const Key('guest-delete')));
   } else {
-    await tester.tap(find.byKey(const Key('guest-recovery-tab')));
+    final tab = find.byKey(const Key('guest-recovery-tab')).hitTestable();
+    if (tab.evaluate().isNotEmpty) {
+      await tester.tap(tab);
+    } else {
+      await tester.tap(find.byKey(const Key('guest-sections-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('guest-section-5')));
+    }
     await tester.pumpAndSettle();
     final scrollable = find.descendant(
       of: find.byKey(const Key('guest-recovery-list')),
@@ -206,6 +249,139 @@ Future<void> _openDialog(WidgetTester tester, String operation) async {
 }
 
 void main() {
+  testWidgets('backup shows the target and keeps actions usable at 200% text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _openGuest(tester, largeText: true);
+    await _openDialog(tester, 'backup');
+
+    final dialog = find.byType(AlertDialog);
+    final target = find.textContaining('QEMU • VMID 101');
+    final tls = find.textContaining(
+      'INSECURE: server certificate verification',
+    );
+    final storage = find.byKey(const Key('guest-backup-storage'));
+    final submit = find.byKey(const Key('guest-backup-submit'));
+    expect(target.hitTestable(), findsOneWidget);
+    expect(tls, findsOneWidget);
+    expect(find.text('Cancel').hitTestable(), findsOneWidget);
+    expect(submit.hitTestable(), findsOneWidget);
+    await Scrollable.ensureVisible(tester.element(storage), alignment: 0.5);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Only available destination').hitTestable(),
+      findsOneWidget,
+    );
+    expect(submit.hitTestable(), findsOneWidget);
+    final checks = find.text('Safety checks');
+    await Scrollable.ensureVisible(tester.element(checks), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(checks);
+    await tester.pumpAndSettle();
+    final permissions = find.textContaining('VM.Backup');
+    expect(permissions, findsOneWidget);
+    await tester.ensureVisible(permissions);
+    await tester.pumpAndSettle();
+    expect(submit.hitTestable(), findsOneWidget);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(controller.backups, [
+      (profile: 'a', generation: 0, node: 'pve1', vmid: 101, storage: 'backup'),
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'backup requires an explicit storage choice and sends that choice once',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      controller.storages = [...controller.storages, _secondBackup];
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      await _openDialog(tester, 'backup');
+
+      final submit = find.byKey(const Key('guest-backup-submit'));
+      final choice = find.byKey(
+        const ValueKey('guest-backup-choice-pbs-secondary'),
+      );
+      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      await Scrollable.ensureVisible(tester.element(choice), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(controller.backups, isEmpty);
+      expect(tester.widget<RadioListTile<String>>(choice).selected, isTrue);
+      expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(controller.backups.single.storage, 'pbs-secondary');
+      expect(controller.backups.single.vmid, 101);
+      expect(find.textContaining('Backup task submitted'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'losing reviewed storage expires the backup without reviving on recovery',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      controller.storages = [...controller.storages, _secondBackup];
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      await _openDialog(tester, 'backup');
+
+      final choice = find.byKey(
+        const ValueKey('guest-backup-choice-pbs-secondary'),
+      );
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      final submit = find.byKey(const Key('guest-backup-submit'));
+      final checkedPress = tester.widget<FilledButton>(submit).onPressed!;
+      final reviewed = controller.storages;
+      // A pointer click queued before the rebuild must still be refused.
+      controller.storages = reviewed
+          .where((item) => item.id != _secondBackup.id)
+          .toList();
+      checkedPress();
+      await tester.pumpAndSettle();
+      expect(find.text('Confirmation expired'), findsOneWidget);
+      expect(find.textContaining('Available storage changed'), findsOneWidget);
+      expect(choice, findsNothing);
+      expect(submit, findsNothing);
+      controller.storages = reviewed;
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(submit, findsNothing);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(controller.backups, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'backup review expires on inventory replacement even with identical rows',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      await _openDialog(tester, 'backup');
+      final snapshot = controller.inventory!;
+      controller.inventory = Inventory(
+        nodes: snapshot.nodes,
+        guests: snapshot.guests,
+        fetchedAt: snapshot.fetchedAt,
+      );
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Guest or inventory changed'), findsOneWidget);
+      expect(find.byKey(const Key('guest-backup-submit')), findsNothing);
+      expect(controller.backups, isEmpty);
+    },
+  );
+
   testWidgets('large power footer reflows and shows each blocker once', (
     tester,
   ) async {

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
@@ -1169,94 +1170,197 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   Future<void> _openBackup(Guest source) async {
-    if (!_currentSession || submitting || source.isTemplate) return;
-    if (!source.isRunning && !source.isStopped) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Refresh the guest before starting a backup.'),
-        ),
-      );
-      return;
-    }
+    final controller = widget.controller;
+    final reviewedInventory = controller.inventory;
+    final connection = controller.active;
     final storages = _backupStorageIds(source);
-    if (storages.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'No active backup-capable storage is visible on this guest node.',
-          ),
-        ),
+    var selection = storages.length == 1 ? storages.single : null;
+    String? expiration;
+
+    String? checkReview() {
+      if (!mounted ||
+          !identical(controller, widget.controller) ||
+          !_currentSession) {
+        return 'Connection or guest changed. Reopen the guest from the active connection.';
+      }
+      final current = currentGuest();
+      if (current == null) {
+        return 'Connection or guest changed. Reopen the guest from the active connection.';
+      }
+      final active = controller.active;
+      if (active?.endpoint != connection?.endpoint ||
+          active?.allowInvalidCertificates !=
+              connection?.allowInvalidCertificates) {
+        return 'Connection security changed. Reopen the backup review.';
+      }
+      if (submitting) return 'Another action is being submitted.';
+      final blocked = _writeBlockReason(
+        source,
+        controller.isGuestActionBlocked(source),
       );
+      if (blocked != null) return blocked;
+      if (reviewedInventory == null ||
+          !identical(controller.inventory, reviewedInventory) ||
+          !identical(current, source)) {
+        return 'Guest or inventory changed. Reopen the backup review.';
+      }
+      if (source.isTemplate || (!source.isRunning && !source.isStopped)) {
+        return 'Backup requires a running or stopped guest that is not a template.';
+      }
+      if (storages.isEmpty) {
+        return 'No active backup-capable storage is visible on this guest node.';
+      }
+      if (!listEquals(storages, _backupStorageIds(source))) {
+        return 'Available storage changed. Reopen the backup review.';
+      }
+      return null;
+    }
+
+    final initialBlock = checkReview();
+    if (initialBlock != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(initialBlock)));
       return;
     }
 
-    String? selectedStorage = storages.length == 1 ? storages.single : null;
-    final confirmed = await _showGuestDialog<bool>(
+    FocusScope.of(context).unfocus();
+    final destination = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          return AlertDialog(
-            title: Text('Back up ${source.name}?'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _operationConnectionContext(),
-                  Text(
-                    '${source.node} • ${source.kind.toUpperCase()} ${source.vmid}',
-                    style: Theme.of(context).textTheme.titleMedium,
+        builder: (context, setDialogState) => AnimatedBuilder(
+          animation: controller,
+          builder: (context, _) {
+            final blocked = expiration ??= checkReview();
+            if (blocked != null) {
+              return OperationReviewExpired(
+                reason: blocked,
+                dismissLabel: 'Close',
+              );
+            }
+            final theme = Theme.of(context);
+            final colors = theme.colorScheme;
+            return OperationReviewDialog(
+              title: 'Review backup',
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  key: const Key('guest-backup-submit'),
+                  onPressed: selection == null
+                      ? null
+                      : () {
+                          if (ModalRoute.of(dialogContext)?.isCurrent != true) {
+                            return;
+                          }
+                          final blocked = expiration ??= checkReview();
+                          if (blocked == null) {
+                            Navigator.of(dialogContext).pop(selection);
+                          } else {
+                            setDialogState(() {});
+                          }
+                        },
+                  child: const Text('Start backup'),
+                ),
+              ],
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'VirtHelm will start one Proxmox vzdump task in snapshot mode for this guest and selected storage. It does not request pruning, retention changes, hooks, fleecing, bandwidth, performance, or ionice tuning.',
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'A successful task is not proof that the produced archive is verified or restorable. Restore remains unavailable in this guarded slice.',
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Immediately before one POST, VirtHelm revalidates the exact guest and state, VM.Backup privilege, active backup-capable storage, and Datastore.AllocateSpace on that storage. The mutation is never retried automatically.',
-                  ),
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<String>(
-                    key: const Key('guest-backup-storage'),
-                    initialValue: selectedStorage,
-                    decoration: const InputDecoration(
-                      labelText: 'Backup storage',
-                      border: OutlineInputBorder(),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(source.name, style: theme.textTheme.titleSmall),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${source.kind.toUpperCase()} • VMID ${source.vmid}\n'
+                            'Node: ${source.node} • ${source.isRunning ? 'Running' : 'Stopped'}',
+                          ),
+                        ],
+                      ),
                     ),
-                    items: [
-                      for (final storage in storages)
-                        DropdownMenuItem(value: storage, child: Text(storage)),
-                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _operationConnectionContext(),
+                const Text(
+                  'Proxmox will run one backup in snapshot mode. '
+                  'A successful task does not verify the archive or prove it can be restored.',
+                ),
+                const SizedBox(height: 16),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'Destination storage',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (storages.length == 1)
+                  ListTile(
+                    key: const Key('guest-backup-storage'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.storage_rounded),
+                    title: Text(storages.single),
+                    subtitle: const Text('Only available destination'),
+                  )
+                else ...[
+                  const Text('Choose one storage on this node to continue.'),
+                  RadioGroup<String>(
+                    groupValue: selection,
                     onChanged: (value) =>
-                        setDialogState(() => selectedStorage = value),
+                        setDialogState(() => selection = value),
+                    child: Column(
+                      key: const Key('guest-backup-storage'),
+                      children: [
+                        for (final storage in storages)
+                          RadioListTile<String>(
+                            key: ValueKey('guest-backup-choice-$storage'),
+                            value: storage,
+                            contentPadding: EdgeInsets.zero,
+                            selected: storage == selection,
+                            title: Text(storage),
+                          ),
+                      ],
+                    ),
                   ),
                 ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                key: const Key('guest-backup-submit'),
-                onPressed: selectedStorage == null
-                    ? null
-                    : () => Navigator.of(dialogContext).pop(true),
-                child: const Text('Start backup'),
-              ),
-            ],
-          );
-        },
+                const SizedBox(height: 8),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('Safety checks'),
+                  children: const [
+                    Text(
+                      'Before submitting, VirtHelm rechecks this guest and its state, '
+                      'VM.Backup, storage availability and Datastore.AllocateSpace. '
+                      'It never retries the write automatically.',
+                    ),
+                    SizedBox(height: 8),
+                    Text(
+                      'No pruning, retention changes, hooks or performance tuning '
+                      'are requested. Restore execution is not available.',
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
-    if (!mounted ||
-        !_currentSession ||
-        confirmed != true ||
-        selectedStorage == null) {
+    if (destination == null ||
+        destination != selection ||
+        expiration != null ||
+        checkReview() != null) {
       return;
     }
 
@@ -1264,13 +1368,13 @@ class _GuestPageState extends State<GuestPage> {
     try {
       await widget.controller.runGuestBackup(
         source,
-        GuestBackupRequest(storage: selectedStorage!),
+        GuestBackupRequest(storage: destination),
         profileId: widget.profileId,
         generation: widget.generation,
       );
       if (!mounted || !_currentSession) return;
       setState(() {
-        selectedBackupArchiveStorage = selectedStorage;
+        selectedBackupArchiveStorage = destination;
         backupArchiveInventory = null;
         backupArchivesLoadedAt = null;
         backupArchiveError = null;
@@ -2690,13 +2794,9 @@ class _GuestPageState extends State<GuestPage> {
         ),
         const SizedBox(height: 6),
         Text(
-          'Snapshots are not backups. Snapshot inventory and exact-guest backup '
-          'archive visibility are loaded only when requested. Guarded snapshot '
-          'creation, stopped-only non-RAM rollback and snapshot deletion are '
-          'available, as is one-off vzdump backup submission. A GET-only same-node '
-          'alternate-VMID restore plan/conflict preflight is available for visible '
-          'archives; archive integrity verification, overwrite/cross-node restore, '
-          'and the restore mutation remain unavailable.',
+          'Snapshots are not backups. Load existing recovery points, or review '
+          'a one-off backup to storage on this node. Archive checks and '
+          'restore planning below do not verify or restore a backup.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 10),
@@ -2731,11 +2831,11 @@ class _GuestPageState extends State<GuestPage> {
                 icon: const Icon(Icons.add_a_photo_outlined),
                 label: const Text('Create snapshot'),
               ),
-              FilledButton.icon(
+              FilledButton.tonalIcon(
                 key: const Key('guest-start-backup'),
                 onPressed: backupAllowed ? () => _openBackup(guest) : null,
                 icon: const Icon(Icons.backup_outlined),
-                label: const Text('Start backup'),
+                label: const Text('Review backup'),
               ),
             ],
           ),
