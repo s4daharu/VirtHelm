@@ -27,6 +27,15 @@ const _secondBackup = StoragePool(
   contentTypes: ['backup'],
 );
 
+const _additionalRestoreStorage = StoragePool(
+  node: 'pve1',
+  id: 'ssd-2',
+  type: 'lvmthin',
+  enabled: true,
+  active: true,
+  contentTypes: ['images'],
+);
+
 class _Controller extends AppController {
   _Controller(ProfileRepository repository) : super(repository: repository);
 
@@ -39,6 +48,8 @@ class _Controller extends AppController {
   bool isGuestActionBlocked(Guest guest) => blockActions;
 
   Completer<GuestRestorePlanPreflight?>? restoreGate;
+  final restoreRequests = <GuestRestorePlanRequest>[];
+  bool includeOlderArchive = false;
   int migrations = 0;
 
   @override
@@ -115,6 +126,14 @@ class _Controller extends AppController {
         kind: guest.kind,
         vmid: guest.vmid,
       ),
+      if (includeOlderArchive)
+        GuestBackupArchive(
+          node: guest.node,
+          storage: storage,
+          volid: '$storage:backup/vzdump-qemu-101-older.vma.zst',
+          kind: guest.kind,
+          vmid: guest.vmid,
+        ),
     ],
   );
 
@@ -125,7 +144,10 @@ class _Controller extends AppController {
     required Guest guest,
     required GuestBackupArchive archive,
     required GuestRestorePlanRequest request,
-  }) async => restoreGate?.future;
+  }) async {
+    restoreRequests.add(request);
+    return restoreGate?.future;
+  }
 }
 
 Future<_Controller> _openGuest(
@@ -937,6 +959,154 @@ void main() {
       });
     }
   }
+
+  testWidgets('restore preflight stays usable at 200% text with a keyboard', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 690);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    final controller = await _openGuest(tester, largeText: true);
+    await _openDialog(tester, 'restore');
+
+    final input = find.byKey(const Key('guest-restore-target-vmid'));
+    final submit = find.byKey(const Key('guest-restore-plan-submit'));
+    expect(find.text('Source archive').hitTestable(), findsOneWidget);
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    await tester.ensureVisible(input);
+    await tester.enterText(input, '101');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 230);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Choose a VMID different from the source.'),
+      findsOneWidget,
+    );
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    await tester.enterText(input, '901');
+    await tester.pumpAndSettle();
+    expect(submit.hitTestable(), findsOneWidget);
+    expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+    expect(tester.takeException(), isNull);
+    await tester.tap(submit);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(controller.restoreRequests.single.targetVmid, 901);
+    expect(controller.restoreRequests.single.targetStorage, 'local-lvm');
+  });
+
+  testWidgets('restore form separates VMID validation from storage choice', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    controller.storages = [...controller.storages, _additionalRestoreStorage];
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    await _openDialog(tester, 'restore');
+    final submit = find.byKey(const Key('guest-restore-plan-submit'));
+    final input = find.byKey(const Key('guest-restore-target-vmid'));
+    await tester.ensureVisible(input);
+    await tester.enterText(input, '901');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('identifier is invalid'), findsNothing);
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    final choice = find.byKey(const ValueKey('guest-restore-storage-ssd-2'));
+    FocusManager.instance.primaryFocus?.unfocus();
+    await Scrollable.ensureVisible(tester.element(choice), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(choice);
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(controller.restoreRequests.single.targetStorage, 'ssd-2');
+    expect(controller.restoreRequests.single.targetNode, 'pve1');
+    expect(controller.restoreRequests.single.targetVmid, 901);
+  });
+
+  testWidgets('restore review closes safely after its target choices change', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    await _openDialog(tester, 'restore');
+    final input = find.byKey(const Key('guest-restore-target-vmid'));
+    final submit = find.byKey(const Key('guest-restore-plan-submit'));
+    await tester.ensureVisible(input);
+    await tester.enterText(input, '901');
+    await tester.pumpAndSettle();
+    final queuedClick = tester.widget<FilledButton>(submit).onPressed!;
+    final storages = controller.storages;
+    controller.storages = [...storages, _additionalRestoreStorage];
+    queuedClick();
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Available target storage changed'),
+      findsOneWidget,
+    );
+    expect(input, findsNothing);
+    controller.storages = storages;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(submit, findsNothing);
+    expect(controller.restoreRequests, isEmpty);
+  });
+
+  testWidgets('restore blockers appear beside the selected archive', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    controller.includeOlderArchive = true;
+    controller.restoreGate = Completer<GuestRestorePlanPreflight?>();
+    await _openDialog(tester, 'restore');
+    final input = find.byKey(const Key('guest-restore-target-vmid'));
+    await tester.ensureVisible(input);
+    await tester.enterText(input, '901');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
+    await tester.pumpAndSettle();
+    expect(find.text('Checking restore target…'), findsOneWidget);
+    controller.restoreGate!.complete(
+      const GuestRestorePlanPreflight(
+        sourceArchive: GuestBackupArchive(
+          node: 'pve1',
+          storage: 'backup',
+          volid: 'backup:backup/vzdump-qemu-101-synthetic.vma.zst',
+          kind: 'qemu',
+          vmid: 101,
+        ),
+        targetNode: 'pve1',
+        targetVmid: 901,
+        targetStorage: 'local-lvm',
+        status: GuestRestorePlanStatus.blocked,
+        sourceArchiveVisible: true,
+        sourceStorageUsable: true,
+        targetNodeOnline: true,
+        targetVmidAvailable: false,
+        targetStorageUsable: true,
+        vmAllocateAvailable: false,
+        datastoreAllocateSpaceAvailable: true,
+        storageReadComplete: true,
+        blockers: ['VMID 901 already exists.'],
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const Key('guest-restore-plan-preflight'));
+    final list = find.descendant(
+      of: find.byKey(const Key('guest-recovery-list')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(card, 160, scrollable: list);
+    expect(find.text('Blocked'), findsOneWidget);
+    expect(find.textContaining('VMID 901 already exists'), findsOneWidget);
+    expect(find.text('Target VMID is free'), findsNothing);
+    expect(find.text('Target VMID not confirmed free'), findsOneWidget);
+    final older = find.byKey(const ValueKey('guest-plan-restore-1'));
+    await tester.scrollUntilVisible(older, 180, scrollable: list);
+    expect(
+      tester.getBottomLeft(card).dy,
+      lessThan(tester.getTopLeft(older).dy),
+    );
+  });
 
   testWidgets('refreshing archives discards an in-flight restore plan result', (
     tester,

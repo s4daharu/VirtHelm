@@ -52,6 +52,7 @@ class _GuestPageState extends State<GuestPage> {
   bool loadingRestorePlan = false;
   GuestRestorePlanPreflight? restorePlan;
   String? restorePlanError;
+  GuestBackupArchive? _restoreArchive;
   DateTime? restorePlanLoadedAt;
   int _restorePlanRevision = 0;
   bool loadingConfiguration = false;
@@ -107,6 +108,7 @@ class _GuestPageState extends State<GuestPage> {
   void _clearRestorePlan() {
     _restorePlanRevision++;
     restorePlan = null;
+    _restoreArchive = null;
     restorePlanError = null;
     restorePlanLoadedAt = null;
   }
@@ -1008,121 +1010,202 @@ class _GuestPageState extends State<GuestPage> {
       return;
     }
 
+    final controller = widget.controller;
+    final reviewedInventory = controller.inventory;
+    final reviewedArchives = backupArchiveInventory;
+    final reviewedRevision = _restorePlanRevision;
     var vmidText = '';
     String? selectedStorage = targetStorages.length == 1
         ? targetStorages.single
         : null;
-    GuestRestorePlanRequest? selectedRequest;
-    final confirmed = await _showGuestDialog<bool>(
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          final targetVmid = int.tryParse(vmidText.trim());
-          final request = targetVmid == null
-              ? null
-              : GuestRestorePlanRequest(
-                  targetNode: source.node,
-                  targetVmid: targetVmid,
-                  targetStorage: selectedStorage ?? '',
-                ).normalized();
-          final validationError = request?.validationError;
-          return AlertDialog(
-            title: const Text('Plan restore target'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _operationConnectionContext(),
-                  Text(
-                    archive.displayName,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${source.node} • ${source.kind.toUpperCase()} ${source.vmid} source',
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'This is a read-only restore plan. VirtHelm will not submit a restore request.',
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'This first slice supports the current node and a different, free VMID only. Existing-target overwrite, cross-node restore, storage remapping, and the restore mutation remain gated.',
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Preflight re-reads the source archive, clean cluster inventory, target storage state, VM.Allocate, and Datastore.AllocateSpace. Reported archive size is compressed backup metadata and is not proof of restored disk-space sufficiency.',
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    key: const Key('guest-restore-target-vmid'),
-                    initialValue: vmidText,
-                    keyboardType: TextInputType.number,
-                    maxLength: 9,
-                    decoration: InputDecoration(
-                      labelText: 'Alternate target VMID',
-                      hintText: '901',
-                      border: const OutlineInputBorder(),
-                      errorText: vmidText.isEmpty
-                          ? null
-                          : targetVmid == null
-                          ? 'Enter a numeric VMID.'
-                          : validationError,
-                    ),
-                    onChanged: (value) =>
-                        setDialogState(() => vmidText = value),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    key: const Key('guest-restore-target-storage'),
-                    initialValue: selectedStorage,
-                    decoration: const InputDecoration(
-                      labelText: 'Target storage',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: [
-                      for (final storage in targetStorages)
-                        DropdownMenuItem(value: storage, child: Text(storage)),
-                    ],
-                    onChanged: (value) =>
-                        setDialogState(() => selectedStorage = value),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                key: const Key('guest-restore-plan-submit'),
-                onPressed:
-                    request != null &&
-                        selectedStorage != null &&
-                        validationError == null
-                    ? () {
-                        selectedRequest = request;
-                        Navigator.of(dialogContext).pop(true);
-                      }
-                    : null,
-                child: const Text('Run preflight'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    if (!mounted ||
-        !_currentSession ||
-        confirmed != true ||
-        selectedRequest == null) {
+    String? expiration;
+
+    String? reviewBlock() {
+      if (!mounted || !_currentSession || currentGuest() == null) {
+        return 'Connection or guest changed. Reopen the guest from the active connection.';
+      }
+      if (!identical(widget.controller, controller) ||
+          !identical(currentGuest(), source) ||
+          !identical(reviewedInventory, controller.inventory)) {
+        return 'Guest or inventory changed. Open the archive again.';
+      }
+      if (loadingBackupArchives ||
+          reviewedRevision != _restorePlanRevision ||
+          !identical(backupArchiveInventory, reviewedArchives) ||
+          reviewedArchives?.archives.contains(archive) != true ||
+          !_backupStorageIds(source).contains(archive.storage)) {
+        return 'The archive listing changed. Reload archives and plan again.';
+      }
+      if (controller.isDeviceOffline) {
+        return 'Network unavailable. Reconnect and open the archive again.';
+      }
+      if (!listEquals(targetStorages, _restoreTargetStorageIds(source))) {
+        return 'Available target storage changed. Open the archive again.';
+      }
+      if (loadingRestorePlan || submitting) {
+        return 'Another operation is in progress.';
+      }
+      return null;
+    }
+
+    final initialBlock = reviewBlock();
+    if (initialBlock != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(initialBlock)));
       return;
     }
+
+    final request = await showDialog<GuestRestorePlanRequest>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AnimatedBuilder(
+          animation: controller,
+          builder: (context, _) {
+            final blocked = expiration ??= reviewBlock();
+            if (blocked != null) {
+              return OperationReviewExpired(
+                reason: blocked,
+                dismissLabel: 'Close',
+              );
+            }
+            final theme = Theme.of(context);
+            final text = vmidText.trim();
+            final vmid = RegExp(r'^\d{1,9}$').hasMatch(text)
+                ? int.tryParse(text)
+                : null;
+            final vmidError = text.isEmpty
+                ? null
+                : vmid == null || vmid < 100 || vmid > 999999999
+                ? 'Enter a VMID from 100 to 999999999.'
+                : vmid == source.vmid
+                ? 'Choose a VMID different from the source.'
+                : null;
+            final storage = selectedStorage;
+            final candidate =
+                vmid != null && vmidError == null && storage != null
+                ? GuestRestorePlanRequest(
+                    targetNode: source.node,
+                    targetVmid: vmid,
+                    targetStorage: storage,
+                  ).normalized()
+                : null;
+            return OperationReviewDialog(
+              title: 'Plan restore target',
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  key: const Key('guest-restore-plan-submit'),
+                  onPressed: candidate?.isValid != true
+                      ? null
+                      : () {
+                          if (ModalRoute.of(dialogContext)?.isCurrent != true) {
+                            return;
+                          }
+                          final blocked = expiration ??= reviewBlock();
+                          if (blocked != null) {
+                            setDialogState(() {});
+                            return;
+                          }
+                          Navigator.of(dialogContext).pop(candidate);
+                        },
+                  child: const Text('Run preflight'),
+                ),
+              ],
+              children: [
+                Text('Source archive', style: theme.textTheme.labelLarge),
+                const SizedBox(height: 4),
+                Text(archive.displayName, style: theme.textTheme.titleSmall),
+                Text('Storage: ${archive.storage}'),
+                Text(
+                  '${source.kind.toUpperCase()} • VMID ${source.vmid} • ${source.node}',
+                ),
+                const SizedBox(height: 10),
+                _operationConnectionContext(),
+                const Text(
+                  'Read-only. VirtHelm will not submit a restore request.',
+                ),
+                const Divider(height: 24),
+                Semantics(
+                  header: true,
+                  child: Text('Destination', style: theme.textTheme.titleSmall),
+                ),
+                Text(
+                  'Same node: ${source.node}. Choose a different, free VMID.',
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  key: const Key('guest-restore-target-vmid'),
+                  initialValue: vmidText,
+                  keyboardType: TextInputType.number,
+                  maxLength: 9,
+                  decoration: InputDecoration(
+                    labelText: 'Alternate VMID',
+                    border: const OutlineInputBorder(),
+                    errorMaxLines: 4,
+                    errorText: vmidError,
+                    counterText: '',
+                  ),
+                  onChanged: (value) => setDialogState(() => vmidText = value),
+                ),
+                const SizedBox(height: 14),
+                Text('Target storage', style: theme.textTheme.labelLarge),
+                if (targetStorages.length == 1)
+                  ListTile(
+                    key: const Key('guest-restore-target-storage'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.storage_outlined),
+                    title: Text(targetStorages.single),
+                    subtitle: const Text('Only compatible destination'),
+                  )
+                else
+                  RadioGroup<String>(
+                    groupValue: selectedStorage,
+                    onChanged: (value) =>
+                        setDialogState(() => selectedStorage = value),
+                    child: Column(
+                      key: const Key('guest-restore-target-storage'),
+                      children: [
+                        for (final target in targetStorages)
+                          RadioListTile<String>(
+                            key: ValueKey('guest-restore-storage-$target'),
+                            value: target,
+                            selected: target == selectedStorage,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(target),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (candidate?.validationError case final error?)
+                  Text(error, style: TextStyle(color: theme.colorScheme.error)),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('What preflight checks'),
+                  children: const [
+                    Text(
+                      'VirtHelm rechecks the archive, cluster inventory, target storage, '
+                      'VM.Allocate, and Datastore.AllocateSpace. Archive size is not '
+                      'a restored-disk allocation estimate.',
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    if (request == null || expiration != null || reviewBlock() != null) return;
 
     setState(() {
       loadingRestorePlan = true;
       _clearRestorePlan();
+      _restoreArchive = archive;
     });
     final revision = _restorePlanRevision;
     try {
@@ -1131,7 +1214,7 @@ class _GuestPageState extends State<GuestPage> {
         generation: widget.generation,
         guest: source,
         archive: archive,
-        request: selectedRequest!,
+        request: request,
       );
       if (!mounted || !_currentSession || revision != _restorePlanRevision) {
         return;
@@ -2732,6 +2815,130 @@ class _GuestPageState extends State<GuestPage> {
     ],
   );
 
+  Widget _restoreResultCard(GuestRestorePlanPreflight plan) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final complete = plan.preflightComplete;
+    final checks = [
+      (
+        plan.sourceArchiveVisible && plan.sourceStorageUsable,
+        'Source archive and storage verified visible',
+        'Source archive or storage could not be confirmed',
+      ),
+      (
+        plan.targetNodeOnline,
+        'Target node online',
+        'Target node not confirmed online',
+      ),
+      (
+        plan.targetVmidAvailable,
+        'Target VMID is free',
+        'Target VMID not confirmed free',
+      ),
+      (
+        plan.storageReadComplete,
+        'Storage check complete',
+        'Storage check incomplete',
+      ),
+      (
+        plan.targetStorageUsable,
+        'Target storage active and compatible',
+        'Target storage not confirmed active and compatible',
+      ),
+      (
+        plan.vmAllocateAvailable,
+        'VM.Allocate permission reported',
+        'VM.Allocate not confirmed',
+      ),
+      (
+        plan.datastoreAllocateSpaceAvailable,
+        'Datastore.AllocateSpace permission reported',
+        'Datastore.AllocateSpace not confirmed',
+      ),
+    ];
+    return Card(
+      key: const Key('guest-restore-plan-preflight'),
+      color: colors.surfaceContainerHigh,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              header: true,
+              liveRegion: true,
+              child: Text(
+                plan.headline,
+                key: const Key('guest-restore-plan-headline'),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: complete ? colors.onSurface : colors.error,
+                ),
+              ),
+            ),
+            Text(
+              'Read-only restore preflight'
+              '${restorePlanLoadedAt != null ? ' • checked ${formatAge(restorePlanLoadedAt!)}' : ''}',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'No restore request has been submitted. Results reflect the time of this check.',
+            ),
+            const Divider(height: 24),
+            Text(
+              'Destination: VMID ${plan.targetVmid}',
+              style: theme.textTheme.titleSmall,
+            ),
+            Text('Node: ${plan.targetNode}'),
+            Text('Storage: ${plan.targetStorage}'),
+            if (plan.blockers.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Semantics(
+                header: true,
+                child: Text(
+                  'Why this plan is blocked',
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+              for (final blocker in plan.blockers)
+                Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: Text('• $blocker'),
+                ),
+            ],
+            const SizedBox(height: 12),
+            for (final (passed, passText, unknownText) in checks)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      passed ? Icons.check_circle_outline : Icons.info_outline,
+                      size: 18,
+                      color: colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(passed ? passText : unknownText)),
+                  ],
+                ),
+              ),
+            const Divider(height: 24),
+            Text('Archive size: ${formatBytes(plan.sourceArchive.sizeBytes)}'),
+            Text(
+              'Available on target: ${formatBytes(plan.targetStorageAvailableBytes)}',
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Archive size is compressed metadata, not an estimate of the restored disk size.',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _recoveryTab(Guest? guest) {
     final visibleSnapshots = guest == null ? null : snapshotInventory;
     final snapshots = visibleSnapshots?.snapshots ?? const <GuestSnapshot>[];
@@ -2989,125 +3196,68 @@ class _GuestPageState extends State<GuestPage> {
                 ),
               ),
             ),
-          for (var index = 0; index < backupArchives.length; index++)
+          for (final (index, archive) in backupArchives.indexed) ...[
             Card(
-              child: ListTile(
-                leading: Icon(
-                  index == 0
-                      ? Icons.inventory_2_rounded
-                      : Icons.inventory_2_outlined,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
                 ),
-                title: Text(
-                  index == 0
-                      ? 'Latest • ${backupArchives[index].displayName}'
-                      : backupArchives[index].displayName,
-                ),
-                subtitle: Text(_backupArchiveSubtitle(backupArchives[index])),
-                trailing: IconButton(
-                  key: ValueKey<String>('guest-plan-restore-$index'),
-                  tooltip: 'Plan restore',
-                  onPressed: restoreTargetStorages.isEmpty || loadingRestorePlan
-                      ? null
-                      : () => _openRestorePlan(guest!, backupArchives[index]),
-                  icon: const Icon(Icons.rule_folder_outlined),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      index == 0
+                          ? 'Latest • ${archive.displayName}'
+                          : archive.displayName,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(_backupArchiveSubtitle(archive)),
+                    const SizedBox(height: 6),
+                    OutlinedButton.icon(
+                      key: ValueKey<String>('guest-plan-restore-$index'),
+                      onPressed:
+                          restoreTargetStorages.isEmpty ||
+                              loadingBackupArchives ||
+                              loadingRestorePlan ||
+                              submitting
+                          ? null
+                          : () => _openRestorePlan(guest!, archive),
+                      icon: const Icon(Icons.rule_folder_outlined),
+                      label: const Text('Plan restore'),
+                    ),
+                    if (restoreTargetStorages.isEmpty)
+                      const Text('No compatible target storage on this node.'),
+                  ],
                 ),
               ),
             ),
+            if (identical(_restoreArchive, archive)) ...[
+              if (loadingRestorePlan)
+                ListTile(
+                  leading: const Icon(Icons.rule_folder_outlined),
+                  title: Semantics(
+                    liveRegion: true,
+                    child: const Text('Checking restore target…'),
+                  ),
+                ),
+              if (restorePlanError case final error?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(error, style: TextStyle(color: scheme.error)),
+                  ),
+                ),
+              if (visibleRestorePlan case final plan?) _restoreResultCard(plan),
+            ],
+          ],
           const SizedBox(height: 6),
           Text(
             'Archive visibility is not a checksum, PBS verification result, '
             'restore test, or recoverability guarantee.',
             style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ],
-        if (guest != null && restorePlanError != null) ...[
-          const SizedBox(height: 10),
-          Text(restorePlanError!, style: TextStyle(color: scheme.error)),
-        ],
-        if (visibleRestorePlan != null) ...[
-          const SizedBox(height: 14),
-          Card(
-            key: const Key('guest-restore-plan-preflight'),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Icon(Icons.rule_folder_outlined),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Restore plan preflight',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              visibleRestorePlan.headline,
-                              key: const Key('guest-restore-plan-headline'),
-                              style: Theme.of(context).textTheme.labelLarge,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '${visibleRestorePlan.sourceArchive.displayName}\n'
-                    '${visibleRestorePlan.targetNode} • VMID ${visibleRestorePlan.targetVmid} • ${visibleRestorePlan.targetStorage}'
-                    '${restorePlanLoadedAt != null ? ' • checked ${formatAge(restorePlanLoadedAt!)}' : ''}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const Divider(height: 24),
-                  Text(
-                    '${visibleRestorePlan.sourceArchiveVisible && visibleRestorePlan.sourceStorageUsable ? '✓' : '!'} Source archive and backup storage freshly visible',
-                  ),
-                  Text(
-                    '${visibleRestorePlan.targetNodeOnline ? '✓' : '!'} Target node online',
-                  ),
-                  Text(
-                    '${visibleRestorePlan.targetVmidAvailable ? '✓' : '!'} Target VMID is free',
-                  ),
-                  Text(
-                    '${visibleRestorePlan.targetStorageUsable ? '✓' : '!'} Target storage active and type-compatible',
-                  ),
-                  Text(
-                    '${visibleRestorePlan.vmAllocateAvailable ? '✓' : '!'} VM.Allocate permission hint',
-                  ),
-                  Text(
-                    '${visibleRestorePlan.datastoreAllocateSpaceAvailable ? '✓' : '!'} Datastore.AllocateSpace permission hint',
-                  ),
-                  if (visibleRestorePlan.blockers.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      'Blockers',
-                      style: Theme.of(context).textTheme.labelLarge,
-                    ),
-                    for (final blocker in visibleRestorePlan.blockers)
-                      Text('• $blocker'),
-                  ],
-                  const SizedBox(height: 10),
-                  Text(
-                    'Source archive size: ${formatBytes(visibleRestorePlan.sourceArchive.sizeBytes)} • '
-                    'target storage currently available: ${formatBytes(visibleRestorePlan.targetStorageAvailableBytes)}. '
-                    'Archive size is compressed backup metadata, not a restored-disk allocation estimate.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'No restore request has been submitted. This is point-in-time planning evidence only; '
-                    'existing-target overwrite, cross-node restore, and the restore mutation remain gated.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
           ),
         ],
         const SizedBox(height: 22),

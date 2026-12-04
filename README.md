@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.89 updates [read-only restore planning](docs/132-implementation-mobile-restore-planning.md): source and destination are easier to review, and preflight results appear beside the selected archive. Restore execution is still unavailable.
+
 VirtHelm 0.1.88 improves [guest backup review](docs/131-implementation-mobile-backup-review.md): see the guest and backup destination before submitting, and reopen the review if the inventory or available storage changes.
 
 VirtHelm 0.1.87 reorganizes Settings into focused screens for appearance, Home refresh, notifications and offline data, with connection management still one tap away. See the [mobile Settings redesign](docs/130-implementation-mobile-settings.md).
