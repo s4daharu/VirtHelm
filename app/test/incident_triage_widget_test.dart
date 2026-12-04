@@ -151,6 +151,11 @@ void main() {
     await tester.ensureVisible(find.text('Tasks'));
     await tester.tap(find.text('Tasks').last);
     await tester.pumpAndSettle();
+    final filterHeader = find.text('Refine results');
+    await tester.ensureVisible(filterHeader);
+    await tester.tap(filterHeader);
+    await tester.pumpAndSettle();
+    expect(find.text('All severities • Task signals'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('No matching signals'),
       200,

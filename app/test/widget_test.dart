@@ -1392,7 +1392,7 @@ void main() {
     expect(controller.requestedStarts, [0, 100]);
     expect(find.textContaining('Read-only log entry 100'), findsOneWidget);
     expect(find.text('Next 100'), findsNothing);
-    await tester.tap(find.text('Refresh status and log'));
+    await tester.tap(find.byTooltip('Refresh task status and log'));
     await tester.pumpAndSettle();
     expect(controller.requestedStarts, [0, 100, 100]);
     await tester.tap(find.text('Previous 100'));

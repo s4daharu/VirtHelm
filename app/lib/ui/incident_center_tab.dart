@@ -327,6 +327,19 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
         (!controller.isInventoryFresh ||
             controller.deviceNetworkState == DeviceNetworkState.unavailable);
     final taskCoverageIncomplete = controller.serverTaskMessage != null;
+    final filterSummary = [
+      switch (filter) {
+        _IncidentFilter.all => 'All severities',
+        _IncidentFilter.critical => 'Critical',
+        _IncidentFilter.warning => 'Warnings',
+      },
+      switch (source) {
+        _IncidentSourceFilter.all => 'All sources',
+        _IncidentSourceFilter.nodes => 'Node signals',
+        _IncidentSourceFilter.tasks => 'Task signals',
+        _IncidentSourceFilter.rules => 'Rule signals',
+      },
+    ].join(' • ');
 
     return RefreshIndicator(
       onRefresh: controller.refresh,
@@ -338,10 +351,11 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
           Row(
             children: [
               Expanded(
-                child: Text(
-                  'Incident inbox',
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Incident inbox',
+                    style: Theme.of(context).textTheme.headlineSmall,
                   ),
                 ),
               ),
@@ -514,12 +528,8 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             tilePadding: EdgeInsets.zero,
             childrenPadding: const EdgeInsets.only(bottom: 8),
             title: const Text('Refine results'),
-            subtitle: Text(
-              filter != _IncidentFilter.all ||
-                      source != _IncidentSourceFilter.all
-                  ? 'Severity or source filters active'
-                  : 'All severities and sources',
-            ),
+            subtitle: Text(filterSummary),
+            leading: const Icon(Icons.filter_alt_outlined),
             children: [
               Align(
                 alignment: Alignment.centerLeft,

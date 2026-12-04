@@ -311,10 +311,12 @@ class StatusChip extends StatelessWidget {
     super.key,
     required this.status,
     this.lastObserved = false,
+    this.icon,
   });
 
   final String status;
   final bool lastObserved;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -328,14 +330,15 @@ class StatusChip extends StatelessWidget {
       _StatusTone.error => colors.error,
       _StatusTone.neutral => colors.neutral,
     };
-    final icon = lastObserved
+    final resolvedIcon = lastObserved
         ? Icons.history_rounded
-        : switch (tone) {
-            _StatusTone.positive => Icons.check_circle_rounded,
-            _StatusTone.warning => Icons.warning_amber_rounded,
-            _StatusTone.error => Icons.error_rounded,
-            _StatusTone.neutral => Icons.help_outline_rounded,
-          };
+        : icon ??
+              switch (tone) {
+                _StatusTone.positive => Icons.check_circle_rounded,
+                _StatusTone.warning => Icons.warning_amber_rounded,
+                _StatusTone.error => Icons.error_rounded,
+                _StatusTone.neutral => Icons.help_outline_rounded,
+              };
     return Semantics(
       label: lastObserved ? 'Last observed status: $status' : 'Status: $status',
       container: true,
@@ -350,7 +353,7 @@ class StatusChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 14, color: color),
+              Icon(resolvedIcon, size: 14, color: color),
               const SizedBox(width: 5),
               Flexible(
                 child: Text(
