@@ -1,31 +1,93 @@
 import 'models.dart';
 
 /// Local, read-only filters for the currently loaded server task snapshot.
-/// No API requests, task state changes or locally persisted search terms.
 enum ServerTaskStateFilter { all, running, succeeded, failed, unknown }
+
+/// A null actor can mean the server did not provide one, independently of
+/// whether filtering by actor is enabled.
+typedef TaskActorFilter = ({bool applied, String? actor});
+
+const anyTaskActor = (applied: false, actor: null);
+const unknownTaskActor = (applied: true, actor: null);
+
+/// One transient index for the current connection's visible server task list.
+class TaskHistoryIndex {
+  TaskHistoryIndex(Iterable<RecentServerTask> tasks) {
+    final nodeNames = <String>{};
+    final actorNames = <String>{};
+    for (final task in tasks) {
+      final row = _TaskSearchRow(task);
+      _rows.add(row);
+      _counts.update(row.state, (count) => count + 1, ifAbsent: () => 1);
+      if (task.node.isNotEmpty) nodeNames.add(task.node);
+      final actor = task.actor;
+      if (actor == null) {
+        _hasUnknownActor = true;
+      } else {
+        actorNames.add(actor);
+      }
+    }
+    nodes = List.unmodifiable(nodeNames.toList()..sort());
+    actors = List.unmodifiable(actorNames.toList()..sort());
+  }
+
+  final _rows = <_TaskSearchRow>[];
+  final _counts = <String, int>{};
+  late final List<String> nodes;
+  late final List<String> actors;
+  bool _hasUnknownActor = false;
+  bool get hasUnknownActor => _hasUnknownActor;
+  Object? _key;
+  List<RecentServerTask> _visible = const [];
+
+  int count(ServerTaskStateFilter state) => state == ServerTaskStateFilter.all
+      ? _rows.length
+      : _counts[state.name] ?? 0;
+
+  List<RecentServerTask> visible({
+    String search = '',
+    String node = '',
+    ServerTaskStateFilter status = ServerTaskStateFilter.all,
+    TaskActorFilter actor = anyTaskActor,
+  }) {
+    final needle = search.trim().toLowerCase();
+    final key = (needle, node, status, actor);
+    if (_key == key) return _visible;
+    _visible = List.unmodifiable([
+      for (final row in _rows)
+        if ((node.isEmpty || row.task.node == node) &&
+            (status == ServerTaskStateFilter.all || row.state == status.name) &&
+            (!actor.applied || row.task.actor == actor.actor) &&
+            (needle.isEmpty ||
+                row.searchFields.any((value) => value.contains(needle))))
+          row.task,
+    ]);
+    _key = key;
+    return _visible;
+  }
+}
 
 List<RecentServerTask> visibleServerTasks(
   List<RecentServerTask> tasks, {
   String search = '',
   String node = '',
   ServerTaskStateFilter status = ServerTaskStateFilter.all,
-}) {
-  final needle = search.trim().toLowerCase();
-  return List<RecentServerTask>.unmodifiable(
-    tasks.where((task) {
-      if (node.isNotEmpty && task.node != node) return false;
-      if (status != ServerTaskStateFilter.all &&
-          task.stateLabel != status.name) {
-        return false;
-      }
-      if (needle.isEmpty) return true;
-      return <String>[
-        task.operation,
-        task.operationLabel,
-        task.node,
-        task.resourceId ?? '',
-        task.upid,
-      ].any((value) => value.toLowerCase().contains(needle));
-    }),
-  );
+}) =>
+    TaskHistoryIndex(tasks).visible(search: search, node: node, status: status);
+
+class _TaskSearchRow {
+  _TaskSearchRow(this.task) : state = task.stateLabel;
+  final RecentServerTask task;
+  final String state;
+
+  // Build search strings only if this row is actually searched. No indexing
+  // of logs or data outside the already-loaded task snapshot.
+  late final List<String> searchFields = [
+    task.operation.toLowerCase(),
+    task.operationLabel.toLowerCase(),
+    task.node.toLowerCase(),
+    if (task.resourceId case final id?) id.toLowerCase(),
+    task.upid.toLowerCase(),
+    if (task.actor case final actor?) actor.toLowerCase(),
+  ];
 }

@@ -754,14 +754,15 @@ class _OverviewIncidentSummary extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 )
               else
-                Row(
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
                   children: [
                     _IncidentCount(
                       label: 'Critical',
                       count: critical,
                       color: status.error,
                     ),
-                    const SizedBox(width: 10),
                     _IncidentCount(
                       label: 'Warnings',
                       count: warning,
@@ -789,32 +790,30 @@ class _IncidentCount extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => Expanded(
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.09),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Text(
-            '$count',
-            style: TextStyle(
-              color: color,
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-            ),
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.09),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          '$count',
+          style: TextStyle(
+            color: color,
+            fontSize: 22,
+            fontWeight: FontWeight.w800,
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(color: color, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
+        ),
+        Text(
+          label,
+          style: TextStyle(color: color, fontWeight: FontWeight.w600),
+        ),
+      ],
     ),
   );
 }
@@ -1846,11 +1845,15 @@ class _TasksTabState extends State<_TasksTab> {
   final search = TextEditingController();
   String query = '';
   String nodeFilter = '';
+  TaskActorFilter actorFilter = anyTaskActor;
+  List<RecentServerTask>? _indexedSource;
+  TaskHistoryIndex? _taskHistory;
   ServerTaskStateFilter stateFilter = ServerTaskStateFilter.all;
 
   bool get _hasActiveFilters =>
-      query.isNotEmpty ||
+      query.trim().isNotEmpty ||
       nodeFilter.isNotEmpty ||
+      actorFilter.applied ||
       stateFilter != ServerTaskStateFilter.all;
 
   void _clearFilters() {
@@ -1858,7 +1861,54 @@ class _TasksTabState extends State<_TasksTab> {
     setState(() {
       query = '';
       nodeFilter = '';
+      actorFilter = anyTaskActor;
       stateFilter = ServerTaskStateFilter.all;
+    });
+  }
+
+  Future<void> _openActorFilter(TaskHistoryIndex index) async {
+    final controller = widget.controller;
+    final profile = controller.active?.id;
+    final generation = controller.connectionGeneration;
+    bool current() =>
+        mounted &&
+        identical(widget.controller, controller) &&
+        controller.active?.id == profile &&
+        controller.connectionGeneration == generation;
+    const unknown = 'Unknown actor'; // Never a valid server actor ID.
+    final choices = [
+      ...index.actors,
+      if (index.hasUnknownActor || actorFilter == unknownTaskActor) unknown,
+      if (actorFilter.actor case final actor?)
+        if (!index.actors.contains(actor)) actor,
+    ];
+    FocusScope.of(context).unfocus();
+    final result = await Navigator.of(context).push<({String? value})>(
+      MaterialPageRoute(
+        builder: (_) => AnimatedBuilder(
+          animation: controller,
+          builder: (context, _) => current()
+              ? _FilterChoicePage(
+                  title: 'Actor',
+                  allLabel: 'All actors',
+                  choices: choices,
+                  selected: actorFilter.applied
+                      ? actorFilter.actor ?? unknown
+                      : null,
+                  searchKey: const Key('task-actor-search'),
+                )
+              : const _ChangedFilterConnectionPage(),
+        ),
+      ),
+    );
+    if (result == null || !current()) return;
+    final value = result.value;
+    setState(() {
+      actorFilter = value == null
+          ? anyTaskActor
+          : value == unknown
+          ? unknownTaskActor
+          : (applied: true, actor: value);
     });
   }
 
@@ -1873,33 +1923,33 @@ class _TasksTabState extends State<_TasksTab> {
     final controller = widget.controller;
     final sessionTasks = controller.tasks;
     final serverTasks = controller.serverTasks;
-    final nodes = serverTasks.map((task) => task.node).toSet().toList()..sort();
-    final activeNode = nodes.contains(nodeFilter) ? nodeFilter : '';
-    final visible = visibleServerTasks(
-      serverTasks,
+    if (!identical(_indexedSource, serverTasks)) {
+      _indexedSource = serverTasks;
+      _taskHistory = TaskHistoryIndex(serverTasks);
+    }
+    final index = _taskHistory!;
+    final nodes = index.nodes;
+    final missingNode = nodeFilter.isNotEmpty && !nodes.contains(nodeFilter);
+    final missingActor =
+        actorFilter.applied &&
+        (actorFilter.actor == null
+            ? !index.hasUnknownActor
+            : !index.actors.contains(actorFilter.actor));
+    final visible = index.visible(
       search: query,
-      node: activeNode,
+      node: nodeFilter,
       status: stateFilter,
+      actor: actorFilter,
     );
     final empty =
         sessionTasks.isEmpty &&
         serverTasks.isEmpty &&
-        controller.serverTaskMessage == null;
-    final running = serverTasks
-        .where((task) => task.stateLabel == 'running')
-        .length;
-    final succeeded = serverTasks
-        .where((task) => task.stateLabel == 'succeeded')
-        .length;
-    final failed = serverTasks
-        .where((task) => task.stateLabel == 'failed')
-        .length;
-    final unknown = serverTasks
-        .where((task) => task.stateLabel == 'unknown')
-        .length;
+        controller.serverTaskMessage == null &&
+        !_hasActiveFilters;
     return RefreshIndicator(
       onRefresh: controller.refresh,
       child: CustomScrollView(
+        key: const Key('task-history-scroll'),
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           if (empty)
@@ -1923,10 +1973,10 @@ class _TasksTabState extends State<_TasksTab> {
                 padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
                 sliver: SliverToBoxAdapter(
                   child: _TaskSummaryBar(
-                    running: running,
-                    succeeded: succeeded,
-                    failed: failed,
-                    unknown: unknown,
+                    running: index.count(ServerTaskStateFilter.running),
+                    succeeded: index.count(ServerTaskStateFilter.succeeded),
+                    failed: index.count(ServerTaskStateFilter.failed),
+                    unknown: index.count(ServerTaskStateFilter.unknown),
                   ),
                 ),
               ),
@@ -1976,7 +2026,7 @@ class _TasksTabState extends State<_TasksTab> {
                       MessageCard(text: controller.serverTaskMessage!),
                       const SizedBox(height: 10),
                     ],
-                    if (serverTasks.isNotEmpty) ...[
+                    if (serverTasks.isNotEmpty || _hasActiveFilters) ...[
                       TextField(
                         key: const Key('task-history-search'),
                         controller: search,
@@ -2000,12 +2050,17 @@ class _TasksTabState extends State<_TasksTab> {
                                   MediaQuery.textScalerOf(context).scale(14) >=
                                   21,
                               itemHeight: null,
-                              value: activeNode,
+                              value: nodeFilter,
                               items: [
                                 const DropdownMenuItem(
                                   value: '',
                                   child: Text('All nodes'),
                                 ),
+                                if (missingNode)
+                                  DropdownMenuItem(
+                                    value: nodeFilter,
+                                    child: Text('$nodeFilter (not visible)'),
+                                  ),
                                 for (final node in nodes)
                                   DropdownMenuItem(
                                     value: node,
@@ -2055,6 +2110,29 @@ class _TasksTabState extends State<_TasksTab> {
                           ),
                         ],
                       ),
+                      if (index.actors.isNotEmpty || actorFilter.applied)
+                        ListTile(
+                          key: const Key('task-actor-filter'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Actor'),
+                          subtitle: Text(
+                            !actorFilter.applied
+                                ? 'All actors'
+                                : '${actorFilter.actor ?? 'Unknown actor'}'
+                                      '${missingActor ? ' (not visible)' : ''}',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => _openActorFilter(index),
+                        ),
+                      if (_hasActiveFilters)
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton(
+                            key: const Key('task-clear-filters'),
+                            onPressed: _clearFilters,
+                            child: const Text('Clear filters'),
+                          ),
+                        ),
                       const SizedBox(height: 12),
                     ],
                   ],
@@ -2075,14 +2153,9 @@ class _TasksTabState extends State<_TasksTab> {
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 30),
                 sliver: SliverToBoxAdapter(
                   child: MessageCard(
-                    text:
-                        'No recent tasks match these filters. Clear search or choose another state or node.',
-                    action: _hasActiveFilters
-                        ? TextButton(
-                            onPressed: _clearFilters,
-                            child: const Text('Clear filters'),
-                          )
-                        : null,
+                    text: missingNode || missingActor
+                        ? 'No recent tasks match. The selected node or actor is not visible in this snapshot.'
+                        : 'No recent tasks match these filters. Clear filters or choose another state, node, or actor.',
                   ),
                 ),
               )
@@ -3237,23 +3310,13 @@ class _GuestFilterSheetState extends State<_GuestFilterSheet> {
               builder: (_) => AnimatedBuilder(
                 animation: widget.session,
                 builder: (context, _) => widget.isSessionCurrent()
-                    ? _GuestDimensionPicker(
+                    ? _FilterChoicePage(
                         title: title,
                         allLabel: allLabel,
                         choices: choices,
                         selected: selected,
                       )
-                    : Scaffold(
-                        appBar: AppBar(title: const Text('Choose filter')),
-                        body: const SafeArea(
-                          child: Padding(
-                            padding: EdgeInsets.all(18),
-                            child: Text(
-                              'Connection changed. Go back to reopen filters.',
-                            ),
-                          ),
-                        ),
-                      ),
+                    : const _ChangedFilterConnectionPage(),
               ),
             ),
           );
@@ -3414,24 +3477,26 @@ class _GuestFilterSheetState extends State<_GuestFilterSheet> {
 }
 
 /// The draft filter remains in the sheet until Apply filters is pressed.
-class _GuestDimensionPicker extends StatefulWidget {
-  const _GuestDimensionPicker({
+class _FilterChoicePage extends StatefulWidget {
+  const _FilterChoicePage({
     required this.title,
     required this.allLabel,
     required this.choices,
     required this.selected,
+    this.searchKey = const Key('guest-dimension-search'),
   });
 
   final String title;
   final String allLabel;
   final List<String> choices;
   final String? selected;
+  final Key searchKey;
 
   @override
-  State<_GuestDimensionPicker> createState() => _GuestDimensionPickerState();
+  State<_FilterChoicePage> createState() => _FilterChoicePageState();
 }
 
-class _GuestDimensionPickerState extends State<_GuestDimensionPicker> {
+class _FilterChoicePageState extends State<_FilterChoicePage> {
   final _scroll = ScrollController();
   String _query = '';
 
@@ -3458,7 +3523,7 @@ class _GuestDimensionPickerState extends State<_GuestDimensionPicker> {
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
               child: TextField(
-                key: const Key('guest-dimension-search'),
+                key: widget.searchKey,
                 decoration: InputDecoration(
                   labelText: 'Search ${widget.title.toLowerCase()} choices',
                   prefixIcon: const Icon(Icons.search_rounded),
@@ -3508,4 +3573,19 @@ class _GuestDimensionPickerState extends State<_GuestDimensionPicker> {
       onTap: () => _select(value),
     );
   }
+}
+
+class _ChangedFilterConnectionPage extends StatelessWidget {
+  const _ChangedFilterConnectionPage();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Choose filter')),
+    body: const SafeArea(
+      child: Padding(
+        padding: EdgeInsets.all(18),
+        child: Text('Connection changed. Go back to reopen filters.'),
+      ),
+    ),
+  );
 }

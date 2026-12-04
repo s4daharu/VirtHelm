@@ -107,4 +107,83 @@ void main() {
     );
     expect(visibleServerTasks(tasks, node: 'pve404'), isEmpty);
   });
+
+  test('server actor identities are validated and never guessed from UPID', () {
+    RecentServerTask parse(Map<String, Object?> fields) =>
+        RecentServerTask.fromApi({
+          'upid': 'UPID:pve1:1:2:3:qmstart:101:other@pve:',
+          ...fields,
+        }, node: 'pve1');
+    expect(parse({'user': 'Alex@pve'}).actor, 'Alex@pve');
+    expect(
+      parse({'user': 'alex@pam', 'tokenid': 'ci.agent-1'}).actor,
+      'alex@pam!ci.agent-1',
+    );
+    expect(parse({'user': 'alex@pam!ci'}).actor, 'alex@pam!ci');
+    expect(parse({'user': 'alex@pam!ci', 'tokenid': 'conflict'}).actor, isNull);
+    expect(parse({'user': 'alex@pam', 'tokenid': 'ci=SECRET'}).actor, isNull);
+    expect(parse({'user': 'alex@pam', 'tokenid': ''}).actor, isNull);
+    expect(parse({'user': 'alex\u202E@pam'}).actor, isNull);
+    expect(parse({'user': 'alex@pam\n'}).actor, isNull);
+    expect(parse({'user': 17}).actor, isNull);
+    expect(parse({}).actor, isNull);
+  });
+
+  test(
+    '200-task index keeps actor, node, status and text filters independent',
+    () {
+      final batch = List.generate(
+        200,
+        (i) => RecentServerTask(
+          node: 'pve${i % 5}',
+          upid: 'UPID:fixture:$i',
+          operation: 'qmstart',
+          resourceId: 'vm-$i',
+          actor: const ['Alex@pam!ci', 'Alex@pam', 'alex@pam!ci', null][i % 4],
+          status: 'stopped',
+          exitStatus: const ['OK', 'failure', null][i % 3],
+        ),
+      );
+      final index = TaskHistoryIndex(batch);
+      expect(index.nodes, ['pve0', 'pve1', 'pve2', 'pve3', 'pve4']);
+      expect(index.actors, ['Alex@pam', 'Alex@pam!ci', 'alex@pam!ci']);
+      expect(index.count(ServerTaskStateFilter.succeeded), 67);
+      expect(index.count(ServerTaskStateFilter.failed), 67);
+      expect(index.count(ServerTaskStateFilter.unknown), 66);
+      expect(index.count(ServerTaskStateFilter.all), 200);
+      expect(index.hasUnknownActor, isTrue);
+      expect(index.visible(actor: unknownTaskActor).length, 50);
+      const actor = (applied: true, actor: 'Alex@pam!ci');
+      final result = index.visible(
+        node: 'pve0',
+        status: ServerTaskStateFilter.succeeded,
+        actor: actor,
+        search: ' START VM ',
+      );
+      expect(result.map((row) => row.resourceId), [
+        'vm-0',
+        'vm-60',
+        'vm-120',
+        'vm-180',
+      ]);
+      expect(
+        identical(
+          result,
+          index.visible(
+            node: 'pve0',
+            status: ServerTaskStateFilter.succeeded,
+            actor: actor,
+            search: 'start vm',
+          ),
+        ),
+        isTrue,
+      );
+      expect(index.visible(actor: actor).length, 50);
+      expect(
+        index.visible(actor: (applied: true, actor: 'missing@pve')),
+        isEmpty,
+      );
+      expect(index.visible(node: 'not-visible'), isEmpty);
+    },
+  );
 }

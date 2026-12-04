@@ -1561,6 +1561,110 @@ void main() {
     expect(find.textContaining('No recent tasks match'), findsNothing);
   });
 
+  testWidgets('200 recent tasks can be filtered by exact actor at large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final controller = _TaskInspectionController(
+      ProfileRepository(await SharedPreferences.getInstance(), _EmptyVault()),
+    );
+    final now = DateTime.now();
+    addTearDown(controller.dispose);
+    controller.active = const ConnectionProfile(
+      id: 'tasks-fixture',
+      name: 'Synthetic lab',
+      endpoint: 'https://fixture.example',
+    );
+    controller.tasks.add(
+      TrackedTask(
+        upid: 'UPID:pve1:0:0:0:qmstop:101:sample@pve:',
+        node: 'pve1',
+        title: 'Unconfirmed session operation',
+        startedAt: now,
+        outcome: OperationOutcome.unknown,
+      ),
+    );
+    final inventory = List<RecentServerTask>.unmodifiable([
+      for (var i = 0; i < 200; i++)
+        RecentServerTask.fromApi({
+          'upid': 'UPID:fixture:$i',
+          'type': 'qmstart',
+          'id': '${1000 + i}',
+          'user': const ['demo@pve', 'demo@pve', null, 'other@pve'][i % 4],
+          if (i % 4 == 1) 'tokenid': 'backup',
+          'status': 'stopped',
+          'exitstatus': i.isEven ? 'OK' : 'failed',
+        }, node: i.isEven ? 'pve1' : 'pve2'),
+    ]);
+    controller.serverTasks = inventory;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: AnimatedBuilder(
+          animation: controller,
+          builder: (_, _) => ShellPage(controller: controller),
+        ),
+      ),
+    );
+    await _tapAndSettle(tester, find.byType(NavigationDestination).at(2));
+    expect(tester.takeException(), isNull);
+    final actor = find.byKey(const Key('task-actor-filter'));
+    final clear = find.byKey(const Key('task-clear-filters'));
+    final scroll = find
+        .descendant(
+          of: find.byKey(const Key('task-history-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final uncertain = find.text('Unconfirmed session operation');
+    await tester.scrollUntilVisible(uncertain, 150, scrollable: scroll);
+    expect(uncertain, findsOneWidget);
+    final total = find.text('200 OF 200 VISIBLE');
+    await tester.scrollUntilVisible(total, 150, scrollable: scroll);
+    expect(total, findsOneWidget);
+    expect(find.text('Start VM • 1199'), findsNothing);
+    await tester.scrollUntilVisible(actor, 150, scrollable: scroll);
+    await _tapAndSettle(tester, actor);
+    await tester.enterText(
+      find.byKey(const Key('task-actor-search')),
+      'BACKUP',
+    );
+    await tester.pumpAndSettle();
+    await _tapAndSettle(tester, find.text('demo@pve!backup'));
+    expect(find.text('50 OF 200 VISIBLE'), findsOneWidget);
+    await tester.scrollUntilVisible(uncertain, -150, scrollable: scroll);
+    expect(uncertain, findsOneWidget);
+    expect(controller.requestedStarts, isEmpty);
+
+    controller.serverTasks = inventory
+        .where((item) => item.actor != 'demo@pve!backup')
+        .toList();
+    controller.serverTaskMessage = 'Some recent tasks could not be loaded.';
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    final filteredTotal = find.text('0 OF 150 VISIBLE');
+    await tester.scrollUntilVisible(filteredTotal, 150, scrollable: scroll);
+    expect(filteredTotal, findsOneWidget);
+    expect(find.text('demo@pve!backup (not visible)'), findsOneWidget);
+    expect(find.text('Some recent tasks could not be loaded.'), findsOneWidget);
+    await tester.scrollUntilVisible(clear, 120, scrollable: scroll);
+    await _tapAndSettle(tester, clear);
+    final unfilteredTotal = find.text('150 OF 150 VISIBLE');
+    await tester.scrollUntilVisible(unfilteredTotal, -150, scrollable: scroll);
+    expect(unfilteredTotal, findsOneWidget);
+    expect(controller.requestedStarts, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('onboarding stages server token and verification', (
     tester,
   ) async {

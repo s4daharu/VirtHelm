@@ -507,6 +507,7 @@ class RecentServerTask {
     required this.operation,
     required this.status,
     this.resourceId,
+    this.actor,
     this.exitStatus,
     this.startedAt,
     this.endedAt,
@@ -516,6 +517,9 @@ class RecentServerTask {
   final String node;
   final String operation;
   final String? resourceId;
+
+  /// Server-reported user or API token identity, never a credential.
+  final String? actor;
   final String status;
   final String? exitStatus;
   final DateTime? startedAt;
@@ -575,6 +579,7 @@ class RecentServerTask {
       node: asText(json['node']) ?? node,
       operation: asText(json['type']) ?? 'task',
       resourceId: asText(json['id']) ?? asInteger(json['id'])?.toString(),
+      actor: _taskActor(json['user'], json['tokenid']),
       status: running
           ? 'running'
           : terminal
@@ -585,6 +590,34 @@ class RecentServerTask {
       endedAt: asUnixSeconds(json['endtime']),
     );
   }
+}
+
+final _taskUser = RegExp(
+  r'^[^\s@!:=%\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+@[A-Za-z0-9_.-]+$',
+);
+final _taskToken = RegExp(r'^[A-Za-z0-9_.-]+$');
+
+String? _taskActor(Object? user, Object? token) {
+  if (user is! String || user.length > 128) return null;
+  // Older or different backends can expose the fully qualified token in user.
+  // Current PVE commonly returns user and tokenid separately. Never infer an
+  // identity from the opaque UPID or fall back to the owner of a malformed token.
+  final parts = user.split('!');
+  if (parts.length > 2 || !_taskUser.hasMatch(parts.first)) return null;
+  if (parts.length == 2) {
+    final embeddedToken = parts.last;
+    if (embeddedToken.length > 64 ||
+        !_taskToken.hasMatch(embeddedToken) ||
+        (token != null && token != embeddedToken)) {
+      return null;
+    }
+    return user;
+  }
+  if (token == null) return user;
+  if (token is! String || token.length > 64 || !_taskToken.hasMatch(token)) {
+    return null;
+  }
+  return '$user!$token';
 }
 
 /// One bounded task-log line. Logs are displayed on demand, never persisted.
