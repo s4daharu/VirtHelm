@@ -1105,6 +1105,9 @@ class _GuestsTabState extends State<_GuestsTab> {
   String? profileId;
   String? activeViewId;
 
+  (AppController, String?, int, Inventory?, Set<String>)? _indexedSource;
+  GuestListIndex? _guestIndex;
+
   @override
   void initState() {
     super.initState();
@@ -1208,6 +1211,8 @@ class _GuestsTabState extends State<_GuestsTab> {
       useSafeArea: true,
       showDragHandle: true,
       builder: (_) => _GuestFilterSheet(
+        session: widget.controller,
+        isSessionCurrent: () => _isCurrentSession(id, generation),
         status: filter,
         kind: kind,
         node: nodeFilter,
@@ -1618,26 +1623,30 @@ class _GuestsTabState extends State<_GuestsTab> {
     final controller = widget.controller;
     final cachedInventory = inv == null ? controller.cachedInventory : null;
     if (cachedInventory != null) {
+      _indexedSource = null;
+      _guestIndex = null;
       return _buildOfflineInventory(context, cachedInventory);
     }
-    final allGuests = inv?.guests ?? <Guest>[];
-    final nodes = allGuests.map((guest) => guest.node).toSet().toList()..sort();
-    final tags = allGuests.expand((guest) => guest.tags).toSet().toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    final pools =
-        allGuests
-            .map((guest) => guest.pool)
-            .whereType<String>()
-            .toSet()
-            .toList()
-          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final source = (
+      controller,
+      controller.active?.id,
+      controller.connectionGeneration,
+      inv,
+      controller.favoriteGuests,
+    );
+    if (_indexedSource != source) {
+      _indexedSource = source;
+      _guestIndex = GuestListIndex(
+        inv?.guests ?? const [],
+        isFavorite: controller.isGuestFavorite,
+      );
+    }
+    final index = _guestIndex!;
     final selectedView = controller.guestSavedViews
         .where((view) => view.id == activeViewId)
         .firstOrNull;
     final canCreate = _canCreateWorkload;
-    final guests = visibleGuests(
-      allGuests,
-      isFavorite: controller.isGuestFavorite,
+    final guests = index.visible(
       search: query,
       status: filter,
       kind: kind,
@@ -1677,9 +1686,9 @@ class _GuestsTabState extends State<_GuestsTab> {
                             key: const Key('guest-filter-button'),
                             onPressed: () => _openFilters(
                               context,
-                              nodes: nodes,
-                              tags: tags,
-                              pools: pools,
+                              nodes: index.nodes,
+                              tags: index.tags,
+                              pools: index.pools,
                             ),
                             icon: const Icon(Icons.tune_rounded),
                             label: Text(
@@ -3095,6 +3104,8 @@ class _GuestFilterSelection {
 
 class _GuestFilterSheet extends StatefulWidget {
   const _GuestFilterSheet({
+    required this.session,
+    required this.isSessionCurrent,
     required this.status,
     required this.kind,
     required this.node,
@@ -3106,6 +3117,8 @@ class _GuestFilterSheet extends StatefulWidget {
     required this.pools,
   });
 
+  final Listenable session;
+  final bool Function() isSessionCurrent;
   final String status;
   final GuestKindFilter kind;
   final String? node;
@@ -3191,22 +3204,90 @@ class _GuestFilterSheetState extends State<_GuestFilterSheet> {
     required String? selected,
     required List<String> available,
     required ValueChanged<String?> onChanged,
-  }) => _options<String?>(
-    context,
-    title,
-    selected: selected,
-    choices: [
-      (null, allLabel, 'guest-filter-all-$keyName'),
-      for (final value in available)
-        (value, value, 'guest-filter-$keyName-$value'),
-      if (selected != null && !available.contains(selected))
-        (selected, selected, 'guest-filter-$keyName-$selected'),
-    ],
-    onChanged: onChanged,
-  );
+  }) {
+    const inlineLimit = 12;
+    final choices = selected != null && !available.contains(selected)
+        ? [...available, selected]
+        : available;
+    if (choices.length <= inlineLimit) {
+      return _options<String?>(
+        context,
+        title,
+        selected: selected,
+        choices: [
+          (null, allLabel, 'guest-filter-all-$keyName'),
+          for (final value in choices)
+            (value, value, 'guest-filter-$keyName-$value'),
+        ],
+        onChanged: onChanged,
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: ListTile(
+        key: ValueKey('guest-filter-picker-$keyName'),
+        contentPadding: EdgeInsets.zero,
+        title: Text(title),
+        subtitle: Text(selected ?? allLabel),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () async {
+          final result = await Navigator.of(context).push<({String? value})>(
+            MaterialPageRoute(
+              builder: (_) => AnimatedBuilder(
+                animation: widget.session,
+                builder: (context, _) => widget.isSessionCurrent()
+                    ? _GuestDimensionPicker(
+                        title: title,
+                        allLabel: allLabel,
+                        choices: choices,
+                        selected: selected,
+                      )
+                    : Scaffold(
+                        appBar: AppBar(title: const Text('Choose filter')),
+                        body: const SafeArea(
+                          child: Padding(
+                            padding: EdgeInsets.all(18),
+                            child: Text(
+                              'Connection changed. Go back to reopen filters.',
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+          );
+          if (!mounted || result == null || !widget.isSessionCurrent()) return;
+          setState(() => onChanged(result.value));
+        },
+      ),
+    );
+  }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: widget.session,
+    builder: (context, _) => widget.isSessionCurrent()
+        ? _activeFilters(context)
+        : SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Connection changed. Reopen filters to continue.'),
+                  TextButton(
+                    key: const Key('guest-filter-cancel'),
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+  );
+
+  Widget _activeFilters(BuildContext context) => SafeArea(
     child: Padding(
       padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       child: Column(
@@ -3330,4 +3411,101 @@ class _GuestFilterSheetState extends State<_GuestFilterSheet> {
       ),
     ),
   );
+}
+
+/// The draft filter remains in the sheet until Apply filters is pressed.
+class _GuestDimensionPicker extends StatefulWidget {
+  const _GuestDimensionPicker({
+    required this.title,
+    required this.allLabel,
+    required this.choices,
+    required this.selected,
+  });
+
+  final String title;
+  final String allLabel;
+  final List<String> choices;
+  final String? selected;
+
+  @override
+  State<_GuestDimensionPicker> createState() => _GuestDimensionPickerState();
+}
+
+class _GuestDimensionPickerState extends State<_GuestDimensionPicker> {
+  final _scroll = ScrollController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _select(String? value) => Navigator.of(context).pop((value: value));
+
+  @override
+  Widget build(BuildContext context) {
+    final choices = _query.isEmpty
+        ? widget.choices
+        : widget.choices
+              .where((value) => value.toLowerCase().contains(_query))
+              .toList();
+    return Scaffold(
+      appBar: AppBar(title: Text('Choose ${widget.title.toLowerCase()}')),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
+              child: TextField(
+                key: const Key('guest-dimension-search'),
+                decoration: InputDecoration(
+                  labelText: 'Search ${widget.title.toLowerCase()} choices',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                ),
+                onChanged: (value) {
+                  final query = value.trim().toLowerCase();
+                  if (query == _query) return;
+                  if (_scroll.hasClients) _scroll.jumpTo(0);
+                  setState(() => _query = query);
+                },
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                controller: _scroll,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+                itemCount: choices.isEmpty ? 2 : choices.length + 1,
+                itemBuilder: (_, index) {
+                  if (index == 0) {
+                    return _choice(widget.allLabel, null);
+                  }
+                  if (choices.isEmpty) {
+                    return const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('No matching choices'),
+                    );
+                  }
+                  final value = choices[index - 1];
+                  return _choice(value, value);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _choice(String label, String? value) {
+    final selected = value == widget.selected;
+    return ListTile(
+      title: Text(label),
+      selected: selected,
+      trailing: selected ? const Icon(Icons.check_rounded) : null,
+      onTap: () => _select(value),
+    );
+  }
 }

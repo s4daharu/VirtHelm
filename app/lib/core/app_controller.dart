@@ -355,7 +355,8 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Set<String> favoriteGuests = <String>{};
+  Set<String> _favoriteGuests = const {};
+  Set<String> get favoriteGuests => _favoriteGuests;
   List<SavedGuestView> guestSavedViews = [];
   String? storageMessage;
   String? serverTaskMessage;
@@ -1275,10 +1276,14 @@ class AppController extends ChangeNotifier {
     final key = _guestKey(guest);
     await repository.setGuestFavorite(profile.id, key, favorite);
     if (active?.id != profile.id || _disposed) return;
-    if (favorite) {
-      favoriteGuests.add(key);
-    } else {
-      favoriteGuests.remove(key);
+    if (_favoriteGuests.contains(key) != favorite) {
+      final next = {..._favoriteGuests};
+      if (favorite) {
+        next.add(key);
+      } else {
+        next.remove(key);
+      }
+      _favoriteGuests = Set.unmodifiable(next);
     }
     _notify();
   }
@@ -1943,7 +1948,9 @@ class AppController extends ChangeNotifier {
     offlineInventoryEnabled = repository.offlineInventoryEnabled(profile.id);
     cachedOverview = null;
     cachedInventory = null;
-    favoriteGuests = repository.readGuestFavorites(profile.id);
+    _favoriteGuests = Set.unmodifiable(
+      repository.readGuestFavorites(profile.id),
+    );
     guestSavedViews = repository.readGuestViews(profile.id);
     thresholdAlertRules = repository.readThresholdAlertRules(profile.id);
     incidentHistory = repository.readIncidentHistory(profile.id);
@@ -4484,7 +4491,7 @@ class AppController extends ChangeNotifier {
       _gateway?.close();
       _gateway = null;
       active = null;
-      favoriteGuests = <String>{};
+      _favoriteGuests = const {};
       guestSavedViews = [];
       inventory = null;
       cachedOverview = null;

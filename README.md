@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.83 speeds up search in large guest inventories and adds searchable node, tag and pool pickers when the filter lists are long. See the [large guest inventory milestone](docs/126-implementation-large-guest-inventory.md).
+
 VirtHelm 0.1.82 reflows guest action controls at large text and shows the current blocker in one pinned notice. See the [guest action footer milestone](docs/125-implementation-guest-action-footer.md).
 
 VirtHelm 0.1.81 separates guest browsing, saved views, and VM/container creation on phones. See the [guest browsing milestone](docs/124-implementation-guest-browsing-controls.md).

@@ -238,4 +238,49 @@ void main() {
       'qemu/pve1/104',
     );
   });
+  test('large inventory reads favorites once and reuses unchanged results', () {
+    final guests = [
+      for (var i = 0; i < 5000; i++)
+        Guest(
+          node: 'node-${i % 8}',
+          vmid: 100 + i,
+          kind: i.isEven ? 'qemu' : 'lxc',
+          name: 'Workload-${i.toString().padLeft(4, '0')}',
+          status: i.isEven ? 'running' : 'stopped',
+          tags: ['team-${i % 32}'],
+          pool: i.isEven ? 'Shared' : 'shared',
+          cpu: i / 5000,
+        ),
+    ];
+    var lookups = 0;
+    final index = GuestListIndex(
+      guests,
+      isFavorite: (guest) {
+        lookups++;
+        return guest.vmid == 5099;
+      },
+    );
+    expect(index.nodes, hasLength(8));
+    expect(index.tags, hasLength(32));
+    expect(index.pools, ['Shared', 'shared']);
+    expect(index.visible().first.vmid, 5099);
+    final matches = index.visible(search: ' WORKLOAD-049 ');
+    expect(matches, hasLength(10));
+    expect(identical(matches, index.visible(search: 'workload-049')), isTrue);
+    expect(() => matches.clear(), throwsUnsupportedError);
+    expect(
+      index
+          .visible(search: 'workload', tag: 'team-3', sort: GuestSort.cpu)
+          .first
+          .name,
+      'Workload-4995',
+    );
+    expect(index.visible(status: 'favorites').single.vmid, 5099);
+    expect(index.visible(pool: 'Shared', kind: GuestKindFilter.lxc), isEmpty);
+    // A typing burst and unrelated rebuilds never call back into the controller.
+    for (final search in ['w', 'wo', 'wor', 'work', 'workload-4', '']) {
+      index.visible(search: search);
+    }
+    expect(lookups, guests.length);
+  });
 }

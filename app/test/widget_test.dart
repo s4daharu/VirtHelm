@@ -2729,6 +2729,145 @@ void main() {
     expect(find.textContaining('Confidential guest'), findsNothing);
   });
 
+  testWidgets('200 workloads stay browsable at large text', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final repository = ProfileRepository(
+      await SharedPreferences.getInstance(),
+      _EmptyVault(),
+    );
+    const profile = ConnectionProfile(
+      id: 'scale-fixture',
+      name: 'Sample lab',
+      endpoint: 'https://scale.example',
+    );
+    await repository.save(
+      profile,
+      const ApiCredentials(tokenId: 'me@pve!test', secret: 'test'),
+    );
+    final controller = AppController(repository: repository);
+    addTearDown(controller.dispose);
+    controller.active = profile;
+
+    Inventory inventory({bool rename = false}) => Inventory.fromResources([
+      for (var i = 0; i < 4; i++)
+        {'type': 'node', 'node': 'pve$i', 'status': 'online'},
+      for (var i = 0; i < 200; i++)
+        {
+          'type': i.isEven ? 'qemu' : 'lxc',
+          'node': 'pve${i % 4}',
+          'vmid': 200 + i,
+          'name': rename && i == 137
+              ? 'Renamed workload'
+              : 'Workload-${i.toString().padLeft(3, '0')}',
+          'status': 'running',
+          'tags': 'team-${i.toString().padLeft(3, '0')}',
+          'pool': 'pool-${i % 16}',
+        },
+    ]);
+    controller.inventory = inventory();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: AnimatedBuilder(
+          animation: controller,
+          builder: (_, _) => ShellPage(controller: controller),
+        ),
+      ),
+    );
+    await _tapAndSettle(tester, find.byType(NavigationDestination).at(1));
+    expect(find.text('200 workloads'), findsOneWidget);
+    expect(find.text('Workload-199'), findsNothing); // Lazy list.
+    final search = find.byKey(const Key('guest-search'));
+    await tester.enterText(search, 'Workload-19');
+    await tester.pumpAndSettle();
+    expect(find.text('10 workloads'), findsOneWidget);
+    await tester.enterText(search, '');
+    await tester.pumpAndSettle();
+
+    final filters = find.byKey(const Key('guest-filter-button'));
+    final apply = find.byKey(const Key('guest-filter-apply'));
+    final tagPicker = find.byKey(const Key('guest-filter-picker-tag'));
+    final pickerSearch = find.byKey(const Key('guest-dimension-search'));
+    await _tapAndSettle(tester, filters);
+    await tester.ensureVisible(tagPicker);
+    await _tapAndSettle(tester, tagPicker);
+    expect(find.text('Choose tag'), findsOneWidget);
+    expect(find.text('team-137'), findsNothing); // Lazy choices.
+    await tester.enterText(pickerSearch, 'invalid');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching choices'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('All tags'), findsOneWidget);
+
+    await tester.ensureVisible(tagPicker);
+    await _tapAndSettle(tester, tagPicker);
+    await tester.enterText(pickerSearch, ' TEAM-137 ');
+    await tester.pumpAndSettle();
+    await _tapAndSettle(tester, find.text('team-137'));
+    await _tapAndSettle(tester, apply);
+    expect(find.text('1 workloads'), findsOneWidget);
+    // Refresh invalidates matched rows without clearing the selected filter.
+    final updated = inventory(rename: true);
+    controller.inventory = updated;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    final resized = find.text('Renamed workload');
+    final guestScroll = find
+        .descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(resized, 150, scrollable: guestScroll);
+    expect(resized.hitTestable(), findsOneWidget);
+    expect(find.text('Workload-137'), findsNothing);
+
+    // A favorite changes the existing snapshot's default order.
+    await controller.setGuestFavorite(
+      updated.guests.singleWhere((guest) => guest.vmid == 399),
+      true,
+      expectedProfileId: 'scale-fixture',
+    );
+    await tester.pumpAndSettle();
+    final clear = find.byKey(const Key('guest-clear-filters'));
+    await tester.scrollUntilVisible(clear, -150, scrollable: guestScroll);
+    await _tapAndSettle(tester, clear);
+    final favorite = find.text('Workload-199');
+    await tester.scrollUntilVisible(favorite, 150, scrollable: guestScroll);
+    expect(favorite.hitTestable(), findsOneWidget);
+
+    await tester.scrollUntilVisible(filters, -150, scrollable: guestScroll);
+    await _tapAndSettle(tester, filters);
+    await tester.ensureVisible(tagPicker);
+    await _tapAndSettle(tester, tagPicker);
+    await tester.enterText(pickerSearch, 'team-137');
+    await tester.pumpAndSettle();
+    expect(find.text('team-137'), findsWidgets);
+    controller.active = const ConnectionProfile(
+      id: 'different-scale-fixture',
+      name: 'Another lab',
+      endpoint: 'https://other.example',
+    );
+    controller.inventory = Inventory.fromResources([]);
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('team-137'), findsNothing);
+    expect(pickerSearch, findsNothing);
+    expect(find.textContaining('Connection changed'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('guest browse filters and sorting reset on profile switch', (
     tester,
   ) async {
@@ -2822,11 +2961,14 @@ void main() {
         'status': 'running',
       },
     ]);
+    controller.notifyListeners();
     await tester.pumpWidget(
       MaterialApp(home: ShellPage(controller: controller)),
     );
     await tester.pumpAndSettle();
-    await _tapAndSettle(tester, find.byKey(const Key('guest-filter-apply')));
+    expect(find.byKey(const Key('guest-filter-apply')), findsNothing);
+    expect(find.textContaining('Connection changed'), findsOneWidget);
+    await _tapAndSettle(tester, find.byKey(const Key('guest-filter-cancel')));
     expect(find.text('1 workloads'), findsOneWidget);
     expect(find.text('New profile workload'), findsOneWidget);
     expect(find.text('Filters'), findsOneWidget);
