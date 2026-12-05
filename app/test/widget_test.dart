@@ -67,6 +67,7 @@ class _GuestMetricController extends AppController {
     : super(repository: repository);
 
   final List<GuestMetricTimeframe> requestedTimeframes = [];
+  GuestMetricSeries? sampleOverride;
 
   @override
   Future<GuestMetricSeries?> inspectGuestMetrics({
@@ -76,21 +77,22 @@ class _GuestMetricController extends AppController {
     required GuestMetricTimeframe timeframe,
   }) async {
     requestedTimeframes.add(timeframe);
-    return GuestMetricSeries(
-      points: [
-        GuestMetricPoint(
-          timestamp: DateTime.utc(2026, 11, 5, 12),
-          cpuFraction: 0.1,
-          memoryFraction: 0.4,
-        ),
-        GuestMetricPoint(
-          timestamp: DateTime.utc(2026, 11, 5, 13),
-          cpuFraction: 0.3,
-          memoryFraction: 0.6,
-        ),
-      ],
-      malformedRecords: 1,
-    );
+    return sampleOverride ??
+        GuestMetricSeries(
+          points: [
+            GuestMetricPoint(
+              timestamp: DateTime.utc(2026, 11, 5, 12),
+              cpuFraction: 0.1,
+              memoryFraction: 0.4,
+            ),
+            GuestMetricPoint(
+              timestamp: DateTime.utc(2026, 11, 5, 13),
+              cpuFraction: 0.3,
+              memoryFraction: 0.6,
+            ),
+          ],
+          malformedRecords: 1,
+        );
   }
 }
 
@@ -756,6 +758,119 @@ void main() {
     expect(find.textContaining('Latest 30.0%'), findsNothing);
     expect(find.text('Web'), findsNothing);
     expect(find.text('Guest unavailable'), findsOneWidget);
+  });
+
+  testWidgets('guest data table expires when its guest disappears', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final controller =
+        _GuestMetricController(
+            ProfileRepository(
+              await SharedPreferences.getInstance(),
+              _EmptyVault(),
+            ),
+          )
+          ..sampleOverride = GuestMetricSeries(
+            points: [
+              GuestMetricPoint(
+                timestamp: DateTime.utc(2026, 11, 5, 12),
+                cpuFraction: 0,
+              ),
+            ],
+          );
+    addTearDown(controller.dispose);
+    controller.active = const ConnectionProfile(
+      id: 'a',
+      name: 'A',
+      endpoint: 'https://lab.example',
+    );
+    final inventory = Inventory.fromResources([
+      {
+        'type': 'qemu',
+        'node': 'pve1',
+        'vmid': 101,
+        'name': 'Sample VM',
+        'status': 'running',
+      },
+    ]);
+    controller.inventory = inventory;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: GuestPage(
+          controller: controller,
+          guest: inventory.guests.single,
+          profileId: 'a',
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('guest-sections-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('guest-section-3')));
+    await tester.pumpAndSettle();
+    expect(controller.requestedTimeframes, isEmpty);
+    final scroll = find.descendant(
+      of: find.byKey(const Key('guest-metrics-list')),
+      matching: find.byType(Scrollable),
+    );
+    final load = find.text('Load history');
+    await tester.scrollUntilVisible(load, 140, scrollable: scroll);
+    await tester.pumpAndSettle();
+    await tester.tap(load);
+    await tester.pumpAndSettle();
+
+    final cpu = find.text('1 of 1 usable timestamps report CPU');
+    await tester.scrollUntilVisible(cpu, 140, scrollable: scroll);
+    expect(cpu, findsOneWidget);
+    expect(find.textContaining('Latest 0.0%'), findsOneWidget);
+
+    final table = find.byKey(const ValueKey('sparkline-table-CPU average'));
+    await tester.scrollUntilVisible(table, 160, scrollable: scroll);
+    await tester.pumpAndSettle();
+    await Scrollable.ensureVisible(tester.element(table), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(table);
+    await tester.pumpAndSettle();
+    final rows = find.byKey(const ValueKey('sparkline-data-CPU average'));
+    expect(rows, findsOneWidget);
+    expect(
+      find.descendant(of: rows, matching: find.text('0.0%')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+
+    controller.inventory = Inventory.fromResources([]);
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(rows, findsNothing);
+    expect(find.text('History no longer available'), findsOneWidget);
+    controller.inventory = inventory;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(rows, findsNothing);
+    expect(find.text('History no longer available'), findsOneWidget);
+    controller.inventory = Inventory.fromResources([]);
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close data table'));
+    await tester.pumpAndSettle();
+    final unavailable = find.text('History unavailable');
+    await tester.scrollUntilVisible(unavailable, 140, scrollable: scroll);
+    expect(unavailable, findsOneWidget);
+    expect(table, findsNothing);
+    expect(find.textContaining('Latest 0.0%'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -3351,7 +3466,9 @@ void main() {
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
+      var now = DateTime.now();
       final controller = AppController(
+        inventoryClock: () => now,
         repository: ProfileRepository(prefs, _EmptyVault()),
       );
       addTearDown(controller.dispose);
@@ -3372,6 +3489,7 @@ void main() {
           'diskread': 1073741824,
         },
       ]);
+      now = controller.inventory!.fetchedAt;
       await tester.pumpWidget(
         MaterialApp(
           home: GuestPage(
@@ -3393,8 +3511,22 @@ void main() {
       expect(find.textContaining('Received: 1.0 MiB'), findsOneWidget);
       expect(find.textContaining('Sent: 0 B'), findsOneWidget);
       expect(find.textContaining('Read: 1.0 GiB'), findsOneWidget);
-      expect(find.textContaining('Written: —'), findsOneWidget);
+      expect(find.textContaining('Written: Not reported'), findsOneWidget);
       expect(find.textContaining('not live transfer rates'), findsOneWidget);
+
+      expect(find.text('Latest reported counters'), findsOneWidget);
+      controller.refreshing = true;
+      controller.notifyListeners();
+      await tester.pump();
+      expect(find.text('Refreshing inventory'), findsOneWidget);
+      expect(find.text('Sent: 0 B'), findsOneWidget);
+      controller.refreshing = false;
+      now = now.add(const Duration(minutes: 3));
+      controller.notifyListeners();
+      await tester.pump();
+      expect(find.text('Last observed counters'), findsOneWidget);
+      expect(find.text('Sent: 0 B'), findsOneWidget);
+      expect(find.text('Written: Not reported'), findsOneWidget);
 
       controller.active = const ConnectionProfile(
         id: 'b',

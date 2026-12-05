@@ -386,6 +386,7 @@ class SparklineCard extends StatelessWidget {
     this.color,
     this.axisLabel = 'Usage (%)',
     this.timeframeLabel,
+    this.tableScope,
   }) : assert(timestamps == null || timestamps.length == values.length);
 
   final String title;
@@ -397,6 +398,7 @@ class SparklineCard extends StatelessWidget {
   final Color? color;
   final String axisLabel;
   final String? timeframeLabel;
+  final ({Listenable changes, bool Function() isCurrent})? tableScope;
 
   String _timestampLabel(DateTime timestamp) {
     final value = timestamp.toUtc();
@@ -407,11 +409,42 @@ class SparklineCard extends StatelessWidget {
 
   Future<void> _showDataTable(BuildContext context) async {
     final sampleTimes = timestamps;
-    if (sampleTimes == null || sampleTimes.length != values.length) return;
+    final scope = tableScope;
+    if (sampleTimes == null ||
+        sampleTimes.length != values.length ||
+        scope?.isCurrent() == false) {
+      return;
+    }
+    var expired = false;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (sheetContext) => SafeArea(
+      builder: (sheetContext) {
+        if (scope == null) return _dataTable(sheetContext, sampleTimes);
+        return ListenableBuilder(
+          listenable: scope.changes,
+          builder: (context, _) {
+            expired = expired || !scope.isCurrent();
+            if (!expired) return _dataTable(sheetContext, sampleTimes);
+            return SafeArea(
+              child: ListTile(
+                title: const Text('History no longer available'),
+                subtitle: const Text('The guest or connection changed.'),
+                trailing: IconButton(
+                  tooltip: 'Close data table',
+                  onPressed: () => Navigator.of(sheetContext).pop(),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _dataTable(BuildContext sheetContext, List<DateTime> sampleTimes) =>
+      SafeArea(
         child: SizedBox(
           height: MediaQuery.sizeOf(sheetContext).height * 0.72,
           child: Column(
@@ -451,9 +484,7 @@ class SparklineCard extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
+      );
 
   @override
   Widget build(BuildContext context) {

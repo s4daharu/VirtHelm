@@ -45,6 +45,7 @@ class _GuestPageState extends State<GuestPage> {
   bool loadingMetrics = false;
   GuestMetricTimeframe metricTimeframe = GuestMetricTimeframe.hour;
   GuestMetricSeries? metricSeries;
+  DateTime? _metricsLoadedAt;
   String? metricError;
   int? comparisonPeer;
   String? comparisonPeerNode;
@@ -169,9 +170,10 @@ class _GuestPageState extends State<GuestPage> {
         guest: guest,
         timeframe: metricTimeframe,
       );
-      if (!mounted || !_currentSession) return;
+      if (!mounted || currentGuest() == null) return;
       setState(() {
         metricSeries = result;
+        _metricsLoadedAt = result == null ? null : DateTime.now();
         if (result == null) {
           metricError =
               'Guest performance data is no longer current. Refresh and reopen this guest.';
@@ -181,12 +183,14 @@ class _GuestPageState extends State<GuestPage> {
       if (!mounted || !_currentSession) return;
       setState(() {
         metricSeries = null;
+        _metricsLoadedAt = null;
         metricError = error.message;
       });
     } catch (_) {
       if (!mounted || !_currentSession) return;
       setState(() {
         metricSeries = null;
+        _metricsLoadedAt = null;
         metricError = 'Could not load guest performance history.';
       });
     } finally {
@@ -201,6 +205,7 @@ class _GuestPageState extends State<GuestPage> {
     setState(() {
       metricTimeframe = value;
       metricSeries = null;
+      _metricsLoadedAt = null;
       metricError = null;
       comparisonPeer = null;
       comparisonPeerNode = null;
@@ -2322,8 +2327,14 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
-  Widget _metricsTab() {
-    final points = metricSeries?.points ?? const <GuestMetricPoint>[];
+  Widget _metricsTab(Guest? guest) {
+    final series = guest == null ? null : metricSeries;
+    final tableScope = (
+      changes: widget.controller,
+      isCurrent: () =>
+          mounted && currentGuest() != null && identical(metricSeries, series),
+    );
+    final points = series?.points ?? const <GuestMetricPoint>[];
     final cpuPoints = points
         .where((point) => point.cpuFraction != null)
         .toList(growable: false);
@@ -2358,10 +2369,7 @@ class _GuestPageState extends State<GuestPage> {
               ChoiceChip(
                 label: Text(timeframe.label),
                 selected: metricTimeframe == timeframe,
-                onSelected:
-                    currentGuest() == null ||
-                        loadingMetrics ||
-                        comparisonLoading
+                onSelected: guest == null || loadingMetrics || comparisonLoading
                     ? null
                     : (_) => selectMetricTimeframe(timeframe),
               ),
@@ -2371,8 +2379,7 @@ class _GuestPageState extends State<GuestPage> {
         Align(
           alignment: Alignment.centerLeft,
           child: FilledButton.tonalIcon(
-            onPressed:
-                currentGuest() == null || loadingMetrics || comparisonLoading
+            onPressed: guest == null || loadingMetrics || comparisonLoading
                 ? null
                 : loadMetrics,
             icon: loadingMetrics
@@ -2382,28 +2389,48 @@ class _GuestPageState extends State<GuestPage> {
                   )
                 : const Icon(Icons.show_chart_rounded),
             label: Text(
-              metricSeries == null ? 'Load history' : 'Refresh history',
+              loadingMetrics
+                  ? 'Loading history…'
+                  : series == null
+                  ? 'Load history'
+                  : 'Refresh history',
             ),
           ),
         ),
-        if (metricError != null) ...[
+        if (guest == null) ...[
+          const SizedBox(height: 10),
+          const MessageCard(
+            title: 'History unavailable',
+            text: 'This guest is not visible in the current inventory.',
+          ),
+        ],
+        if (guest != null && metricError != null) ...[
           const SizedBox(height: 10),
           Text(
             metricError!,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         ],
-        if (metricSeries != null) ...[
+        if (series != null) ...[
           const SizedBox(height: 10),
-          Text(
-            '${metricSeries!.points.length} usable samples'
-            '${metricSeries!.malformedRecords > 0 ? ' • ${metricSeries!.malformedRecords} malformed ignored' : ''}'
-            '${metricSeries!.truncated ? ' • response truncated locally' : ''}',
-            style: Theme.of(context).textTheme.bodySmall,
+          MessageCard(
+            key: const Key('guest-metrics-coverage'),
+            title: loadingMetrics
+                ? 'Previous history read'
+                : '${metricTimeframe.label} history',
+            text: [
+              '${points.length} usable samples',
+              if (series.malformedRecords > 0)
+                '${series.malformedRecords} malformed ignored',
+              if (series.truncated) 'Response truncated locally',
+              if (_metricsLoadedAt != null)
+                'Loaded ${formatAge(_metricsLoadedAt!)}',
+            ].join('\n'),
+            icon: Icons.query_stats_outlined,
           ),
           if (_comparisonPeers().isNotEmpty || comparisonPeer != null) ...[
             const SizedBox(height: 8),
-            _comparisonCard(metricSeries!),
+            _comparisonCard(series),
           ],
           const SizedBox(height: 8),
           SparklineCard(
@@ -2413,6 +2440,9 @@ class _GuestPageState extends State<GuestPage> {
             timestamps: cpuPoints.map((point) => point.timestamp).toList(),
             summary: fractionRangeSummary(cpuHistory),
             axisLabel: 'CPU usage (%)',
+            tableScope: tableScope,
+            secondaryText:
+                '${cpuPoints.length} of ${points.length} usable timestamps report CPU',
             timeframeLabel: metricTimeframe.label,
           ),
           const SizedBox(height: 8),
@@ -2423,6 +2453,9 @@ class _GuestPageState extends State<GuestPage> {
             timestamps: memoryPoints.map((point) => point.timestamp).toList(),
             summary: fractionRangeSummary(memoryHistory),
             axisLabel: 'Memory usage (%)',
+            tableScope: tableScope,
+            secondaryText:
+                '${memoryPoints.length} of ${points.length} usable timestamps report memory',
             timeframeLabel: metricTimeframe.label,
           ),
         ],
@@ -2846,40 +2879,86 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
-  Widget _ioTab(Guest? guest) => _tabList(
-    key: const Key('guest-io-list'),
-    children: [
-      Text('Guest I/O counters', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 6),
-      Text(
-        'Cumulative bytes reported since the guest started, '
-        'not live transfer rates. Counters may reset or be unavailable.',
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
-      const SizedBox(height: 8),
-      Card(
-        child: ListTile(
-          title: const Text('Network traffic'),
-          subtitle: Text(
-            'Received: ${formatBytes(guest?.netIn)}\n'
-            'Sent: ${formatBytes(guest?.netOut)}',
-          ),
-          leading: const Icon(Icons.swap_vert_rounded),
+  Widget _ioTab(Guest? guest) {
+    final controller = widget.controller;
+    final theme = Theme.of(context);
+    final inventory = controller.inventory;
+    final current = controller.isInventoryFresh && !controller.refreshing;
+    Widget group(
+      String title,
+      IconData icon,
+      List<(String, int?)> reads,
+    ) => Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 20, color: theme.colorScheme.onSurfaceVariant),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(title, style: theme.textTheme.titleMedium),
+                ),
+              ],
+            ),
+            for (final (label, bytes) in reads) ...[
+              const Divider(height: 20),
+              Text(
+                '$label: ${bytes == null ? 'Not reported' : formatBytes(bytes)}',
+                style: theme.textTheme.bodyMedium,
+              ),
+            ],
+          ],
         ),
       ),
-      const SizedBox(height: 8),
-      Card(
-        child: ListTile(
-          title: const Text('Disk I/O'),
-          subtitle: Text(
-            'Read: ${formatBytes(guest?.diskRead)}\n'
-            'Written: ${formatBytes(guest?.diskWrite)}',
-          ),
-          leading: const Icon(Icons.storage_rounded),
+    );
+
+    return _tabList(
+      key: const Key('guest-io-list'),
+      children: [
+        const SectionHeading(title: 'Guest I/O counters'),
+        const SizedBox(height: 6),
+        Text(
+          'Cumulative byte totals, not live transfer rates. Counters may reset.',
+          style: theme.textTheme.bodySmall,
         ),
-      ),
-    ],
-  );
+        const SizedBox(height: 10),
+        if (guest == null)
+          const MessageCard(
+            title: 'Counters unavailable',
+            text: 'This guest is not visible in the current inventory.',
+          )
+        else ...[
+          MessageCard(
+            key: const Key('guest-io-observation'),
+            title: controller.refreshing
+                ? 'Refreshing inventory'
+                : !current
+                ? 'Last observed counters'
+                : inventory!.malformedGuestRecords > 0
+                ? 'Counters from partial inventory'
+                : 'Latest reported counters',
+            text: 'Observed ${formatAge(inventory!.fetchedAt)}.',
+            icon: current
+                ? Icons.monitor_heart_outlined
+                : Icons.history_rounded,
+          ),
+          const SizedBox(height: 8),
+          group('Network traffic', Icons.swap_vert_rounded, [
+            ('Received', guest.netIn),
+            ('Sent', guest.netOut),
+          ]),
+          const SizedBox(height: 8),
+          group('Disk I/O', Icons.storage_rounded, [
+            ('Read', guest.diskRead),
+            ('Written', guest.diskWrite),
+          ]),
+        ],
+      ],
+    );
+  }
 
   Widget _restoreResultCard(GuestRestorePlanPreflight plan) {
     final theme = Theme.of(context);
@@ -3800,7 +3879,7 @@ class _GuestPageState extends State<GuestPage> {
               _overviewTab(guest, guardReason: guardReason),
               _accessTab(guest),
               _configurationTab(guest),
-              _metricsTab(),
+              _metricsTab(guest),
               _ioTab(guest),
               _recoveryTab(guest),
             ],
