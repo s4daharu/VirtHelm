@@ -4,7 +4,7 @@ import '../core/capacity_review.dart';
 import '../core/models.dart';
 import 'components.dart';
 
-/// Non-interactive and never shown as live advice for stale/partial reads.
+/// Snapshot-only observations; unavailable for stale or partial reads.
 class CapacityReviewSection extends StatelessWidget {
   const CapacityReviewSection({
     super.key,
@@ -29,70 +29,103 @@ class CapacityReviewSection extends StatelessWidget {
       children: [
         const SectionHeading(
           title: 'Capacity review',
-          trailing: 'LOCAL • READ ONLY',
+          trailing: 'SNAPSHOT ONLY',
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         if (review == null)
           const MessageCard(
+            title: 'Current capacity unavailable',
             text:
                 'Capacity review is unavailable until a fresh, complete '
-                'foreground inventory and storage read succeeds. '
-                'Cached or partial data cannot establish current usage.',
+                'foreground inventory and storage read succeeds.',
           )
         else ...[
-          Text(
-            'Snapshot-only indicators at 85% usage or above. '
-            'No trend, forecast, storage aggregation or automatic action.',
-            style: theme.textTheme.bodySmall,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '${review.usableMeasurements} usable measurements • '
-            '${review.missingMeasurements} missing or ambiguous'
-            '${review.truncated ? ' • candidate scan capped' : ''}',
-            style: theme.textTheme.labelSmall,
-          ),
-          const SizedBox(height: 8),
           if (review.usableMeasurements == 0)
             const MessageCard(
-              text:
-                  'No usable capacity measurements in this snapshot. '
-                  'Missing metrics must not be treated as healthy.',
+              title: 'No usable capacity measurements',
+              text: 'Missing metrics must not be treated as healthy.',
             )
           else if (review.signals.isEmpty)
             const MessageCard(
-              text:
-                  'No elevated usage in the usable measurements. '
-                  'This is not a health assessment or a prediction; '
-                  'unavailable and unscanned resources are unknown.',
+              title: 'No elevated readings in the sample',
+              text: 'Unread or unscanned resources are still unknown.',
             )
           else ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Showing ${review.signals.length} elevated '
+                '${review.signals.length == 1 ? 'reading' : 'readings'}.',
+                key: const Key('capacity-signals-shown'),
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
             for (var index = 0; index < review.signals.length; index++) ...[
-              Card(
+              _CapacitySignalCard(
                 key: Key('capacity-signal-$index'),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${review.signals[index].metric.label} • ${review.signals[index].resource}',
-                        style: theme.textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        '${review.signals[index].percentage} used in this snapshot. '
-                        'Review the resource manually; no action was taken.',
-                      ),
-                    ],
-                  ),
-                ),
+                signal: review.signals[index],
               ),
               const SizedBox(height: 6),
             ],
           ],
+          ExpansionTile(
+            key: const Key('capacity-review-coverage'),
+            tilePadding: EdgeInsets.zero,
+            leading: const Icon(Icons.info_outline_rounded),
+            title: const Text('Coverage and limits'),
+            subtitle: Text(
+              '${review.usableMeasurements} measured • '
+              '${review.missingMeasurements} missing or ambiguous'
+              '${review.truncated ? ' • scan capped' : ''}',
+            ),
+            children: const [
+              Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'Shows up to five readings at 85% usage or above, '
+                  'highest first. This is not a health assessment. '
+                  'No trend, forecast, storage aggregation, or automatic action.',
+                ),
+              ),
+            ],
+          ),
         ],
       ],
+    );
+  }
+}
+
+class _CapacitySignalCard extends StatelessWidget {
+  const _CapacitySignalCard({super.key, required this.signal});
+
+  final CapacitySignal signal;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(signal.metric.label, style: theme.textTheme.labelMedium),
+            const SizedBox(height: 4),
+            Text(signal.resource, style: theme.textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text('${signal.percentage} used in this snapshot'),
+            const SizedBox(height: 8),
+            ExcludeSemantics(
+              child: LinearProgressIndicator(
+                value: signal.fraction,
+                minHeight: 5,
+                borderRadius: BorderRadius.circular(8),
+                color: theme.colorScheme.tertiary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
