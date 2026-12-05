@@ -59,6 +59,8 @@ class AppController extends ChangeNotifier {
   OfflineInventorySnapshot? _cachedInventory;
   bool offlineOverviewEnabled = false;
   bool offlineInventoryEnabled = false;
+  Object? _offlineCacheScope;
+  int _offlineAuthEpoch = 0;
 
   bool _validOfflineObservation(DateTime fetchedAt, Duration maxAge) {
     final age = _inventoryClock().difference(fetchedAt);
@@ -1635,6 +1637,28 @@ class AppController extends ChangeNotifier {
     return true;
   }
 
+  bool Function() _offlineCacheWriteGuard(
+    String profileId,
+    Inventory observation,
+  ) {
+    final generation = _generation;
+    final networkEpoch = _networkEpoch;
+    final authEpoch = _offlineAuthEpoch;
+    final scope = _offlineCacheScope ?? repository.offlineCacheScope(profileId);
+    // Evaluated in the repository's serialized write queue, not just when a
+    // caller enqueues work behind a profile edit or another preference write.
+    return () =>
+        !_disposed &&
+        generation == _generation &&
+        networkEpoch == _networkEpoch &&
+        authEpoch == _offlineAuthEpoch &&
+        active?.id == profileId &&
+        deviceNetworkState != DeviceNetworkState.unavailable &&
+        message == null &&
+        identical(inventory, observation) &&
+        identical(scope, repository.offlineCacheScope(profileId));
+  }
+
   Future<void> setOfflineOverviewEnabled(bool enabled) async {
     final profileId = active?.id;
     if (_disposed || profileId == null) return;
@@ -1645,9 +1669,11 @@ class AppController extends ChangeNotifier {
       cachedOverview = null;
     } else if (isInventoryWriteSafe) {
       try {
+        final observation = inventory!;
         await repository.saveOfflineOverview(
           profileId,
-          OfflineOverview.fromInventory(inventory!),
+          OfflineOverview.fromInventory(observation),
+          canWrite: _offlineCacheWriteGuard(profileId, observation),
         );
       } catch (_) {
         // Cache persistence is optional; never change live authorization.
@@ -1665,12 +1691,18 @@ class AppController extends ChangeNotifier {
     if (!enabled) {
       cachedInventory = null;
     } else if (isInventoryWriteSafe) {
-      final snapshot = OfflineInventorySnapshot.fromInventory(inventory!);
+      final observation = inventory!;
+      final guard = _offlineCacheWriteGuard(profileId, observation);
+      final snapshot = OfflineInventorySnapshot.fromInventory(observation);
       try {
         if (snapshot == null) {
-          await repository.clearOfflineInventory(profileId);
+          await repository.clearOfflineInventory(profileId, canWrite: guard);
         } else {
-          await repository.saveOfflineInventory(profileId, snapshot);
+          await repository.saveOfflineInventory(
+            profileId,
+            snapshot,
+            canWrite: guard,
+          );
         }
       } catch (_) {
         // The detailed offline list is display-only optional metadata.
@@ -1682,18 +1714,15 @@ class AppController extends ChangeNotifier {
   Future<void> _clearOfflineAfterAuth(int generation) async {
     if (_disposed || generation != _generation) return;
     final profileId = active?.id;
+    _offlineAuthEpoch++;
     cachedOverview = null;
     cachedInventory = null;
     if (profileId == null) return;
+    final scope = _offlineCacheScope ?? repository.offlineCacheScope(profileId);
     try {
-      await repository.clearOfflineOverview(profileId);
+      await repository.clearOfflineCaches(profileId, scope: scope);
     } catch (_) {
-      // Cached data is hidden for this session even if deletion fails.
-    }
-    try {
-      await repository.clearOfflineInventory(profileId);
-    } catch (_) {
-      // Detailed stale identities stay hidden after authentication loss.
+      // In-memory snapshots are already invalidated even if local I/O fails.
     }
   }
 
@@ -2050,6 +2079,7 @@ class AppController extends ChangeNotifier {
     _gatewayValidated = false;
     _coldTransportRetry = false;
     active = profile;
+    _offlineCacheScope = repository.offlineCacheScope(profile.id);
     offlineOverviewEnabled = repository.offlineOverviewEnabled(profile.id);
     offlineInventoryEnabled = repository.offlineInventoryEnabled(profile.id);
     cachedOverview = null;
@@ -2202,6 +2232,7 @@ class AppController extends ChangeNotifier {
     if (_disposed || gateway == null) return;
     final generation = _generation;
     final networkEpoch = _networkEpoch;
+    final authEpoch = _offlineAuthEpoch;
     final profileId = active?.id;
     refreshing = true;
     _notify();
@@ -2209,6 +2240,7 @@ class AppController extends ChangeNotifier {
       final next = await gateway.inventory();
       if (generation != _generation ||
           networkEpoch != _networkEpoch ||
+          authEpoch != _offlineAuthEpoch ||
           _disposed ||
           deviceNetworkState == DeviceNetworkState.unavailable) {
         return;
@@ -2230,6 +2262,7 @@ class AppController extends ChangeNotifier {
       ]);
       if (generation != _generation ||
           networkEpoch != _networkEpoch ||
+          authEpoch != _offlineAuthEpoch ||
           _disposed) {
         return;
       }
@@ -2240,42 +2273,46 @@ class AppController extends ChangeNotifier {
           deviceNetworkState != DeviceNetworkState.unavailable) {
         _requiresRecovery = false;
       }
-      // Save only a clean, fully authenticated live inventory. Supplemental
-      // 401s must not refresh a cache belonging to a revoked credential.
+      // Bind both writes to the same authenticated observation, including
+      // when waiting for the counts write yields to a connection change.
       if (profileId != null &&
-          offlineOverviewEnabled &&
-          deviceNetworkState != DeviceNetworkState.unavailable &&
           message == null &&
           next.malformedGuestRecords == 0) {
-        try {
-          await repository.saveOfflineOverview(
-            profileId,
-            OfflineOverview.fromInventory(next),
-          );
-        } catch (_) {
-          // Offline display is optional; cache failures cannot make live
-          // inventory appear unsafe or block normal read operations.
-        }
-      }
-      if (profileId != null &&
-          offlineInventoryEnabled &&
-          deviceNetworkState != DeviceNetworkState.unavailable &&
-          message == null &&
-          next.malformedGuestRecords == 0) {
-        try {
-          final snapshot = OfflineInventorySnapshot.fromInventory(next);
-          if (snapshot == null) {
-            await repository.clearOfflineInventory(profileId);
-          } else {
-            await repository.saveOfflineInventory(profileId, snapshot);
+        final guard = _offlineCacheWriteGuard(profileId, next);
+        if (offlineOverviewEnabled && guard()) {
+          try {
+            await repository.saveOfflineOverview(
+              profileId,
+              OfflineOverview.fromInventory(next),
+              canWrite: guard,
+            );
+          } catch (_) {
+            // Optional cache I/O cannot block normal live reads.
           }
-        } catch (_) {
-          // Detailed stale browsing is optional and never authorizes reads or
-          // mutations. Cache failures cannot affect the live session.
+        }
+        if (offlineInventoryEnabled && guard()) {
+          try {
+            final snapshot = OfflineInventorySnapshot.fromInventory(next);
+            if (snapshot == null) {
+              await repository.clearOfflineInventory(
+                profileId,
+                canWrite: guard,
+              );
+            } else {
+              await repository.saveOfflineInventory(
+                profileId,
+                snapshot,
+                canWrite: guard,
+              );
+            }
+          } catch (_) {
+            // Optional display data never changes live authorization.
+          }
         }
       }
       if (generation == _generation &&
           networkEpoch == _networkEpoch &&
+          authEpoch == _offlineAuthEpoch &&
           !_disposed &&
           deviceNetworkState != DeviceNetworkState.unavailable) {
         // Only a complete authenticated snapshot can move missing signals
@@ -2297,6 +2334,7 @@ class AppController extends ChangeNotifier {
               );
         if (generation != _generation ||
             networkEpoch != _networkEpoch ||
+            authEpoch != _offlineAuthEpoch ||
             _disposed ||
             deviceNetworkState == DeviceNetworkState.unavailable) {
           return;
@@ -2318,7 +2356,11 @@ class AppController extends ChangeNotifier {
         }
       }
     } catch (e) {
-      if (generation != _generation || _disposed) return;
+      if (generation != _generation ||
+          authEpoch != _offlineAuthEpoch ||
+          _disposed) {
+        return;
+      }
       message = e is PveFailure ? e.message : 'Unable to refresh inventory.';
       if (e is PveFailure && e.status == 401) {
         await _clearOfflineAfterAuth(generation);
@@ -4618,6 +4660,7 @@ class AppController extends ChangeNotifier {
       _gateway = null;
       _gatewayValidated = false;
       _coldTransportRetry = false;
+      _offlineCacheScope = null;
       active = null;
       _favoriteGuests = const {};
       guestSavedViews = [];

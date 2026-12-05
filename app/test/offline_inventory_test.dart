@@ -339,6 +339,51 @@ void main() {
     },
   );
 
+  test(
+    'old cache writes and purges cannot cross a configuration edit',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final repo = ProfileRepository(prefs, _Vault());
+      await repo.save(profile, credentials);
+      await repo.setOfflineInventoryEnabled(profile.id, true);
+      await repo.setOfflineOverviewEnabled(profile.id, true);
+      final inventory = liveInventory(DateTime.now());
+      final details = OfflineInventorySnapshot.fromInventory(inventory)!;
+      final counts = OfflineOverview.fromInventory(inventory);
+      final oldScope = repo.offlineCacheScope(profile.id);
+      bool oldSession() =>
+          identical(oldScope, repo.offlineCacheScope(profile.id));
+      expect(oldSession(), isTrue);
+      final editing = repo.updateConfigurationMetadata(profile);
+      final lateDetails = repo.saveOfflineInventory(
+        profile.id,
+        details,
+        canWrite: oldSession,
+      );
+      final lateCounts = repo.saveOfflineOverview(
+        profile.id,
+        counts,
+        canWrite: oldSession,
+      );
+      await Future.wait([editing, lateDetails, lateCounts]);
+      expect(oldSession(), isFalse);
+      expect(repo.readOfflineOverview(profile.id), isNull);
+      expect(repo.readOfflineInventory(profile.id), isNull);
+
+      final newScope = repo.offlineCacheScope(profile.id);
+      await repo.saveOfflineInventory(profile.id, details);
+      await repo.saveOfflineOverview(profile.id, counts);
+      await repo.clearOfflineCaches(profile.id, scope: oldScope);
+      expect(repo.readOfflineOverview(profile.id), isNotNull);
+      expect(repo.readOfflineInventory(profile.id), isNotNull);
+      await repo.clearOfflineCaches(profile.id, scope: newScope);
+      expect(repo.readOfflineOverview(profile.id), isNull);
+      expect(repo.readOfflineInventory(profile.id), isNull);
+      expect(repo.offlineOverviewEnabled(profile.id), isTrue);
+      expect(repo.offlineInventoryEnabled(profile.id), isTrue);
+    },
+  );
+
   testWidgets(
     'open Home stops showing identities and then counts at their deadlines',
     (tester) async {

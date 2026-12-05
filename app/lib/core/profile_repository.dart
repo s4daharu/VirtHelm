@@ -68,6 +68,11 @@ class ProfileRepository {
   static const _offlineInventoryEnabledPrefix = 'offline_inventory_enabled_v1:';
   static const _offlineInventoryPrefix = 'offline_inventory_v1:';
   Future<void> _writes = Future<void>.value();
+  final _offlineCacheScopes = <String, Object>{};
+
+  /// Memory-only marker for the currently saved endpoint and credentials.
+  Object offlineCacheScope(String profileId) =>
+      _offlineCacheScopes.putIfAbsent(profileId, Object.new);
 
   // A vault operation can yield before metadata is written. Serialize local
   // mutations so overlapping saves/deletes cannot overwrite a stale snapshot.
@@ -398,22 +403,23 @@ class ProfileRepository {
         }
       });
 
-  Future<void> saveOfflineOverview(String profileId, OfflineOverview summary) =>
-      _mutate(() async {
-        if (!offlineOverviewEnabled(profileId) ||
-            !readProfiles().any((profile) => profile.id == profileId) ||
-            OfflineOverview.fromJson(summary.toJson()) == null) {
-          return;
-        }
-        final raw = jsonEncode(summary.toJson());
-        if (raw.length > 512) return;
-        if (!await _prefs.setString(_offlineCountsKey(profileId), raw)) {
-          throw StateError('Could not save offline overview.');
-        }
-      });
-
-  Future<void> clearOfflineOverview(String profileId) =>
-      _mutate(() => _clearOfflineOverview(profileId));
+  Future<void> saveOfflineOverview(
+    String profileId,
+    OfflineOverview summary, {
+    bool Function()? canWrite,
+  }) => _mutate(() async {
+    if (canWrite?.call() == false ||
+        !offlineOverviewEnabled(profileId) ||
+        !readProfiles().any((profile) => profile.id == profileId) ||
+        OfflineOverview.fromJson(summary.toJson()) == null) {
+      return;
+    }
+    final raw = jsonEncode(summary.toJson());
+    if (raw.length > 512) return;
+    if (!await _prefs.setString(_offlineCountsKey(profileId), raw)) {
+      throw StateError('Could not save offline overview.');
+    }
+  });
 
   Future<void> _clearOfflineOverview(String profileId) async {
     if (!await _prefs.remove(_offlineCountsKey(profileId))) {
@@ -510,9 +516,11 @@ class ProfileRepository {
 
   Future<void> saveOfflineInventory(
     String profileId,
-    OfflineInventorySnapshot snapshot,
-  ) => _mutate(() async {
-    if (!offlineInventoryEnabled(profileId) ||
+    OfflineInventorySnapshot snapshot, {
+    bool Function()? canWrite,
+  }) => _mutate(() async {
+    if (canWrite?.call() == false ||
+        !offlineInventoryEnabled(profileId) ||
         !readProfiles().any((profile) => profile.id == profileId) ||
         OfflineInventorySnapshot.fromJson(snapshot.toJson()) == null) {
       return;
@@ -527,8 +535,24 @@ class ProfileRepository {
     }
   });
 
-  Future<void> clearOfflineInventory(String profileId) =>
-      _mutate(() => _clearOfflineInventory(profileId));
+  Future<void> clearOfflineInventory(
+    String profileId, {
+    bool Function()? canWrite,
+  }) => _mutate(() async {
+    if (canWrite?.call() == false) return;
+    await _clearOfflineInventory(profileId);
+  });
+
+  /// Both erasures occupy one queue slot, ahead of any newer observation.
+  Future<void> clearOfflineCaches(String profileId, {required Object scope}) =>
+      _mutate(() async {
+        if (!identical(_offlineCacheScopes[profileId], scope)) return;
+        try {
+          await _clearOfflineOverview(profileId);
+        } finally {
+          await _clearOfflineInventory(profileId);
+        }
+      });
 
   Future<void> _clearOfflineInventory(String profileId) async {
     if (!await _prefs.remove(_offlineInventoryKey(profileId))) {
@@ -995,25 +1019,31 @@ class ProfileRepository {
         }
         final previousCredentials = await vault.retrieve(profile.id);
         final nextProfiles = [...profiles]..[index] = profile;
-        // Even a same-endpoint token/ACL change must invalidate old offline
-        // observations before the credential/profile identity is replaced.
-        await _clearOfflineOverview(profile.id);
-        await _clearOfflineInventory(profile.id);
         try {
-          await vault.store(profile.id, credentials);
-          await _writeProfiles(nextProfiles);
-        } catch (error, stackTrace) {
+          // Even a same-endpoint token/ACL change must invalidate old offline
+          // observations before the credential/profile identity is replaced.
+          await _clearOfflineOverview(profile.id);
+          await _clearOfflineInventory(profile.id);
           try {
-            if (previousCredentials == null) {
-              await vault.remove(profile.id);
-            } else {
-              await vault.store(profile.id, previousCredentials);
-            }
-          } catch (_) {}
-          try {
-            await _writeProfiles(profiles);
-          } catch (_) {}
-          Error.throwWithStackTrace(error, stackTrace);
+            await vault.store(profile.id, credentials);
+            await _writeProfiles(nextProfiles);
+          } catch (error, stackTrace) {
+            try {
+              if (previousCredentials == null) {
+                await vault.remove(profile.id);
+              } else {
+                await vault.store(profile.id, previousCredentials);
+              }
+            } catch (_) {}
+            try {
+              await _writeProfiles(profiles);
+            } catch (_) {}
+            Error.throwWithStackTrace(error, stackTrace);
+          }
+        } finally {
+          // Also invalidate sessions opened while the edit was in flight,
+          // even if the platform write or its rollback did not complete.
+          _offlineCacheScopes.remove(profile.id);
         }
       });
 
@@ -1024,9 +1054,13 @@ class ProfileRepository {
         final profiles = readProfiles();
         final index = profiles.indexWhere((item) => item.id == profile.id);
         if (index < 0) throw StateError('Connection no longer exists.');
-        await _clearOfflineOverview(profile.id);
-        await _clearOfflineInventory(profile.id);
-        await _writeProfiles([...profiles]..[index] = profile);
+        try {
+          await _clearOfflineOverview(profile.id);
+          await _clearOfflineInventory(profile.id);
+          await _writeProfiles([...profiles]..[index] = profile);
+        } finally {
+          _offlineCacheScopes.remove(profile.id);
+        }
       });
 
   Future<void> updateMetadata(ConnectionProfile profile) => _mutate(() async {
@@ -1053,8 +1087,12 @@ class ProfileRepository {
         .where((profile) => profile.id != id)
         .toList();
     // Delete the encrypted token first; failure stops profile removal.
-    await vault.remove(id);
-    await _writeProfiles(remaining);
+    try {
+      await vault.remove(id);
+      await _writeProfiles(remaining);
+    } finally {
+      _offlineCacheScopes.remove(id);
+    }
     // Favorites contain no credentials and are secondary metadata. Once the
     // token and profile metadata are gone, stale favorite cleanup must not
     // turn a successful security-sensitive deletion into a reported failure.

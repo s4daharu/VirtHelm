@@ -9,6 +9,7 @@ import 'package:virthelm/core/app_preferences.dart';
 import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/guest_saved_view.dart';
 import 'package:virthelm/core/models.dart';
+import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
 import 'package:virthelm/ui/shell.dart';
@@ -71,6 +72,27 @@ class _FailNextStoreVault extends _Vault {
       failNextStore = false;
       throw StateError('Failed after replacement write');
     }
+  }
+}
+
+class _PausedOfflineRepository extends ProfileRepository {
+  _PausedOfflineRepository(super.prefs, super.vault);
+
+  final countsSaved = Completer<void>();
+  final resume = Completer<void>();
+  bool pause = false;
+
+  @override
+  Future<void> saveOfflineOverview(
+    String profileId,
+    OfflineOverview summary, {
+    bool Function()? canWrite,
+  }) async {
+    await super.saveOfflineOverview(profileId, summary, canWrite: canWrite);
+    if (!pause) return;
+    pause = false;
+    countsSaved.complete();
+    await resume.future;
   }
 }
 
@@ -3176,6 +3198,50 @@ void main() {
     expect(current.inventoryCalls, 1);
   });
 
+  test(
+    'token rotation cannot be followed by a prior session cache write',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final repo = _PausedOfflineRepository(prefs, _Vault());
+      final controller = AppController(
+        repository: repo,
+        gatewayFactory: (_, _) => _Gateway(),
+      );
+      addTearDown(controller.dispose);
+      await controller.connect(
+        name: 'Cache lab',
+        address: 'https://cache.example',
+        tokenId: 'me@pve!old',
+        secret: 'synthetic',
+      );
+      await controller.setOfflineOverviewEnabled(true);
+      await controller.setOfflineInventoryEnabled(true);
+      final profile = controller.active!;
+      expect(repo.readOfflineInventory(profile.id), isNotNull);
+
+      repo.pause = true;
+      final refresh = controller.refresh();
+      await repo.countsSaved.future;
+      try {
+        await repo.update(
+          profile,
+          const ApiCredentials(tokenId: 'me@pve!new', secret: 'synthetic'),
+        );
+        expect(repo.readOfflineOverview(profile.id), isNull);
+        expect(repo.readOfflineInventory(profile.id), isNull);
+      } finally {
+        repo.resume.complete();
+      }
+      await refresh;
+      expect(repo.readOfflineOverview(profile.id), isNull);
+      expect(repo.readOfflineInventory(profile.id), isNull);
+
+      await controller.activate(profile);
+      expect(repo.readOfflineOverview(profile.id), isNotNull);
+      expect(repo.readOfflineInventory(profile.id), isNotNull);
+    },
+  );
+
   test('cache never appears for TLS or authentication errors', () async {
     final prefs = await SharedPreferences.getInstance();
     final vault = _Vault();
@@ -3297,7 +3363,7 @@ void main() {
   );
 
   test(
-    'on-demand task authentication loss purges offline overview counts',
+    'auth loss purges offline caches and rejects an older inventory response',
     () async {
       final prefs = await SharedPreferences.getInstance();
       final repo = ProfileRepository(prefs, _Vault());
@@ -3316,7 +3382,13 @@ void main() {
       );
       final id = ctl.active!.id;
       await ctl.setOfflineOverviewEnabled(true);
+      await ctl.setOfflineInventoryEnabled(true);
       expect(repo.readOfflineOverview(id), isNotNull);
+      expect(repo.readOfflineInventory(id), isNotNull);
+
+      final previous = ctl.inventory!;
+      final oldRead = gateway.inventoryGate = Completer<Inventory>();
+      final refreshing = ctl.refresh();
       gateway.taskFailure = const PveFailure(
         'Authentication failed.',
         status: 401,
@@ -3327,9 +3399,12 @@ void main() {
         node: 'pve1',
         upid: gateway.recentTaskResult.values.single.upid,
       );
+      oldRead.complete(previous);
+      await refreshing;
       expect(result?.statusError, contains('Authentication failed'));
       expect(gateway.taskLogCalls, 0);
       expect(repo.readOfflineOverview(id), isNull);
+      expect(repo.readOfflineInventory(id), isNull);
       expect(ctl.message, contains('Authentication failed'));
       expect(ctl.isInventoryWriteSafe, isFalse);
     },
