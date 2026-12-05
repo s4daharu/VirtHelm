@@ -39,6 +39,10 @@ For API-token profiles, AC-01 follows [TLS option](40-profile-tls-option.md). Fu
 ## Server lab matrix
 PVE 8.4.x and 9.2.x precisely recorded; each single node and multi-node three-node cluster; QEMU (Windows and Linux sample), LXC, HA enabled/disabled, storage local/shared/PBS-backed, Ceph optional sandbox, SDN optional sandbox; roles admin, audit-only, power-only, denied, expired, separated-token and MFA ticket. For version-sensitive 9.2 features specifically test load balancing, HA arm/disarm, custom CPU models and WireGuard/BGP SDN **only on disposable lab**. PBS 4.2/PDM 1.1 separate contract+ACL suites.
 
+The [isolated 200-guest benchmark](195-implementation-guest-benchmark.md)
+provides a reproducible trace for AC-15. Run the profile-mode benchmark on
+a reference phone and record measured evidence before closing the gate.
+
 ## Performance proposed SLOs
 - No UI thread jank >100ms p95 in 200-guest test on representative phone (benchmark, then set realistic thresholds).
 - 60fps normal scroll target with semantic accessibility modes.

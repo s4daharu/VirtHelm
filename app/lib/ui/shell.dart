@@ -245,7 +245,7 @@ class _ShellPageState extends State<ShellPage> {
                   onOpenGuests: () => setState(() => selectedIndex = 1),
                   onOpenIncidents: () => setState(() => selectedIndex = 3),
                 ),
-                _GuestsTab(controller: controller),
+                GuestInventoryTab(controller: controller),
                 _TasksTab(
                   key: ValueKey(
                     'tasks:${profile?.id}:${controller.connectionGeneration}',
@@ -1280,14 +1280,14 @@ class _GuestTile extends StatelessWidget {
   }
 }
 
-class _GuestsTab extends StatefulWidget {
-  const _GuestsTab({required this.controller});
+class GuestInventoryTab extends StatefulWidget {
+  const GuestInventoryTab({super.key, required this.controller});
   final AppController controller;
   @override
-  State<_GuestsTab> createState() => _GuestsTabState();
+  State<GuestInventoryTab> createState() => _GuestInventoryTabState();
 }
 
-class _GuestsTabState extends State<_GuestsTab> {
+class _GuestInventoryTabState extends State<GuestInventoryTab> {
   final search = TextEditingController();
   String query = '';
   String filter = 'all';
@@ -1309,7 +1309,7 @@ class _GuestsTabState extends State<_GuestsTab> {
   }
 
   @override
-  void didUpdateWidget(covariant _GuestsTab oldWidget) {
+  void didUpdateWidget(covariant GuestInventoryTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     final nextId = widget.controller.active?.id;
     if (profileId != nextId) {

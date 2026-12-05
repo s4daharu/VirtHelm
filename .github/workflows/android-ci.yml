@@ -96,6 +96,15 @@ jobs:
       - name: Test
         run: flutter test --no-pub
 
+      - name: Check the guest benchmark fixture
+        working-directory: benchmarks/guest_inventory
+        run: |
+          bash resolve_dependencies.sh
+          git diff --exit-code -- pubspec.lock
+          dart format --output=none --set-exit-if-changed lib integration_test test test_driver
+          flutter analyze --no-pub --fatal-infos
+          flutter test --no-pub
+
       - name: Compile ARM64 debug APK
         run: flutter build apk --debug --target-platform android-arm64 --no-pub
 
