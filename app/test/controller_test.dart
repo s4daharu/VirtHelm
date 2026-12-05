@@ -16,6 +16,7 @@ import 'package:virthelm/core/guest_backup_overview.dart';
 import 'package:virthelm/core/guest_saved_view.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/node_certificates.dart';
+import 'package:virthelm/core/node_disks.dart';
 import 'package:virthelm/core/node_services.dart';
 import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
@@ -213,6 +214,22 @@ class _CephInventoryGateway extends _BackupScanGateway
     return CephInventory.readOsds([
       {'id': 6, 'type': 'osd', 'status': 'down', 'in': 1},
     ]);
+  }
+}
+
+class _NodeDisksGateway extends _BackupScanGateway implements NodeDisksGateway {
+  final reads = <String>[];
+  final lateDisks = Completer<NodeDisks>();
+
+  @override
+  Future<NodeDisks> nodeDisks(String node) async {
+    reads.add(node);
+    if (reads.length == 1) {
+      return NodeDisks.fromRows([
+        {'devpath': '/dev/sdb', 'size': 1073741824, 'used': 'LVM'},
+      ]);
+    }
+    return lateDisks.future;
   }
 }
 
@@ -4348,6 +4365,64 @@ void main() {
       controller.setForeground(false);
     },
   );
+
+  testWidgets('Node disks are explicit, scoped and discarded on scope loss', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final gateway = _NodeDisksGateway();
+    final controller = await _backupScanController(gateway);
+    final node = controller.inventory!.nodes.single;
+    expect(controller.nodeDisksScope('different-node'), isNull);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: NodePage(
+          controller: controller,
+          node: node,
+          profileId: controller.active!.id,
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.reads, isEmpty);
+    await tester.tap(find.byKey(const Key('open-node-disks')));
+    await tester.pumpAndSettle();
+    expect(find.text('sdb'), findsOneWidget);
+    expect(find.text('Reported use: LVM'), findsOneWidget);
+    expect(
+      find.text('Disk inventory only. SMART health isn’t checked.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Reload node disks'));
+    await tester.pump();
+    controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+    gateway.lateDisks.complete(
+      NodeDisks.fromRows([
+        {'devpath': '/dev/late'},
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('sdb'), findsNothing);
+    expect(find.text('late'), findsNothing);
+    expect(
+      find.textContaining('This node is no longer current.'),
+      findsOneWidget,
+    );
+    expect(gateway.reads, [node.name, node.name]);
+    expect(gateway.submissions + gateway.backupSubmissions, 0);
+    expect(tester.takeException(), isNull);
+    controller.setForeground(false);
+  });
 
   testWidgets(
     'Node certificates are explicit, dated and discarded on scope loss',

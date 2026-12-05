@@ -13,6 +13,7 @@ import 'guest_notes.dart';
 import 'ha_status.dart';
 import 'models.dart';
 import 'node_certificates.dart';
+import 'node_disks.dart';
 import 'node_services.dart';
 import 'sdn_inventory.dart';
 import 'zfs_pools.dart';
@@ -30,6 +31,10 @@ abstract class SdnInventoryGateway {
 
 abstract class NodeCertificatesGateway {
   Future<NodeCertificates> nodeCertificates(String node);
+}
+
+abstract class NodeDisksGateway {
+  Future<NodeDisks> nodeDisks(String node);
 }
 
 abstract class NodeServicesGateway {
@@ -177,6 +182,7 @@ class DioPveGateway
         CephInventoryGateway,
         NodeServicesGateway,
         NodeCertificatesGateway,
+        NodeDisksGateway,
         SdnInventoryGateway,
         ZfsPoolGateway,
         BackupScheduleGateway,
@@ -470,6 +476,21 @@ class DioPveGateway
       throw const PveFailure('Proxmox returned an invalid SDN list.');
     }
     return SdnInventoryList.fromRows(kind, response, mode: mode);
+  }
+
+  @override
+  Future<NodeDisks> nodeDisks(String node) async {
+    if (!NodeDisks.isNodeName(node)) {
+      throw const PveFailure('Invalid node name for disk inventory.');
+    }
+    final response = await _request(
+      '/nodes/${Uri.encodeComponent(node)}/disks/list',
+      queryParameters: const {'skipsmart': 1, 'include-partitions': 0},
+    );
+    if (response is! List) {
+      throw const PveFailure('Proxmox returned an invalid disk list.');
+    }
+    return NodeDisks.fromRows(response);
   }
 
   @override

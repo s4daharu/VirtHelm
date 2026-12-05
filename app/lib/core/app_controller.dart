@@ -24,6 +24,7 @@ import 'incident_history.dart';
 import 'incident_triage.dart';
 import 'models.dart';
 import 'node_certificates.dart';
+import 'node_disks.dart';
 import 'node_services.dart';
 import 'notification_navigation.dart';
 import 'offline_inventory.dart';
@@ -807,6 +808,11 @@ class AppController extends ChangeNotifier {
             NodeCertificates.isNodeName(node),
       );
 
+  NodeObservationScope? nodeDisksScope(String node) => _nodeObservationScope(
+    node,
+    supported: _gateway is NodeDisksGateway && NodeDisks.isNodeName(node),
+  );
+
   NodeObservationScope? _nodeObservationScope(
     String node, {
     required bool supported,
@@ -876,6 +882,13 @@ class AppController extends ChangeNotifier {
     read: () =>
         (_gateway as NodeCertificatesGateway).nodeCertificates(scope.node),
   );
+
+  Future<NodeDisks?> inspectNodeDisks(NodeObservationScope scope) =>
+      _inspectNodeObservation(
+        scope,
+        currentScope: nodeDisksScope,
+        read: () => (_gateway as NodeDisksGateway).nodeDisks(scope.node),
+      );
 
   ReadConnectionSession? zfsPoolSession(String node) => _nodeReadSession(
     node,

@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.143 adds [read-only node certificate dates](docs/186-implementation-node-certificates.md) under the node overview. It does not verify the certificate used by the live connection.
+VirtHelm 0.1.144 adds [read-only node disk inventory](docs/187-implementation-node-disks.md), without SMART probes or disk changes.
 
 VirtHelm 0.1.138 adds [Android screen capture protection and a device unlock test](docs/181-implementation-local-security-foundation.md). Automatic app lock is not enabled.
 

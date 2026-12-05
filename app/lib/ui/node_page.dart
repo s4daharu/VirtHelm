@@ -9,6 +9,7 @@ import 'history_comparison_ui.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'node_certificates_page.dart';
+import 'node_disks_page.dart';
 import 'node_maintenance_page.dart';
 import 'node_services_page.dart';
 import 'theme.dart';
@@ -485,6 +486,27 @@ class _NodePageState extends State<NodePage> {
               Navigator.of(context).push<void>(
                 MaterialPageRoute<void>(
                   builder: (_) => CephInventoryPage(
+                    controller: widget.controller,
+                    scope: scope,
+                  ),
+                ),
+              );
+            },
+          ),
+      if (node != null)
+        if (widget.controller.nodeDisksScope(node.name) case final scope?)
+          OutlinedButton.icon(
+            key: const Key('open-node-disks'),
+            icon: const Icon(Icons.storage_outlined),
+            label: const Text('Disks'),
+            onPressed: () {
+              if (!_currentSession ||
+                  widget.controller.nodeDisksScope(node.name) != scope) {
+                return;
+              }
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => NodeDisksPage(
                     controller: widget.controller,
                     scope: scope,
                   ),
