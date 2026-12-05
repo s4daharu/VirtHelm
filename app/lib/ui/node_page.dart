@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/node_history_comparison.dart';
+import 'ceph_inventory_page.dart';
 import 'components.dart';
 import 'history_comparison_ui.dart';
 import 'infrastructure_detail_frame.dart';
@@ -425,6 +426,27 @@ class _NodePageState extends State<NodePage> {
           ),
         ),
       ),
+      if (node != null)
+        if (widget.controller.cephInventoryScope(node.name) case final scope?)
+          OutlinedButton.icon(
+            key: const Key('open-ceph-inventory'),
+            icon: const Icon(Icons.storage_outlined),
+            label: const Text('Ceph details'),
+            onPressed: () {
+              if (!_currentSession ||
+                  widget.controller.cephInventoryScope(node.name) != scope) {
+                return;
+              }
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => CephInventoryPage(
+                    controller: widget.controller,
+                    scope: scope,
+                  ),
+                ),
+              );
+            },
+          ),
       if (node != null)
         if (widget.controller.zfsPoolSession(node.name) case final session?)
           OutlinedButton.icon(

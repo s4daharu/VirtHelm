@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.140 adds [read-only guest notes](docs/183-implementation-guest-notes.md) in Configuration. Notes load on demand and are not saved by VirtHelm.
+VirtHelm 0.1.141 adds [read-only Ceph pools and OSDs](docs/184-implementation-ceph-detail.md) under the node overview. The two lists load only when selected.
 
 VirtHelm 0.1.138 adds [Android screen capture protection and a device unlock test](docs/181-implementation-local-security-foundation.md). Automatic app lock is not enabled.
 

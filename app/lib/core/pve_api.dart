@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
 import 'backup_schedule.dart';
+import 'ceph_inventory.dart';
 import 'ceph_status.dart';
 import 'cluster_status.dart';
 import 'guest_network.dart';
@@ -23,6 +24,11 @@ abstract class SdnInventoryGateway {
     SdnListKind kind, {
     SdnViewMode mode = SdnViewMode.running,
   });
+}
+
+abstract class CephInventoryGateway {
+  Future<CephInventory<CephPool>> cephPools(String node);
+  Future<CephInventory<CephOsd>> cephOsds(String node);
 }
 
 abstract class CephStatusGateway {
@@ -158,6 +164,7 @@ class DioPveGateway
         ClusterStatusGateway,
         HaStatusGateway,
         CephStatusGateway,
+        CephInventoryGateway,
         SdnInventoryGateway,
         ZfsPoolGateway,
         BackupScheduleGateway,
@@ -451,6 +458,34 @@ class DioPveGateway
       throw const PveFailure('Proxmox returned an invalid SDN list.');
     }
     return SdnInventoryList.fromRows(kind, response, mode: mode);
+  }
+
+  Future<dynamic> _readCephInventory(String node, CephInventoryKind kind) {
+    if (!CephInventory.isNodeName(node)) {
+      throw const PveFailure('Invalid node name for Ceph inventory.');
+    }
+    final resource = kind == CephInventoryKind.pools ? 'pool' : 'osd';
+    return _request('/nodes/${Uri.encodeComponent(node)}/ceph/$resource');
+  }
+
+  @override
+  Future<CephInventory<CephPool>> cephPools(String node) async {
+    final response = await _readCephInventory(node, CephInventoryKind.pools);
+    if (response is! List) {
+      throw const PveFailure('Proxmox returned an invalid Ceph pool list.');
+    }
+    return CephInventory.readPools(response);
+  }
+
+  @override
+  Future<CephInventory<CephOsd>> cephOsds(String node) async {
+    final response = await _readCephInventory(node, CephInventoryKind.osds);
+    final root = response is Map ? response['root'] : null;
+    final children = root is Map ? root['children'] : null;
+    if (children is! List) {
+      throw const PveFailure('Proxmox returned an invalid Ceph OSD tree.');
+    }
+    return CephInventory.readOsds(children);
   }
 
   @override

@@ -8,6 +8,7 @@ import 'app_preferences.dart';
 import 'backup_destination.dart';
 import 'backup_schedule.dart';
 import 'background_checks.dart';
+import 'ceph_inventory.dart';
 import 'ceph_status.dart';
 import 'cluster_status.dart';
 import 'ha_status.dart';
@@ -39,6 +40,13 @@ typedef ReadConnectionSession = ({
 });
 
 typedef ConnectionAuditSession = ReadConnectionSession;
+
+typedef CephInventoryScope = ({
+  ReadConnectionSession session,
+  Inventory observation,
+  String node,
+  int foregroundEpoch,
+});
 
 typedef GuestNetworkScope = ({
   ReadConnectionSession session,
@@ -777,13 +785,66 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  ReadConnectionSession? zfsPoolSession(String node) {
+  CephInventoryScope? cephInventoryScope(String node) {
+    if (!_foreground || refreshing) return null;
+    final session = _nodeReadSession(
+      node,
+      supported:
+          _gateway is CephInventoryGateway && CephInventory.isNodeName(node),
+    );
+    return session == null
+        ? null
+        : (
+            session: session,
+            observation: inventory!,
+            node: node,
+            foregroundEpoch: _foregroundEpoch,
+          );
+  }
+
+  Future<CephInventory<T>?> _inspectCephInventory<T>(
+    CephInventoryScope scope,
+    Future<CephInventory<T>> Function(CephInventoryGateway gateway) read,
+  ) async {
+    final gateway = _gateway;
+    bool current() => cephInventoryScope(scope.node) == scope;
+    if (gateway is! CephInventoryGateway || !current()) return null;
+    try {
+      final result = await read(gateway as CephInventoryGateway);
+      return current() ? result : null;
+    } on PveFailure catch (error) {
+      if (!current()) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(
+          scope.session.generation,
+          error.message,
+        );
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<CephInventory<CephPool>?> inspectCephPools(CephInventoryScope scope) =>
+      _inspectCephInventory(scope, (gateway) => gateway.cephPools(scope.node));
+
+  Future<CephInventory<CephOsd>?> inspectCephOsds(CephInventoryScope scope) =>
+      _inspectCephInventory(scope, (gateway) => gateway.cephOsds(scope.node));
+
+  ReadConnectionSession? zfsPoolSession(String node) => _nodeReadSession(
+    node,
+    supported: _gateway is ZfsPoolGateway && ZfsPoolList.isNodeName(node),
+  );
+
+  ReadConnectionSession? _nodeReadSession(
+    String node, {
+    required bool supported,
+  }) {
     final session = _validatedReadSession;
     if (session == null ||
-        _gateway is! ZfsPoolGateway ||
+        !supported ||
         !isInventoryFresh ||
-        inventoryWarning != null ||
-        !ZfsPoolList.isNodeName(node)) {
+        inventoryWarning != null) {
       return null;
     }
     final matches = inventory!.nodes

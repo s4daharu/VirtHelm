@@ -1,0 +1,159 @@
+enum CephInventoryKind { pools, osds }
+
+typedef CephPool = ({
+  int id,
+  String name,
+  String? type,
+  int? usedBytes,
+  int? placementGroups,
+});
+typedef CephOsd = ({
+  int id,
+  String? status,
+  bool? inPlacement,
+  String? deviceClass,
+});
+
+final class CephInventory<T> {
+  const CephInventory._(this.rows, this.partial);
+
+  final List<T> rows;
+  final bool partial;
+
+  static const maxPools = 256;
+  static const maxTreeEntries = 1024;
+  static const maxDepth = 24;
+  static final _nodeName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
+  static final _poolName = RegExp(r'^[A-Za-z0-9_.-]{1,128}$');
+  static final _decimal = RegExp(r'^(0|[1-9][0-9]{0,15})$');
+
+  static bool isNodeName(String name) => _nodeName.hasMatch(name);
+
+  static int? _count(Object? value) =>
+      value is int && value >= 0 ? value : null;
+
+  // The 8.4 pool API forwards Ceph's numeric IDs as decimal strings.
+  static int? _id(Object? value) =>
+      _count(value) ??
+      (value is String && _decimal.hasMatch(value)
+          ? int.tryParse(value)
+          : null);
+
+  static CephInventory<CephPool> readPools(List<Object?> rows) {
+    final result = <int, CephPool>{};
+    final seenIds = <int>{};
+    final names = <String, int>{};
+    final ambiguousNames = <String>{};
+    var partial = rows.length > maxPools;
+    for (final row in rows.take(maxPools)) {
+      if (row is! Map) {
+        partial = true;
+        continue;
+      }
+      final id = _id(row['pool']);
+      final name = row['pool_name'];
+      final duplicateId = id != null && !seenIds.add(id);
+      if (duplicateId) result.remove(id);
+      if (id == null || name is! String || !_poolName.hasMatch(name)) {
+        partial = true;
+        continue;
+      }
+      final previousId = names[name];
+      if (previousId != null && previousId != id) {
+        result.remove(previousId);
+        ambiguousNames.add(name);
+      }
+      names[name] = id;
+      if (duplicateId || ambiguousNames.contains(name)) {
+        partial = true;
+        continue;
+      }
+      result[id] = (
+        id: id,
+        name: name,
+        type: switch (row['type']) {
+          'replicated' => 'Replicated',
+          'erasure' => 'Erasure coded',
+          _ => null,
+        },
+        usedBytes: _count(row['bytes_used']),
+        placementGroups: _count(row['pg_num']),
+      );
+    }
+    return CephInventory._(
+      List.unmodifiable(
+        result.values.toList()..sort((a, b) => a.name.compareTo(b.name)),
+      ),
+      partial,
+    );
+  }
+
+  static CephInventory<CephOsd> readOsds(List<Object?> roots) {
+    final result = <int, CephOsd>{};
+    final seen = <int>{};
+    var visited = 0;
+    var partial = false;
+
+    void visit(List<Object?> children, int depth) {
+      if (children.isEmpty) return;
+      if (depth >= maxDepth) {
+        partial = true;
+        return;
+      }
+      for (final child in children) {
+        if (visited >= maxTreeEntries) {
+          partial = true;
+          return;
+        }
+        visited++;
+        if (child is! Map) {
+          partial = true;
+          continue;
+        }
+        final descendants = child['children'];
+        final type = child['type'];
+        if (type is! String || type.isEmpty) partial = true;
+        if (type == 'osd') {
+          final id = _id(child['id']);
+          final duplicate = id != null && !seen.add(id);
+          if (duplicate) result.remove(id);
+          if (id == null || duplicate || descendants != null) {
+            partial = true;
+            continue;
+          }
+          result[id] = (
+            id: id,
+            status: switch (child['status']) {
+              'up' => 'Up',
+              'down' => 'Down',
+              _ => null,
+            },
+            inPlacement: switch (child['in']) {
+              1 || '1' => true,
+              0 || '0' => false,
+              _ => null,
+            },
+            deviceClass: switch (child['device_class']) {
+              'hdd' => 'HDD',
+              'ssd' => 'SSD',
+              'nvme' => 'NVMe',
+              _ => null,
+            },
+          );
+        } else if (descendants is List) {
+          visit(descendants, depth + 1);
+        } else if (descendants != null) {
+          partial = true;
+        }
+      }
+    }
+
+    visit(roots, 0);
+    return CephInventory._(
+      List.unmodifiable(
+        result.values.toList()..sort((a, b) => a.id.compareTo(b.id)),
+      ),
+      partial,
+    );
+  }
+}

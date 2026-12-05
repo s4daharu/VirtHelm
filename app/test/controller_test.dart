@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/app_preferences.dart';
+import 'package:virthelm/core/ceph_inventory.dart';
 import 'package:virthelm/core/ceph_status.dart';
 import 'package:virthelm/core/cluster_status.dart';
 import 'package:virthelm/core/ha_status.dart';
@@ -187,6 +188,29 @@ class _SdnObservationGateway extends _ClusterObservationGateway
     sdnReads.add(kind);
     sdnModes.add(mode);
     return sdnReader(kind);
+  }
+}
+
+class _CephInventoryGateway extends _BackupScanGateway
+    implements CephInventoryGateway {
+  final reads = <(String, CephInventoryKind)>[];
+  final firstPools = Completer<CephInventory<CephPool>>();
+  final secondOsds = Completer<CephInventory<CephOsd>>();
+
+  @override
+  Future<CephInventory<CephPool>> cephPools(String node) async {
+    reads.add((node, CephInventoryKind.pools));
+    if (reads.length == 1) return firstPools.future;
+    throw const PveFailure('Fixture denial', status: 403);
+  }
+
+  @override
+  Future<CephInventory<CephOsd>> cephOsds(String node) async {
+    reads.add((node, CephInventoryKind.osds));
+    if (reads.length > 3) return secondOsds.future;
+    return CephInventory.readOsds([
+      {'id': 6, 'type': 'osd', 'status': 'down', 'in': 1},
+    ]);
   }
 }
 
@@ -4184,6 +4208,104 @@ void main() {
     expect(gateway.submissions + gateway.backupSubmissions, 0);
     controller.setForeground(false);
   });
+
+  test(
+    'Ceph detail rejects an in-flight result across foreground loss',
+    () async {
+      final gateway = _CephInventoryGateway();
+      final controller = await _backupScanController(gateway);
+      final scope = controller.cephInventoryScope(
+        controller.inventory!.nodes.single.name,
+      )!;
+      final future = controller.inspectCephPools(scope);
+      expect(gateway.reads, [(scope.node, CephInventoryKind.pools)]);
+      controller.setForeground(false);
+      expect(controller.cephInventoryScope(scope.node), isNull);
+      gateway.firstPools.complete(
+        CephInventory.readPools([
+          {'pool': 10, 'pool_name': 'hidden'},
+        ]),
+      );
+      expect(await future, isNull);
+      expect(await controller.inspectCephPools(scope), isNull);
+      expect(gateway.reads.length, 1);
+    },
+  );
+
+  testWidgets(
+    'Ceph details are explicit, exact-node scoped, independent and redacted',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _CephInventoryGateway();
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.single;
+      expect(controller.cephInventoryScope('different-node'), isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('open-ceph-inventory')));
+      await tester.pumpAndSettle();
+      expect(gateway.reads, isEmpty);
+      await tester.tap(find.text('Pools'));
+      await tester.pump();
+      await tester.tap(find.text('OSDs'));
+      await tester.pumpAndSettle();
+      expect(find.text('Status: Down'), findsOneWidget);
+      expect(find.text('Placement: In'), findsOneWidget);
+      gateway.firstPools.complete(
+        CephInventory.readPools([
+          {'pool': 4, 'pool_name': 'late-result'},
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('late-result'), findsNothing);
+      expect(find.text('OSD 6'), findsOneWidget);
+      await tester.tap(find.text('Pools'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Permission denied.'), findsOneWidget);
+      expect(find.text('OSD 6'), findsNothing);
+      await tester.tap(find.text('OSDs'));
+      await tester.pump();
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      gateway.secondOsds.complete(
+        CephInventory.readOsds([
+          {'id': 500, 'type': 'osd'},
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('OSD 500'), findsNothing);
+      expect(
+        find.textContaining('The node is no longer current.'),
+        findsOneWidget,
+      );
+      expect(gateway.reads, [
+        (node.name, CephInventoryKind.pools),
+        (node.name, CephInventoryKind.osds),
+        (node.name, CephInventoryKind.pools),
+        (node.name, CephInventoryKind.osds),
+      ]);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
 
   testWidgets(
     'ZFS is explicit, node-scoped and clears late data on network loss',
