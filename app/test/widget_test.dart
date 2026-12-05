@@ -2007,10 +2007,7 @@ void main() {
       expect(find.text('Empty VM shell'), findsOneWidget);
       expect(find.byKey(const Key('qemu-create-node')), findsOneWidget);
       expect(find.byKey(const Key('qemu-create-vmid')), findsOneWidget);
-      expect(find.byKey(const Key('qemu-create-name')), findsOneWidget);
-      expect(find.byKey(const Key('qemu-create-cores')), findsOneWidget);
-      expect(find.byKey(const Key('qemu-create-memory')), findsOneWidget);
-      expect(find.textContaining('Storage, networking, media'), findsOneWidget);
+      expect(find.textContaining('does not attach storage'), findsOneWidget);
       final createScroll = find
           .descendant(
             of: find.byKey(const Key('qemu-create-list')),
@@ -2018,6 +2015,18 @@ void main() {
           )
           .first;
       expect(createScroll, findsOneWidget);
+      for (final key in [
+        'qemu-create-name',
+        'qemu-create-cores',
+        'qemu-create-memory',
+      ]) {
+        await tester.scrollUntilVisible(
+          find.byKey(Key(key)),
+          180,
+          scrollable: createScroll,
+        );
+        expect(find.byKey(Key(key)), findsOneWidget);
+      }
       await tester.scrollUntilVisible(
         find.byKey(const Key('qemu-create-onboot')),
         260,
@@ -2195,6 +2204,16 @@ void main() {
       expect(find.text('Full same-node clone'), findsOneWidget);
       expect(find.byKey(const Key('clone-vmid-field')), findsOneWidget);
       expect(find.byKey(const Key('clone-name-field')), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Safety preflight'),
+        160,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('clone-create-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       expect(find.text('Safety preflight'), findsOneWidget);
     },
   );

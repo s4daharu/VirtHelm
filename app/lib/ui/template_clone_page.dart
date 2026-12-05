@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 
 import '../core/app_controller.dart';
 import '../core/models.dart';
+import 'components.dart';
 import 'provisioning_confirmation_dialog.dart';
+import 'provisioning_workspace.dart';
 
 class TemplateClonePage extends StatefulWidget {
   const TemplateClonePage({
@@ -256,139 +258,135 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
 
       final source = _currentSource!;
       final blocked = widget.controller.isGuestActionBlocked(source);
+      final validation = _validationError();
       final canReview =
           !_submitting &&
           !blocked &&
           !widget.controller.refreshing &&
-          widget.controller.isInventoryWriteSafe;
-      return Scaffold(
-        appBar: AppBar(title: const Text('Clone template')),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
-          children: [
-            Card(
-              child: ListTile(
-                leading: const Icon(Icons.copy_all_rounded),
-                title: Text(source.name),
-                subtitle: Text(
-                  '${source.kind.toUpperCase()} template • VMID ${source.vmid} • '
-                  '${source.node}',
-                ),
+          widget.controller.isInventoryWriteSafe &&
+          validation == null;
+      return ProvisioningWorkspace(
+        title: 'Clone template',
+        listKey: const Key('clone-create-list'),
+        hint: _submitting
+            ? null
+            : blocked
+            ? 'A task is pending or its outcome is uncertain. Check Tasks.'
+            : widget.controller.refreshing
+            ? 'Wait for inventory refresh.'
+            : !widget.controller.isInventoryWriteSafe
+            ? 'Refresh live inventory before reviewing.'
+            : validation,
+        action: FilledButton.icon(
+          key: const Key('clone-review-submit'),
+          onPressed: canReview ? _reviewAndSubmit : null,
+          icon: _submitting
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.fact_check_outlined),
+          label: Text(_submitting ? 'Submitting…' : 'Review and clone'),
+        ),
+        form: [
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.copy_all_rounded),
+              title: Text(source.name),
+              subtitle: Text(
+                '${source.kind.toUpperCase()} template • VMID ${source.vmid} • '
+                '${source.node}',
               ),
             ),
-            const SizedBox(height: 12),
-            Text(
-              'Full same-node clone',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'This reviewed provisioning slice creates a full clone from the '
-              'selected template. Linked clones, cross-node targets, explicit '
-              'storage placement, LXC creation, richer QEMU storage/network/media '
-              'provisioning, and migration remain gated.',
-            ),
-            const SizedBox(height: 18),
-            TextField(
-              key: const Key('clone-vmid-field'),
-              controller: _vmidController,
-              enabled: !_submitting,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: InputDecoration(
-                labelText: 'Destination VMID',
-                helperText: _loadingSuggestion
-                    ? 'Checking the next free VMID…'
-                    : '100–999999999',
-                suffixIcon: _loadingSuggestion
-                    ? const Padding(
-                        padding: EdgeInsets.all(14),
-                        child: SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      )
-                    : null,
-              ),
-            ),
-            if (_suggestionError != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _suggestionError!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
-            const SizedBox(height: 14),
-            TextField(
-              key: const Key('clone-name-field'),
-              controller: _nameController,
-              enabled: !_submitting,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) {
-                if (canReview) _reviewAndSubmit();
-              },
-              decoration: InputDecoration(
-                labelText: source.kind == 'lxc' ? 'Hostname' : 'Name',
-                helperText:
-                    '1–63 letters, numbers, or hyphens; no leading/trailing hyphen',
-              ),
-            ),
-            const SizedBox(height: 18),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Safety preflight',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      '• Fresh clean inventory and exact template identity\n'
-                      '• Destination VMID absent locally and free on the server\n'
-                      '• VM.Clone on the source template\n'
-                      '• VM.Allocate on the destination VMID\n'
-                      '• Exactly one clone POST; ambiguous outcomes are locked',
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Datastore.AllocateSpace and SDN.Use can also be required '
-                      'by Proxmox depending on the template. This initial wizard '
-                      'does not claim those checks; a server denial is shown '
-                      'without retrying the write.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (blocked) ...[
-              const SizedBox(height: 12),
-              Text(
-                'A task is pending or an earlier outcome is uncertain. Check Tasks '
-                'before another clone.',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              key: const Key('clone-review-submit'),
-              onPressed: canReview ? _reviewAndSubmit : null,
-              icon: _submitting
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          const SizedBox(height: 12),
+          const SectionHeading(title: 'Full same-node clone'),
+          const SizedBox(height: 6),
+          const Text(
+            'Creates a full clone on the same node. Proxmox chooses storage. '
+            'Linked clones and cross-node clones are not available here.',
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            key: const Key('clone-vmid-field'),
+            controller: _vmidController,
+            enabled: !_submitting,
+            onChanged: (_) => setState(() {}),
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: InputDecoration(
+              labelText: 'Destination VMID',
+              helperMaxLines: 3,
+              helperText: _loadingSuggestion
+                  ? 'Checking the next free VMID…'
+                  : '100–999999999',
+              suffixIcon: _loadingSuggestion
+                  ? const Padding(
+                      padding: EdgeInsets.all(14),
+                      child: SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
                     )
-                  : const Icon(Icons.fact_check_outlined),
-              label: Text(_submitting ? 'Submitting…' : 'Review and clone'),
+                  : null,
+            ),
+          ),
+          if (_suggestionError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _suggestionError!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ],
-        ),
+          const SizedBox(height: 14),
+          TextField(
+            key: const Key('clone-name-field'),
+            controller: _nameController,
+            enabled: !_submitting,
+            onChanged: (_) => setState(() {}),
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) {
+              if (canReview) _reviewAndSubmit();
+            },
+            decoration: InputDecoration(
+              labelText: source.kind == 'lxc' ? 'Hostname' : 'Name',
+              helperMaxLines: 3,
+              helperText:
+                  '1–63 letters, numbers, or hyphens; no leading/trailing hyphen',
+            ),
+          ),
+          const SizedBox(height: 18),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Safety preflight',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '• Fresh clean inventory and exact template identity\n'
+                    '• Destination VMID absent locally and free on the server\n'
+                    '• VM.Clone on the source template\n'
+                    '• VM.Allocate on the destination VMID\n'
+                    '• Exactly one clone POST; ambiguous outcomes are locked',
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Datastore.AllocateSpace and SDN.Use can also be required '
+                    'by Proxmox depending on the template. This initial wizard '
+                    'does not claim those checks; a server denial is shown '
+                    'without retrying the write.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       );
     },
   );

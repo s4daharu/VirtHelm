@@ -52,6 +52,7 @@ class _ProvisioningConfirmationDialogState
     animation: widget.controller,
     builder: (context, _) {
       if (!widget.isCurrent()) {
+        _expired = true;
         return const OperationReviewExpired(
           reason:
               'Connection or source changed. Reopen the provisioning workflow.',
@@ -78,6 +79,9 @@ class _ProvisioningConfirmationDialogState
             key: Key('${widget.keyPrefix}-confirm-submit'),
             onPressed: matches
                 ? () {
+                    if (_expired || ModalRoute.of(context)?.isCurrent != true) {
+                      return;
+                    }
                     if (widget.isCurrent() && widget.canSubmit()) {
                       Navigator.pop(context, true);
                     } else {
@@ -89,9 +93,26 @@ class _ProvisioningConfirmationDialogState
           ),
         ],
         children: [
-          Text(widget.target, style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 12),
-          Text(widget.impact),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    widget.target,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(widget.impact),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 12),
           Text(
             'Connection: ${widget.controller.active?.name ?? 'Unknown'}',

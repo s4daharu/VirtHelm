@@ -339,25 +339,13 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      final scroll = find
-          .descendant(
-            of: find.byKey(const Key('qemu-create-list')),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('qemu-create-review-submit')),
-        250,
-        scrollable: scroll,
-      );
-      await tester.ensureVisible(
-        find.byKey(const Key('qemu-create-review-submit')),
-      );
+      final review = find.byKey(const Key('qemu-create-review-submit'));
+      final initialPosition = tester.getBottomLeft(review);
+      final scroller = find.byKey(const Key('qemu-create-list'));
+      await tester.drag(scroller, const Offset(0, -320));
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const Key('qemu-create-review-submit')).hitTestable(),
-        findsOneWidget,
-      );
+      expect(tester.getBottomLeft(review), initialPosition);
+      expect(review.hitTestable(), findsOneWidget);
       await tester.tap(find.byKey(const Key('qemu-create-review-submit')));
       await tester.pumpAndSettle();
       expect(find.text('Create QEMU VM?'), findsOneWidget);
@@ -383,6 +371,50 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'creation footer gives the blocker and stays above the keyboard',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 650);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: QemuCreatePage(
+            controller: controller,
+            profileId: 'lab',
+            generation: 1,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final review = find.byKey(const Key('qemu-create-review-submit'));
+      final hint = find.byKey(const Key('provisioning-review-hint'));
+      expect(tester.widget<FilledButton>(review).onPressed, isNotNull);
+      controller.loseInventory();
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(review).onPressed, isNull);
+      expect(
+        find.text('Refresh live inventory before reviewing.').hitTestable(),
+        findsOneWidget,
+      );
+      tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+      await tester.pumpAndSettle();
+      expect(hint, findsNothing);
+      expect(tester.getBottomLeft(review).dy, lessThanOrEqualTo(410));
+      expect(review.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(controller.submissions, 0);
+    },
+  );
+
   for (final kind in ['lxc-create', 'clone']) {
     testWidgets('$kind puts target and impact before typing, and expires', (
       tester,
@@ -416,13 +448,28 @@ void main() {
       );
       await tester.pumpAndSettle();
       final review = find.byKey(Key('$kind-review-submit'));
-      await tester.scrollUntilVisible(
-        review,
-        220,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.ensureVisible(review);
-      await tester.pumpAndSettle();
+      expect(review.hitTestable(), findsOneWidget);
+      if (!clone) {
+        final switchTile = find.byKey(const Key('lxc-create-onboot'));
+        await tester.scrollUntilVisible(
+          switchTile,
+          160,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const Key('lxc-create-list')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await Scrollable.ensureVisible(
+          tester.element(switchTile),
+          alignment: 0.45,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(switchTile);
+        await tester.pumpAndSettle();
+        expect(review.hitTestable(), findsOneWidget);
+      }
       await tester.tap(review);
       await tester.pumpAndSettle();
       final modal = find.byType(AlertDialog);
@@ -440,6 +487,9 @@ void main() {
       expect(tester.testTextInput.isVisible, isFalse);
       expect(target.hitTestable(), findsOneWidget);
       expect(impact.hitTestable(), findsOneWidget);
+      if (!clone) {
+        expect(find.textContaining('Start at boot: Yes'), findsOneWidget);
+      }
       expect(tester.widget<FilledButton>(submit).onPressed, isNull);
       await tester.ensureVisible(input);
       await tester.enterText(input, '901');

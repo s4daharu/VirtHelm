@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 
 import '../core/app_controller.dart';
 import '../core/models.dart';
+import 'components.dart';
 import 'provisioning_confirmation_dialog.dart';
+import 'provisioning_workspace.dart';
 
 class LxcCreatePage extends StatefulWidget {
   const LxcCreatePage({
@@ -227,7 +229,9 @@ class _LxcCreatePageState extends State<LxcCreatePage> {
               Text(
                 'Template: ${request.templateVolid}\n'
                 'Rootfs storage: ${request.rootfsStorage}\n'
-                'CPU: ${request.cores} - Memory: ${request.memoryMiB} MiB',
+                'CPU: ${request.cores} cores\n'
+                'Memory: ${request.memoryMiB} MiB\n'
+                'Start at boot: ${request.onBoot ? 'Yes' : 'No'}',
               ),
               const SizedBox(height: 12),
               const Text(
@@ -287,186 +291,196 @@ class _LxcCreatePageState extends State<LxcCreatePage> {
           !blocked &&
           widget.controller.isInventoryWriteSafe &&
           !widget.controller.refreshing &&
+          nodes.contains(_node) &&
           (_options?.incomplete == false) &&
           validation == null;
 
-      return Scaffold(
-        appBar: AppBar(title: const Text('Create LXC container')),
-        body: ListView(
-          key: const Key('lxc-create-list'),
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
-          children: [
-            Text(
-              'Unprivileged container',
-              style: Theme.of(context).textTheme.titleLarge,
+      return ProvisioningWorkspace(
+        title: 'Create LXC container',
+        listKey: const Key('lxc-create-list'),
+        hint: _submitting
+            ? null
+            : blocked
+            ? 'This VMID has a pending or uncertain task. Check Tasks.'
+            : _loading
+            ? 'Loading templates and storage…'
+            : widget.controller.refreshing
+            ? 'Wait for inventory refresh.'
+            : !widget.controller.isInventoryWriteSafe
+            ? 'Refresh live inventory before reviewing.'
+            : !nodes.contains(_node)
+            ? 'Select an online destination node.'
+            : _error != null
+            ? 'Check the template and storage choices.'
+            : validation,
+        action: FilledButton.icon(
+          key: const Key('lxc-create-review-submit'),
+          onPressed: canReview ? _submit : null,
+          icon: _submitting
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.fact_check_outlined),
+          label: Text(_submitting ? 'Submitting...' : 'Review and create'),
+        ),
+        form: [
+          const WorkspaceIntro(
+            icon: Icons.view_in_ar_outlined,
+            title: 'Unprivileged container',
+            description:
+                'Create a stopped container from a template on '
+                'the selected node, with a root disk on compatible storage.',
+          ),
+          const SizedBox(height: 18),
+          const SectionHeading(title: 'Destination'),
+          const SizedBox(height: 10),
+          DropdownMenu<String>(
+            key: const Key('lxc-create-node'),
+            initialSelection: _node,
+            enabled: !_submitting && nodes.isNotEmpty,
+            label: const Text('Destination node'),
+            expandedInsets: EdgeInsets.zero,
+            dropdownMenuEntries: [
+              for (final node in nodes)
+                DropdownMenuEntry(value: node, label: node),
+            ],
+            onSelected: (value) {
+              if (value == null || value == _node) return;
+              setState(() => _node = value);
+              unawaited(_loadOptions(value));
+            },
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('lxc-create-vmid'),
+            controller: _vmid,
+            enabled: !_submitting,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'VMID',
+              helperMaxLines: 3,
+              helperText: '100-999999999',
             ),
-            const SizedBox(height: 6),
-            const Text(
-              'Use a discovered vztmpl image and rootdir-capable storage. '
-              'Privileged mode and richer provisioning remain gated.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('lxc-create-hostname'),
+            controller: _hostname,
+            enabled: !_submitting,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Hostname',
+              helperMaxLines: 3,
+              helperText: 'Letters, numbers, and hyphens only',
             ),
-            const SizedBox(height: 16),
+          ),
+          const SizedBox(height: 12),
+          const SectionHeading(title: 'Template and storage'),
+          const SizedBox(height: 10),
+          if (_loading)
+            const LinearProgressIndicator()
+          else ...[
             DropdownMenu<String>(
-              key: const Key('lxc-create-node'),
-              initialSelection: _node,
-              enabled: !_submitting && nodes.isNotEmpty,
-              label: const Text('Destination node'),
+              key: ValueKey('lxc-create-template-${_node ?? 'none'}'),
+              initialSelection: _template,
+              enabled:
+                  !_submitting && (_options?.templates.isNotEmpty ?? false),
+              label: const Text('OS template'),
               expandedInsets: EdgeInsets.zero,
               dropdownMenuEntries: [
-                for (final node in nodes)
-                  DropdownMenuEntry(value: node, label: node),
+                for (final template
+                    in _options?.templates ?? const <LxcTemplate>[])
+                  DropdownMenuEntry(
+                    value: template.volid,
+                    label: '${template.displayName} - ${template.storage}',
+                  ),
               ],
-              onSelected: (value) {
-                if (value == null || value == _node) return;
-                setState(() => _node = value);
-                unawaited(_loadOptions(value));
-              },
+              onSelected: (value) => setState(() => _template = value),
             ),
             const SizedBox(height: 12),
-            TextField(
-              key: const Key('lxc-create-vmid'),
-              controller: _vmid,
-              enabled: !_submitting,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'VMID',
-                helperText: '100-999999999',
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('lxc-create-hostname'),
-              controller: _hostname,
-              enabled: !_submitting,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Hostname',
-                helperText: 'Letters, numbers, and hyphens only',
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (_loading)
-              const LinearProgressIndicator()
-            else ...[
-              DropdownMenu<String>(
-                key: ValueKey('lxc-create-template-${_node ?? 'none'}'),
-                initialSelection: _template,
-                enabled:
-                    !_submitting && (_options?.templates.isNotEmpty ?? false),
-                label: const Text('OS template'),
-                expandedInsets: EdgeInsets.zero,
-                dropdownMenuEntries: [
-                  for (final template
-                      in _options?.templates ?? const <LxcTemplate>[])
-                    DropdownMenuEntry(
-                      value: template.volid,
-                      label: '${template.displayName} - ${template.storage}',
-                    ),
-                ],
-                onSelected: (value) => setState(() => _template = value),
-              ),
-              const SizedBox(height: 12),
-              DropdownMenu<String>(
-                key: ValueKey('lxc-create-rootfs-${_node ?? 'none'}'),
-                initialSelection: _storage,
-                enabled:
-                    !_submitting &&
-                    (_options?.rootfsStorages.isNotEmpty ?? false),
-                label: const Text('Root filesystem storage'),
-                expandedInsets: EdgeInsets.zero,
-                dropdownMenuEntries: [
-                  for (final storage
-                      in _options?.rootfsStorages ?? const <String>[])
-                    DropdownMenuEntry(value: storage, label: storage),
-                ],
-                onSelected: (value) => setState(() => _storage = value),
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
-            const SizedBox(height: 12),
-            DropdownMenu<int>(
-              key: const Key('lxc-create-cores'),
-              initialSelection: _cores,
-              enabled: !_submitting,
-              label: const Text('CPU cores'),
+            DropdownMenu<String>(
+              key: ValueKey('lxc-create-rootfs-${_node ?? 'none'}'),
+              initialSelection: _storage,
+              enabled:
+                  !_submitting &&
+                  (_options?.rootfsStorages.isNotEmpty ?? false),
+              label: const Text('Root filesystem storage'),
               expandedInsets: EdgeInsets.zero,
-              dropdownMenuEntries: const [
-                DropdownMenuEntry(value: 1, label: '1'),
-                DropdownMenuEntry(value: 2, label: '2'),
-                DropdownMenuEntry(value: 4, label: '4'),
-                DropdownMenuEntry(value: 8, label: '8'),
-                DropdownMenuEntry(value: 16, label: '16'),
-                DropdownMenuEntry(value: 32, label: '32'),
-                DropdownMenuEntry(value: 64, label: '64'),
+              dropdownMenuEntries: [
+                for (final storage
+                    in _options?.rootfsStorages ?? const <String>[])
+                  DropdownMenuEntry(value: storage, label: storage),
               ],
-              onSelected: (value) {
-                if (value != null) setState(() => _cores = value);
-              },
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const Key('lxc-create-memory'),
-              controller: _memory,
-              enabled: !_submitting,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Memory (MiB)',
-                helperText: '128-262144 MiB',
-              ),
-            ),
-            SwitchListTile(
-              key: const Key('lxc-create-onboot'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Start at boot'),
-              subtitle: const Text('Sets onboot only; creation stays stopped.'),
-              value: _onBoot,
-              onChanged: _submitting
-                  ? null
-                  : (value) => setState(() => _onBoot = value),
-            ),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: const Text(
-                  'Safety: fresh clean inventory, live template/storage '
-                  'revalidation, cluster-wide VMID reservation, destination + '
-                  'storage ACL checks, one POST, uncertain-outcome lockout.',
-                ),
-              ),
-            ),
-            if (blocked || validation != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                blocked
-                    ? 'This VMID has a pending or uncertain provisioning operation.'
-                    : validation!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              key: const Key('lxc-create-review-submit'),
-              onPressed: canReview ? _submit : null,
-              icon: _submitting
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.fact_check_outlined),
-              label: Text(_submitting ? 'Submitting...' : 'Review and create'),
+              onSelected: (value) => setState(() => _storage = value),
             ),
           ],
-        ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          const SizedBox(height: 12),
+          const SectionHeading(title: 'Compute and boot'),
+          const SizedBox(height: 10),
+          DropdownMenu<int>(
+            key: const Key('lxc-create-cores'),
+            initialSelection: _cores,
+            enabled: !_submitting,
+            label: const Text('CPU cores'),
+            expandedInsets: EdgeInsets.zero,
+            dropdownMenuEntries: const [
+              DropdownMenuEntry(value: 1, label: '1'),
+              DropdownMenuEntry(value: 2, label: '2'),
+              DropdownMenuEntry(value: 4, label: '4'),
+              DropdownMenuEntry(value: 8, label: '8'),
+              DropdownMenuEntry(value: 16, label: '16'),
+              DropdownMenuEntry(value: 32, label: '32'),
+              DropdownMenuEntry(value: 64, label: '64'),
+            ],
+            onSelected: (value) {
+              if (value != null) setState(() => _cores = value);
+            },
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('lxc-create-memory'),
+            controller: _memory,
+            enabled: !_submitting,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Memory (MiB)',
+              helperMaxLines: 3,
+              helperText: '128-262144 MiB',
+            ),
+          ),
+          SwitchListTile(
+            key: const Key('lxc-create-onboot'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Start at boot'),
+            subtitle: const Text('Sets onboot only; creation stays stopped.'),
+            value: _onBoot,
+            onChanged: _submitting
+                ? null
+                : (value) => setState(() => _onBoot = value),
+          ),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: const Text(
+                'Safety: fresh clean inventory, live template/storage '
+                'revalidation, cluster-wide VMID reservation, destination + '
+                'storage ACL checks, one POST, uncertain-outcome lockout.',
+              ),
+            ),
+          ),
+        ],
       );
     },
   );

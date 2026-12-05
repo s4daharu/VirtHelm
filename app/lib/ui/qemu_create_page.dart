@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 
 import '../core/app_controller.dart';
 import '../core/models.dart';
+import 'components.dart';
 import 'provisioning_confirmation_dialog.dart';
+import 'provisioning_workspace.dart';
 
 class QemuCreatePage extends StatefulWidget {
   const QemuCreatePage({
@@ -278,187 +280,180 @@ class _QemuCreatePageState extends State<QemuCreatePage> {
           widget.controller.isInventoryWriteSafe &&
           validationError == null;
 
-      return Scaffold(
-        appBar: AppBar(title: const Text('Create QEMU VM')),
-        body: ListView(
-          key: const Key('qemu-create-list'),
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
-          children: [
-            Text(
-              'Empty VM shell',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Create a stopped QEMU configuration with CPU and memory only. '
-              'Storage, networking, media, cloud-init, pools, HA and automatic '
-              'start remain gated for later reviewed provisioning slices.',
-            ),
-            const SizedBox(height: 18),
-            DropdownMenu<String>(
-              key: const Key('qemu-create-node'),
-              initialSelection: selectedNode,
-              enabled: !_submitting && onlineNodes.isNotEmpty,
-              label: const Text('Destination node'),
-              expandedInsets: EdgeInsets.zero,
-              dropdownMenuEntries: [
-                for (final node in onlineNodes)
-                  DropdownMenuEntry(value: node, label: node),
-              ],
-              onSelected: (value) => setState(() => _node = value),
-            ),
-            if (onlineNodes.isEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                'No online node is available in the current live inventory.',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+      return ProvisioningWorkspace(
+        title: 'Create QEMU VM',
+        listKey: const Key('qemu-create-list'),
+        hint: _submitting
+            ? null
+            : blocked
+            ? 'This VMID has a pending or uncertain task. Check Tasks.'
+            : widget.controller.refreshing
+            ? 'Wait for inventory refresh.'
+            : !widget.controller.isInventoryWriteSafe
+            ? 'Refresh live inventory before reviewing.'
+            : !onlineNodes.contains(selectedNode)
+            ? 'Select an online destination node.'
+            : validationError,
+        action: FilledButton.icon(
+          key: const Key('qemu-create-review-submit'),
+          onPressed: canReview ? _reviewAndSubmit : null,
+          icon: _submitting
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.fact_check_outlined),
+          label: Text(_submitting ? 'Submitting…' : 'Review and create'),
+        ),
+        form: [
+          const WorkspaceIntro(
+            icon: Icons.computer_outlined,
+            title: 'Empty VM shell',
+            description:
+                'Create a stopped VM with CPU and memory. '
+                'This flow does not attach storage, networking or installation media.',
+          ),
+          const SizedBox(height: 18),
+          const SectionHeading(title: 'Destination'),
+          const SizedBox(height: 10),
+          DropdownMenu<String>(
+            key: const Key('qemu-create-node'),
+            initialSelection: selectedNode,
+            enabled: !_submitting && onlineNodes.isNotEmpty,
+            label: const Text('Destination node'),
+            expandedInsets: EdgeInsets.zero,
+            dropdownMenuEntries: [
+              for (final node in onlineNodes)
+                DropdownMenuEntry(value: node, label: node),
             ],
-            const SizedBox(height: 14),
-            TextField(
-              key: const Key('qemu-create-vmid'),
-              controller: _vmidController,
-              enabled: !_submitting,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                labelText: 'VMID',
-                helperText: _loadingSuggestion
-                    ? 'Checking the next free VMID…'
-                    : '100–999999999',
-                suffixIcon: _loadingSuggestion
-                    ? const Padding(
-                        padding: EdgeInsets.all(14),
-                        child: SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      )
-                    : null,
-              ),
-            ),
-            if (_suggestionError != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _suggestionError!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
-            const SizedBox(height: 14),
-            TextField(
-              key: const Key('qemu-create-name'),
-              controller: _nameController,
-              enabled: !_submitting,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'VM name',
-                helperText:
-                    '1–63 letters, numbers, or hyphens; no leading/trailing hyphen',
-              ),
-            ),
-            const SizedBox(height: 14),
-            DropdownMenu<int>(
-              key: const Key('qemu-create-cores'),
-              initialSelection: _cores,
-              enabled: !_submitting,
-              label: const Text('CPU cores'),
-              expandedInsets: EdgeInsets.zero,
-              dropdownMenuEntries: const [
-                DropdownMenuEntry(value: 1, label: '1'),
-                DropdownMenuEntry(value: 2, label: '2'),
-                DropdownMenuEntry(value: 4, label: '4'),
-                DropdownMenuEntry(value: 8, label: '8'),
-                DropdownMenuEntry(value: 16, label: '16'),
-                DropdownMenuEntry(value: 32, label: '32'),
-                DropdownMenuEntry(value: 64, label: '64'),
-              ],
-              onSelected: (value) {
-                if (value != null) setState(() => _cores = value);
-              },
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              key: const Key('qemu-create-memory'),
-              controller: _memoryController,
-              enabled: !_submitting,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Memory (MiB)',
-                helperText: '128–262144 MiB',
-              ),
-            ),
+            onSelected: (value) => setState(() => _node = value),
+          ),
+          if (onlineNodes.isEmpty) ...[
             const SizedBox(height: 8),
-            SwitchListTile(
-              key: const Key('qemu-create-onboot'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Start at boot'),
-              subtitle: const Text(
-                'Sets the onboot flag only. This wizard never starts the VM.',
-              ),
-              value: _onBoot,
-              onChanged: _submitting
-                  ? null
-                  : (value) => setState(() => _onBoot = value),
-            ),
-            const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Safety boundary',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      '• Exact active connection and clean fresh inventory\n'
-                      '• Destination node must still be online\n'
-                      '• VMID absent locally and free on the server\n'
-                      '• VM.Allocate + VM.Config.CPU/Memory/Options\n'
-                      '• Exactly one create POST; ambiguous outcomes are locked\n'
-                      '• No disk, NIC, storage, ISO, start, HA, pool or restore fields',
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (blocked) ...[
-              const SizedBox(height: 12),
-              Text(
-                'A task is pending or an earlier create outcome is uncertain for '
-                'this cluster-wide VMID. Check Tasks before another submission.',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-            if (validationError != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                validationError,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              key: const Key('qemu-create-review-submit'),
-              onPressed: canReview ? _reviewAndSubmit : null,
-              icon: _submitting
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.fact_check_outlined),
-              label: Text(_submitting ? 'Submitting…' : 'Review and create'),
+            Text(
+              'No online node is available in the current live inventory.',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ],
-        ),
+          const SizedBox(height: 14),
+          TextField(
+            key: const Key('qemu-create-vmid'),
+            controller: _vmidController,
+            enabled: !_submitting,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: 'VMID',
+              helperMaxLines: 3,
+              helperText: _loadingSuggestion
+                  ? 'Checking the next free VMID…'
+                  : '100–999999999',
+              suffixIcon: _loadingSuggestion
+                  ? const Padding(
+                      padding: EdgeInsets.all(14),
+                      child: SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  : null,
+            ),
+          ),
+          if (_suggestionError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _suggestionError!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          const SizedBox(height: 14),
+          TextField(
+            key: const Key('qemu-create-name'),
+            controller: _nameController,
+            enabled: !_submitting,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'VM name',
+              helperMaxLines: 3,
+              helperText:
+                  '1–63 letters, numbers, or hyphens; no leading/trailing hyphen',
+            ),
+          ),
+          const SizedBox(height: 14),
+          const SectionHeading(title: 'Compute and boot'),
+          const SizedBox(height: 10),
+          DropdownMenu<int>(
+            key: const Key('qemu-create-cores'),
+            initialSelection: _cores,
+            enabled: !_submitting,
+            label: const Text('CPU cores'),
+            expandedInsets: EdgeInsets.zero,
+            dropdownMenuEntries: const [
+              DropdownMenuEntry(value: 1, label: '1'),
+              DropdownMenuEntry(value: 2, label: '2'),
+              DropdownMenuEntry(value: 4, label: '4'),
+              DropdownMenuEntry(value: 8, label: '8'),
+              DropdownMenuEntry(value: 16, label: '16'),
+              DropdownMenuEntry(value: 32, label: '32'),
+              DropdownMenuEntry(value: 64, label: '64'),
+            ],
+            onSelected: (value) {
+              if (value != null) setState(() => _cores = value);
+            },
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            key: const Key('qemu-create-memory'),
+            controller: _memoryController,
+            enabled: !_submitting,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Memory (MiB)',
+              helperMaxLines: 3,
+              helperText: '128–262144 MiB',
+            ),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            key: const Key('qemu-create-onboot'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Start at boot'),
+            subtitle: const Text(
+              'Sets the onboot flag only. This wizard never starts the VM.',
+            ),
+            value: _onBoot,
+            onChanged: _submitting
+                ? null
+                : (value) => setState(() => _onBoot = value),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Safety boundary',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '• Exact active connection and clean fresh inventory\n'
+                    '• Destination node must still be online\n'
+                    '• VMID absent locally and free on the server\n'
+                    '• VM.Allocate + VM.Config.CPU/Memory/Options\n'
+                    '• Exactly one create POST; ambiguous outcomes are locked\n'
+                    '• No disk, NIC, storage, ISO, start, HA, pool or restore fields',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       );
     },
   );
