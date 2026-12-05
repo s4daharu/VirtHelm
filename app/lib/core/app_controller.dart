@@ -8,6 +8,7 @@ import 'app_preferences.dart';
 import 'backup_destination.dart';
 import 'backup_schedule.dart';
 import 'background_checks.dart';
+import 'connection_audit.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
 import 'guest_backup_overview.dart';
@@ -21,6 +22,14 @@ import 'offline_inventory.dart';
 import 'offline_overview.dart';
 import 'profile_repository.dart';
 import 'pve_api.dart';
+
+typedef ConnectionAuditSession = ({
+  String profileId,
+  int generation,
+  int networkEpoch,
+  int authEpoch,
+  Object configuration,
+});
 
 typedef SnapshotAncestryScope = ({
   String profileId,
@@ -109,6 +118,7 @@ class AppController extends ChangeNotifier {
   bool offlineInventoryEnabled = false;
   Object? _offlineCacheScope;
   int _offlineAuthEpoch = 0;
+  int? _authRejectedGeneration;
 
   bool _validOfflineObservation(DateTime fetchedAt, Duration maxAge) {
     final age = _inventoryClock().difference(fetchedAt);
@@ -575,6 +585,75 @@ class AppController extends ChangeNotifier {
       currentStorage: current ? storages : null,
       observationIncomplete: storageMessage != null || inventoryWarning != null,
     );
+  }
+
+  ConnectionAuditSession? get connectionAuditSession {
+    final profileId = active?.id;
+    final configuration = _offlineCacheScope;
+    if (_disposed ||
+        !_gatewayValidated ||
+        _gateway is! PathPermissionGateway ||
+        _requiresRecovery ||
+        deviceNetworkState == DeviceNetworkState.unavailable ||
+        _authRejectedGeneration == _generation ||
+        profileId == null ||
+        configuration == null ||
+        !identical(configuration, repository.offlineCacheScope(profileId))) {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      generation: _generation,
+      networkEpoch: _networkEpoch,
+      authEpoch: _offlineAuthEpoch,
+      configuration: configuration,
+    );
+  }
+
+  ConnectionAuditTargets connectionAuditTargets(
+    ConnectionAuditSession session,
+  ) {
+    final current =
+        connectionAuditSession == session && !refreshing && isInventoryFresh;
+    final storageCurrent =
+        current &&
+        _storageObservation == _currentStorageObservation &&
+        identical(storages, _observedStorageRows);
+    return ConnectionAuditTargets(
+      nodes: current ? inventory!.nodes.map((node) => node.name) : const [],
+      storages: storageCurrent
+          ? storages.map((storage) => storage.id)
+          : const [],
+    );
+  }
+
+  Future<GuestPermissionSnapshot?> inspectConnectionAudit(
+    ConnectionAuditSession session,
+    ConnectionAuditTarget target,
+  ) async {
+    final gateway = _gateway;
+    final observation = inventory;
+    final storageRows = storages;
+    bool current() =>
+        connectionAuditSession == session &&
+        (target.kind == ConnectionAuditKind.cluster ||
+            (identical(observation, inventory) &&
+                (target.kind != ConnectionAuditKind.storage ||
+                    identical(storageRows, storages)) &&
+                connectionAuditTargets(session).contains(target)));
+    if (gateway is! PathPermissionGateway || !current()) return null;
+    try {
+      final result = await (gateway as PathPermissionGateway)
+          .permissionsForPath(target.path);
+      return current() ? result : null;
+    } on PveFailure catch (failure) {
+      if (!current()) return null;
+      if (failure.status == 401) {
+        await _recordAuthenticatedReadLoss(session.generation, failure.message);
+        return null;
+      }
+      rethrow;
+    }
   }
 
   BackupScheduleSession? get backupScheduleSession {
@@ -2015,6 +2094,7 @@ class AppController extends ChangeNotifier {
     if (_disposed || generation != _generation) return;
     final profileId = active?.id;
     _offlineAuthEpoch++;
+    _authRejectedGeneration = generation;
     cachedOverview = null;
     cachedInventory = null;
     if (profileId == null) return;
@@ -2572,6 +2652,7 @@ class AppController extends ChangeNotifier {
       if (message == null &&
           deviceNetworkState != DeviceNetworkState.unavailable) {
         _requiresRecovery = false;
+        _authRejectedGeneration = null;
       }
       // Bind both writes to the same authenticated observation, including
       // when waiting for the counts write yields to a connection change.

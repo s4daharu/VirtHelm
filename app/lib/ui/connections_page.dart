@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
@@ -6,6 +8,7 @@ import '../core/models.dart';
 import 'background_checks_page.dart';
 import 'components.dart';
 import 'connect_page.dart';
+import 'connection_audit_page.dart';
 import 'operation_review_dialog.dart';
 
 enum _ConnectionAction { scheduledChecks, edit, remove }
@@ -307,6 +310,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     final testing = testingProfileId == profile.id;
     final disabled = _operationBusy;
     final notice = controller.message ?? controller.inventoryWarning;
+    final audit = active ? controller.connectionAuditSession : null;
     return Card(
       key: ValueKey('connection-card-${profile.id}'),
       child: Padding(
@@ -445,6 +449,30 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                       : const Icon(Icons.fact_check_outlined),
                   label: Text(testing ? 'Testing…' : 'Test'),
                 ),
+                if (audit != null)
+                  OutlinedButton.icon(
+                    key: ValueKey('connection-read-access-${profile.id}'),
+                    onPressed: disabled
+                        ? null
+                        : () {
+                            if (!_allowAction(profile) ||
+                                controller.connectionAuditSession != audit) {
+                              return;
+                            }
+                            unawaited(
+                              Navigator.of(context).push<void>(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => ConnectionAuditPage(
+                                    controller: controller,
+                                    session: audit,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                    icon: const Icon(Icons.verified_user_outlined),
+                    label: const Text('Read access'),
+                  ),
               ],
             ),
           ],

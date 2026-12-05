@@ -17,9 +17,12 @@ abstract class GuestPermissionGateway {
   Future<GuestPermissionSnapshot> guestPermissions(Guest guest);
 }
 
-abstract class GuestBackupGateway {
-  Future<GuestPermissionSnapshot> guestPermissions(Guest guest);
+abstract class PathPermissionGateway {
   Future<GuestPermissionSnapshot> permissionsForPath(String path);
+}
+
+abstract class GuestBackupGateway implements PathPermissionGateway {
+  Future<GuestPermissionSnapshot> guestPermissions(Guest guest);
   Future<List<String>> backupStorages(String node);
   Future<String> startGuestBackup(Guest guest, GuestBackupRequest request);
 }
@@ -68,11 +71,10 @@ abstract class GuestCreateGateway {
   Future<String> createQemu(QemuCreateRequest request);
 }
 
-abstract class LxcCreateGateway {
+abstract class LxcCreateGateway implements PathPermissionGateway {
   Future<int> nextFreeVmid();
   Future<void> assertVmidAvailable(int vmid);
   Future<GuestPermissionSnapshot> permissionsForVmid(int vmid);
-  Future<GuestPermissionSnapshot> permissionsForPath(String path);
   Future<LxcCreateOptions> lxcCreateOptions(String node);
   Future<String> createLxc(LxcCreateRequest request);
 }

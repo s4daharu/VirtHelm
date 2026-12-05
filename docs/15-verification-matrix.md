@@ -7,6 +7,7 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 | Claim / behavior | Current evidence | Remaining evidence |
 |---|---|---|
 | PVE HTTPS/API-token protocol and token-console limitation | DOC + AUTO header/transport tests | PVE 8.4/9.2 auth/ACL lab |
+| Active token audit grants on an exact cluster, node or storage path | DOC [self-permissions GET](https://github.com/proxmox/pve-access-control/blob/7596eb2310938e19cb64b61e1d0544f5eaeab264/src/PVE/API2/AccessControl.pm) + synthetic request, unknown-state, ACL and route-isolation tests | Live PVE 8.4/9.2 read-only ACL fixtures and physical Android accessibility |
 | Exact-guest effective permission hints via `/access/permissions?path=/vms/{vmid}` | DOC upstream access-control contract + AUTO parser/gateway/controller/widget tests | sanitized PVE 8.4/9.2 token privilege-separation/ACL fixtures and physical Android accessibility/network lifecycle |
 | HTTPS-only origin, redirect rejection, explicit TLS failure | AUTO | physical-device valid/wrong-name/expired/private-CA tests |
 | Profile credential isolation and secure-storage metadata separation | AUTO | Android Keystore backup/restore/device-loss tests |

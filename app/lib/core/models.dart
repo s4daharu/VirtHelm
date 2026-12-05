@@ -1207,9 +1207,9 @@ bool _validPermissionPropagationFlag(Object? value) {
   return false;
 }
 
-/// Transient effective permissions for one exact PVE guest ACL path.
+/// Transient effective permissions for one exact PVE ACL path.
 ///
-/// Presence of a privilege means PVE reported it as effective at `/vms/<vmid>`.
+/// A listed privilege confirms the requested path only.
 /// The returned propagation flag is validated but intentionally not interpreted:
 /// a non-propagating privilege is still effective at the exact requested path.
 class GuestPermissionSnapshot {
@@ -1217,11 +1217,13 @@ class GuestPermissionSnapshot {
     required this.privileges,
     this.malformedPrivileges = 0,
     this.truncated = false,
+    this.exactPathReported = true,
   });
 
   final Set<String> privileges;
   final int malformedPrivileges;
   final bool truncated;
+  final bool exactPathReported;
 
   bool has(String privilege) => privileges.contains(privilege);
 
@@ -1240,7 +1242,10 @@ class GuestPermissionSnapshot {
     }
     final raw = json[normalizedPath];
     if (raw == null) {
-      return const GuestPermissionSnapshot(privileges: <String>{});
+      return const GuestPermissionSnapshot(
+        privileges: <String>{},
+        exactPathReported: false,
+      );
     }
     if (raw is! Map) {
       throw const FormatException('Permission map is malformed.');

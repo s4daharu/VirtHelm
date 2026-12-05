@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/app_preferences.dart';
+import 'package:virthelm/core/connection_audit.dart';
 import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/guest_backup_overview.dart';
 import 'package:virthelm/core/guest_saved_view.dart';
@@ -13,6 +14,7 @@ import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/ui/connections_page.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/shell.dart';
 
@@ -113,6 +115,19 @@ class _BackupScanGateway extends _Gateway {
     final response = respond;
     if (response != null) return response(guest, storage);
     return GuestBackupArchiveInventory(storage: storage, archives: []);
+  }
+}
+
+class _ReadAccessGateway extends _BackupScanGateway {
+  final paths = <String>[];
+  FutureOr<GuestPermissionSnapshot> Function(String)? audit;
+
+  @override
+  Future<GuestPermissionSnapshot> permissionsForPath(String path) async {
+    paths.add(path);
+    final respond = audit;
+    if (respond != null) return respond(path);
+    return const GuestPermissionSnapshot(privileges: {'Sys.Audit'});
   }
 }
 
@@ -3599,6 +3614,115 @@ void main() {
       expect(gateway.snapshotCreateSubmissions, 0);
       expect(gateway.snapshotRollbackSubmissions, 0);
       expect(gateway.snapshotDeleteSubmissions, 0);
+      controller.setForeground(false);
+    },
+  );
+
+  test(
+    'cluster self-check can diagnose denied inventory without reading hidden scopes',
+    () async {
+      final gateway = _ReadAccessGateway()
+        ..inventoryFailure = const PveFailure('Inventory denied.', status: 403);
+      final controller = await _backupScanController(gateway);
+      final session = controller.connectionAuditSession!;
+      expect(controller.isInventoryFresh, isFalse);
+      expect(controller.connectionAuditTargets(session).nodes.values, isEmpty);
+      final outside = ConnectionAuditTarget.fromId(
+        ConnectionAuditKind.node,
+        'hidden-node',
+      )!;
+      expect(await controller.inspectConnectionAudit(session, outside), isNull);
+      expect(gateway.paths, isEmpty);
+      final result = await controller.inspectConnectionAudit(
+        session,
+        ConnectionAuditTarget.cluster,
+      );
+      expect(result?.has('Sys.Audit'), isTrue);
+      expect(gateway.paths, ['/']);
+      gateway.audit = (_) =>
+          throw const PveFailure('Token rejected.', status: 401);
+      expect(
+        await controller.inspectConnectionAudit(
+          session,
+          ConnectionAuditTarget.cluster,
+        ),
+        isNull,
+      );
+      expect(controller.connectionAuditSession, isNull);
+      expect(controller.message, 'Token rejected.');
+    },
+  );
+
+  testWidgets(
+    'Connections opens scoped read access and discards a late response',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final late = Completer<GuestPermissionSnapshot>();
+      final gateway = _ReadAccessGateway()
+        ..storageResult = ReadCollection(values: [_backupScanStorage('backup')])
+        ..audit = (path) {
+          if (path == '/') {
+            return const GuestPermissionSnapshot(privileges: {'Sys.Audit'});
+          }
+          return late.future;
+        };
+      final controller = await _backupScanController(gateway);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: ConnectionsPage(controller: controller),
+        ),
+      );
+      expect(gateway.paths, isEmpty);
+      final link = find.byKey(
+        const ValueKey('connection-read-access-scan-lab'),
+      );
+      await tester.scrollUntilVisible(
+        link.hitTestable(),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(gateway.paths, ['/']);
+      final reported = find.text('Audit grant reported');
+      await tester.scrollUntilVisible(
+        reported.hitTestable(),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(reported, findsOneWidget);
+      final choose = find.byKey(const Key('choose-connection-audit-scope'));
+      await tester.scrollUntilVisible(
+        choose.hitTestable(),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(choose);
+      await tester.pumpAndSettle();
+      final storage = find.byKey(const ValueKey('audit-scope-/storage/backup'));
+      await tester.ensureVisible(storage);
+      await tester.pumpAndSettle();
+      await tester.tap(storage);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(gateway.paths, ['/', '/storage/backup']);
+      expect(find.text('Audit grant reported'), findsNothing);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      late.complete(
+        const GuestPermissionSnapshot(privileges: {'Datastore.Audit'}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Datastore.Audit'), findsNothing);
+      expect(find.textContaining('Reopen Read access'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       controller.setForeground(false);
     },
   );
