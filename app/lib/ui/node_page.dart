@@ -4,6 +4,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/node_history_comparison.dart';
 import 'components.dart';
+import 'history_comparison_ui.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'theme.dart';
@@ -209,6 +210,54 @@ class _NodePageState extends State<NodePage> {
     }
   }
 
+  Future<void> _chooseComparisonPeer(NodeMetricSeries primary) async {
+    final inventory = widget.controller.inventory;
+    final timeframe = metricTimeframe;
+    bool canChoose() =>
+        mounted &&
+        _comparisonTrusted &&
+        !loadingMetrics &&
+        !comparisonLoading &&
+        identical(widget.controller.inventory, inventory) &&
+        identical(metricSeries, primary) &&
+        metricTimeframe == timeframe &&
+        NodeHistoryComparison.accepts(
+          series: primary,
+          timeframe: timeframe,
+          now: DateTime.now(),
+        );
+    if (!canChoose()) return;
+    final peers = _comparisonPeers();
+    if (peers.isEmpty) return;
+    peers.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final picked = await showHistoryPeerPicker<Node>(
+      context: context,
+      title: 'Choose peer node',
+      searchLabel: 'Node name',
+      emptyLabel: 'No matching peer nodes',
+      keyPrefix: 'node',
+      changes: widget.controller,
+      peers: peers,
+      currentPeers: () => canChoose() ? _comparisonPeers().toSet() : const {},
+      name: (peer) => peer.name,
+      identity: (_) => null,
+      choiceKey: (peer) => peer.name,
+      isSelected: (peer) => peer.name == comparisonPeer,
+    );
+    if (!mounted ||
+        picked == null ||
+        !canChoose() ||
+        picked.name == comparisonPeer) {
+      return;
+    }
+    setState(() {
+      comparisonPeer = picked.name;
+      comparisonSeries = null;
+      comparisonInventory = null;
+      comparisonError = null;
+    });
+  }
+
   Widget _comparisonCard(NodeMetricSeries primary) {
     final peers = _comparisonPeers();
     final selected = peers.any((node) => node.name == comparisonPeer)
@@ -252,27 +301,16 @@ class _NodePageState extends State<NodePage> {
                 'visible online node and complete recent history.',
               )
             else ...[
-              DropdownButton<String>(
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
                 key: const Key('node-comparison-peer'),
-                isExpanded: true,
-                value: selected,
-                hint: const Text('Choose peer node'),
-                items: [
-                  for (final node in peers)
-                    DropdownMenuItem(
-                      value: node.name,
-                      child: Text(node.name, overflow: TextOverflow.ellipsis),
-                    ),
-                ],
-                onChanged: loadingMetrics || comparisonLoading
+                onPressed: loadingMetrics || comparisonLoading
                     ? null
-                    : (value) => setState(() {
-                        comparisonPeer = value;
-                        comparisonSeries = null;
-                        comparisonInventory = null;
-                        comparisonError = null;
-                      }),
+                    : () => _chooseComparisonPeer(primary),
+                icon: const Icon(Icons.manage_search_rounded),
+                label: Text(selected ?? 'Choose peer node'),
               ),
+              const SizedBox(height: 6),
               FilledButton.tonal(
                 key: const Key('load-node-comparison'),
                 onPressed:
@@ -289,20 +327,32 @@ class _NodePageState extends State<NodePage> {
               const Text(
                 'Comparison unavailable: no sufficiently matched history.',
               ),
-            if (result != null) ...[
+            if (comparisonSeries != null && other == null)
+              const Text(
+                'Inventory changed. Compare again for current evidence.',
+              ),
+            if (result != null && selected != null) ...[
               const Divider(),
-              Text('${result.sampleCount} matched RRD samples'),
-              Text(
-                '${result.first.toUtc().toIso8601String()} to '
-                '${result.last.toUtc().toIso8601String()} (UTC)',
+              SectionHeading(
+                title: '${result.sampleCount} matched RRD samples',
               ),
               Text(
-                '${widget.node.name}: CPU ${formatPercent(result.primaryCpu)}, '
-                'memory ${formatPercent(result.primaryMemory)}',
+                'From ${matchedHistoryTime(result.first)} UTC\n'
+                'To ${matchedHistoryTime(result.last)} UTC',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-              Text(
-                '$selected: CPU ${formatPercent(result.peerCpu)}, '
-                'memory ${formatPercent(result.peerMemory)}',
+              const SizedBox(height: 6),
+              HistoryComparisonReading(
+                name: widget.node.name,
+                role: 'This node',
+                cpu: result.primaryCpu,
+                memory: result.primaryMemory,
+              ),
+              HistoryComparisonReading(
+                name: selected,
+                role: 'Peer',
+                cpu: result.peerCpu,
+                memory: result.peerMemory,
               ),
               const Text(
                 'Paired sample means only, not time-weighted utilization, '
@@ -420,7 +470,13 @@ class _NodePageState extends State<NodePage> {
         ],
       );
     }
-    final points = metricSeries?.points ?? const <NodeMetricPoint>[];
+    final series = metricSeries;
+    final tableScope = (
+      changes: widget.controller,
+      isCurrent: () =>
+          mounted && currentNode() != null && identical(metricSeries, series),
+    );
+    final points = series?.points ?? const <NodeMetricPoint>[];
     final cpuPoints = points
         .where((point) => point.cpuFraction != null)
         .toList(growable: false);
@@ -505,6 +561,7 @@ class _NodePageState extends State<NodePage> {
             summary: fractionRangeSummary(cpuHistory),
             axisLabel: 'CPU usage (%)',
             timeframeLabel: metricTimeframe.label,
+            tableScope: tableScope,
           ),
           const SizedBox(height: 8),
           SparklineCard(
@@ -515,6 +572,7 @@ class _NodePageState extends State<NodePage> {
             summary: fractionRangeSummary(memoryHistory),
             axisLabel: 'Memory usage (%)',
             timeframeLabel: metricTimeframe.label,
+            tableScope: tableScope,
           ),
         ],
       ],

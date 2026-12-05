@@ -5,6 +5,7 @@ import '../core/app_controller.dart';
 import '../core/guest_history_comparison.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'history_comparison_ui.dart';
 import 'inventory_presentation.dart';
 import 'operation_review_dialog.dart';
 import 'snapshot_action_dialog.dart';
@@ -334,124 +335,21 @@ class _GuestPageState extends State<GuestPage> {
       final nameOrder = a.name.toLowerCase().compareTo(b.name.toLowerCase());
       return nameOrder == 0 ? a.vmid.compareTo(b.vmid) : nameOrder;
     });
-    var expired = false;
-    var query = '';
-    final selected = await showModalBottomSheet<Guest>(
+    final selected = await showHistoryPeerPicker<Guest>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (sheetContext) => ListenableBuilder(
-        listenable: widget.controller,
-        builder: (context, _) {
-          final currentPeers = canChoose()
-              ? _comparisonPeers().toSet()
-              : const <Guest>{};
-          expired = expired || currentPeers.isEmpty;
-          if (expired) {
-            return SafeArea(
-              child: ListTile(
-                title: const Text('Peer selection expired'),
-                subtitle: const Text(
-                  'Inventory or the connection changed. Reopen to choose again.',
-                ),
-                trailing: IconButton(
-                  tooltip: 'Close peer picker',
-                  onPressed: () => Navigator.pop(sheetContext),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ),
-            );
-          }
-          return StatefulBuilder(
-            builder: (context, updateSheet) {
-              final visible = peers
-                  .where(
-                    (peer) =>
-                        currentPeers.contains(peer) &&
-                        '${peer.name} ${_comparisonIdentity(peer)}'
-                            .toLowerCase()
-                            .contains(query),
-                  )
-                  .toList(growable: false);
-              final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-              return Padding(
-                padding: EdgeInsets.only(bottom: keyboard),
-                child: FractionallySizedBox(
-                  heightFactor: keyboard > 0 ? 1 : .83,
-                  child: SafeArea(
-                    top: false,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const SectionHeading(title: 'Choose peer guest'),
-                              const SizedBox(height: 8),
-                              TextField(
-                                key: const Key('guest-comparison-search'),
-                                autocorrect: false,
-                                enableSuggestions: false,
-                                enableIMEPersonalizedLearning: false,
-                                onChanged: (value) => updateSheet(
-                                  () => query = value.trim().toLowerCase(),
-                                ),
-                                decoration: const InputDecoration(
-                                  labelText: 'Name, VMID or node',
-                                  prefixIcon: Icon(Icons.search_rounded),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Expanded(
-                          child: ListView.builder(
-                            key: const Key('guest-comparison-peer-list'),
-                            keyboardDismissBehavior:
-                                ScrollViewKeyboardDismissBehavior.onDrag,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            itemCount: visible.isEmpty ? 1 : visible.length,
-                            itemBuilder: (context, index) {
-                              if (visible.isEmpty) {
-                                return const ListTile(
-                                  title: Text('No matching peer guests'),
-                                );
-                              }
-                              final peer = visible[index];
-                              return ListTile(
-                                key: ValueKey(
-                                  'guest-comparison-choice-${peer.vmid}-${peer.node}',
-                                ),
-                                title: Text(peer.name),
-                                subtitle: Text(_comparisonIdentity(peer)),
-                                selected: _matchesComparisonPeer(peer),
-                                trailing: _matchesComparisonPeer(peer)
-                                    ? const Icon(Icons.check_rounded)
-                                    : null,
-                                onTap: () => Navigator.pop(sheetContext, peer),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          );
-        },
-      ),
+      title: 'Choose peer guest',
+      searchLabel: 'Name, VMID or node',
+      emptyLabel: 'No matching peer guests',
+      keyPrefix: 'guest',
+      changes: widget.controller,
+      peers: peers,
+      currentPeers: () => canChoose() ? _comparisonPeers().toSet() : const {},
+      name: (peer) => peer.name,
+      identity: _comparisonIdentity,
+      choiceKey: (peer) => '${peer.vmid}-${peer.node}',
+      isSelected: _matchesComparisonPeer,
     );
-    if (selected == null ||
-        expired ||
-        !canChoose() ||
-        !_comparisonPeers().contains(selected)) {
-      return;
-    }
+    if (!mounted || selected == null || !canChoose()) return;
     if (_matchesComparisonPeer(selected)) return;
     setState(() {
       comparisonPeer = selected.vmid;
@@ -461,34 +359,6 @@ class _GuestPageState extends State<GuestPage> {
       comparisonError = null;
     });
   }
-
-  Widget _comparisonReading(
-    Guest guest,
-    String role,
-    double cpu,
-    double memory,
-  ) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('$role: ${guest.name}', style: theme.textTheme.titleSmall),
-          Text(_comparisonIdentity(guest), style: theme.textTheme.bodySmall),
-          const SizedBox(height: 4),
-          Text('CPU ${formatPercent(cpu)} • memory ${formatPercent(memory)}'),
-        ],
-      ),
-    );
-  }
-
-  String _matchedTime(DateTime timestamp) => timestamp
-      .toUtc()
-      .toIso8601String()
-      .split('.')
-      .first
-      .replaceFirst('T', ' ');
 
   Widget _comparisonCard(GuestMetricSeries primary) {
     final peers = _comparisonPeers();
@@ -572,22 +442,24 @@ class _GuestPageState extends State<GuestPage> {
                 title: '${result.sampleCount} matched RRD samples',
               ),
               Text(
-                'From ${_matchedTime(result.first)} UTC\n'
-                'To ${_matchedTime(result.last)} UTC',
+                'From ${matchedHistoryTime(result.first)} UTC\n'
+                'To ${matchedHistoryTime(result.last)} UTC',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 6),
-              _comparisonReading(
-                source,
-                'This guest',
-                result.primaryCpu,
-                result.primaryMemory,
+              HistoryComparisonReading(
+                name: source.name,
+                role: 'This guest',
+                identity: _comparisonIdentity(source),
+                cpu: result.primaryCpu,
+                memory: result.primaryMemory,
               ),
-              _comparisonReading(
-                selected,
-                'Peer',
-                result.peerCpu,
-                result.peerMemory,
+              HistoryComparisonReading(
+                name: selected.name,
+                role: 'Peer',
+                identity: _comparisonIdentity(selected),
+                cpu: result.peerCpu,
+                memory: result.peerMemory,
               ),
               const Text(
                 'Paired sample means only, not time-weighted utilization, '

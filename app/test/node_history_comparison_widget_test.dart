@@ -55,8 +55,11 @@ void main() {
   Future<_Controller> open(
     WidgetTester tester, {
     bool duplicate = false,
+    bool compact = false,
   }) async {
-    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.physicalSize = compact
+        ? const Size(320, 700)
+        : const Size(1000, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -80,6 +83,14 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
+        builder: compact
+            ? (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(2)),
+                child: child!,
+              )
+            : null,
         home: NodePage(
           controller: controller,
           node: primary,
@@ -88,10 +99,28 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byKey(const Key('node-metrics-tab')));
+    if (compact) {
+      await tester.tap(find.byKey(const Key('node-section-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('node-section-1')));
+    } else {
+      await tester.tap(find.byKey(const Key('node-metrics-tab')));
+    }
     await tester.pumpAndSettle();
     expect(controller.reads, isEmpty);
-    await tester.tap(find.text('Load history'));
+    final load = find.text('Load history');
+    if (compact) {
+      await tester.scrollUntilVisible(
+        load,
+        130,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('node-metrics-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(load);
     await tester.pumpAndSettle();
     expect(controller.reads, ['pve1']);
     return controller;
@@ -100,7 +129,7 @@ void main() {
   Future<void> selectPeer(WidgetTester tester) async {
     await tester.tap(find.byKey(const Key('node-comparison-peer')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('pve2').last);
+    await tester.tap(find.byKey(const ValueKey('node-comparison-choice-pve2')));
     await tester.pumpAndSettle();
   }
 
@@ -114,7 +143,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.reads, ['pve1', 'pve2']);
     expect(find.text('7 matched RRD samples'), findsOneWidget);
-    expect(find.text('pve2: CPU 80.0%, memory 60.0%'), findsOneWidget);
+    expect(find.text('Peer: pve2'), findsOneWidget);
+    expect(find.text('CPU 80.0% • memory 60.0%'), findsOneWidget);
     await tester.tap(find.text('24 hours'));
     await tester.pumpAndSettle();
     expect(find.text('7 matched RRD samples'), findsNothing);
@@ -180,6 +210,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Node unavailable'), findsOneWidget);
     expect(find.text('7 matched RRD samples'), findsNothing);
-    expect(find.textContaining('pve2: CPU'), findsNothing);
+    expect(find.text('Peer: pve2'), findsNothing);
+  });
+
+  testWidgets(
+    'node peer search fits large text and expires on inventory change',
+    (tester) async {
+      addTearDown(tester.view.resetViewInsets);
+      final controller = await open(tester, compact: true);
+      final metrics = find.descendant(
+        of: find.byKey(const Key('node-metrics-list')),
+        matching: find.byType(Scrollable),
+      );
+      final picker = find.byKey(const Key('node-comparison-peer'));
+      await tester.scrollUntilVisible(picker, 140, scrollable: metrics);
+      await tester.pumpAndSettle();
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      final search = find.byKey(const Key('node-comparison-search'));
+      await tester.enterText(search, 'missing');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+      await tester.pumpAndSettle();
+      expect(find.text('No matching peer nodes'), findsOneWidget);
+      await tester.enterText(search, ' PVE2 ');
+      await tester.pumpAndSettle();
+      final choice = find.byKey(const ValueKey('node-comparison-choice-pve2'));
+      expect(choice.hitTestable(), findsOneWidget);
+      expect(controller.reads, ['pve1']);
+      controller.inventory = Inventory(
+        nodes: const [primary, peer],
+        guests: const [],
+        fetchedAt: DateTime.now(),
+      );
+      controller.notifyListeners();
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(find.text('Peer selection expired'), findsOneWidget);
+      expect(choice, findsNothing);
+      expect(controller.reads, ['pve1']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('open node sample table redacts on connection change', (
+    tester,
+  ) async {
+    final controller = await open(tester);
+    final table = find.byKey(const ValueKey('sparkline-table-CPU average'));
+    await tester.ensureVisible(table);
+    await tester.pumpAndSettle();
+    await tester.tap(table);
+    await tester.pumpAndSettle();
+    final samples = find.byKey(const ValueKey('sparkline-data-CPU average'));
+    expect(samples, findsOneWidget);
+    controller.active = const ConnectionProfile(
+      id: 'b',
+      name: 'B',
+      endpoint: 'https://b.example',
+    );
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(samples, findsNothing);
+    expect(find.text('History no longer available'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

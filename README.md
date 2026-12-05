@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.112 improves [Node history comparison](docs/155-implementation-mobile-node-comparison.md). Find a peer by name and see matched CPU and memory readings beside both node identities.
+
 VirtHelm 0.1.111 improves [Guest history comparison](docs/154-implementation-mobile-guest-comparison.md). Find peers by name, VMID or node and see both identities beside their matched readings.
 
 VirtHelm 0.1.110 clarifies [Guest Metrics and I/O readings](docs/153-implementation-mobile-guest-observations.md). History shows sample coverage; byte totals distinguish zero from missing values and identify last-observed data.
