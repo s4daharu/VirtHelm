@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'alert_rules.dart';
 import 'app_preferences.dart';
+import 'backup_destination.dart';
 import 'backup_schedule.dart';
 import 'background_checks.dart';
 import 'device_connectivity.dart';
@@ -537,6 +538,35 @@ class AppController extends ChangeNotifier {
 
   /// Identifies the active connection session, even across reconnects.
   int get connectionGeneration => _generation;
+
+  ({int generation, int revision, int networkEpoch, int authEpoch})?
+  _storageObservation;
+  List<StoragePool>? _observedStorageRows;
+
+  ({int generation, int revision, int networkEpoch, int authEpoch})
+  get _currentStorageObservation => (
+    generation: _generation,
+    revision: _inventoryRevision,
+    networkEpoch: _networkEpoch,
+    authEpoch: _offlineAuthEpoch,
+  );
+
+  BackupDestinationReport? inspectBackupDestination(
+    BackupScheduleSession session,
+    BackupSchedule job,
+  ) {
+    if (backupScheduleSession != session) return null;
+    final current =
+        !refreshing &&
+        isInventoryFresh &&
+        _storageObservation == _currentStorageObservation &&
+        identical(storages, _observedStorageRows);
+    return BackupDestinationReport.evaluate(
+      job,
+      currentStorage: current ? storages : null,
+      observationIncomplete: storageMessage != null || inventoryWarning != null,
+    );
+  }
 
   BackupScheduleSession? get backupScheduleSession {
     final profileId = active?.id;
@@ -2624,13 +2654,20 @@ class AppController extends ChangeNotifier {
     List<String> nodes,
     int generation,
   ) async {
+    final observation = _currentStorageObservation;
+    bool current() =>
+        !_disposed &&
+        generation == _generation &&
+        observation == _currentStorageObservation;
     try {
       final result = await gateway.storageOverview(nodes);
-      if (generation != _generation || _disposed) return;
+      if (!current()) return;
       storages = result.values;
+      _storageObservation = observation;
+      _observedStorageRows = result.values;
       storageMessage = _sectionWarning(result, 'storage data');
     } on PveFailure catch (error) {
-      if (generation != _generation || _disposed) return;
+      if (!current()) return;
       if (error.status == 401) {
         message = error.message;
         await _clearOfflineAfterAuth(generation);
@@ -2639,7 +2676,7 @@ class AppController extends ChangeNotifier {
       storageMessage =
           'Storage overview could not be refreshed. Previously shown data may be stale.';
     } catch (_) {
-      if (generation != _generation || _disposed) return;
+      if (!current()) return;
       storageMessage =
           'Storage overview could not be refreshed. Previously shown data may be stale.';
     }

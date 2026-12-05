@@ -8,6 +8,7 @@ final class BackupSchedule {
     required this.enabled,
     required this.schedule,
     required this.node,
+    required this.nodeRestrictionUnreadable,
     required this.storage,
     required this.targets,
     required this.nextRun,
@@ -19,6 +20,7 @@ final class BackupSchedule {
   final bool? enabled;
   final String? schedule;
   final String? node;
+  final bool nodeRestrictionUnreadable;
   final String? storage;
   final BackupScheduleTargets targets;
   final DateTime? nextRun;
@@ -140,6 +142,7 @@ final class BackupSchedule {
       return null;
     }
     final schedule = value['schedule'];
+    final node = _safeIdentifier(value['node']);
     final nextRun = _natural(value['next-run']);
     final enabled = value.containsKey('enabled')
         ? _boolean(value['enabled'])
@@ -154,7 +157,8 @@ final class BackupSchedule {
               schedule.trim().isNotEmpty
           ? schedule
           : null,
-      node: _safeIdentifier(value['node']),
+      node: node,
+      nodeRestrictionUnreadable: value['node'] != null && node == null,
       storage: _safeIdentifier(value['storage']),
       targets: _targets(value),
       nextRun:

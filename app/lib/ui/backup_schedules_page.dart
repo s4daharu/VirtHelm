@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/backup_schedule.dart';
 import '../core/models.dart';
+import 'backup_destination_page.dart';
 import 'backup_job_gaps_page.dart';
 import 'backup_schedule_coverage_page.dart';
 import 'components.dart';
@@ -187,6 +188,22 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                       final job = inventory.rows[index];
                       return _ScheduleCard(
                         job: job,
+                        onDestination: () {
+                          if (!_current || !identical(_inventory, inventory)) {
+                            return;
+                          }
+                          unawaited(
+                            Navigator.of(context).push<void>(
+                              MaterialPageRoute<void>(
+                                builder: (_) => BackupDestinationPage(
+                                  controller: widget.controller,
+                                  session: widget.session,
+                                  job: job,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
                         onInspect: () {
                           if (!_current || !identical(_inventory, inventory)) {
                             return;
@@ -223,10 +240,15 @@ String _timestamp(BuildContext context, DateTime timestamp) {
 }
 
 class _ScheduleCard extends StatelessWidget {
-  const _ScheduleCard({required this.job, required this.onInspect});
+  const _ScheduleCard({
+    required this.job,
+    required this.onInspect,
+    required this.onDestination,
+  });
 
   final BackupSchedule job;
   final VoidCallback onInspect;
+  final VoidCallback onDestination;
 
   String get _targets => switch (job.targets) {
     BackupScheduleTargets.all => 'All guests in scope',
@@ -285,6 +307,15 @@ class _ScheduleCard extends StatelessWidget {
             Text('Storage: ${job.storage ?? 'Not reported'}'),
             Text('Targets: $_targets'),
             Text('Retention override: $_retention'),
+            const SizedBox(height: 8),
+            Tooltip(
+              message: 'Check destination for ${job.id}',
+              child: OutlinedButton(
+                key: ValueKey('inspect-backup-destination-${job.id}'),
+                onPressed: onDestination,
+                child: const Text('Check destination'),
+              ),
+            ),
             const SizedBox(height: 8),
             Tooltip(
               message: 'View included guests for ${job.id}',

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
+import 'package:virthelm/core/backup_destination.dart';
 import 'package:virthelm/core/backup_schedule.dart';
 import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/models.dart';
@@ -64,11 +65,12 @@ class _Vault implements CredentialVault {
 }
 
 class _UiGateway implements PveGateway, BackupScheduleGateway {
-  _UiGateway(this.schedules, {this.coverage, this.gaps});
+  _UiGateway(this.schedules, {this.coverage, this.gaps, this.storage});
 
   final FutureOr<(int, Object?)> Function() schedules;
   final FutureOr<BackupScheduleCoverage> Function(BackupSchedule job)? coverage;
   final FutureOr<BackupJobGapReport> Function()? gaps;
+  final FutureOr<ReadCollection<StoragePool>> Function()? storage;
 
   @override
   Future<String> version() async => '9.2.0';
@@ -81,7 +83,10 @@ class _UiGateway implements PveGateway, BackupScheduleGateway {
   @override
   Future<ReadCollection<StoragePool>> storageOverview(
     List<String> nodes,
-  ) async => ReadCollection(values: const []);
+  ) async {
+    final read = storage;
+    return read == null ? ReadCollection(values: const []) : read();
+  }
 
   @override
   Future<ReadCollection<RecentServerTask>> recentTasks(
@@ -374,10 +379,76 @@ void main() {
     },
   );
 
+  BackupSchedule jobAt(Map<String, Object> response) =>
+      BackupScheduleInventory.fromRows([
+        response,
+      ], fetchedAt: DateTime.now()).rows.single;
+
+  const reportedDestination = StoragePool(
+    node: 'node-a',
+    id: 'cluster-backup',
+    type: 'dir',
+    enabled: true,
+    active: true,
+    contentTypes: ['backup'],
+  );
+  const otherNode = StoragePool(
+    node: 'node-b',
+    id: 'cluster-backup',
+    type: 'pbs',
+    enabled: false,
+    active: null,
+    contentTypes: [],
+  );
+
+  test(
+    'destination review is exact-node and never treats missing data as disabled',
+    () {
+      final observed = BackupDestinationReport.evaluate(
+        jobAt(_job),
+        currentStorage: [reportedDestination, otherNode],
+        observationIncomplete: false,
+      );
+      expect(observed.rows.single.node, 'node-a');
+      expect(observed.rows.single.backupContent, isTrue);
+      final anyNode = Map<String, Object>.from(_job)..remove('node');
+      final cluster = BackupDestinationReport.evaluate(
+        jobAt(anyNode),
+        currentStorage: [reportedDestination, otherNode, reportedDestination],
+        observationIncomplete: false,
+      );
+      expect(cluster.rows.single.node, 'node-b');
+      expect(cluster.rows.single.enabled, isFalse);
+      expect(cluster.rows.single.active, isNull);
+      expect(cluster.rows.single.backupContent, isNull);
+      expect(cluster.omitted, 2);
+      expect(cluster.incomplete, isTrue);
+      final unreadable = BackupDestinationReport.evaluate(
+        jobAt({..._job, 'node': 'node/b'}),
+        currentStorage: [reportedDestination, otherNode],
+        observationIncomplete: false,
+      );
+      expect(
+        unreadable.state,
+        BackupDestinationState.nodeRestrictionUnreadable,
+      );
+      expect(unreadable.rows, isEmpty);
+      final absent = BackupDestinationReport.evaluate(
+        jobAt(_job),
+        currentStorage: [otherNode],
+        observationIncomplete: true,
+      );
+      expect(absent.state, BackupDestinationState.observed);
+      expect(absent.rows, isEmpty);
+      expect(absent.incomplete, isTrue);
+    },
+  );
+
   Future<AppController> openController(
     FutureOr<(int, Object?)> Function() schedules, {
     FutureOr<BackupScheduleCoverage> Function(BackupSchedule job)? coverage,
     FutureOr<BackupJobGapReport> Function()? gaps,
+    FutureOr<ReadCollection<StoragePool>> Function()? storage,
   }) async {
     final repo = ProfileRepository(
       await SharedPreferences.getInstance(),
@@ -386,8 +457,12 @@ void main() {
     await repo.save(_profile, _credentials);
     final controller = AppController(
       repository: repo,
-      gatewayFactory: (_, _) =>
-          _UiGateway(schedules, coverage: coverage, gaps: gaps),
+      gatewayFactory: (_, _) => _UiGateway(
+        schedules,
+        coverage: coverage,
+        gaps: gaps,
+        storage: storage,
+      ),
     );
     addTearDown(controller.dispose);
     await controller.initialize();
@@ -402,6 +477,35 @@ void main() {
       expect(await controller.inspectBackupSchedules(session), isNull);
       expect(controller.backupScheduleSession, isNull);
       expect(controller.isInventoryWriteSafe, isFalse);
+    },
+  );
+
+  test(
+    'an old storage reply cannot become a current destination observation',
+    () async {
+      final held = Completer<ReadCollection<StoragePool>>();
+      var reads = 0;
+      final controller = await openController(
+        () => (200, [_job]),
+        storage: () => ++reads == 1
+            ? ReadCollection(values: [reportedDestination])
+            : held.future,
+      );
+      final scope = controller.backupScheduleSession!;
+      final job = jobAt(_job);
+      expect(controller.inspectBackupDestination(scope, job)?.rows.length, 1);
+      final refreshing = controller.refreshManually();
+      await Future<void>.delayed(Duration.zero);
+      expect(reads, 2);
+      expect(
+        controller.inspectBackupDestination(scope, job)?.state,
+        BackupDestinationState.observationUnavailable,
+      );
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      held.complete(ReadCollection(values: [otherNode]));
+      await refreshing;
+      expect(controller.inspectBackupDestination(scope, job), isNull);
+      expect(controller.storages.single.node, 'node-a');
     },
   );
 
@@ -644,6 +748,66 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('VM 301'), findsNothing);
       expect(find.textContaining('Reopen this report'), findsOneWidget);
+      controller.setForeground(false);
+    },
+  );
+  testWidgets(
+    'destination view uses fresh exact storage and drops carried rows after a failed read',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var reads = 0;
+      final controller = await openController(
+        () => (200, [_job]),
+        storage: () {
+          reads++;
+          if (reads == 2) {
+            throw const PveFailure('Storage read failed.', status: 503);
+          }
+          return ReadCollection(values: [reportedDestination, otherNode]);
+        },
+      );
+      await tester.pumpWidget(shell(controller));
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      final destination = find.byKey(
+        const ValueKey('inspect-backup-destination-nightly-job'),
+      );
+      await scrollReport(tester, 'backup-schedule-list', destination);
+      await tester.tap(destination);
+      await tester.pumpAndSettle();
+      expect(reads, 1);
+      await scrollReport(
+        tester,
+        'backup-destination-list',
+        find.text('Backup content listed'),
+      );
+      expect(find.text('Storage active'), findsOneWidget);
+      expect(find.text('Storage disabled'), findsNothing);
+      expect(find.text('node-b'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byTooltip('Refresh storage inventory'));
+      await tester.pumpAndSettle();
+      expect(reads, 2);
+      expect(find.text('Storage active'), findsNothing);
+      await scrollReport(
+        tester,
+        'backup-destination-list',
+        find.textContaining('No current storage observation'),
+      );
+      expect(
+        find.textContaining('No current storage observation'),
+        findsOneWidget,
+      );
+      expect(controller.storages.length, 2);
+
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      await tester.pumpAndSettle();
+      expect(find.text('nightly-job'), findsNothing);
+      expect(find.textContaining('Reopen this job'), findsOneWidget);
       controller.setForeground(false);
     },
   );

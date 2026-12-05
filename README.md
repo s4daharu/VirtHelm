@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.122 adds a [configured backup job gaps report](docs/165-implementation-backup-job-gaps.md) for guests Proxmox reports outside job definitions. It is separate from archive visibility and does not check backup success.
+VirtHelm 0.1.123 adds a [read-only backup destination check](docs/166-implementation-backup-destination-observations.md) against the current storage inventory without predicting whether a job will succeed.
 
 VirtHelm 0.1.114 adds [read-only cached Guest and Node details](docs/157-implementation-offline-resource-details.md) for opted-in connections. Open last-observed identities and workload context without live requests or new cached data.
 
