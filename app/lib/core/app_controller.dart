@@ -8,6 +8,7 @@ import 'app_preferences.dart';
 import 'backup_destination.dart';
 import 'backup_schedule.dart';
 import 'background_checks.dart';
+import 'ceph_status.dart';
 import 'cluster_status.dart';
 import 'ha_status.dart';
 import 'connection_audit.dart';
@@ -654,6 +655,29 @@ class AppController extends ChangeNotifier {
       return haStatusSession == session ? result : null;
     } on PveFailure catch (error) {
       if (haStatusSession != session) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  ReadConnectionSession? get cephStatusSession =>
+      _gateway is CephStatusGateway ? _validatedReadSession : null;
+
+  Future<CephStatusObservation?> inspectCephStatus(
+    ReadConnectionSession session,
+  ) async {
+    final gateway = _gateway;
+    if (gateway is! CephStatusGateway || cephStatusSession != session) {
+      return null;
+    }
+    try {
+      final result = await (gateway as CephStatusGateway).cephStatus();
+      return cephStatusSession == session ? result : null;
+    } on PveFailure catch (error) {
+      if (cephStatusSession != session) return null;
       if (error.status == 401) {
         await _recordAuthenticatedReadLoss(session.generation, error.message);
         return null;

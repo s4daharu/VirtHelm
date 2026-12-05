@@ -5,9 +5,14 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
 import 'backup_schedule.dart';
+import 'ceph_status.dart';
 import 'cluster_status.dart';
 import 'ha_status.dart';
 import 'models.dart';
+
+abstract class CephStatusGateway {
+  Future<CephStatusObservation> cephStatus();
+}
 
 abstract class HaStatusGateway {
   Future<HaStatusObservation> haStatus();
@@ -129,6 +134,7 @@ class DioPveGateway
         PveGateway,
         ClusterStatusGateway,
         HaStatusGateway,
+        CephStatusGateway,
         BackupScheduleGateway,
         GuestPermissionGateway,
         GuestBackupGateway,
@@ -370,6 +376,15 @@ class DioPveGateway
         transportFailure: transportFailure,
       );
     }
+  }
+
+  @override
+  Future<CephStatusObservation> cephStatus() async {
+    final response = await _request('/cluster/ceph/status');
+    if (response is! Map) {
+      throw const PveFailure('Proxmox returned invalid Ceph status.');
+    }
+    return CephStatusObservation.fromMap(response);
   }
 
   @override

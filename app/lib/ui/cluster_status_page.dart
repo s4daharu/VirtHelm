@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/cluster_status.dart';
 import '../core/models.dart';
+import 'ceph_status_page.dart';
 import 'components.dart';
 import 'ha_status_page.dart';
 
@@ -143,6 +144,30 @@ class _ClusterStatusPageState extends State<ClusterStatusPage> {
                           },
                           icon: const Icon(Icons.monitor_heart_outlined),
                           label: const Text('High availability'),
+                        ),
+                      if (current &&
+                          widget.controller.cephStatusSession == widget.session)
+                        OutlinedButton.icon(
+                          key: const Key('open-ceph-status'),
+                          onPressed: () {
+                            if (!_current ||
+                                widget.controller.cephStatusSession !=
+                                    widget.session) {
+                              return;
+                            }
+                            unawaited(
+                              Navigator.of(context).push<void>(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => CephStatusPage(
+                                    controller: widget.controller,
+                                    session: widget.session,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.storage_outlined),
+                          label: const Text('Ceph status'),
                         ),
                       if (!current)
                         const MessageCard(

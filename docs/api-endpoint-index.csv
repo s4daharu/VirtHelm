@@ -4,6 +4,7 @@ GET,/access/permissions,exact_effective_permissions,P0,api_token,source_reviewed
 GET,/cluster/resources,inventory,P0,api_token,needs_live_8.4_9.2
 GET,/cluster/status,cluster_quorum_and_membership,P0,api_token,source_reviewed_needs_live_8.4_9.2
 GET,/cluster/ha/status/current,ha_manager_status,P2,api_token,source_reviewed_needs_live_8.4_9.2
+GET,/cluster/ceph/status,ceph_cluster_health_and_capacity,P2,api_token,source_reviewed_needs_live_8.4_9.2
 GET,/cluster/backup,cluster_backup_schedules,P1,api_token,source_reviewed_needs_live_8.4_9.2
 GET,/cluster/backup-info/not-backed-up,configured_backup_job_gaps,P1,api_token,source_reviewed_needs_live_8.4_9.2
 GET,/cluster/backup/{id}/included_volumes,backup_job_inclusion,P1,api_token,source_reviewed_needs_live_8.4_9.2

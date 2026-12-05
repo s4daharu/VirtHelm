@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/app_preferences.dart';
+import 'package:virthelm/core/ceph_status.dart';
 import 'package:virthelm/core/cluster_status.dart';
 import 'package:virthelm/core/ha_status.dart';
 import 'package:virthelm/core/connection_audit.dart';
@@ -154,6 +155,18 @@ class _HaObservationGateway extends _ClusterObservationGateway
   Future<HaStatusObservation> haStatus() async {
     haReads++;
     return haReader();
+  }
+}
+
+class _CephObservationGateway extends _ClusterObservationGateway
+    implements CephStatusGateway {
+  int cephReads = 0;
+  late FutureOr<CephStatusObservation> Function() cephReader;
+
+  @override
+  Future<CephStatusObservation> cephStatus() async {
+    cephReads++;
+    return cephReader();
   }
 }
 
@@ -3907,6 +3920,75 @@ void main() {
     expect(gateway.submissions + gateway.backupSubmissions, 0);
     controller.setForeground(false);
   });
+
+  testWidgets(
+    'Ceph status loads only on opening and discards obsolete replies',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final status = CephStatusObservation.fromMap({
+        'health': {'status': 'HEALTH_WARN'},
+        'pgmap': {'bytes_total': 100, 'bytes_used': 30, 'degraded_objects': 5},
+      });
+      final pending = Completer<CephStatusObservation>();
+      final gateway = _CephObservationGateway()
+        ..statusReader = () => ClusterStatusObservation.fromRows([]);
+      gateway.cephReader = () =>
+          gateway.cephReads == 1 ? status : pending.future;
+      final controller = await _backupScanController(gateway);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (context, _) => ShellPage(controller: controller),
+          ),
+        ),
+      );
+      final cluster = find.byKey(const Key('open-cluster-status'));
+      await tester.scrollUntilVisible(
+        cluster.hitTestable(),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('home-overview-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(cluster);
+      await tester.pumpAndSettle();
+      expect(gateway.cephReads, 0);
+      await tester.tap(find.byKey(const Key('open-ceph-status')));
+      await tester.pumpAndSettle();
+      expect(gateway.cephReads, 1);
+      await tester.scrollUntilVisible(
+        find.text('Usage: 30.0%').hitTestable(),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('ceph-status-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(find.text('Used: 30 B'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('Reload Ceph status'));
+      await tester.pump();
+      expect(gateway.cephReads, 2);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      pending.complete(status);
+      await tester.pumpAndSettle();
+      expect(find.text('Ceph reports a warning'), findsNothing);
+      expect(find.textContaining('Reopen Ceph status'), findsOneWidget);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      controller.setForeground(false);
+    },
+  );
 
   test('cache never appears for TLS or authentication errors', () async {
     final prefs = await SharedPreferences.getInstance();
