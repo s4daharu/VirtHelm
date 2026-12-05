@@ -1,0 +1,408 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+
+final _hostLabel = RegExp(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$');
+final _credentialId = RegExp(
+  r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+![A-Za-z0-9_.-]+$',
+);
+final _credentialSecret = RegExp(r'^[A-Za-z0-9._~-]+$');
+final _identifier = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]*$');
+final _reviewedVersion = RegExp(r'^4\.2(?:\.\d+)?(?:-\d+)?$');
+const pbsMaxResponseBytes = 1024 * 1024;
+const pbsMaxVisibleRows = 250;
+
+class PbsConnection {
+  PbsConnection({
+    required String address,
+    required String tokenId,
+    required String secret,
+  }) : origin = _parseOrigin(address),
+       _authorization = _parseToken(tokenId, secret);
+
+  final Uri origin;
+  final String _authorization;
+
+  static Uri _parseOrigin(String value) {
+    final raw = value.trim();
+    if (raw.isEmpty ||
+        raw.length > 300 ||
+        RegExp(r'[\s\\\x00-\x1f\x7f]').hasMatch(raw)) {
+      throw const FormatException('Enter a PBS HTTPS address.');
+    }
+    final candidate = raw.contains('://') ? raw : 'https://$raw';
+    final match = RegExp(
+      r'^https://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::([0-9]{1,5}))?/?$',
+      caseSensitive: false,
+    ).firstMatch(candidate);
+    final uri = Uri.tryParse(candidate);
+    final port = int.tryParse(match?.group(1) ?? '') ?? 8007;
+    if (match == null ||
+        uri == null ||
+        uri.host.isEmpty ||
+        port < 1 ||
+        port > 65535) {
+      throw const FormatException(
+        'Use an HTTPS origin without a path or credentials.',
+      );
+    }
+    final host = uri.host;
+    final validHost =
+        !host.contains('%') &&
+        (host.contains(':')
+            ? InternetAddress.tryParse(host)?.type == InternetAddressType.IPv6
+            : host.length <= 253 && host.split('.').every(_hostLabel.hasMatch));
+    if (!validHost) {
+      throw const FormatException('Enter a valid PBS hostname or IP address.');
+    }
+    return Uri(scheme: 'https', host: host, port: port);
+  }
+
+  static String _parseToken(String tokenId, String secret) {
+    final id = tokenId.trim();
+    if (id.length > 192 ||
+        !_credentialId.hasMatch(id) ||
+        secret.length > 256 ||
+        !_credentialSecret.hasMatch(secret)) {
+      throw const FormatException('Enter the PBS token ID and its secret.');
+    }
+    return 'PBSAPIToken $id:$secret';
+  }
+}
+
+enum PbsFailureKind {
+  denied,
+  authentication,
+  tls,
+  redirect,
+  unsupported,
+  versionBlocked,
+  unavailable,
+  invalid,
+  oversized,
+  expired,
+}
+
+class PbsFailure implements Exception {
+  const PbsFailure(this.kind);
+  final PbsFailureKind kind;
+
+  String get message => switch (kind) {
+    PbsFailureKind.denied => 'This PBS token cannot read the selected item.',
+    PbsFailureKind.authentication =>
+      'PBS rejected the token. Check its ID and secret.',
+    PbsFailureKind.tls =>
+      'PBS certificate validation failed. Use a certificate this device trusts.',
+    PbsFailureKind.redirect =>
+      'PBS returned a redirect. Connect to the trusted server directly.',
+    PbsFailureKind.unsupported =>
+      'This preview supports Proxmox Backup Server 4.2.',
+    PbsFailureKind.versionBlocked =>
+      'PBS blocked the version check. No token was sent.',
+    PbsFailureKind.unavailable =>
+      'PBS did not return this item. Check the connection and try again.',
+    PbsFailureKind.invalid => 'PBS returned data in an unexpected format.',
+    PbsFailureKind.oversized =>
+      'The response exceeds the preview size limit. Try a smaller scope.',
+    PbsFailureKind.expired => 'The PBS session ended. Connect again.',
+  };
+}
+
+class PbsRows<T> {
+  const PbsRows({
+    required this.items,
+    this.malformed = 0,
+    this.truncated = false,
+  });
+
+  final List<T> items;
+  final int malformed;
+  final bool truncated;
+}
+
+typedef PbsGroup = ({String type, String id, int? count});
+typedef PbsSnapshot = ({DateTime time, bool? protected});
+
+abstract interface class PbsBrowserGateway {
+  Future<({String version, PbsRows<String> stores})> open();
+  Future<PbsRows<String>> namespaces(String datastore);
+  Future<PbsRows<PbsGroup>> groups(String datastore, String namespace);
+  Future<PbsRows<PbsSnapshot>> snapshots(
+    String datastore,
+    String namespace,
+    PbsGroup group,
+  );
+  void close();
+}
+
+typedef PbsGatewayFactory = PbsBrowserGateway Function(PbsConnection);
+
+class DioPbsBrowserGateway implements PbsBrowserGateway {
+  DioPbsBrowserGateway(PbsConnection connection, {HttpClientAdapter? adapter})
+    : _origin = connection.origin,
+      _auth = connection._authorization,
+      _http = Dio(BaseOptions(connectTimeout: const Duration(seconds: 8))) {
+    if (adapter != null) _http.httpClientAdapter = adapter;
+  }
+
+  final Uri _origin;
+  final Dio _http;
+  String? _auth;
+  final _cancel = CancelToken();
+  bool _ready = false;
+
+  @override
+  Future<({String version, PbsRows<String> stores})> open() async {
+    _ready = false;
+    final data = await _get(['version'], authenticated: false);
+    final version = data is Map ? data['version'] : null;
+    if (version is! String ||
+        version.length > 32 ||
+        !_reviewedVersion.hasMatch(version)) {
+      throw const PbsFailure(PbsFailureKind.unsupported);
+    }
+    final stores = _rows(
+      await _get(['admin', 'datastore']),
+      (row) => _safeId(row['store'], 32),
+      (store) => store,
+    );
+    _ready = true;
+    return (version: version, stores: stores);
+  }
+
+  void _assertReady() {
+    if (!_ready || _auth == null) {
+      throw const PbsFailure(PbsFailureKind.expired);
+    }
+  }
+
+  @override
+  Future<PbsRows<String>> namespaces(String datastore) async {
+    _assertReady();
+    return _rows(
+      await _get([
+        'admin',
+        'datastore',
+        _validatedStore(datastore),
+        'namespace',
+      ]),
+      (row) => _namespace(row['ns']),
+      (ns) => ns,
+    );
+  }
+
+  @override
+  Future<PbsRows<PbsGroup>> groups(String datastore, String namespace) async {
+    _assertReady();
+    return _rows(
+      await _get([
+        'admin',
+        'datastore',
+        _validatedStore(datastore),
+        'groups',
+      ], query: _namespaceQuery(namespace)),
+      (row) => _matchesNamespace(row, namespace) ? _group(row) : null,
+      (group) => (group.type, group.id),
+    );
+  }
+
+  @override
+  Future<PbsRows<PbsSnapshot>> snapshots(
+    String datastore,
+    String namespace,
+    PbsGroup group,
+  ) async {
+    _assertReady();
+    if (!_backupTypes.contains(group.type) || _safeId(group.id, 128) == null) {
+      throw const PbsFailure(PbsFailureKind.invalid);
+    }
+    final result = _rows(
+      await _get(
+        ['admin', 'datastore', _validatedStore(datastore), 'snapshots'],
+        query: {
+          ..._namespaceQuery(namespace),
+          'backup-type': group.type,
+          'backup-id': group.id,
+        },
+      ),
+      (row) {
+        if (!_matchesNamespace(row, namespace) ||
+            row['backup-type'] != group.type ||
+            row['backup-id'] != group.id) {
+          return null;
+        }
+        final time = row['backup-time'];
+        if (time is! int || time < 0 || time > 253402300799) return null;
+        final protected = row['protected'];
+        return (
+          time: DateTime.fromMillisecondsSinceEpoch(time * 1000, isUtc: true),
+          protected: protected is bool ? protected : null,
+        );
+      },
+      (snapshot) => snapshot.time,
+    );
+    return PbsRows(
+      items: List.unmodifiable(
+        [...result.items]..sort((a, b) => b.time.compareTo(a.time)),
+      ),
+      malformed: result.malformed,
+      truncated: result.truncated,
+    );
+  }
+
+  Future<Object?> _get(
+    List<String> path, {
+    Map<String, String>? query,
+    bool authenticated = true,
+  }) async {
+    final authorization = _auth;
+    if (authorization == null || _cancel.isCancelled) {
+      throw const PbsFailure(PbsFailureKind.expired);
+    }
+    final uri = _origin.replace(
+      pathSegments: ['api2', 'json', ...path],
+      queryParameters: query?.isNotEmpty == true ? query : null,
+    );
+    try {
+      final response = await _http.getUri<ResponseBody>(
+        uri,
+        cancelToken: _cancel,
+        options: Options(
+          responseType: ResponseType.stream,
+          followRedirects: false,
+          maxRedirects: 0,
+          receiveDataWhenStatusError: false,
+          receiveTimeout: const Duration(seconds: 12),
+          sendTimeout: const Duration(seconds: 8),
+          validateStatus: (status) => status == 200,
+          headers: {
+            HttpHeaders.acceptHeader: 'application/json',
+            if (authenticated) HttpHeaders.authorizationHeader: authorization,
+          },
+        ),
+      );
+      final stream = response.data?.stream;
+      if (stream == null) throw const PbsFailure(PbsFailureKind.invalid);
+      final buffer = BytesBuilder(copy: false);
+      final elapsed = Stopwatch()..start();
+      await for (final bytes in stream.timeout(const Duration(seconds: 12))) {
+        if (elapsed.elapsed > const Duration(seconds: 15)) {
+          throw const PbsFailure(PbsFailureKind.unavailable);
+        }
+        if (buffer.length + bytes.length > pbsMaxResponseBytes) {
+          throw const PbsFailure(PbsFailureKind.oversized);
+        }
+        buffer.add(bytes);
+      }
+      if (_cancel.isCancelled) throw const PbsFailure(PbsFailureKind.expired);
+      final decoded = jsonDecode(utf8.decode(buffer.takeBytes()));
+      if (decoded is! Map || !decoded.containsKey('data')) {
+        throw const PbsFailure(PbsFailureKind.invalid);
+      }
+      return decoded['data'];
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      throw PbsFailure(
+        _cancel.isCancelled
+            ? PbsFailureKind.expired
+            : e.type == DioExceptionType.badCertificate ||
+                  e.error is TlsException
+            ? PbsFailureKind.tls
+            : status != null && status >= 300 && status < 400
+            ? PbsFailureKind.redirect
+            : !authenticated && (status == 401 || status == 403)
+            ? PbsFailureKind.versionBlocked
+            : switch (status) {
+                401 => PbsFailureKind.authentication,
+                403 => PbsFailureKind.denied,
+                _ => PbsFailureKind.unavailable,
+              },
+      );
+    } on FormatException {
+      throw const PbsFailure(PbsFailureKind.invalid);
+    } on TimeoutException {
+      throw const PbsFailure(PbsFailureKind.unavailable);
+    } on SocketException {
+      throw const PbsFailure(PbsFailureKind.unavailable);
+    }
+  }
+
+  @override
+  void close() {
+    _ready = false;
+    _auth = null;
+    _cancel.cancel();
+    _http.close(force: true);
+  }
+}
+
+const _backupTypes = {'vm', 'ct', 'host'};
+
+String? _safeId(Object? value, int maxLength) =>
+    value is String &&
+        value.length <= maxLength &&
+        value == value.trim() &&
+        _identifier.hasMatch(value)
+    ? value
+    : null;
+
+String _validatedStore(String value) {
+  if (_safeId(value, 32) == null) {
+    throw const PbsFailure(PbsFailureKind.invalid);
+  }
+  return value;
+}
+
+String? _namespace(Object? value) {
+  if (value is! String || value.length > 263) return null;
+  if (value.isEmpty) return '';
+  final parts = value.split('/');
+  return parts.length <= 8 && parts.every((p) => _safeId(p, 32) != null)
+      ? value
+      : null;
+}
+
+Map<String, String> _namespaceQuery(String value) {
+  if (_namespace(value) == null) throw const PbsFailure(PbsFailureKind.invalid);
+  return {if (value.isNotEmpty) 'ns': value};
+}
+
+bool _matchesNamespace(Map row, String namespace) =>
+    row['ns'] == null || row['ns'] == namespace;
+
+PbsGroup? _group(Map row) {
+  final type = row['backup-type'];
+  final id = _safeId(row['backup-id'], 128);
+  if (type is! String || !_backupTypes.contains(type) || id == null) {
+    return null;
+  }
+  final count = row['backup-count'];
+  return (type: type, id: id, count: count is int && count >= 0 ? count : null);
+}
+
+PbsRows<T> _rows<T>(
+  Object? data,
+  T? Function(Map row) parse,
+  Object Function(T) key,
+) {
+  if (data is! List) throw const PbsFailure(PbsFailureKind.invalid);
+  final values = <T>[];
+  final seen = <Object>{};
+  var malformed = 0;
+  for (final entry in data.take(pbsMaxVisibleRows)) {
+    final value = entry is Map ? parse(entry) : null;
+    if (value == null || !seen.add(key(value))) {
+      malformed++;
+      continue;
+    }
+    values.add(value);
+  }
+  return PbsRows(
+    items: List.unmodifiable(values),
+    malformed: malformed,
+    truncated: data.length > pbsMaxVisibleRows,
+  );
+}

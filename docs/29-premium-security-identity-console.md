@@ -9,7 +9,7 @@ Assets: PVE/PBS/PDM bearer tokens; user-session cookies and CSRF tokens; console
 |---|---|---|
 | PVE API token | ordinary PVE REST inventory/mutations where ACL permits | proper PVEAPIToken header, scoped to profile; no console access |
 | PVE user ticket | normal API and separate console flows if proved | PVEAuthCookie and CSRFPreventionToken for state-changing requests, MFA/realm challenge support, expiry |
-| PBS auth | PBS API only | independently verify header/cookie/CSRF and rights |
+| PBS auth | [Read-only PBS preview](180-implementation-pbs-browser-preview.md) | Explicit PBS token; separate trusted HTTPS origin, no redirects or persisted session. Live ACL and security acceptance pending. |
 | PDM auth | PDM API only | independently verify own auth and privileges |
 | Local biometric | unlock local encrypted app state or gate write UI | not substitute for remote authentication or ACL |
 

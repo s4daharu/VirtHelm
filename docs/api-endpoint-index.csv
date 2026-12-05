@@ -60,3 +60,8 @@ GET,/nodes/{node}/storage/{storage}/rrddata,storage_rrd_history,P1,api_token,nee
 POST,/access/ticket,user_ticket_login,P1,user_credentials,auth_tfa_spike
 POST,/nodes/{node}/qemu/{vmid}/vncproxy,qemu_console_proxy,P2,user_ticket,console_spike
 GET,/nodes/{node}/qemu/{vmid}/vncwebsocket,qemu_console_websocket,P2,user_ticket,console_spike
+GET,/version,pbs_version_probe,P1,pbs_no_token,source_reference_needs_live_PBS_4.2
+GET,/admin/datastore,pbs_visible_datastores,P1,pbs_api_token,source_reference_needs_live_PBS_4.2
+GET,/admin/datastore/{store}/namespace,pbs_visible_namespaces,P1,pbs_api_token,source_reference_needs_live_PBS_4.2
+GET,/admin/datastore/{store}/groups,pbs_visible_backup_groups,P1,pbs_api_token,source_reference_needs_live_PBS_4.2
+GET,/admin/datastore/{store}/snapshots,pbs_selected_group_snapshots,P1,pbs_api_token,source_reference_needs_live_PBS_4.2

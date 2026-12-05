@@ -21,8 +21,9 @@ it does not change release gates or mark any of these proposals implemented.
 ## Prioritize the useful Android gaps
 
 The [QEMU](178-implementation-qemu-guest-network.md) and [LXC](179-implementation-lxc-guest-network.md)
-guest IP previews implement the first slice in source. Live acceptance is
-still open; read-only PBS is next.
+guest IP previews implement the first slice in source. The [read-only PBS
+browser](180-implementation-pbs-browser-preview.md) now has a session-only
+preview. Live acceptance and saved profiles remain open.
 
 | Order | Candidate and roadmap owner | First acceptance slice |
 |---|---|---|

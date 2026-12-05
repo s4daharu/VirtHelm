@@ -1,6 +1,8 @@
 # Backup, Restore and Proxmox Backup Server (PBS) Plan
 PVE backup operations and native PBS administration have **different** API surfaces. PBS 4.2 (2026-04-29) is a separately researched, separately authenticated optional integration. Do not treat backup existence as proof of restorable data.
 
+The first [read-only PBS browser preview](180-implementation-pbs-browser-preview.md) uses a dedicated session-only connection. Persistent PBS profiles, verification, and all write features remain gated.
+
 ## Tiered delivery
 - **F1 PVE read-only:** backup schedules, recent tasks, backup storage/status, latest backup per guest if available, retention settings read-only; identify data gaps and ACLs.
 - **F1 guarded PVE execution:** one-off backup and progress; explicit storage, mode, bandwidth/notification settings only where API supports them; restore remains behind a separate irreversible-operation review.

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'pbs_browser_page.dart';
 
 class ConnectPage extends StatefulWidget {
   const ConnectPage({super.key, required this.controller, this.profile});
@@ -671,6 +672,10 @@ class _ConnectPageState extends State<ConnectPage> {
                             _verifyStep(context),
                           if (!hasProfile && !editing) ...[
                             const SizedBox(height: 24),
+                            if (step == 0 && !busy) ...[
+                              const OpenPbsBrowserButton(),
+                              const SizedBox(height: 12),
+                            ],
                             Text(
                               'VirtHelm is an independent, unofficial Proxmox VE client.',
                               textAlign: TextAlign.center,

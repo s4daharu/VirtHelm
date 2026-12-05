@@ -1,0 +1,365 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:virthelm/core/pbs_browser.dart';
+
+PbsConnection _connection([String address = 'backup.invalid']) => PbsConnection(
+  address: address,
+  tokenId: 'audit@pbs!virt',
+  secret: 'fixture-secret',
+);
+
+ResponseBody _response(
+  Object? data, {
+  int status = 200,
+  Map<String, List<String>>? headers,
+}) => ResponseBody.fromString(
+  jsonEncode({'data': data}),
+  status,
+  headers: {
+    Headers.contentTypeHeader: ['application/json'],
+    ...?headers,
+  },
+);
+
+class _Adapter implements HttpClientAdapter {
+  _Adapter(this.reply);
+  final ResponseBody Function(RequestOptions) reply;
+  final requests = <RequestOptions>[];
+  bool closed = false;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    return reply(options);
+  }
+
+  @override
+  void close({bool force = false}) => closed = true;
+}
+
+Matcher _kind(PbsFailureKind kind) =>
+    isA<PbsFailure>().having((error) => error.kind, 'kind', kind);
+
+Object? _auth(RequestOptions request) => request.headers.entries
+    .where((entry) => entry.key.toLowerCase() == 'authorization')
+    .firstOrNull
+    ?.value;
+
+void main() {
+  test(
+    'requires a bare HTTPS origin and preserves explicit reverse proxy ports',
+    () {
+      expect(_connection().origin.toString(), 'https://backup.invalid:8007');
+      expect(_connection('https://backup.invalid:443/').origin.port, 443);
+      expect(_connection('https://[2001:db8::7]:8443').origin.port, 8443);
+      for (final input in [
+        'http://backup.invalid:8007',
+        'https://user@backup.invalid',
+        'https://backup.invalid/path/..',
+        'https://backup.invalid?foo=bar',
+        'https://backup.invalid#id',
+        'https://backup.invalid:0',
+        'https://backup.invalid:65536',
+        'https://[fe80::1%25eth0]',
+        'https://backup.invalid\\other.invalid',
+        'https://%62ackup.invalid',
+      ]) {
+        expect(() => _connection(input), throwsFormatException, reason: input);
+      }
+      expect(
+        () => PbsConnection(
+          address: 'backup.invalid',
+          tokenId: 'audit@pbs!virt',
+          secret: 'token\r\nAuthorization: injected',
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test(
+    'uses an unauthenticated version probe and four exact GET paths',
+    () async {
+      final adapter = _Adapter(
+        (r) => switch (r.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/namespace' => _response([
+            {'ns': ''},
+            {'ns': 'tenant/books'},
+          ]),
+          '/api2/json/admin/datastore/vault/groups' => _response([
+            {'backup-type': 'ct', 'backup-id': '101', 'backup-count': 2},
+          ]),
+          '/api2/json/admin/datastore/vault/snapshots' => _response([
+            {
+              'backup-type': 'ct',
+              'backup-id': '101',
+              'backup-time': 1000,
+              'protected': true,
+            },
+            {
+              'backup-type': 'ct',
+              'backup-id': '101',
+              'backup-time': 2000,
+              'protected': false,
+            },
+            {'backup-type': 'vm', 'backup-id': '101', 'backup-time': 3000},
+          ]),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      final session = await browser.open();
+      expect(session.stores.items, ['vault']);
+      expect((await browser.namespaces('vault')).items, ['', 'tenant/books']);
+      final group = (await browser.groups(
+        'vault',
+        'tenant/books',
+      )).items.single;
+      final snapshots = await browser.snapshots('vault', 'tenant/books', group);
+      expect(snapshots.items.map((row) => row.time.millisecondsSinceEpoch), [
+        2000000,
+        1000000,
+      ]);
+      expect(snapshots.items.last.protected, isTrue);
+      expect(snapshots.malformed, 1);
+      expect(adapter.requests.length, 5);
+      expect(_auth(adapter.requests.first), isNull);
+      expect(
+        adapter.requests.skip(1).map(_auth),
+        everyElement('PBSAPIToken audit@pbs!virt:fixture-secret'),
+      );
+      expect(
+        adapter.requests.every(
+          (r) =>
+              r.uri.host == 'backup.invalid' &&
+              r.uri.port == 8007 &&
+              r.method == 'GET' &&
+              !r.followRedirects &&
+              r.data == null,
+        ),
+        isTrue,
+      );
+      expect(adapter.requests.last.uri.queryParameters, {
+        'ns': 'tenant/books',
+        'backup-type': 'ct',
+        'backup-id': '101',
+      });
+    },
+  );
+
+  test(
+    'rejects a blocked, redirected or unsupported probe without sending credentials',
+    () async {
+      for (final (status, ver, kind) in [
+        (401, '4.2.11', PbsFailureKind.versionBlocked),
+        (302, '4.2.11', PbsFailureKind.redirect),
+        (200, '9.2.26', PbsFailureKind.unsupported),
+      ]) {
+        final adapter = _Adapter(
+          (_) => _response(
+            {'version': ver},
+            status: status,
+            headers: {
+              'location': ['https://other.invalid'],
+            },
+          ),
+        );
+        final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+        addTearDown(browser.close);
+        await expectLater(browser.open(), throwsA(_kind(kind)));
+        expect(_auth(adapter.requests.single), isNull);
+      }
+    },
+  );
+
+  test(
+    'subtree ACL denial differs from empty; root query omits the namespace',
+    () async {
+      final adapter = _Adapter(
+        (r) => switch (r.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/namespace' => _response(
+            [],
+            status: 403,
+          ),
+          '/api2/json/admin/datastore/vault/groups' => _response([]),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await browser.open();
+      await expectLater(
+        browser.namespaces('vault'),
+        throwsA(_kind(PbsFailureKind.denied)),
+      );
+      expect((await browser.groups('vault', '')).items, isEmpty);
+      expect(adapter.requests.last.uri.hasQuery, isFalse);
+      await expectLater(
+        browser.groups('vault', '../injected'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      await expectLater(
+        browser.namespaces('vault/other'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      expect(adapter.requests.length, 4);
+    },
+  );
+
+  test('bounds decoded rows and rejects oversized response bodies', () async {
+    final huge = _Adapter(
+      (_) => ResponseBody.fromBytes(Uint8List(pbsMaxResponseBytes + 1), 200),
+    );
+    final denied = DioPbsBrowserGateway(_connection(), adapter: huge);
+    addTearDown(denied.close);
+    await expectLater(denied.open(), throwsA(_kind(PbsFailureKind.oversized)));
+
+    final adapter = _Adapter(
+      (r) => r.uri.path.endsWith('version')
+          ? _response({'version': '4.2'})
+          : _response(
+              List.generate(
+                270,
+                (index) => {'store': index == 0 ? '../bad' : 'vault$index'},
+              ),
+            ),
+    );
+    final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+    await expectLater(
+      browser.namespaces('vault'),
+      throwsA(_kind(PbsFailureKind.expired)),
+    );
+    final stores = (await browser.open()).stores;
+    expect(stores.items.length, pbsMaxVisibleRows - 1);
+    expect(stores.truncated, isTrue);
+    expect(stores.malformed, 1);
+    browser.close();
+    expect(adapter.closed, isTrue);
+    await expectLater(browser.open(), throwsA(_kind(PbsFailureKind.expired)));
+    expect(adapter.requests.length, 2);
+  });
+
+  test(
+    'real PBS TLS preflight refuses an untrusted certificate before HTTP',
+    () async {
+      final tmp = await Directory.systemTemp.createTemp('virthelm-pbs-tls-');
+      addTearDown(() => tmp.delete(recursive: true));
+      final key = '${tmp.path}/fixture.key';
+      final cert = '${tmp.path}/fixture.pem';
+      final result = await Process.run('openssl', [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-keyout',
+        key,
+        '-out',
+        cert,
+        '-subj',
+        '/CN=invalid-pbs-fixture.invalid',
+        '-days',
+        '1',
+      ]);
+      expect(result.exitCode, 0);
+      final server = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        SecurityContext()
+          ..useCertificateChain(cert)
+          ..usePrivateKey(key),
+      );
+      addTearDown(() => server.close(force: true));
+      var requests = 0;
+      server.listen((request) {
+        requests++;
+        request.response.close();
+      });
+      final browser = DioPbsBrowserGateway(
+        _connection('https://127.0.0.1:${server.port}'),
+      );
+      addTearDown(browser.close);
+      await expectLater(browser.open(), throwsA(_kind(PbsFailureKind.tls)));
+      expect(requests, 0);
+    },
+  );
+
+  test(
+    'namespace-limited discovery never falls back to a root group with the same ID',
+    () async {
+      const child = 'tenant/books';
+      final adapter = _Adapter((request) {
+        final path = request.uri.path;
+        final ns = request.uri.queryParameters['ns'];
+        if (path.endsWith('version')) return _response({'version': '4.2.15'});
+        if (path.endsWith('datastore')) {
+          return _response([
+            {'store': 'vault'},
+          ]);
+        }
+        if (path.endsWith('namespace')) {
+          return _response([
+            {'ns': child},
+          ]);
+        }
+        if (ns != child) return _response([], status: 403);
+        if (path.endsWith('groups')) {
+          return _response([
+            {'ns': child, 'backup-type': 'ct', 'backup-id': '101'},
+          ]);
+        }
+        if (path.endsWith('snapshots')) {
+          return _response([
+            {
+              'ns': '',
+              'backup-type': 'ct',
+              'backup-id': '101',
+              'backup-time': 900,
+            },
+            {
+              'ns': child,
+              'backup-type': 'ct',
+              'backup-id': '101',
+              'backup-time': 100,
+            },
+          ]);
+        }
+        throw StateError('Unexpected request');
+      });
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      expect((await browser.open()).stores.items, ['vault']);
+      expect((await browser.namespaces('vault')).items, [child]);
+      await expectLater(
+        browser.groups('vault', ''),
+        throwsA(_kind(PbsFailureKind.denied)),
+      );
+      final group = (await browser.groups('vault', child)).items.single;
+      final snapshots = await browser.snapshots('vault', child, group);
+      expect(snapshots.items.single.time.millisecondsSinceEpoch, 100000);
+      expect(snapshots.malformed, 1);
+      expect(adapter.requests.last.uri.queryParameters, {
+        'ns': child,
+        'backup-type': 'ct',
+        'backup-id': '101',
+      });
+    },
+  );
+}

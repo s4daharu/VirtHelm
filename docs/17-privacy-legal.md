@@ -2,7 +2,7 @@
 
 ## Data minimization
 - No cloud account, analytics SDK, advertising or third-party tracking in MVP.
-- Connect directly from device to user's configured server. Local profiles contain server URL/alias and encrypted access token reference. Secret does not leave phone except to authenticated PVE endpoint.
+- Connect directly from device to user's configured server. Local profiles contain server URL/alias and encrypted access token reference. A PVE token goes only to its configured PVE origin. The optional [PBS browser](180-implementation-pbs-browser-preview.md) uses a separate token and trusted origin; it does not persist the endpoint, token, or backup metadata.
 - Optional non-sensitive local cache stores authorized infrastructure metadata; storage encryption policy and auto-backup scope must be documented and tested. Let user delete profile/cache easily.
 - Logs exclude server URL/IP, guest names, usernames, tasks and secrets by default. User chooses explicit redacted diagnostics export. Session tickets and VNC tickets must never be shared.
 

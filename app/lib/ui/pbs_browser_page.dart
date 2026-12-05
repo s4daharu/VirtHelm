@@ -1,0 +1,452 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/pbs_browser.dart';
+import 'components.dart';
+
+class OpenPbsBrowserButton extends StatelessWidget {
+  const OpenPbsBrowserButton({super.key});
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+    key: const Key('open-pbs-browser'),
+    icon: const Icon(Icons.backup_outlined),
+    label: const Text('Browse Backup Server'),
+    onPressed: () => Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const PbsBrowserPage())),
+  );
+}
+
+class PbsBrowserPage extends StatefulWidget {
+  const PbsBrowserPage({
+    super.key,
+    this.gatewayFactory = DioPbsBrowserGateway.new,
+  });
+
+  final PbsGatewayFactory gatewayFactory;
+
+  @override
+  State<PbsBrowserPage> createState() => _PbsBrowserPageState();
+}
+
+enum _PbsLevel {
+  stores('Datastores', Icons.storage_outlined),
+  namespaces('Namespaces', Icons.account_tree_outlined),
+  groups('Backup groups', Icons.folder_outlined),
+  snapshots('Snapshots', Icons.restore_page_outlined);
+
+  const _PbsLevel(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+typedef _Row = ({String title, String? subtitle, VoidCallback? open});
+
+class _PbsBrowserPageState extends State<PbsBrowserPage>
+    with WidgetsBindingObserver {
+  final _address = TextEditingController();
+  final _token = TextEditingController();
+  final _secret = TextEditingController();
+  final _form = GlobalKey<FormState>();
+
+  PbsBrowserGateway? _gateway;
+  _PbsLevel _level = _PbsLevel.stores;
+  String? _server;
+  String? _version;
+  String? _store;
+  String? _namespace;
+  PbsGroup? _group;
+  String? _error;
+  List<_Row> _rows = const [];
+  bool _partial = false;
+  bool _busy = false;
+  int _sequence = 0;
+  int _visible = 40;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _sequence++;
+    _gateway?.close();
+    _address.dispose();
+    _token.dispose();
+    _secret.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      _disconnect(clearAddress: true);
+    }
+  }
+
+  void _disconnect({bool clearAddress = false, String? error}) {
+    final gateway = _gateway;
+    _sequence++;
+    gateway?.close();
+    if (clearAddress) _address.clear();
+    _token.clear();
+    _secret.clear();
+    if (!mounted) return;
+    setState(() {
+      _gateway = null;
+      _server = null;
+      _version = null;
+      _store = null;
+      _namespace = null;
+      _group = null;
+      _level = _PbsLevel.stores;
+      _busy = false;
+      _error = error;
+      _partial = false;
+      _rows = const [];
+      _visible = 40;
+    });
+  }
+
+  Future<void> _connect() async {
+    if (_busy || !(_form.currentState?.validate() ?? false)) return;
+    final PbsConnection connection;
+    try {
+      connection = PbsConnection(
+        address: _address.text,
+        tokenId: _token.text,
+        secret: _secret.text,
+      );
+    } on FormatException catch (error) {
+      setState(() => _error = error.message);
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    _token.clear();
+    _secret.clear();
+    final PbsBrowserGateway gateway;
+    try {
+      gateway = widget.gatewayFactory(connection);
+    } catch (_) {
+      _disconnect(error: 'Could not open the PBS connection.');
+      return;
+    }
+    _gateway?.close();
+    _gateway = gateway;
+    _server = connection.origin.authority;
+    await _load();
+  }
+
+  void _setRows<T>(PbsRows<T> result, _Row Function(T) make) {
+    _rows = result.items.map(make).toList(growable: false);
+    _partial = result.truncated || result.malformed != 0;
+  }
+
+  Future<void> _load() async {
+    final gateway = _gateway;
+    if (gateway == null || _busy) return;
+    final request = ++_sequence;
+    bool current() =>
+        mounted && request == _sequence && identical(gateway, _gateway);
+    final level = _level;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _rows = const [];
+      _partial = false;
+      _visible = 40;
+    });
+    try {
+      switch (level) {
+        case _PbsLevel.stores:
+          final result = await gateway.open();
+          if (!current()) return;
+          setState(() {
+            _version = result.version;
+            _setRows(
+              result.stores,
+              (value) => (
+                title: value,
+                subtitle: null,
+                open: () => _open(_PbsLevel.namespaces, store: value),
+              ),
+            );
+          });
+        case _PbsLevel.namespaces:
+          final result = await gateway.namespaces(_store!);
+          if (!current()) return;
+          setState(
+            () => _setRows(
+              result,
+              (value) => (
+                title: _nsLabel(value),
+                subtitle: null,
+                open: () => _open(_PbsLevel.groups, namespace: value),
+              ),
+            ),
+          );
+        case _PbsLevel.groups:
+          final result = await gateway.groups(_store!, _namespace!);
+          if (!current()) return;
+          setState(
+            () => _setRows(
+              result,
+              (value) => (
+                title: '${value.type}/${value.id}',
+                subtitle: value.count == null
+                    ? null
+                    : '${value.count} reported snapshots',
+                open: () => _open(_PbsLevel.snapshots, group: value),
+              ),
+            ),
+          );
+        case _PbsLevel.snapshots:
+          final result = await gateway.snapshots(_store!, _namespace!, _group!);
+          if (!current()) return;
+          setState(
+            () => _setRows(
+              result,
+              (value) => (
+                title:
+                    '${value.time.toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC',
+                subtitle: value.protected == true ? 'Protected' : null,
+                open: null,
+              ),
+            ),
+          );
+      }
+    } on PbsFailure catch (error) {
+      if (!current()) return;
+      if (_version == null ||
+          error.kind == PbsFailureKind.authentication ||
+          error.kind == PbsFailureKind.tls ||
+          error.kind == PbsFailureKind.redirect) {
+        _disconnect(error: error.message);
+      } else {
+        setState(() => _error = error.message);
+      }
+    } catch (_) {
+      if (!current()) return;
+      if (_version == null) {
+        _disconnect(error: 'Could not open the PBS connection.');
+      } else {
+        setState(() => _error = 'Could not read this item from PBS.');
+      }
+    } finally {
+      if (current()) setState(() => _busy = false);
+    }
+  }
+
+  void _open(
+    _PbsLevel level, {
+    String? store,
+    String? namespace,
+    PbsGroup? group,
+  }) {
+    if (_busy || _gateway == null || _version == null) return;
+    setState(() {
+      _level = level;
+      if (store != null) _store = store;
+      if (namespace != null) _namespace = namespace;
+      if (group != null) _group = group;
+    });
+    unawaited(_load());
+  }
+
+  void _up() {
+    if (_busy || _level == _PbsLevel.stores) return;
+    final previous = _PbsLevel.values[_level.index - 1];
+    setState(() {
+      _level = previous;
+      if (previous.index < _PbsLevel.snapshots.index) _group = null;
+      if (previous.index < _PbsLevel.groups.index) _namespace = null;
+      if (previous.index < _PbsLevel.namespaces.index) _store = null;
+    });
+    unawaited(_load());
+  }
+
+  String _nsLabel(String value) => value.isEmpty ? 'Root namespace' : value;
+
+  String? _required(String? value) =>
+      value == null || value.trim().isEmpty ? 'Required' : null;
+
+  Widget _connectPane() => Form(
+    key: _form,
+    child: ListView(
+      key: const Key('pbs-connect-list'),
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      children: [
+        const SectionHeading(title: 'Connect to PBS 4.2'),
+        const SizedBox(height: 8),
+        const Text(
+          'Read-only. This session is separate from PVE and is not saved.',
+        ),
+        const SizedBox(height: 16),
+        TextFormField(
+          key: const Key('pbs-address'),
+          controller: _address,
+          enabled: !_busy,
+          maxLength: 300,
+          autocorrect: false,
+          enableSuggestions: false,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
+          validator: _required,
+          decoration: const InputDecoration(
+            labelText: 'PBS HTTPS address',
+            hintText: 'pbs.example:8007',
+            counterText: '',
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextFormField(
+          key: const Key('pbs-token'),
+          controller: _token,
+          enabled: !_busy,
+          maxLength: 192,
+          autocorrect: false,
+          enableSuggestions: false,
+          textInputAction: TextInputAction.next,
+          validator: _required,
+          decoration: const InputDecoration(
+            labelText: 'PBS token ID',
+            hintText: 'user@pbs!virt',
+            counterText: '',
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextFormField(
+          key: const Key('pbs-secret'),
+          controller: _secret,
+          enabled: !_busy,
+          maxLength: 256,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          textInputAction: TextInputAction.done,
+          validator: _required,
+          onFieldSubmitted: (_) => _connect(),
+          decoration: const InputDecoration(
+            labelText: 'Token secret',
+            counterText: '',
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (_error case final message?)
+          MessageCard(text: message, tone: MessageTone.warning),
+        FilledButton.icon(
+          key: const Key('pbs-connect'),
+          onPressed: _busy ? null : _connect,
+          icon: const Icon(Icons.login_rounded),
+          label: Text(_busy ? 'Connecting…' : 'Connect to PBS'),
+        ),
+        if (_busy)
+          TextButton(
+            onPressed: () => _disconnect(),
+            child: const Text('Cancel'),
+          ),
+      ],
+    ),
+  );
+
+  Widget _browserPane() => ListView(
+    key: ValueKey('pbs-${_level.name}'),
+    padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+    children: [
+      Text('PBS $_version · $_server'),
+      if (_store case final store?) Text('Datastore: $store'),
+      if (_namespace case final namespace?)
+        Text('Namespace: ${_nsLabel(namespace)}'),
+      if (_group case final group?) Text('Group: ${group.type}/${group.id}'),
+      const SizedBox(height: 10),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          if (_level != _PbsLevel.stores)
+            OutlinedButton.icon(
+              key: const Key('pbs-up'),
+              onPressed: _busy ? null : _up,
+              icon: const Icon(Icons.arrow_upward_rounded),
+              label: const Text('Up one level'),
+            ),
+          TextButton.icon(
+            key: const Key('pbs-reload'),
+            onPressed: _busy ? null : _load,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Reload'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      SectionHeading(title: _level.label),
+      const SizedBox(height: 8),
+      if (_busy)
+        const LinearProgressIndicator(semanticsLabel: 'Reading from PBS')
+      else if (_error case final message?)
+        MessageCard(text: message, tone: MessageTone.warning)
+      else ...[
+        if (_partial)
+          const MessageCard(
+            text:
+                'Some response rows were omitted or exceed this preview’s limit.',
+            tone: MessageTone.warning,
+          ),
+        if (_rows.isEmpty)
+          MessageCard(
+            text: 'No ${_level.label.toLowerCase()} visible to this token.',
+          ),
+        for (final row in _rows.take(_visible))
+          Card(
+            child: ListTile(
+              leading: Icon(_level.icon),
+              title: Text(row.title),
+              subtitle: row.subtitle == null ? null : Text(row.subtitle!),
+              trailing: row.open == null
+                  ? null
+                  : const Icon(Icons.chevron_right_rounded),
+              onTap: row.open,
+            ),
+          ),
+        if (_rows.length > _visible)
+          OutlinedButton(
+            onPressed: () => setState(() => _visible += 40),
+            child: const Text('Show more'),
+          ),
+      ],
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => PopScope<void>(
+    canPop: _version == null || _level == _PbsLevel.stores,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) _up();
+    },
+    child: Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Backup Server',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: [
+          if (_version != null)
+            IconButton(
+              key: const Key('pbs-disconnect'),
+              onPressed: () => _disconnect(clearAddress: true),
+              icon: const Icon(Icons.link_off_rounded),
+              tooltip: 'Disconnect PBS',
+            ),
+        ],
+      ),
+      body: SafeArea(child: _version == null ? _connectPane() : _browserPane()),
+    ),
+  );
+}

@@ -10,8 +10,9 @@ isolation, inventory and history, guarded guest actions, bounded alerts and
 offline review are implemented slices. Restore planning and infrastructure
 maintenance are evidence-only; provisioning and backup/snapshot operations
 are limited to documented workflows. Ticket/MFA, console/SPICE, restore
-execution, privileged infrastructure editing, and optional PBS/PDM/relay
-integration are not implemented. See the [roadmap](32-delivery-epics-sequencing.md)
+execution, privileged infrastructure editing, and optional PDM/relay
+integration are not implemented. A [session-only PBS browser](180-implementation-pbs-browser-preview.md)
+is implemented as a read-only preview; its live PBS and privacy gates remain open. See the [roadmap](32-delivery-epics-sequencing.md)
 and [claim-to-source matrix](15-verification-matrix.md) for exact scope.
 The disposable dual-version lab, restricted ACL/fault cases, representative
 physical Android accessibility/performance, and independent security review

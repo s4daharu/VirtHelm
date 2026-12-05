@@ -1,0 +1,169 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:virthelm/core/pbs_browser.dart';
+import 'package:virthelm/ui/pbs_browser_page.dart';
+import 'package:virthelm/ui/theme.dart';
+
+typedef _Session = ({String version, PbsRows<String> stores});
+
+class _Browser implements PbsBrowserGateway {
+  final calls = <String>[];
+  Completer<_Session>? pendingOpen;
+  bool closed = false;
+
+  @override
+  Future<_Session> open() async {
+    calls.add('open');
+    return pendingOpen?.future ??
+        (version: '4.2.11', stores: const PbsRows(items: ['lab-vault']));
+  }
+
+  @override
+  Future<PbsRows<String>> namespaces(String store) async {
+    calls.add('namespace/$store');
+    return const PbsRows(items: ['tenant/books']);
+  }
+
+  @override
+  Future<PbsRows<PbsGroup>> groups(String store, String ns) async {
+    calls.add('groups/$store/$ns');
+    return const PbsRows(items: [(type: 'ct', id: '101', count: 1)]);
+  }
+
+  @override
+  Future<PbsRows<PbsSnapshot>> snapshots(
+    String store,
+    String ns,
+    PbsGroup group,
+  ) async {
+    calls.add('snapshots/$store/$ns/${group.type}/${group.id}');
+    return PbsRows(
+      items: [(time: DateTime.utc(2026, 12, 5, 12), protected: true)],
+    );
+  }
+
+  @override
+  void close() => closed = true;
+}
+
+Future<void> _mount(WidgetTester tester, _Browser browser) async {
+  tester.view.physicalSize = const Size(320, 680);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: virthelmTheme(Brightness.dark, highContrast: true),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: PbsBrowserPage(gatewayFactory: (_) => browser),
+    ),
+  );
+}
+
+Finder _scroll(String key) => find
+    .descendant(
+      of: find.byKey(ValueKey(key)),
+      matching: find.byType(Scrollable),
+    )
+    .first;
+
+Future<void> _bring(WidgetTester tester, Finder target, String list) async {
+  await tester.scrollUntilVisible(
+    target.hitTestable(),
+    190,
+    scrollable: _scroll(list),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _fill(WidgetTester tester) async {
+  for (final (id, value) in [
+    ('pbs-address', 'pbs.invalid'),
+    ('pbs-token', 'audit@pbs!phone'),
+    ('pbs-secret', 'example-secret'),
+  ]) {
+    final field = find.byKey(Key(id));
+    await _bring(tester, field, 'pbs-connect-list');
+    await tester.enterText(field, value);
+    await tester.pumpAndSettle();
+  }
+  final connect = find.byKey(const Key('pbs-connect'));
+  await _bring(tester, connect, 'pbs-connect-list');
+  await tester.tap(connect);
+}
+
+void main() {
+  testWidgets('browses only selected PBS paths at 320dp and 200% text', (
+    tester,
+  ) async {
+    final browser = _Browser();
+    await _mount(tester, browser);
+    expect(browser.calls, isEmpty);
+    await _fill(tester);
+    await tester.pumpAndSettle();
+    for (final (label, list) in [
+      ('lab-vault', 'pbs-stores'),
+      ('tenant/books', 'pbs-namespaces'),
+      ('ct/101', 'pbs-groups'),
+    ]) {
+      final row = find.text(label);
+      await _bring(tester, row, list);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+    }
+    final snapshot = find.text('2026-12-05 12:00:00 UTC');
+    await _bring(tester, snapshot, 'pbs-snapshots');
+    expect(snapshot.hitTestable(), findsOneWidget);
+    expect(find.text('Protected'), findsOneWidget);
+    expect(browser.calls, [
+      'open',
+      'namespace/lab-vault',
+      'groups/lab-vault/tenant/books',
+      'snapshots/lab-vault/tenant/books/ct/101',
+    ]);
+    expect(find.text('Root namespace'), findsNothing);
+
+    final up = find.byKey(const Key('pbs-up'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pbs-groups')), findsOneWidget);
+    expect(up, findsOneWidget);
+    expect(browser.calls.last, 'groups/lab-vault/tenant/books');
+
+    await tester.tap(find.byKey(const Key('pbs-disconnect')));
+    await tester.pumpAndSettle();
+    expect(browser.closed, isTrue);
+    expect(find.text('lab-vault'), findsNothing);
+    expect(find.byKey(const Key('pbs-address')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'backgrounding closes a pending connection and discards its rows',
+    (tester) async {
+      final browser = _Browser()..pendingOpen = Completer<_Session>();
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pump();
+      expect(browser.calls, ['open']);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pumpAndSettle();
+      expect(browser.closed, isTrue);
+      browser.pendingOpen!.complete((
+        version: '4.2',
+        stores: const PbsRows(items: ['late-private-store']),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('late-private-store'), findsNothing);
+      expect(find.byKey(const Key('pbs-address')), findsOneWidget);
+      expect(find.text('pbs.invalid'), findsNothing);
+      expect(tester.takeException(), isNull);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    },
+  );
+}

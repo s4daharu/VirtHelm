@@ -8,6 +8,7 @@ import '../core/models.dart';
 import 'background_checks_page.dart';
 import 'components.dart';
 import 'connect_page.dart';
+import 'pbs_browser_page.dart';
 import 'connection_audit_page.dart';
 import 'operation_review_dialog.dart';
 
@@ -552,6 +553,8 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                   ],
                 ],
               ],
+              const SizedBox(height: 10),
+              const OpenPbsBrowserButton(),
               const SizedBox(height: 10),
               Text(
                 'Connection tests are read-only. They check the configured '
