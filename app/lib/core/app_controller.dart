@@ -15,6 +15,7 @@ import 'connection_audit.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
 import 'guest_backup_overview.dart';
+import 'guest_network.dart';
 import 'guest_saved_view.dart';
 import 'incident_center.dart';
 import 'incident_history.dart';
@@ -37,6 +38,13 @@ typedef ReadConnectionSession = ({
 });
 
 typedef ConnectionAuditSession = ReadConnectionSession;
+
+typedef GuestNetworkScope = ({
+  ReadConnectionSession session,
+  Inventory observation,
+  Guest guest,
+  int foregroundEpoch,
+});
 
 typedef SnapshotAncestryScope = ({
   String profileId,
@@ -551,6 +559,7 @@ class AppController extends ChangeNotifier {
   Timer? _offlineCacheExpiryTimer;
   int? _pollingGeneration;
   bool _foreground = true;
+  int _foregroundEpoch = 0;
   bool _disposed = false;
   bool _requiresRecovery = false;
   Future<void>? _refreshFuture;
@@ -1506,6 +1515,84 @@ class AppController extends ChangeNotifier {
       targetStorageAvailableBytes: targetStorage?.available,
       blockers: List<String>.unmodifiable(blockers),
     );
+  }
+
+  GuestNetworkScope? guestNetworkScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    final session = _validatedReadSession;
+    final snapshot = inventory;
+    if (session == null ||
+        session.profileId != profileId ||
+        session.generation != generation ||
+        !_foreground ||
+        !isInventoryFresh ||
+        refreshing ||
+        snapshot == null ||
+        inventoryWarning != null ||
+        snapshot.malformedGuestRecords != 0 ||
+        guest.kind != 'qemu' ||
+        guest.isTemplate ||
+        !supportsGuestNetworkVersion(active?.lastServerVersion) ||
+        _gateway is! GuestNetworkGateway) {
+      return null;
+    }
+    final matches = snapshot.guests
+        .where((item) => item.vmid == guest.vmid)
+        .take(2)
+        .toList();
+    if (matches.length != 1) return null;
+    final exact = matches.single;
+    if (!isGuestNetworkTarget(exact) ||
+        exact.node != guest.node ||
+        exact.name != guest.name) {
+      return null;
+    }
+    final nodes = snapshot.nodes
+        .where((node) => node.name.trim() == exact.node)
+        .take(2)
+        .toList();
+    if (nodes.length != 1 ||
+        nodes.single.name != exact.node ||
+        nodes.single.status != 'online') {
+      return null;
+    }
+    return (
+      session: session,
+      observation: snapshot,
+      guest: exact,
+      foregroundEpoch: _foregroundEpoch,
+    );
+  }
+
+  Future<({GuestNetworkInventory inventory, DateTime observedAt})?>
+  inspectGuestNetwork(GuestNetworkScope scope) async {
+    final gateway = _gateway;
+    bool current() =>
+        guestNetworkScope(
+          profileId: scope.session.profileId,
+          generation: scope.session.generation,
+          guest: scope.guest,
+        ) ==
+        scope;
+    if (gateway is! GuestNetworkGateway || !current()) return null;
+    try {
+      final result = await (gateway as GuestNetworkGateway)
+          .guestNetworkAddresses(scope.guest);
+      return current() ? (inventory: result, observedAt: DateTime.now()) : null;
+    } on PveFailure catch (error) {
+      if (!current()) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(
+          scope.session.generation,
+          error.message,
+        );
+        return null;
+      }
+      rethrow;
+    }
   }
 
   Future<GuestConfiguration?> inspectGuestConfiguration({
@@ -4967,7 +5054,9 @@ class AppController extends ChangeNotifier {
 
   void setForeground(bool visible) {
     if (_disposed) return;
-    final resumed = visible && !_foreground;
+    final changed = visible != _foreground;
+    final resumed = visible && changed;
+    if (changed) _foregroundEpoch++;
     _foreground = visible;
     if (visible) {
       if (resumed) {
@@ -4990,6 +5079,7 @@ class AppController extends ChangeNotifier {
       _autoRefreshTimer?.cancel();
       _inventoryExpiryTimer?.cancel();
       _offlineCacheExpiryTimer?.cancel();
+      if (changed) _notify();
     }
   }
 

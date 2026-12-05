@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.135 adds [read-only QEMU guest IP addresses](docs/178-implementation-qemu-guest-network.md). Read reported IPv4/IPv6 addresses from one running VM without opening a console.
+
 VirtHelm 0.1.134 adds [read-only task audit correlation](docs/176-implementation-task-audit-correlation.md). See when a recent Proxmox task matches an operation tracked in this session, and compare outcomes, actor and UTC timestamps.
 
 The [ProxMobo feature comparison](docs/177-plan-proxmobo-feature-parity.md) prioritizes guest IP addresses, read-only PBS, and Android app lock/widgets, with console and terminal work subject to security review.

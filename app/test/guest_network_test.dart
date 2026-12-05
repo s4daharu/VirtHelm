@@ -1,0 +1,214 @@
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:virthelm/core/guest_network.dart';
+import 'package:virthelm/core/models.dart';
+import 'package:virthelm/core/pve_api.dart';
+
+const _guest = Guest(
+  node: 'pve-lab',
+  vmid: 101,
+  kind: 'qemu',
+  name: 'Fixture VM',
+  status: 'running',
+);
+
+Map<String, Object> ip(String value, int prefix, {String family = 'ipv4'}) => {
+  'ip-address': value,
+  'prefix': prefix,
+  'ip-address-type': family,
+};
+
+Map<String, Object> response(List<Object?> entries) => {
+  'result': [
+    {'name': 'Ethernet 2', 'ip-addresses': entries},
+    {'name': 'unassigned0'},
+  ],
+};
+
+DioPveGateway gateway({
+  required List<RequestOptions> requests,
+  int status = 200,
+  String? reason,
+  Object? body,
+}) {
+  final dio = Dio();
+  dio.interceptors.add(
+    InterceptorsWrapper(
+      onRequest: (options, handler) {
+        requests.add(options);
+        final reply = Response<dynamic>(
+          requestOptions: options,
+          statusCode: status,
+          statusMessage: reason,
+          data: body,
+        );
+        if (status < 300) {
+          handler.resolve(reply);
+        } else {
+          handler.reject(
+            DioException(
+              requestOptions: options,
+              response: reply,
+              type: DioExceptionType.badResponse,
+            ),
+          );
+        }
+      },
+    ),
+  );
+  final result = DioPveGateway(
+    const ConnectionProfile(
+      id: 'fixture',
+      name: 'Lab',
+      endpoint: 'https://lab.invalid:8006',
+    ),
+    const ApiCredentials(tokenId: 'fixture@pve!app', secret: 'synthetic'),
+    http: dio,
+  );
+  addTearDown(result.close);
+  return result;
+}
+
+void main() {
+  test('accepts only the reviewed server families', () {
+    for (final version in ['8.4.10', '9.2', '9.2.26', '8.4.1-2']) {
+      expect(supportsGuestNetworkVersion(version), isTrue);
+    }
+    for (final version in [null, '8.40', '9.20.1', '9.3', '9.2-preview']) {
+      expect(supportsGuestNetworkVersion(version), isFalse);
+    }
+  });
+
+  test(
+    'validates exact family and prefix, hides loopback and ignores extra data',
+    () {
+      final result = GuestNetworkInventory.fromApi(
+        response([
+          ip('192.0.2.40', 24),
+          ip('192.0.2.40', 24),
+          ip('127.0.0.1', 8),
+          ip('::ffff:127.0.0.1', 104, family: 'ipv6'),
+          ip('0.0.0.0', 0),
+          ip('fe80::1', 64, family: 'ipv6'),
+          ip('fe80::1%eth0', 64, family: 'ipv6'),
+          ip('2001:db8::1', 129, family: 'ipv6'),
+          ip('192.0.2.51', 24, family: 'ipv6'),
+          ip('192.0.2.52', 33),
+          {'ip-address': 'not-an-ip', 'ip-address-type': 'ipv4', 'prefix': 24},
+        ]),
+      );
+      expect(result.addresses.map((row) => row.address), [
+        '192.0.2.40',
+        'fe80::1',
+      ]);
+      expect(result.addresses.last.isLinkLocal, isTrue);
+      expect(result.addresses.first.interface, 'Ethernet 2');
+      expect(result.malformedRecords, 5);
+      expect(result.truncated, isFalse);
+    },
+  );
+
+  test(
+    'malformed envelope is not an empty result and row budgets are bounded',
+    () {
+      expect(
+        () => GuestNetworkInventory.fromApi({'result': null}),
+        throwsFormatException,
+      );
+      expect(GuestNetworkInventory.fromApi({'result': []}).addresses, isEmpty);
+      final result = GuestNetworkInventory.fromApi({
+        'result': List.generate(
+          60,
+          (i) => {
+            'name': 'eth$i',
+            'ip-addresses': List.generate(
+              30,
+              (j) => ip('192.0.${i + 2}.${j + 1}', 24),
+            ),
+          },
+        ),
+      });
+      expect(result.addresses.length, maxGuestAddresses);
+      expect(result.truncated, isTrue);
+      expect(result.malformedRecords, 0);
+    },
+  );
+
+  test('uses only the fixed read endpoint on the configured origin', () async {
+    final calls = <RequestOptions>[];
+    final api = gateway(
+      requests: calls,
+      body: {
+        'data': response([ip('192.0.2.42', 24)]),
+      },
+    );
+    final result = await api.guestNetworkAddresses(_guest);
+    expect(result.addresses.single.address, '192.0.2.42');
+    expect(
+      calls.single.uri.toString(),
+      'https://lab.invalid:8006/api2/json/nodes/pve-lab/qemu/101/agent/network-get-interfaces',
+    );
+    expect(calls.single.method, 'GET');
+    expect(calls.single.followRedirects, isFalse);
+    expect(calls.single.data, isNull);
+  });
+
+  test(
+    'permission denial and unrelated failures cannot impersonate a stopped agent',
+    () async {
+      const unavailable = 'QEMU guest agent is not running';
+      for (final (status, reason) in [
+        (403, unavailable),
+        (500, 'unsafe arbitrary error'),
+        (500, unavailable),
+      ]) {
+        final calls = <RequestOptions>[];
+        final api = gateway(requests: calls, status: status, reason: reason);
+        await expectLater(
+          api.guestNetworkAddresses(_guest),
+          throwsA(
+            status == 500 && reason == unavailable
+                ? isA<GuestNetworkAgentUnavailable>()
+                : isA<PveFailure>()
+                      .having((e) => e.status, 'http status', status)
+                      .having(
+                        (e) => e.message,
+                        'safe message',
+                        isNot(contains(reason)),
+                      ),
+          ),
+        );
+        expect(calls.length, 1);
+      }
+    },
+  );
+
+  test(
+    'invalid, stopped, container and template targets do not reach Dio',
+    () async {
+      final calls = <RequestOptions>[];
+      final api = gateway(requests: calls);
+      for (final (kind, status, node, isTemplate) in [
+        ('lxc', 'running', 'pve-lab', false),
+        ('qemu', 'stopped', 'pve-lab', false),
+        ('qemu', 'running', '../pve-lab', false),
+        ('qemu', 'running', 'pve-lab', true),
+      ]) {
+        await expectLater(
+          api.guestNetworkAddresses(
+            Guest(
+              node: node,
+              vmid: 101,
+              kind: kind,
+              name: 'Fixture',
+              status: status,
+              isTemplate: isTemplate,
+            ),
+          ),
+          throwsA(isA<PveFailure>()),
+        );
+      }
+      expect(calls, isEmpty);
+    },
+  );
+}

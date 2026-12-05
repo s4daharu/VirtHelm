@@ -1,0 +1,261 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:virthelm/core/app_controller.dart';
+import 'package:virthelm/core/guest_network.dart';
+import 'package:virthelm/core/models.dart';
+import 'package:virthelm/core/profile_repository.dart';
+import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/ui/guest_page.dart';
+import 'package:virthelm/ui/theme.dart';
+
+class _Vault implements CredentialVault {
+  ApiCredentials? credentials;
+  @override
+  Future<void> store(String id, ApiCredentials value) async =>
+      credentials = value;
+  @override
+  Future<ApiCredentials?> retrieve(String id) async => credentials;
+  @override
+  Future<void> remove(String id) async => credentials = null;
+}
+
+const _vm = Guest(
+  node: 'pve-lab',
+  vmid: 101,
+  kind: 'qemu',
+  name: 'Fixture VM',
+  status: 'running',
+);
+
+class _Gateway implements PveGateway, GuestNetworkGateway {
+  _Gateway(this.release);
+  final String release;
+  List<Guest> guests = const [_vm];
+  final reads = <Guest>[];
+  final pending = <Completer<GuestNetworkInventory>>[];
+  @override
+  Future<String> version() async => release;
+  @override
+  Future<Inventory> inventory() async => Inventory(
+    nodes: const [Node(name: 'pve-lab', status: 'online')],
+    guests: List.unmodifiable(guests),
+    fetchedAt: DateTime.now(),
+  );
+  @override
+  Future<ReadCollection<StoragePool>> storageOverview(
+    List<String> nodes,
+  ) async => ReadCollection(values: const []);
+  @override
+  Future<ReadCollection<RecentServerTask>> recentTasks(
+    List<String> nodes,
+  ) async => ReadCollection(values: const []);
+  @override
+  Future<GuestNetworkInventory> guestNetworkAddresses(Guest guest) {
+    reads.add(guest);
+    final response = Completer<GuestNetworkInventory>();
+    pending.add(response);
+    return response.future;
+  }
+
+  @override
+  void close() {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+GuestNetworkInventory _network(String ip) => GuestNetworkInventory.fromApi({
+  'result': [
+    {
+      'name': 'eth0',
+      'ip-addresses': [
+        {'ip-address': ip, 'prefix': 24, 'ip-address-type': 'ipv4'},
+      ],
+    },
+  ],
+});
+
+Future<(AppController, _Gateway)> _fixture({String release = '9.2.26'}) async {
+  SharedPreferences.setMockInitialValues({});
+  final repo = ProfileRepository(
+    await SharedPreferences.getInstance(),
+    _Vault(),
+  );
+  final profile = ConnectionProfile.create(
+    name: 'Fixture lab',
+    address: 'https://pve.invalid',
+  );
+  await repo.save(
+    profile,
+    const ApiCredentials(tokenId: 'fixture@pve!app', secret: 'synthetic'),
+  );
+  final gateway = _Gateway(release);
+  final controller = AppController(
+    repository: repo,
+    gatewayFactory: (_, _) => gateway,
+  );
+  addTearDown(controller.dispose);
+  await controller.activate(profile);
+  return (controller, gateway);
+}
+
+GuestNetworkScope? _scope(AppController controller) =>
+    controller.guestNetworkScope(
+      profileId: controller.active!.id,
+      generation: controller.connectionGeneration,
+      guest: _vm,
+    );
+
+void main() {
+  test(
+    'drops pending reads when inventory refreshes or the VM moves',
+    () async {
+      final (controller, gateway) = await _fixture();
+      final first = controller.inspectGuestNetwork(_scope(controller)!);
+      expect(gateway.reads.single.vmid, 101);
+      await controller.refresh();
+      gateway.pending.single.complete(_network('192.0.2.45'));
+      expect(await first, isNull);
+      final second = controller.inspectGuestNetwork(_scope(controller)!);
+      gateway.guests = const [
+        Guest(
+          node: 'pve-other',
+          vmid: 101,
+          kind: 'qemu',
+          name: 'Fixture VM',
+          status: 'running',
+        ),
+      ];
+      await controller.refresh();
+      gateway.pending.last.complete(_network('192.0.2.46'));
+      expect(await second, isNull);
+      expect(_scope(controller), isNull);
+    },
+  );
+
+  test('does not read an ambiguous VMID or an unsupported version', () async {
+    final (controller, gateway) = await _fixture();
+    final baseline = _scope(controller)!;
+    gateway.guests = const [
+      _vm,
+      Guest(
+        node: 'pve-other',
+        vmid: 101,
+        kind: 'lxc',
+        name: 'Different',
+        status: 'running',
+      ),
+    ];
+    await controller.refresh();
+    expect(await controller.inspectGuestNetwork(baseline), isNull);
+    expect(gateway.reads, isEmpty);
+    final (unsupported, other) = await _fixture(release: '9.3');
+    expect(_scope(unsupported), isNull);
+    expect(other.reads, isEmpty);
+  });
+
+  test(
+    'foreground loss and authentication rejection invalidate the read scope',
+    () async {
+      final (controller, gateway) = await _fixture(release: '8.4.10');
+      final firstScope = _scope(controller)!;
+      final pending = controller.inspectGuestNetwork(firstScope);
+      controller.setForeground(false);
+      gateway.pending.last.complete(_network('192.0.2.46'));
+      expect(await pending, isNull);
+      expect(_scope(controller), isNull);
+      controller.setForeground(true);
+      await controller.refresh();
+      final authorized = controller.inspectGuestNetwork(_scope(controller)!);
+      gateway.pending.last.completeError(
+        const PveFailure('Authentication failed.', status: 401),
+      );
+      expect(await authorized, isNull);
+      expect(_scope(controller), isNull);
+      expect(gateway.reads.length, 2);
+    },
+  );
+
+  test('a same-profile reconnect rejects an already pending read', () async {
+    final (controller, gateway) = await _fixture();
+    final first = _scope(controller)!;
+    final result = controller.inspectGuestNetwork(first);
+    await controller.activate(controller.active!);
+    expect(controller.active?.id, first.session.profileId);
+    expect(controller.connectionGeneration, isNot(first.session.generation));
+    gateway.pending.single.complete(_network('192.0.2.47'));
+    expect(await result, isNull);
+    expect(await controller.inspectGuestNetwork(first), isNull);
+    expect(gateway.reads.length, 1);
+  });
+
+  testWidgets(
+    'guest IPs are on demand, readable at 320dp/200%, and redact on background',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final (controller, gateway) = (await tester.runAsync(_fixture))!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: virthelmTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: GuestPage(
+            controller: controller,
+            guest: _vm,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      expect(gateway.reads, isEmpty);
+      final entry = find.byKey(const Key('open-guest-network'));
+      final scroll = find
+          .descendant(
+            of: find.byKey(const Key('guest-overview-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        entry.hitTestable(),
+        180,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(gateway.reads.length, 1);
+      gateway.pending.last.complete(_network('192.0.2.100'));
+      await tester.pumpAndSettle();
+      final networkScroll = find
+          .descendant(
+            of: find.byKey(const Key('guest-network-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('192.0.2.100/24').hitTestable(),
+        140,
+        scrollable: networkScroll,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('192.0.2.100/24'), findsOneWidget);
+      expect(find.text('eth0 · IPv4'), findsOneWidget);
+      expect(find.textContaining('QEMU guest agent · '), findsOneWidget);
+      controller.setForeground(false);
+      await tester.pumpAndSettle();
+      expect(find.text('192.0.2.100/24'), findsNothing);
+      expect(find.text('VM 101 · pve-lab'), findsNothing);
+      expect(gateway.reads.length, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

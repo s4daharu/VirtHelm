@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import '../core/guest_history_comparison.dart';
+import '../core/guest_network.dart';
 import '../core/models.dart';
 import '../core/snapshot_ancestry.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
+import 'guest_network_page.dart';
 import 'history_comparison_ui.dart';
 import 'inventory_presentation.dart';
 import 'operation_review_dialog.dart';
@@ -2311,6 +2313,10 @@ class _GuestPageState extends State<GuestPage> {
               ? MessageTone.warning
               : MessageTone.neutral,
         ),
+        if (guest != null && guest.kind == 'qemu' && !guest.isTemplate) ...[
+          const SizedBox(height: 10),
+          _guestNetworkEntry(guest),
+        ],
         if (guest != null) ...[
           const SizedBox(height: 20),
           SectionHeading(
@@ -2384,6 +2390,47 @@ class _GuestPageState extends State<GuestPage> {
           ],
         ],
       ],
+    );
+  }
+
+  Widget _guestNetworkEntry(Guest guest) {
+    final controller = widget.controller;
+    GuestNetworkScope? current() => controller.guestNetworkScope(
+      profileId: widget.profileId,
+      generation: widget.generation,
+      guest: guest,
+    );
+    final supported = supportsGuestNetworkVersion(
+      controller.active?.lastServerVersion,
+    );
+    return Card(
+      child: ListTile(
+        key: const Key('open-guest-network'),
+        leading: const Icon(Icons.hub_outlined),
+        title: const Text('Guest IP addresses'),
+        subtitle: Text(
+          !supported
+              ? 'Preview: PVE 8.4 or 9.2'
+              : !guest.isRunning
+              ? 'Start the VM to read addresses'
+              : 'Read from the QEMU guest agent',
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: current() == null
+            ? null
+            : () {
+                final scope = current();
+                if (scope == null) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => GuestNetworkPage(
+                      controller: controller,
+                      initialScope: scope,
+                    ),
+                  ),
+                );
+              },
+      ),
     );
   }
 

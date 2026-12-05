@@ -7,6 +7,7 @@ import 'package:dio/io.dart';
 import 'backup_schedule.dart';
 import 'ceph_status.dart';
 import 'cluster_status.dart';
+import 'guest_network.dart';
 import 'ha_status.dart';
 import 'models.dart';
 import 'sdn_inventory.dart';
@@ -39,6 +40,10 @@ abstract class BackupScheduleGateway {
   Future<BackupScheduleInventory> backupSchedules();
   Future<BackupScheduleCoverage> backupScheduleCoverage(BackupSchedule job);
   Future<BackupJobGapReport> backupJobGaps();
+}
+
+abstract class GuestNetworkGateway {
+  Future<GuestNetworkInventory> guestNetworkAddresses(Guest guest);
 }
 
 abstract class GuestPermissionGateway {
@@ -152,6 +157,7 @@ class DioPveGateway
         ZfsPoolGateway,
         BackupScheduleGateway,
         GuestPermissionGateway,
+        GuestNetworkGateway,
         GuestBackupGateway,
         GuestSnapshotCreateGateway,
         GuestSnapshotMutationGateway,
@@ -273,6 +279,7 @@ class DioPveGateway
     String path, {
     required bool mutation,
     bool deleteMutation = false,
+    bool retryRead = true,
     Map<String, dynamic>? queryParameters,
     Map<String, dynamic>? mutationData,
   }) async {
@@ -303,7 +310,9 @@ class DioPveGateway
       try {
         return await _http.get<dynamic>(path, queryParameters: queryParameters);
       } on DioException catch (error) {
-        if (_closed || attempt >= 2 || !_shouldRetryRead(error)) rethrow;
+        if (_closed || !retryRead || attempt >= 2 || !_shouldRetryRead(error)) {
+          rethrow;
+        }
         await _retryWait(
           Duration(
             milliseconds: 200 * (1 << attempt) + _retryRandom.nextInt(100),
@@ -319,6 +328,7 @@ class DioPveGateway
     String path, {
     bool mutation = false,
     bool deleteMutation = false,
+    bool guestNetworkRead = false,
     Map<String, dynamic>? queryParameters,
     Map<String, dynamic>? mutationData,
   }) async {
@@ -327,6 +337,7 @@ class DioPveGateway
         path,
         mutation: mutation,
         deleteMutation: deleteMutation,
+        retryRead: !guestNetworkRead,
         queryParameters: queryParameters,
         mutationData: mutationData,
       );
@@ -341,7 +352,19 @@ class DioPveGateway
       }
       return raw['data'];
     } on DioException catch (e) {
-      final code = e.response?.statusCode;
+      final response = e.response;
+      final code = response?.statusCode;
+      if (guestNetworkRead && code == 500) {
+        final body = response?.data;
+        const confirmedAgentErrors = {
+          'QEMU guest agent is not running',
+          'QEMU guest agent is not configured',
+        };
+        if (confirmedAgentErrors.contains(response?.statusMessage?.trim()) ||
+            (body is Map && confirmedAgentErrors.contains(body['message']))) {
+          throw const GuestNetworkAgentUnavailable();
+        }
+      }
       final unknown =
           mutation &&
           (e.type == DioExceptionType.connectionError ||
@@ -1035,6 +1058,22 @@ class DioPveGateway
       expectedWorker,
       'snapshot rollback',
     );
+  }
+
+  @override
+  Future<GuestNetworkInventory> guestNetworkAddresses(Guest guest) async {
+    if (!isGuestNetworkTarget(guest)) {
+      throw const PveFailure('Guest IP lookup requires a running QEMU VM.');
+    }
+    final raw = await _request(
+      '${_guestPath(guest)}/agent/network-get-interfaces',
+      guestNetworkRead: true,
+    );
+    try {
+      return GuestNetworkInventory.fromApi(raw);
+    } on FormatException {
+      throw const PveFailure('Unexpected guest network response.');
+    }
   }
 
   @override

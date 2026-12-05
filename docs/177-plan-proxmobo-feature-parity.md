@@ -20,6 +20,9 @@ it does not change release gates or mark any of these proposals implemented.
 
 ## Prioritize the useful Android gaps
 
+The [QEMU guest IP preview](178-implementation-qemu-guest-network.md) implements
+the first slice in source. LXC and the live acceptance matrix remain open.
+
 | Order | Candidate and roadmap owner | First acceptance slice |
 |---|---|---|
 | 1 | **Guest IP addresses** (GUEST-04) | Add an on-demand **Guest → Network** view for one current QEMU VM. Show reported IPv4/IPv6 with interface, prefix, source and observation time. Check the QEMU Guest Agent read contract and ACL on PVE 8.4/9.2. Distinguish unavailable agent, unsupported version, denied permission and no addresses. Bound the response and test migration, guest disappearance and late replies. No automatic scanning, guest commands, network access to the guest, background polling or persistence. |

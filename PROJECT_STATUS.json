@@ -155,7 +155,8 @@
       "GET-only smoke testing against one PVE 9.2.26 server exercised HTTP schemas and actual gateway parsers, including server-side free/occupied VMID checks. No mutations were attempted; 8.4, restricted ACL, backend variants, physical-device and production gates remain open."
     ],
     "full_premium_scope_complete": false,
-    "current_flutter_tests_defined": 584,
+    "current_flutter_tests_defined": 595,
+    "qemu_guest_network_followup": "docs/178-implementation-qemu-guest-network.md",
     "task_audit_correlation_followup": "docs/176-implementation-task-audit-correlation.md",
     "proxmobo_parity_plan": "docs/177-plan-proxmobo-feature-parity.md",
     "node_maintenance_review_followup": "docs/175-implementation-node-maintenance-review.md",
@@ -213,7 +214,7 @@
     "compact_phone_layout_followup": "docs/123-implementation-compact-phone-layouts.md",
     "operation_review_followup": "docs/122-implementation-operation-review-accessibility.md",
     "responsive_browsing_followup": "0.1.78 source changes: adaptive navigation at enlarged text, reflowed guest and task cards, and scrollable incident evidence help. Exact-head CI and physical accessibility verification remain required.",
-    "current_flutter_runtime_tests_passed": 656,
+    "current_flutter_runtime_tests_passed": 667,
     "current_delivery_tests_defined": 24,
     "current_ci_policy": "Repository checks cover pushes and pull requests. Android CI adds Flutter and ARM64 debug compilation for Android-impacting changes; signed prereleases are built from the checked SHA on main. Automated evidence is not a production release claim.",
     "latest_cross_check": "docs/120-whole-repository-cross-check-2026-11-24.md",
