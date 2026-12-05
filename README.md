@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.93 improves [Scheduled checks](docs/136-implementation-mobile-scheduled-checks.md): run evidence comes first, and saved rules are counted and applied for the connection being configured.
+
 VirtHelm 0.1.92 improves [alert-rule editing](docs/135-implementation-mobile-alert-rules.md): clearer trigger and recovery sections, preserved saved values, and editing for targets missing from the current overview.
 
 VirtHelm 0.1.91 improves [node and storage detail navigation](docs/134-implementation-mobile-infrastructure-details.md) at large text and shows the last capacity observation next to storage history.

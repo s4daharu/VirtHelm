@@ -30,7 +30,12 @@ class BackgroundChecksPage extends StatefulWidget {
 class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
   BackgroundCheckStatus? _status;
   bool _busy = false;
+  bool _readingStatus = false;
+  bool _statusReadFailed = false;
   String? _error;
+
+  bool get _controlsBusy =>
+      _busy || _readingStatus || _statusReadFailed || _status == null;
 
   BackgroundCheckPolicy get _policy =>
       _status?.policy ?? const BackgroundCheckPolicy();
@@ -39,7 +44,13 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
     final matches = widget.controller.profiles.where(
       (profile) => profile.id == widget.profile.id,
     );
-    return matches.length == 1 ? matches.single : null;
+    if (matches.length != 1) return null;
+    final profile = matches.single;
+    return profile.endpoint == widget.profile.endpoint &&
+            profile.allowInvalidCertificates ==
+                widget.profile.allowInvalidCertificates
+        ? profile
+        : null;
   }
 
   @override
@@ -49,16 +60,25 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
   }
 
   Future<void> _reload() async {
+    final profile = _currentProfile;
+    if (_busy || _readingStatus || profile == null) return;
+    setState(() => _readingStatus = true);
     try {
-      final status = await widget.scheduler.status(widget.profile.id);
-      if (!mounted) return;
+      final status = await widget.scheduler.status(profile.id);
+      if (!mounted || !identical(_currentProfile, profile)) return;
       setState(() {
         _status = status;
+        _statusReadFailed = false;
         _error = null;
       });
     } on Object catch (caught) {
-      if (!mounted) return;
-      setState(() => _error = _message(caught));
+      if (!mounted || !identical(_currentProfile, profile)) return;
+      setState(() {
+        _statusReadFailed = true;
+        _error = _message(caught);
+      });
+    } finally {
+      if (mounted) setState(() => _readingStatus = false);
     }
   }
 
@@ -69,7 +89,7 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
       : 'Could not update scheduled checks.';
 
   Future<void> _apply(BackgroundCheckPolicy next) async {
-    if (_busy) return;
+    if (_controlsBusy) return;
     final profile = _currentProfile;
     if (profile == null) {
       setState(() => _error = 'Connection no longer exists.');
@@ -79,9 +99,11 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
       _busy = true;
       _error = null;
     });
+    var wrotePolicy = false;
     try {
       final validated = next.validated();
       if (!validated.enabled) {
+        wrotePolicy = true;
         await widget.scheduler.disable(profile.id);
       } else {
         if (profile.allowInvalidCertificates) {
@@ -93,6 +115,7 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
         final credentials = await widget.controller.repository.vault.retrieve(
           profile.id,
         );
+        if (!mounted || !identical(_currentProfile, profile)) return;
         if (credentials == null || !credentials.isValid) {
           throw const BackgroundCheckException(
             'Saved API token is unavailable. Edit this connection and enter a replacement token.',
@@ -100,6 +123,7 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
         }
         if (_policy.enabled == false) {
           final granted = await widget.notifier.requestPermission();
+          if (!mounted || !identical(_currentProfile, profile)) return;
           if (!granted) {
             throw const BackgroundCheckException(
               'Android notification permission was not granted. Scheduled checks remain off.',
@@ -107,6 +131,7 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
           }
         }
         final scheduler = widget.scheduler;
+        wrotePolicy = true;
         if (scheduler is ThresholdAwareBackgroundCheckScheduler) {
           final thresholdScheduler =
               scheduler as ThresholdAwareBackgroundCheckScheduler;
@@ -114,28 +139,33 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
             profile,
             credentials,
             validated,
-            widget.controller.thresholdAlertRules,
+            widget.controller.repository.readThresholdAlertRules(profile.id),
           );
         } else {
           await scheduler.configure(profile, credentials, validated);
         }
       }
       final status = await widget.scheduler.status(profile.id);
-      if (!mounted) return;
+      if (!mounted || !identical(_currentProfile, profile)) return;
       setState(() {
         _status = status;
+        _statusReadFailed = false;
         _error = null;
       });
     } on Object catch (caught) {
-      if (!mounted) return;
-      setState(() => _error = _message(caught));
+      if (!mounted || !identical(_currentProfile, profile)) return;
+      setState(() {
+        _statusReadFailed = wrotePolicy;
+        _error = _message(caught);
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _pickQuietTime({required bool start}) async {
-    if (_busy) return;
+    if (_controlsBusy) return;
+    final profile = _currentProfile;
     final policy = _policy;
     final minute = start ? policy.quietStartMinute : policy.quietEndMinute;
     final selected = await showTimePicker(
@@ -145,7 +175,12 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
           ? 'Scheduled quiet hours start'
           : 'Scheduled quiet hours end',
     );
-    if (selected == null || !mounted) return;
+    if (selected == null ||
+        !mounted ||
+        !identical(_currentProfile, profile) ||
+        !identical(_policy, policy)) {
+      return;
+    }
     final nextMinute = selected.hour * 60 + selected.minute;
     await _apply(
       start
@@ -231,35 +266,124 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
     return '$minutes minutes';
   }
 
+  List<int> _intervalOptions(int current) =>
+      ({15, 30, 60, 120, 240, current}.toList()..sort());
+
+  String _intervalLabel(int minutes) => 'Every ${_cooldownLabel(minutes)}';
+
+  Widget _evidence() {
+    final theme = Theme.of(context);
+    final status = _status;
+    return _section(
+      title: 'Latest scheduled run',
+      children: [
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            status == null
+                ? (_readingStatus ? 'Checking status…' : 'Status unavailable')
+                : _outcomeLabel(status.lastOutcome),
+            key: const Key('periodic-check-latest-outcome'),
+            style: theme.textTheme.titleSmall,
+          ),
+        ),
+        if (_statusReadFailed && status != null)
+          const Text('Showing previously loaded evidence.'),
+        if (status != null) ...[
+          const SizedBox(height: 8),
+          Text('Last attempt: ${_formatDate(status.lastAttemptAt)}'),
+          Text('Last complete check: ${_formatDate(status.lastSuccessfulAt)}'),
+          Text(
+            'Last scheduled notification: ${_formatDate(status.lastNotificationAt)}',
+          ),
+        ],
+        const SizedBox(height: 8),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton.icon(
+            key: const Key('periodic-check-refresh-status'),
+            onPressed: _busy || _readingStatus
+                ? null
+                : () => unawaited(_reload()),
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Refresh status'),
+          ),
+        ),
+        Text(
+          'Refresh status reads the saved evidence. It does not start a check.',
+          style: theme.textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+
+  Widget _section({required String title, required List<Widget> children}) =>
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SectionHeading(title: title),
+              const SizedBox(height: 8),
+              ...children,
+            ],
+          ),
+        ),
+      );
+
   @override
-  Widget build(BuildContext context) {
-    final profile = _currentProfile ?? widget.profile;
-    final policy = _policy;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Scheduled checks')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 18, 18, 32),
-          children: [
-            const MessageCard(
-              icon: Icons.schedule_rounded,
-              title: 'Best-effort Android monitoring',
-              text:
-                  'Android WorkManager can run read-only node-state checks and, '
-                  'when separately enabled, bounded recent-task checks plus '
-                  'saved node CPU, guest CPU and storage usage threshold rules '
-                  'while VirtHelm is closed. The minimum interval is 15 minutes, but '
-                  'execution is inexact and may be delayed by the OS, battery '
-                  'policy, missing network or VPN. This is not 24/7 monitoring '
-                  'and is not suitable for critical paging.',
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: widget.controller,
+    builder: (context, _) {
+      final profile = _currentProfile;
+      if (profile == null) {
+        return Scaffold(
+          appBar: AppBar(title: const Text('Scheduled checks')),
+          body: const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Connection changed or was removed. Reopen Scheduled checks.',
+              ),
             ),
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+          ),
+        );
+      }
+      final policy = _policy;
+      final rules = widget.controller.repository.readThresholdAlertRules(
+        profile.id,
+      );
+      return Scaffold(
+        appBar: AppBar(title: const Text('Scheduled checks')),
+        body: SafeArea(
+          child: ListView(
+            key: const Key('scheduled-checks-list'),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 26),
+            children: [
+              Text(profile.name, style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 4),
+              const Text(
+                'Best-effort Android monitoring. Not for critical paging.',
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                MessageCard(
+                  title: 'Scheduled checks need attention',
+                  text: _error!,
+                  tone: MessageTone.warning,
+                  icon: Icons.warning_amber_rounded,
+                ),
+              ],
+              const SizedBox(height: 12),
+              _evidence(),
+              const SizedBox(height: 12),
+              _section(
+                title: 'Schedule',
+                children: [
+                  if (_status == null)
+                    const Text('Settings will appear once status is loaded.')
+                  else
                     SwitchListTile(
                       key: const Key('periodic-incident-checks'),
                       contentPadding: EdgeInsets.zero,
@@ -270,293 +394,261 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
                             : 'Opt in to generic Android alerts for newly observed non-online node state.',
                       ),
                       value: policy.enabled,
-                      onChanged: _busy || profile.allowInvalidCertificates
+                      onChanged:
+                          _controlsBusy ||
+                              (profile.allowInvalidCertificates &&
+                                  !policy.enabled)
                           ? null
                           : (value) => unawaited(
                               _apply(policy.copyWith(enabled: value)),
                             ),
                     ),
-                    if (policy.enabled) ...[
-                      const Divider(),
-                      SwitchListTile(
-                        key: const Key('periodic-failed-task-checks'),
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Include recent failed tasks'),
-                        subtitle: const Text(
-                          'Also check up to 20 recent tasks per visible node. '
-                          'Only generic incident state is retained; raw task IDs, '
-                          'resource names and logs are never stored by the worker. '
-                          'Correlation retains profile-scoped hashes only.',
-                        ),
-                        value: policy.failedTaskChecksEnabled,
-                        onChanged: _busy
-                            ? null
-                            : (value) => unawaited(
-                                _apply(
-                                  policy.copyWith(
-                                    failedTaskChecksEnabled: value,
+                  if (policy.enabled) ...[
+                    const Divider(),
+                    const Text('Requested interval'),
+                    DropdownButton<int>(
+                      key: const Key('periodic-check-interval'),
+                      value: policy.intervalMinutes,
+                      isExpanded: true,
+                      itemHeight: null,
+                      items: _intervalOptions(policy.intervalMinutes)
+                          .map(
+                            (minutes) => DropdownMenuItem<int>(
+                              value: minutes,
+                              child: Text(_intervalLabel(minutes)),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _controlsBusy
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                unawaited(
+                                  _apply(
+                                    policy.copyWith(intervalMinutes: value),
                                   ),
+                                );
+                              }
+                            },
+                    ),
+                    const Text(
+                      'Android may run later than requested. A missing run is '
+                      'reported as missing evidence, never continuous coverage.',
+                    ),
+                  ],
+                ],
+              ),
+              if (policy.enabled) ...[
+                const SizedBox(height: 12),
+                _section(
+                  title: 'What to check',
+                  children: [
+                    SwitchListTile(
+                      key: const Key('periodic-failed-task-checks'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Include recent failed tasks'),
+                      subtitle: const Text(
+                        'Also check up to 20 recent tasks per visible node. '
+                        'Only generic incident state is retained; raw task IDs, '
+                        'resource names and logs are never stored by the worker. '
+                        'Correlation retains profile-scoped hashes only.',
+                      ),
+                      value: policy.failedTaskChecksEnabled,
+                      onChanged: _controlsBusy
+                          ? null
+                          : (value) => unawaited(
+                              _apply(
+                                policy.copyWith(failedTaskChecksEnabled: value),
+                              ),
+                            ),
+                    ),
+                    const Divider(),
+                    SwitchListTile(
+                      key: const Key('periodic-node-cpu-threshold-checks'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Include node CPU threshold rules'),
+                      subtitle: Text(
+                        'Evaluate the '
+                        '${rules.where((rule) => rule.enabled && rule.metric == ForegroundThresholdMetric.nodeCpu).length} '
+                        'enabled node CPU rule(s) on each scheduled node snapshot. '
+                        'Guest CPU and storage usage rules use separate opt-ins below.',
+                      ),
+                      value: policy.nodeCpuThresholdChecksEnabled,
+                      onChanged: _controlsBusy
+                          ? null
+                          : (value) => unawaited(
+                              _apply(
+                                policy.copyWith(
+                                  nodeCpuThresholdChecksEnabled: value,
                                 ),
                               ),
+                            ),
+                    ),
+                    const Divider(),
+                    SwitchListTile(
+                      key: const Key('periodic-guest-cpu-threshold-checks'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Include guest CPU threshold rules'),
+                      subtitle: Text(
+                        'Evaluate the '
+                        '${rules.where((rule) => rule.enabled && rule.metric == ForegroundThresholdMetric.guestCpu).length} '
+                        'enabled guest CPU rule(s) from a bounded scheduled guest inventory read. '
+                        'Storage usage rules use the separate opt-in below.',
                       ),
-                      const Divider(),
-                      SwitchListTile(
-                        key: const Key('periodic-node-cpu-threshold-checks'),
+                      value: policy.guestCpuThresholdChecksEnabled,
+                      onChanged: _controlsBusy
+                          ? null
+                          : (value) => unawaited(
+                              _apply(
+                                policy.copyWith(
+                                  guestCpuThresholdChecksEnabled: value,
+                                ),
+                              ),
+                            ),
+                    ),
+                    const Divider(),
+                    SwitchListTile(
+                      key: const Key('periodic-storage-usage-threshold-checks'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Include storage usage threshold rules',
+                      ),
+                      subtitle: Text(
+                        'Evaluate the '
+                        '${rules.where((rule) => rule.enabled && rule.metric == ForegroundThresholdMetric.storageUsage).length} '
+                        'enabled storage rule(s) from bounded per-node '
+                        'read-only storage checks (up to 16 nodes).',
+                      ),
+                      value: policy.storageUsageThresholdChecksEnabled,
+                      onChanged: _controlsBusy
+                          ? null
+                          : (value) => unawaited(
+                              _apply(
+                                policy.copyWith(
+                                  storageUsageThresholdChecksEnabled: value,
+                                ),
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _section(
+                  title: 'Notification delivery',
+                  children: [
+                    SwitchListTile(
+                      key: const Key('periodic-check-quiet-hours'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Quiet hours'),
+                      subtitle: const Text(
+                        'Suppress scheduled Android delivery only. Suppressed '
+                        'occurrences are not queued for later.',
+                      ),
+                      value: policy.quietHoursEnabled,
+                      onChanged: _controlsBusy
+                          ? null
+                          : (value) => unawaited(
+                              _apply(policy.copyWith(quietHoursEnabled: value)),
+                            ),
+                    ),
+                    if (policy.quietHoursEnabled) ...[
+                      ListTile(
+                        key: const Key('periodic-check-quiet-start'),
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Include node CPU threshold rules'),
-                        subtitle: Text(
-                          'Evaluate the '
-                          '${widget.controller.thresholdAlertRules.where((rule) => rule.enabled && rule.metric == ForegroundThresholdMetric.nodeCpu).length} '
-                          'enabled node CPU rule(s) on each scheduled node snapshot. '
-                          'Guest CPU and storage usage rules use separate opt-ins below.',
-                        ),
-                        value: policy.nodeCpuThresholdChecksEnabled,
-                        onChanged: _busy
+                        title: const Text('Starts'),
+                        subtitle: Text(_formatMinute(policy.quietStartMinute)),
+                        onTap: _controlsBusy
                             ? null
-                            : (value) => unawaited(
-                                _apply(
-                                  policy.copyWith(
-                                    nodeCpuThresholdChecksEnabled: value,
-                                  ),
-                                ),
-                              ),
+                            : () => unawaited(_pickQuietTime(start: true)),
                       ),
-                      const Divider(),
-                      SwitchListTile(
-                        key: const Key('periodic-guest-cpu-threshold-checks'),
+                      ListTile(
+                        key: const Key('periodic-check-quiet-end'),
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Include guest CPU threshold rules'),
-                        subtitle: Text(
-                          'Evaluate the '
-                          '${widget.controller.thresholdAlertRules.where((rule) => rule.enabled && rule.metric == ForegroundThresholdMetric.guestCpu).length} '
-                          'enabled guest CPU rule(s) from a bounded scheduled guest inventory read. '
-                          'Storage usage rules use the separate opt-in below.',
-                        ),
-                        value: policy.guestCpuThresholdChecksEnabled,
-                        onChanged: _busy
+                        title: const Text('Ends'),
+                        subtitle: Text(_formatMinute(policy.quietEndMinute)),
+                        onTap: _controlsBusy
                             ? null
-                            : (value) => unawaited(
-                                _apply(
-                                  policy.copyWith(
-                                    guestCpuThresholdChecksEnabled: value,
-                                  ),
-                                ),
-                              ),
-                      ),
-                      const Divider(),
-                      SwitchListTile(
-                        key: const Key(
-                          'periodic-storage-usage-threshold-checks',
-                        ),
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                          'Include storage usage threshold rules',
-                        ),
-                        subtitle: Text(
-                          'Evaluate the '
-                          '${widget.controller.thresholdAlertRules.where((rule) => rule.enabled && rule.metric == ForegroundThresholdMetric.storageUsage).length} '
-                          'enabled storage rule(s) from bounded per-node '
-                          'read-only storage checks (up to 16 nodes).',
-                        ),
-                        value: policy.storageUsageThresholdChecksEnabled,
-                        onChanged: _busy
-                            ? null
-                            : (value) => unawaited(
-                                _apply(
-                                  policy.copyWith(
-                                    storageUsageThresholdChecksEnabled: value,
-                                  ),
-                                ),
-                              ),
-                      ),
-                      const Divider(),
-                      const Text('Requested interval'),
-                      DropdownButton<int>(
-                        key: const Key('periodic-check-interval'),
-                        value: policy.intervalMinutes,
-                        isExpanded: true,
-                        items: const [15, 30, 60, 120, 240]
-                            .map(
-                              (minutes) => DropdownMenuItem<int>(
-                                value: minutes,
-                                child: Text(
-                                  minutes < 60
-                                      ? 'Every $minutes minutes (inexact)'
-                                      : 'Every ${minutes ~/ 60} hour${minutes == 60 ? '' : 's'} (inexact)',
-                                ),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: _busy
-                            ? null
-                            : (value) {
-                                if (value != null) {
-                                  unawaited(
-                                    _apply(
-                                      policy.copyWith(intervalMinutes: value),
-                                    ),
-                                  );
-                                }
-                              },
-                      ),
-                      const Text(
-                        'Android may run later than requested. A missing run is '
-                        'reported as missing evidence, never continuous coverage.',
-                      ),
-                      const Divider(),
-                      SwitchListTile(
-                        key: const Key('periodic-check-quiet-hours'),
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Quiet hours'),
-                        subtitle: const Text(
-                          'Suppress scheduled Android delivery only. Suppressed '
-                          'occurrences are not queued for later.',
-                        ),
-                        value: policy.quietHoursEnabled,
-                        onChanged: _busy
-                            ? null
-                            : (value) => unawaited(
-                                _apply(
-                                  policy.copyWith(quietHoursEnabled: value),
-                                ),
-                              ),
-                      ),
-                      if (policy.quietHoursEnabled) ...[
-                        ListTile(
-                          key: const Key('periodic-check-quiet-start'),
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('Starts'),
-                          trailing: Text(
-                            _formatMinute(policy.quietStartMinute),
-                          ),
-                          onTap: _busy
-                              ? null
-                              : () => unawaited(_pickQuietTime(start: true)),
-                        ),
-                        ListTile(
-                          key: const Key('periodic-check-quiet-end'),
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('Ends'),
-                          trailing: Text(_formatMinute(policy.quietEndMinute)),
-                          onTap: _busy
-                              ? null
-                              : () => unawaited(_pickQuietTime(start: false)),
-                        ),
-                      ],
-                      const Divider(),
-                      const Text('Scheduled notification cooldown'),
-                      DropdownButton<int>(
-                        key: const Key('periodic-check-cooldown'),
-                        value: policy.cooldownMinutes,
-                        isExpanded: true,
-                        items: _cooldownOptions(policy.cooldownMinutes)
-                            .map(
-                              (minutes) => DropdownMenuItem<int>(
-                                value: minutes,
-                                child: Text(_cooldownLabel(minutes)),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: _busy
-                            ? null
-                            : (value) {
-                                if (value != null) {
-                                  unawaited(
-                                    _apply(
-                                      policy.copyWith(cooldownMinutes: value),
-                                    ),
-                                  );
-                                }
-                              },
-                      ),
-                      const Text(
-                        'This scheduled cooldown is checked against the last '
-                        'successful scheduled or foreground notification for '
-                        'this connection.',
+                            : () => unawaited(_pickQuietTime(start: false)),
                       ),
                     ],
+                    const Divider(),
+                    const Text('Scheduled notification cooldown'),
+                    DropdownButton<int>(
+                      key: const Key('periodic-check-cooldown'),
+                      value: policy.cooldownMinutes,
+                      isExpanded: true,
+                      itemHeight: null,
+                      items: _cooldownOptions(policy.cooldownMinutes)
+                          .map(
+                            (minutes) => DropdownMenuItem<int>(
+                              value: minutes,
+                              child: Text(_cooldownLabel(minutes)),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _controlsBusy
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                unawaited(
+                                  _apply(
+                                    policy.copyWith(cooldownMinutes: value),
+                                  ),
+                                );
+                              }
+                            },
+                    ),
+                    const Text(
+                      'This scheduled cooldown is checked against the last '
+                      'successful scheduled or foreground notification for '
+                      'this connection.',
+                    ),
                   ],
                 ),
-              ),
-            ),
-            if (_error != null) ...[
+              ],
               const SizedBox(height: 12),
-              MessageCard(
-                title: 'Scheduled checks need attention',
-                text: _error!,
-                tone: MessageTone.warning,
-                icon: Icons.warning_amber_rounded,
+              ExpansionTile(
+                title: const Text('Privacy and scheduling limits'),
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: Text(
+                      'Android may run read-only checks while VirtHelm is closed. '
+                      'Battery policy, network and VPN can delay checks; there is no guaranteed cadence.',
+                    ),
+                  ),
+                  MessageCard(
+                    icon: Icons.privacy_tip_outlined,
+                    title: 'Privacy and safety boundary',
+                    text:
+                        'The worker performs GET only against the saved HTTPS origin '
+                        'with normal certificate and hostname validation and redirects '
+                        'disabled. Failed-task scanning is separately opted in, is '
+                        'bounded to 16 nodes and 20 recent task rows per node, and '
+                        'never persists raw task identifiers or resource names. '
+                        'Correlation retains profile-scoped hashes only. Optional '
+                        'threshold rules keep node, guest and storage selectors plus '
+                        'thresholds only inside the Android-Keystore-encrypted worker '
+                        'payload. Runtime threshold and cross-mode correlation state '
+                        'uses profile-scoped hashes, bounded counters/booleans and '
+                        'observation timestamps only. Exact identities are supplied '
+                        'only from the unlocked live incident list for in-memory '
+                        'matching. The API token '
+                        'copy is encrypted with Android Keystore for this opt-in '
+                        'worker. Notifications are generic: '
+                        'no connection name, endpoint, node name, guest name, VMID, '
+                        'task ID or task log is included. Lock-screen exposure follows '
+                        'Settings > Notifications and is currently '
+                        '${widget.controller.notificationLockScreenPrivacy == IncidentNotificationLockScreenPrivacy.hidden ? 'hidden on secure lock screens' : 'generic alert only'}. '
+                        'Editing or removing the connection clears the worker credential '
+                        'copy and schedule.',
+                  ),
+                ],
               ),
             ],
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Coverage evidence',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ),
-                        IconButton(
-                          key: const Key('periodic-check-refresh-status'),
-                          tooltip: 'Refresh scheduled-check status',
-                          onPressed: _busy ? null : () => unawaited(_reload()),
-                          icon: const Icon(Icons.refresh_rounded),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Last attempt: ${_formatDate(_status?.lastAttemptAt)}',
-                    ),
-                    Text(
-                      'Last complete check: ${_formatDate(_status?.lastSuccessfulAt)}',
-                    ),
-                    Text(_outcomeLabel(_status?.lastOutcome)),
-                    Text(
-                      'Last scheduled notification: '
-                      '${_formatDate(_status?.lastNotificationAt)}',
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            MessageCard(
-              icon: Icons.privacy_tip_outlined,
-              title: 'Privacy and safety boundary',
-              text:
-                  'The worker performs GET only against the saved HTTPS origin '
-                  'with normal certificate and hostname validation and redirects '
-                  'disabled. Failed-task scanning is separately opted in, is '
-                  'bounded to 16 nodes and 20 recent task rows per node, and '
-                  'never persists raw task identifiers or resource names. '
-                  'Correlation retains profile-scoped hashes only. Optional '
-                  'threshold rules keep node, guest and storage selectors plus '
-                  'thresholds only inside the Android-Keystore-encrypted worker '
-                  'payload. Runtime threshold and cross-mode correlation state '
-                  'uses profile-scoped hashes, bounded counters/booleans and '
-                  'observation timestamps only. Exact identities are supplied '
-                  'only from the unlocked live incident list for in-memory '
-                  'matching. The API token '
-                  'copy is encrypted with Android Keystore for this opt-in '
-                  'worker. Notifications are generic: '
-                  'no connection name, endpoint, node name, guest name, VMID, '
-                  'task ID or task log is included. Lock-screen exposure follows '
-                  'Settings > Incident notifications and is currently '
-                  '${widget.controller.notificationLockScreenPrivacy == IncidentNotificationLockScreenPrivacy.hidden ? 'hidden on secure lock screens' : 'generic alert only'}. '
-                  'Editing or removing the connection clears the worker credential '
-                  'copy and schedule.',
-            ),
-          ],
+          ),
         ),
-      ),
-    );
-  }
+      );
+    },
+  );
 }
