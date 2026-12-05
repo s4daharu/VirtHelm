@@ -9,7 +9,7 @@ Only Android **mobile phones** are targeted; no tablet/web/iOS/macOS/Windows/Lin
 - Notifications for opted-in task completion/failed tasks and alert rules; Android 13+ runtime permission, channels, lock screen privacy.
 - Quick access shortcuts and search deep links **only** to view pages; always validate profile ID and require unlock, no privileged actions from external intents.
 - Intent-sharing and redacted diagnostics: user-initiated export of summary, logs and task IDs scrubbed of identities/secrets as configured.
-- Android clipboard: copy non-secret addresses only with explicit tap; never silently copy tokens/console tickets.
+- Android clipboard: [explicit copy of one reported guest IP address](193-implementation-copy-guest-ip.md) is implemented. Copy is disabled when screen capture protection is on; tokens and console tickets are excluded.
 - Offline read-only viewing; stale banners with exact time; no queued offline administrative commands.
 - Optional accessibility enhancements: TalkBack semantic charts, spoken status, haptics, large font, reduced motion.
 - Optional localized UI with date/time, RTL, units, large number grouping; translations reviewed and never mutate server machine IDs.

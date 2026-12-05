@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -13,6 +16,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
+import android.system.Os
+import android.system.OsConstants
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -31,6 +38,7 @@ class MainActivity : FlutterActivity() {
 
     private var networkEvents: NetworkEvents? = null
     private var notificationPermissionResult: MethodChannel.Result? = null
+    private var guestClipboardChannel: MethodChannel? = null
     private var incidentNavigationChannel: MethodChannel? = null
     private var pendingIncidentNavigation = false
     private var pendingIncidentTargetHash: String? = null
@@ -80,6 +88,20 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        guestClipboardChannel?.setMethodCallHandler(null)
+        guestClipboardChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.s4daharu.virthelm/guest_address_clipboard",
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method != "copyAddress") {
+                    result.notImplemented()
+                } else {
+                    result.success(copyGuestAddress(call.arguments as? String))
+                }
+            }
+        }
+
         val navigationChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             INCIDENT_NAVIGATION_CHANNEL,
@@ -118,6 +140,30 @@ class MainActivity : FlutterActivity() {
         }
 
         BackgroundCheckBridge.register(applicationContext, flutterEngine)
+    }
+
+    private fun copyGuestAddress(address: String?): String {
+        if (!hasWindowFocus() || isFinishing || isDestroyed) return "unavailable"
+        if ((window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0) {
+            return "protected"
+        }
+        if (address == null || !GUEST_IP_LITERAL.matches(address)) return "unavailable"
+
+        return runCatching {
+            val family = if (':' in address) OsConstants.AF_INET6 else OsConstants.AF_INET
+            val numeric = Os.inet_pton(family, address)
+            if (numeric == null || numeric.isAnyLocalAddress || numeric.isLoopbackAddress) {
+                return@runCatching "unavailable"
+            }
+            val clipboard = getSystemService(ClipboardManager::class.java)
+                ?: return@runCatching "unavailable"
+            val clip = ClipData.newPlainText("Guest IP address", address)
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+            clipboard.setPrimaryClip(clip)
+            if (Build.VERSION.SDK_INT >= 33) "systemFeedback" else "copied"
+        }.getOrDefault("unavailable")
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -314,6 +360,8 @@ class MainActivity : FlutterActivity() {
         networkEvents = null
         notificationPermissionResult?.success(false)
         notificationPermissionResult = null
+        guestClipboardChannel?.setMethodCallHandler(null)
+        guestClipboardChannel = null
         incidentNavigationChannel?.setMethodCallHandler(null)
         incidentNavigationChannel = null
         super.onDestroy()
@@ -368,6 +416,7 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
+        private val GUEST_IP_LITERAL = Regex("[0-9A-Fa-f:.]{2,45}")
         private const val NOTIFICATION_METHOD_CHANNEL =
             "com.s4daharu.virthelm/incident_notifications"
         private const val NOTIFICATION_PERMISSION_REQUEST = 4107

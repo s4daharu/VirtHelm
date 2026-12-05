@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_controller.dart';
 import '../core/guest_network.dart';
@@ -22,6 +23,10 @@ class GuestNetworkPage extends StatefulWidget {
 }
 
 class _GuestNetworkPageState extends State<GuestNetworkPage> {
+  static const _clipboard = MethodChannel(
+    'com.s4daharu.virthelm/guest_address_clipboard',
+  );
+
   GuestNetworkScope? _viewScope;
   ({GuestNetworkInventory inventory, DateTime observedAt})? _result;
   String? _error;
@@ -128,6 +133,42 @@ class _GuestNetworkPageState extends State<GuestNetworkPage> {
     }
   }
 
+  Future<void> _copyAddress(
+    GuestNetworkAddress address,
+    GuestNetworkScope scope,
+    GuestNetworkInventory inventory,
+  ) async {
+    bool current() =>
+        mounted &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        !_connectionChanged &&
+        _scope == scope &&
+        _viewScope == scope &&
+        identical(_result?.inventory, inventory);
+    if (!current() || !inventory.addresses.contains(address)) return;
+
+    String? outcome;
+    try {
+      outcome = await _clipboard.invokeMethod<String>(
+        'copyAddress',
+        address.address,
+      );
+    } on PlatformException {
+      // Never fall back to an unmarked clipboard write.
+    } on MissingPluginException {
+      // Native clipboard protection is unavailable outside Android.
+    }
+    if (!mounted || !current() || outcome == 'systemFeedback') return;
+    final message = switch (outcome) {
+      'copied' => 'IP address copied.',
+      'protected' => 'Copy is disabled while screen capture protection is on.',
+      _ => 'Could not copy the IP address.',
+    };
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final scope = _scope;
@@ -192,7 +233,7 @@ class _GuestNetworkPageState extends State<GuestNetworkPage> {
               )
             else if (error != null)
               MessageCard(text: error, tone: MessageTone.warning)
-            else if (visible != null) ...[
+            else if (visible != null && scope != null) ...[
               const SectionHeading(title: 'Reported IP addresses'),
               Text(
                 '${_isLxc ? 'Proxmox container interfaces' : 'QEMU guest agent'} · $observed UTC',
@@ -211,6 +252,12 @@ class _GuestNetworkPageState extends State<GuestNetworkPage> {
                 Card(
                   child: ListTile(
                     title: Text('${address.address}/${address.prefix}'),
+                    trailing: IconButton(
+                      tooltip: 'Copy IP address ${address.address}',
+                      icon: const Icon(Icons.copy_rounded),
+                      onPressed: () =>
+                          _copyAddress(address, scope, visible.inventory),
+                    ),
                     subtitle: Text(
                       '${address.interface} · ${address.isIpv6 ? 'IPv6' : 'IPv4'}'
                       '${address.isLinkLocal ? ' · Link-local' : ''}',

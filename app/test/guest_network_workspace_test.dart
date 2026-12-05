@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
@@ -350,8 +351,20 @@ void main() {
 
   for (final guest in [_vm, _container]) {
     testWidgets(
-      '${guest.kind} IPs are on demand, readable at 320dp/200%, and redact on background',
+      '${guest.kind} IPs require explicit copy and redact on background at 320dp/200%',
       (tester) async {
+        const clipboard = MethodChannel(
+          'com.s4daharu.virthelm/guest_address_clipboard',
+        );
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final clipboardCalls = <MethodCall>[];
+        messenger.setMockMethodCallHandler(clipboard, (call) async {
+          clipboardCalls.add(call);
+          return guest.kind == 'lxc' ? 'protected' : 'copied';
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(clipboard, null));
+
         tester.view.physicalSize = const Size(320, 640);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
@@ -419,6 +432,26 @@ void main() {
           ),
           findsOneWidget,
         );
+        expect(clipboardCalls, isEmpty);
+        final copy = find.byWidgetPredicate(
+          (widget) =>
+              widget is IconButton &&
+              widget.tooltip == 'Copy IP address 192.0.2.100',
+        );
+        await tester.ensureVisible(copy);
+        final staleCopy = tester.widget<IconButton>(copy).onPressed!;
+        await tester.tap(copy);
+        await tester.pumpAndSettle();
+        expect(clipboardCalls.single.method, 'copyAddress');
+        expect(clipboardCalls.single.arguments, '192.0.2.100');
+        expect(
+          find.text(
+            guest.kind == 'lxc'
+                ? 'Copy is disabled while screen capture protection is on.'
+                : 'IP address copied.',
+          ),
+          findsOneWidget,
+        );
         controller.setForeground(false);
         await tester.pumpAndSettle();
         expect(find.text('192.0.2.100/24'), findsNothing);
@@ -428,6 +461,10 @@ void main() {
           ),
           findsNothing,
         );
+        expect(copy, findsNothing);
+        staleCopy();
+        await tester.pumpAndSettle();
+        expect(clipboardCalls, hasLength(1));
         expect(gateway.reads.length, 1);
         expect(tester.takeException(), isNull);
       },

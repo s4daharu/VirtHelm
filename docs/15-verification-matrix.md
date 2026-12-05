@@ -92,6 +92,7 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 | Scheduled Android checks discard obsolete runs after disable, profile edit/removal or rule sync | AUTO generated-runner guards for configuration checks at GET boundaries and before state/notification publication | physical Android concurrent edit/disable, process death and WorkManager lifecycle |
 | Signed prerelease split contains the expected native ABI only | AUTO offline ZIP fixtures execute the release verification step with synthetic signer output | exact-SHA prerelease and independent signing/device verification |
 | Guest, node and storage history plots [show actual elapsed time](192-implementation-elapsed-history.md) and do not interpolate missing readings | AUTO timed plot positions, exact point selection, coincident readings, keyboard/table and scope regressions | Physical Android TalkBack and live 8.4/9.2 sample coverage |
+| [Explicit guest IP copy](193-implementation-copy-guest-ip.md) passes only the current numeric address and requests a redacted Android clipboard preview | AUTO QEMU/LXC widget scope and exact-payload tests; generated native bridge checks | Physical Android clipboard/TalkBack and OEM keyboard behavior |
 | 200-guest responsiveness/accessibility targets | PENDING | representative phone benchmark/TalkBack/font-scale |
 | Ticket/MFA, console, PBS/PDM and high-risk operations | PLAN/deferred | separate milestone RFC/integration gates |
 

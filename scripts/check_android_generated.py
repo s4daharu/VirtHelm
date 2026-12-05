@@ -25,6 +25,18 @@ assert 'localSecurity?.close()' in activity
 local_security = root / 'scripts/android/LocalSecurityBridge.kt'
 generated_security = root / 'app/android/app/src/main/kotlin/com/s4daharu/virthelm/LocalSecurityBridge.kt'
 assert local_security.read_bytes() == generated_security.read_bytes()
+assert activity == (root / 'scripts/android/MainActivity.kt').read_text(encoding='utf-8')
+assert 'com.s4daharu.virthelm/guest_address_clipboard' in activity
+guest_copy = activity.split('private fun copyGuestAddress(', 1)[1].split(
+    'override fun onNewIntent', 1
+)[0]
+assert 'hasWindowFocus()' in guest_copy
+assert 'WindowManager.LayoutParams.FLAG_SECURE' in guest_copy
+assert 'Os.inet_pton(family, address)' in guest_copy
+assert guest_copy.index('ClipDescription.EXTRA_IS_SENSITIVE') < guest_copy.index(
+    'clipboard.setPrimaryClip(clip)'
+)
+assert 'getPrimaryClip' not in guest_copy
 assert 'registerDefaultNetworkCallback' in activity
 assert 'unregisterNetworkCallback' in activity
 assert 'com.s4daharu.virthelm/device_network' in activity
