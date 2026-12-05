@@ -14,6 +14,7 @@ import '../core/task_history_filter.dart';
 import 'components.dart';
 import 'connect_page.dart';
 import 'connections_page.dart';
+import 'connection_switcher_page.dart';
 import 'inventory_presentation.dart';
 import 'guest_page.dart';
 import 'home_workload_preview.dart';
@@ -77,6 +78,51 @@ class _ShellPageState extends State<ShellPage> {
     super.dispose();
   }
 
+  Future<void> _openConnectionSwitcher() async {
+    final controller = widget.controller;
+    final profileId = controller.active?.id;
+    final generation = controller.connectionGeneration;
+    final choice = await Navigator.of(context).push<ConnectionChoice>(
+      MaterialPageRoute<ConnectionChoice>(
+        builder: (_) => ConnectionSwitcherPage(controller: controller),
+      ),
+    );
+    if (!mounted || widget.controller != controller || choice == null) return;
+    if (choice.shortcut case final shortcut?) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => switch (shortcut) {
+            ConnectionShortcut.manage => ConnectionsPage(
+              controller: controller,
+            ),
+            ConnectionShortcut.add => ConnectPage(controller: controller),
+          },
+        ),
+      );
+      return;
+    }
+    final picked = choice.profile;
+    if (picked == null || controller.active?.id == picked.id) return;
+    final current = controller.profiles
+        .where((p) => p.id == picked.id)
+        .toList();
+    if (controller.active?.id != profileId ||
+        controller.connectionGeneration != generation ||
+        current.length != 1 ||
+        current.single.name != picked.name ||
+        current.single.endpoint != picked.endpoint ||
+        current.single.allowInvalidCertificates !=
+            picked.allowInvalidCertificates) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Connections changed. Reopen the switcher to review.'),
+        ),
+      );
+      return;
+    }
+    await controller.activate(current.single);
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
@@ -135,76 +181,11 @@ class _ShellPageState extends State<ShellPage> {
               icon: const Icon(Icons.refresh_rounded),
               tooltip: 'Refresh inventory',
             ),
-          PopupMenuButton<String>(
+          IconButton(
+            key: const Key('open-connection-switcher'),
             tooltip: 'Switch connection',
             icon: const Icon(Icons.dns_outlined),
-            onSelected: (value) {
-              if (value == '__manage') {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ConnectionsPage(controller: controller),
-                  ),
-                );
-                return;
-              }
-              if (value == '__add') {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ConnectPage(controller: controller),
-                  ),
-                );
-                return;
-              }
-              for (final p in controller.profiles) {
-                if (p.id == value) {
-                  unawaited(controller.activate(p));
-                  break;
-                }
-              }
-            },
-            itemBuilder: (context) => [
-              for (final p in controller.profiles)
-                PopupMenuItem(
-                  value: p.id,
-                  child: Row(
-                    children: [
-                      Icon(
-                        p.id == profile?.id
-                            ? Icons.check_circle
-                            : Icons.dns_outlined,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '${p.name}${p.allowInvalidCertificates ? ' • TLS UNVERIFIED' : ''}',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              const PopupMenuDivider(),
-              const PopupMenuItem(
-                value: '__manage',
-                child: Row(
-                  children: [
-                    Icon(Icons.settings_input_component_outlined, size: 18),
-                    SizedBox(width: 10),
-                    Flexible(child: Text('Manage connections')),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: '__add',
-                child: Row(
-                  children: [
-                    Icon(Icons.add_circle_outline, size: 18),
-                    SizedBox(width: 10),
-                    Flexible(child: Text('Add connection')),
-                  ],
-                ),
-              ),
-            ],
+            onPressed: _openConnectionSwitcher,
           ),
         ],
       ),
