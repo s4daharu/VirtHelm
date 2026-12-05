@@ -8,6 +8,7 @@ import 'package:virthelm/core/app_preferences.dart';
 import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/main.dart';
 import 'package:virthelm/core/models.dart';
+import 'package:virthelm/core/guest_saved_view.dart';
 import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/connect_page.dart';
@@ -3589,9 +3590,93 @@ void main() {
       tester,
       find.byTooltip('Remove saved view PVE2 stopped'),
     );
+    expect(find.text('Remove saved view?'), findsOneWidget);
+    expect(repo.readGuestViews(profile.id), hasLength(1));
+    await _tapAndSettle(tester, find.text('Remove view'));
     expect(repo.readGuestViews(profile.id), isEmpty);
     expect(find.text('View: PVE2 stopped'), findsNothing);
     expect(find.text('Filters (6)'), findsOneWidget);
+  });
+
+  testWidgets('replacing a saved view requires an explicit review', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final repo = ProfileRepository(
+      await SharedPreferences.getInstance(),
+      _EmptyVault(),
+    );
+    const profile = ConnectionProfile(
+      id: 'fixture',
+      name: 'Sample lab',
+      endpoint: 'https://sample.example',
+    );
+    await repo.save(
+      profile,
+      const ApiCredentials(tokenId: 'test@pve!sample', secret: 'fixture'),
+    );
+    final previous = SavedGuestView.create(
+      name: 'Media',
+      search: 'before',
+      tag: 'old',
+    );
+    await repo.saveGuestView(profile.id, previous);
+    final controller = AppController(repository: repo);
+    addTearDown(controller.dispose);
+    controller.active = profile;
+    controller.guestSavedViews = repo.readGuestViews(profile.id);
+    controller.inventory = Inventory.fromResources([
+      {'type': 'node', 'node': 'pve1', 'status': 'online'},
+      {
+        'type': 'qemu',
+        'node': 'pve1',
+        'vmid': 100,
+        'name': 'After',
+        'status': 'running',
+      },
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: ShellPage(controller: controller),
+      ),
+    );
+    await _tapAndSettle(tester, find.byType(NavigationDestination).at(1));
+    await tester.enterText(find.byKey(const Key('guest-search')), 'After');
+    await tester.pumpAndSettle();
+
+    Future<void> reviewReplacement() async {
+      await _tapAndSettle(tester, find.byKey(const Key('guest-views-button')));
+      expect(find.textContaining('Tag: old'), findsOneWidget);
+      await _tapAndSettle(tester, find.text('Save current view'));
+      await tester.enterText(find.byType(TextField).last, 'media');
+      expect(find.text('Filters to save'), findsOneWidget);
+      expect(find.textContaining('Search: After'), findsOneWidget);
+      await _tapAndSettle(tester, find.text('Save'));
+      expect(find.text('Replace saved view?'), findsOneWidget);
+      expect(repo.readGuestViews(profile.id).single.search, 'before');
+    }
+
+    await reviewReplacement();
+    await _tapAndSettle(tester, find.text('Cancel'));
+    expect(repo.readGuestViews(profile.id).single.id, previous.id);
+    expect(repo.readGuestViews(profile.id).single.search, 'before');
+    await reviewReplacement();
+    await _tapAndSettle(tester, find.text('Replace view'));
+    final replaced = repo.readGuestViews(profile.id).single;
+    expect(replaced.id, previous.id);
+    expect(replaced.search, 'After');
+    expect(replaced.tag, isNull);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('saved profiles without an active selection show chooser', (

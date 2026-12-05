@@ -1477,6 +1477,7 @@ class _GuestsTabState extends State<_GuestsTab> {
                     key: ValueKey('guest-saved-view-${view.id}'),
                     selected: activeViewId == view.id,
                     title: Text(view.name),
+                    subtitle: Text(_guestViewSummary(view)),
                     onTap: () => Navigator.pop(
                       sheetContext,
                       _GuestViewAction(_GuestViewActionKind.apply, view),
@@ -1505,32 +1506,77 @@ class _GuestsTabState extends State<_GuestsTab> {
       case _GuestViewActionKind.save:
         await _saveCurrentView(context);
       case _GuestViewActionKind.apply:
-        _applyView(choice.view!);
+        if (_savedViewStillMatches(choice.view!)) {
+          _applyView(choice.view!);
+        } else {
+          _viewChanged(context);
+        }
       case _GuestViewActionKind.remove:
         await _deleteView(context, choice.view!);
     }
+  }
+
+  bool _sameSavedView(SavedGuestView current, SavedGuestView reviewed) {
+    final expected = reviewed.toJson();
+    final actual = current.toJson();
+    return expected.length == actual.length &&
+        expected.entries.every((entry) => actual[entry.key] == entry.value);
+  }
+
+  bool _savedViewStillMatches(SavedGuestView reviewed) {
+    final matches = widget.controller.guestSavedViews.where(
+      (view) => view.id == reviewed.id,
+    );
+    return matches.length == 1 && _sameSavedView(matches.single, reviewed);
+  }
+
+  void _viewChanged(BuildContext context) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Saved view changed. Reopen saved views to review it.'),
+      ),
+    );
   }
 
   Future<void> _saveCurrentView(BuildContext context) async {
     final scopedProfileId = profileId;
     if (scopedProfileId == null) return;
     final generation = widget.controller.connectionGeneration;
+    final draft = SavedGuestView(
+      id: '',
+      name: '',
+      search: query,
+      status: filter,
+      kind: kind,
+      node: nodeFilter,
+      tag: tagFilter,
+      pool: poolFilter,
+      sort: sort,
+    );
     var viewName = '';
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Save guest view'),
         scrollable: true,
-        content: TextField(
-          autofocus: true,
-          maxLength: maxSavedGuestViewNameLength,
-          decoration: const InputDecoration(
-            labelText: 'View name',
-            helperText: 'Saving the same name updates that view.',
-          ),
-          textInputAction: TextInputAction.done,
-          onChanged: (value) => viewName = value,
-          onSubmitted: (value) => Navigator.pop(dialogContext, value),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              autofocus: true,
+              maxLength: maxSavedGuestViewNameLength,
+              decoration: const InputDecoration(labelText: 'View name'),
+              textInputAction: TextInputAction.done,
+              onChanged: (value) => viewName = value,
+              onSubmitted: (value) => Navigator.pop(dialogContext, value),
+            ),
+            const SizedBox(height: 6),
+            const SectionHeading(title: 'Filters to save'),
+            const SizedBox(height: 6),
+            Text(_guestViewSummary(draft)),
+          ],
         ),
         actions: [
           TextButton(
@@ -1544,20 +1590,62 @@ class _GuestsTabState extends State<_GuestsTab> {
         ],
       ),
     );
-    if (name == null || !_isCurrentSession(scopedProfileId, generation)) {
+    if (!context.mounted ||
+        name == null ||
+        !_isCurrentSession(scopedProfileId, generation)) {
       return;
     }
     try {
       final view = SavedGuestView.create(
         name: name,
-        search: query,
-        status: filter,
-        kind: kind,
-        node: nodeFilter,
-        tag: tagFilter,
-        pool: poolFilter,
-        sort: sort,
+        search: draft.search,
+        status: draft.status,
+        kind: draft.kind,
+        node: draft.node,
+        tag: draft.tag,
+        pool: draft.pool,
+        sort: draft.sort,
       );
+      final sameName = widget.controller.guestSavedViews.where(
+        (saved) => saved.name.toLowerCase() == view.name.toLowerCase(),
+      );
+      if (sameName.isNotEmpty) {
+        if (sameName.length != 1) {
+          _viewChanged(context);
+          return;
+        }
+        final reviewed = sameName.single;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            scrollable: true,
+            title: const Text('Replace saved view?'),
+            content: Text(
+              'Replace “${reviewed.name}” with the reviewed filters?\n\n'
+              '${_guestViewSummary(view)}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Replace view'),
+              ),
+            ],
+          ),
+        );
+        if (!context.mounted ||
+            confirmed != true ||
+            !_isCurrentSession(scopedProfileId, generation)) {
+          return;
+        }
+        if (!_savedViewStillMatches(reviewed)) {
+          _viewChanged(context);
+          return;
+        }
+      }
       final saved = await widget.controller.saveGuestView(
         view,
         expectedProfileId: scopedProfileId,
@@ -1591,6 +1679,41 @@ class _GuestsTabState extends State<_GuestsTab> {
     final scopedProfileId = profileId;
     if (scopedProfileId == null) return;
     final generation = widget.controller.connectionGeneration;
+    if (!_savedViewStillMatches(view)) {
+      _viewChanged(context);
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('Remove saved view?'),
+        content: Text(
+          'Remove “${view.name}” from this connection? '
+          'No workloads will be changed.\n\n'
+          '${_guestViewSummary(view)}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Remove view'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted ||
+        confirmed != true ||
+        !_isCurrentSession(scopedProfileId, generation)) {
+      return;
+    }
+    if (!_savedViewStillMatches(view)) {
+      _viewChanged(context);
+      return;
+    }
     try {
       await widget.controller.deleteGuestView(
         view.id,
@@ -2551,6 +2674,17 @@ const _guestStatusLabels = {
   'stopped': 'Stopped',
   'templates': 'Templates',
 };
+
+String _guestViewSummary(SavedGuestView view) => [
+  if (view.search.trim().isNotEmpty) 'Search: ${view.search}',
+  if (view.status != 'all') 'Status: ${_guestStatusLabels[view.status]}',
+  if (view.kind != GuestKindFilter.all)
+    'Type: ${view.kind == GuestKindFilter.qemu ? 'VMs' : 'Containers'}',
+  if (view.node case final node?) 'Node: $node',
+  if (view.tag case final tag?) 'Tag: $tag',
+  if (view.pool case final pool?) 'Pool: $pool',
+  'Sort: ${view.sort.label}',
+].join('\n');
 
 enum _GuestProvisioning {
   qemu('Create VM', Icons.add_box_outlined),
