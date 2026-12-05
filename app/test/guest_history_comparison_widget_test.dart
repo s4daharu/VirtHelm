@@ -78,8 +78,11 @@ void main() {
     WidgetTester tester, {
     bool duplicate = false,
     bool crossNode = false,
+    bool compact = false,
   }) async {
-    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.physicalSize = compact
+        ? const Size(320, 700)
+        : const Size(1000, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -102,6 +105,14 @@ void main() {
     );
     await tester.pumpWidget(
       MaterialApp(
+        builder: compact
+            ? (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(2)),
+                child: child!,
+              )
+            : null,
         home: GuestPage(
           controller: controller,
           guest: primary,
@@ -111,23 +122,38 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const Key('guest-metrics-tab')));
-    await tester.tap(find.byKey(const Key('guest-metrics-tab')));
+    if (compact) {
+      await tester.tap(find.byKey(const Key('guest-sections-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('guest-section-3')));
+    } else {
+      await tester.ensureVisible(find.byKey(const Key('guest-metrics-tab')));
+      await tester.tap(find.byKey(const Key('guest-metrics-tab')));
+    }
     await tester.pumpAndSettle();
     expect(controller.reads, isEmpty);
-    await tester.tap(find.text('Load history'));
+    final load = find.text('Load history');
+    if (compact) {
+      await tester.scrollUntilVisible(
+        load,
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('guest-metrics-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(load);
     await tester.pumpAndSettle();
     expect(controller.reads, [101]);
     return controller;
   }
 
-  Future<void> selectPeer(
-    WidgetTester tester, {
-    String label = '102 · Peer',
-  }) async {
+  Future<void> selectPeer(WidgetTester tester, {String node = 'pve1'}) async {
     await tester.tap(find.byKey(const Key('guest-comparison-peer')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(label).last);
+    await tester.tap(find.byKey(ValueKey('guest-comparison-choice-102-$node')));
     await tester.pumpAndSettle();
   }
 
@@ -141,7 +167,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.reads, [101, 102]);
     expect(find.text('7 matched RRD samples'), findsOneWidget);
-    expect(find.text('VMID 102: CPU 80.0%, memory 60.0%'), findsOneWidget);
+    expect(find.text('CPU 80.0% • memory 60.0%'), findsOneWidget);
+    expect(find.text('VMID 102 • pve1'), findsOneWidget);
     await tester.tap(find.text('24 hours'));
     await tester.pumpAndSettle();
     expect(find.text('7 matched RRD samples'), findsNothing);
@@ -207,27 +234,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Guest unavailable'), findsOneWidget);
     expect(find.text('7 matched RRD samples'), findsNothing);
-    expect(find.textContaining('VMID 102: CPU'), findsNothing);
+    expect(find.text('CPU 80.0% • memory 60.0%'), findsNothing);
   });
 
   testWidgets('remote peer read is explicit and identifies both nodes', (
     tester,
   ) async {
     final controller = await open(tester, crossNode: true);
-    await selectPeer(tester, label: '102 · Peer · pve2');
+    await selectPeer(tester, node: 'pve2');
     expect(controller.readNodes, ['pve1']);
     await tester.tap(find.byKey(const Key('load-guest-comparison')));
     await tester.pumpAndSettle();
     expect(controller.readNodes, ['pve1', 'pve2']);
     expect(find.text('7 matched RRD samples'), findsOneWidget);
-    expect(find.text('Nodes: pve1 / pve2'), findsOneWidget);
+    expect(find.text('VMID 101 • pve1'), findsOneWidget);
+    expect(find.text('VMID 102 • pve2'), findsOneWidget);
   });
 
   testWidgets('moved peer requires reselection before another GET', (
     tester,
   ) async {
     final controller = await open(tester, crossNode: true);
-    await selectPeer(tester, label: '102 · Peer · pve2');
+    await selectPeer(tester, node: 'pve2');
     controller.inventory = Inventory(
       nodes: const [
         Node(name: 'pve1', status: 'online'),
@@ -249,4 +277,66 @@ void main() {
     expect(controller.readNodes, ['pve1', 'pve1']);
     expect(find.text('7 matched RRD samples'), findsOneWidget);
   });
+
+  testWidgets(
+    'compact peer search expires when the reviewed inventory changes',
+    (tester) async {
+      addTearDown(tester.view.resetViewInsets);
+      final controller = await open(tester, crossNode: true, compact: true);
+      final metrics = find.descendant(
+        of: find.byKey(const Key('guest-metrics-list')),
+        matching: find.byType(Scrollable),
+      );
+      final picker = find.byKey(const Key('guest-comparison-peer'));
+      await tester.scrollUntilVisible(picker, 140, scrollable: metrics);
+      await tester.pumpAndSettle();
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+
+      final search = find.byKey(const Key('guest-comparison-search'));
+      expect(
+        tester.widget<TextField>(search).enableIMEPersonalizedLearning,
+        isFalse,
+      );
+      await tester.enterText(search, 'unknown');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 255);
+      await tester.pumpAndSettle();
+      expect(find.text('No matching peer guests'), findsOneWidget);
+      final choice = find.byKey(
+        const ValueKey('guest-comparison-choice-102-pve2'),
+      );
+      await tester.enterText(search, ' PVE2 ');
+      await tester.pumpAndSettle();
+      expect(choice.hitTestable(), findsOneWidget);
+      expect(find.text('VMID 102 • pve2'), findsOneWidget);
+      expect(controller.readNodes, ['pve1']);
+      expect(tester.takeException(), isNull);
+
+      final before = controller.inventory!;
+      controller.inventory = Inventory(
+        nodes: before.nodes,
+        guests: before.guests,
+        fetchedAt: DateTime.now(),
+      );
+      controller.notifyListeners();
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(find.text('Peer selection expired'), findsOneWidget);
+      expect(search, findsNothing);
+      expect(choice, findsNothing);
+      expect(controller.readNodes, ['pve1']);
+      await tester.tap(find.byTooltip('Close peer picker'));
+      await tester.pumpAndSettle();
+
+      await selectPeer(tester, node: 'pve2');
+      expect(controller.readNodes, ['pve1']);
+      final compare = find.byKey(const Key('load-guest-comparison'));
+      await tester.scrollUntilVisible(compare, 120, scrollable: metrics);
+      await tester.pumpAndSettle();
+      await tester.tap(compare);
+      await tester.pumpAndSettle();
+      expect(controller.readNodes, ['pve1', 'pve2']);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
