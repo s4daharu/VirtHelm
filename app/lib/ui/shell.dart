@@ -20,6 +20,7 @@ import 'lxc_create_page.dart';
 import 'node_page.dart';
 import 'qemu_create_page.dart';
 import 'settings_page.dart';
+import 'storage_browser_page.dart';
 import 'storage_page.dart';
 import 'theme.dart';
 import 'task_details_page.dart';
@@ -436,8 +437,9 @@ class _OverviewTab extends StatelessWidget {
     final cachedInventory = inv == null ? controller.cachedInventory : null;
     final hasCounts = inv != null || cached != null || cachedInventory != null;
     final live = controller.isInventoryFresh;
-    final storageLastObserved =
-        !live || controller.refreshing || controller.storageMessage != null;
+    final storageLastObserved = storageInventoryLastObserved(controller);
+    final storageRows = controller.storages;
+    const storagePreviewLimit = 3;
     final scheme = Theme.of(context).colorScheme;
     final profileId = controller.active?.id;
     final generation = controller.connectionGeneration;
@@ -651,12 +653,35 @@ class _OverviewTab extends StatelessWidget {
           const SizedBox(height: 22),
           SectionHeading(
             title: 'Storage',
-            trailing: controller.storages.isEmpty
-                ? ''
-                : storageLastObserved
-                ? 'LAST OBSERVED / INCOMPLETE'
-                : '${controller.storages.length} VISIBLE',
+            action: profileId != null && storageRows.isNotEmpty
+                ? TextButton.icon(
+                    key: const Key('browse-storage'),
+                    icon: const Icon(Icons.arrow_forward_rounded),
+                    iconAlignment: IconAlignment.end,
+                    label: const Text('Browse storage'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => StorageBrowserPage(
+                          controller: controller,
+                          profileId: profileId,
+                          generation: generation,
+                        ),
+                      ),
+                    ),
+                  )
+                : null,
           ),
+          if (storageRows.isNotEmpty)
+            Text(
+              [
+                if (storageLastObserved) 'Last observed or incomplete',
+                if (storageRows.length > storagePreviewLimit)
+                  'Showing $storagePreviewLimit of ${storageRows.length} visible entries'
+                else
+                  '${storageRows.length} visible ${storageRows.length == 1 ? 'entry' : 'entries'}',
+              ].join(' • '),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           const SizedBox(height: 12),
           if (controller.storageMessage != null) ...[
             MessageCard(text: controller.storageMessage!),
@@ -665,12 +690,14 @@ class _OverviewTab extends StatelessWidget {
           if (inv != null &&
               controller.storages.isEmpty &&
               controller.storageMessage == null)
-            const MessageCard(
-              text: 'No storage pools are visible to this token.',
+            MessageCard(
+              text: storageLastObserved
+                  ? 'No storage entries were retained from the last snapshot.'
+                  : 'No storage entries are visible to this token.',
             )
           else
-            for (final storage in controller.storages) ...[
-              _StorageTile(
+            for (final storage in storageRows.take(storagePreviewLimit)) ...[
+              StorageInventoryTile(
                 storage: storage,
                 lastObserved: storageLastObserved,
                 onTap: profileId == null
@@ -964,76 +991,6 @@ class _MetricCard extends StatelessWidget {
                 ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StorageTile extends StatelessWidget {
-  const _StorageTile({
-    required this.storage,
-    required this.lastObserved,
-    this.onTap,
-  });
-  final StoragePool storage;
-  final bool lastObserved;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final usage = storage.usageFraction;
-    final capacity = storage.used == null && storage.total == null
-        ? 'Capacity unavailable'
-        : '${formatBytes(storage.used)} / ${formatBytes(storage.total)} used';
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.storage_outlined, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      storage.id,
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ),
-                  if (onTap != null) const Icon(Icons.chevron_right_rounded),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${storage.node} • ${storage.type}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 10,
-                runSpacing: 4,
-                children: [
-                  StatusChip(
-                    status: storage.stateLabel,
-                    lastObserved: lastObserved,
-                  ),
-                  if (usage != null)
-                    Text(
-                      formatPercent(usage),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(capacity, key: const Key('storage-row-capacity')),
-            ],
           ),
         ),
       ),

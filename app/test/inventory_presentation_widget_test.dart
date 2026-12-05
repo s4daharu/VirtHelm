@@ -8,6 +8,7 @@ import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/node_page.dart';
 import 'package:virthelm/ui/shell.dart';
+import 'package:virthelm/ui/storage_browser_page.dart';
 import 'package:virthelm/ui/storage_page.dart';
 import 'package:virthelm/ui/theme.dart';
 
@@ -274,6 +275,140 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('Storage browser searches beyond the bounded Home preview', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _controller(DateTime.now);
+    controller.storages = [
+      for (var index = 0; index < 40; index++)
+        StoragePool(
+          id: 'pool-$index',
+          node: 'lab-node',
+          type: 'dir',
+          active: true,
+          contentTypes: index == 38 ? const ['backup'] : const ['iso'],
+          used: 32,
+          total: 128,
+        ),
+    ];
+    controller.storageMessage = 'Storage could not be read from one node.';
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: ShellPage(controller: controller),
+      ),
+    );
+    final home = find
+        .descendant(
+          of: find.byKey(const Key('home-overview-list')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final browse = find.byKey(const Key('browse-storage'));
+    await tester.scrollUntilVisible(browse, 220, scrollable: home);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Showing 3 of 40 visible entries'),
+      findsOneWidget,
+    );
+    expect(find.text('pool-38'), findsNothing);
+    await tester.tap(browse);
+    await tester.pumpAndSettle();
+    expect(find.text('Storage data is incomplete'), findsOneWidget);
+    expect(
+      find.text('Storage could not be read from one node.'),
+      findsOneWidget,
+    );
+    final search = find.byKey(const Key('storage-browser-search'));
+    final list = find.byKey(const Key('storage-browser-list'));
+    final scroll = find
+        .descendant(of: list, matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(search, 180, scrollable: scroll);
+    await tester.enterText(search, 'BACKUP');
+    await tester.pumpAndSettle();
+    expect(find.text('1 OF 40 VISIBLE'), findsOneWidget);
+    final row = find.widgetWithText(StorageInventoryTile, 'pool-38');
+    await tester.scrollUntilVisible(row, 150, scrollable: scroll);
+    final status = find.descendant(of: row, matching: find.byType(StatusChip));
+    expect(tester.widget<StatusChip>(status).lastObserved, isTrue);
+    expect(find.text('pool-39'), findsNothing);
+    await tester.scrollUntilVisible(search, -180, scrollable: scroll);
+    await tester.enterText(search, 'does-not-exist');
+    await tester.pumpAndSettle();
+    final noMatches = find.text('No matching entries');
+    await tester.scrollUntilVisible(noMatches, 180, scrollable: scroll);
+    expect(noMatches, findsOneWidget);
+    final clear = find.text('Clear search');
+    await tester.ensureVisible(clear);
+    await tester.pumpAndSettle();
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(find.text('40 OF 40 VISIBLE'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Storage browser opens the exact node and redacts an expired view',
+    (tester) async {
+      var now = DateTime.now();
+      final controller = await _controller(() => now);
+      controller.storages = const [
+        StoragePool(node: 'node-a', id: 'shared', type: 'nfs', shared: true),
+        StoragePool(node: 'node-b', id: 'shared', type: 'nfs', shared: true),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StorageBrowserPage(
+            controller: controller,
+            profileId: 'lab',
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      expect(find.byKey(const Key('storage-browser-evidence')), findsNothing);
+      now = now.add(const Duration(minutes: 2));
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Last observed storage'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('storage-browser-search')),
+        'node-b',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 OF 2 VISIBLE'), findsOneWidget);
+      final row = find.widgetWithText(StorageInventoryTile, 'shared');
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<StoragePage>(find.byType(StoragePage)).storage.node,
+        'node-b',
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      controller.active = const ConnectionProfile(
+        id: 'other',
+        name: 'Other lab',
+        endpoint: 'https://other.example',
+      );
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Storage view expired'), findsOneWidget);
+      expect(find.textContaining('node-b'), findsNothing);
+      expect(find.byKey(const Key('storage-browser-search')), findsNothing);
+    },
+  );
 
   testWidgets('manual-refresh shell relabels inventory when it expires', (
     tester,
