@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/alert_rules.dart';
 import '../core/app_controller.dart';
 import '../core/background_checks.dart';
+import 'components.dart';
 
 class ForegroundThresholdAlertRulesPage extends StatefulWidget {
   const ForegroundThresholdAlertRulesPage({
@@ -75,6 +76,10 @@ class _ForegroundThresholdAlertRulesPageState
   Future<void> _openEditor({ForegroundThresholdAlertRule? rule}) async {
     if (!_currentSession) return;
     final targets = _targets();
+    if (rule != null &&
+        !targets.any((target) => target.key == rule.resourceKey)) {
+      targets.insert(0, _ThresholdTarget.fromRule(rule));
+    }
     if (targets.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -85,15 +90,15 @@ class _ForegroundThresholdAlertRulesPageState
       );
       return;
     }
-    if (rule != null &&
-        !targets.any((target) => target.key == rule.resourceKey)) {
-      targets.insert(0, _ThresholdTarget.fromRule(rule));
-    }
     final result = await Navigator.of(context)
         .push<ForegroundThresholdAlertRule>(
           MaterialPageRoute<ForegroundThresholdAlertRule>(
-            builder: (_) =>
-                _ThresholdRuleEditorPage(targets: targets, existing: rule),
+            builder: (_) => _ThresholdRuleEditorPage(
+              targets: targets,
+              existing: rule,
+              controller: widget.controller,
+              isCurrent: () => mounted && _currentSession,
+            ),
           ),
         );
     if (result == null || !mounted || !_currentSession) return;
@@ -208,12 +213,9 @@ class _ForegroundThresholdAlertRulesPageState
                       child: Padding(
                         padding: const EdgeInsets.all(16),
                         child: Text(
-                          'Rules are saved only for this connection profile. '
-                          'CPU rules use the current node/guest inventory; '
-                          'storage rules use the current per-node storage '
-                          'overview. Node CPU rules can also be evaluated by '
-                          'Scheduled checks when separately enabled. Guest CPU '
-                          'and storage thresholds remain foreground-only.',
+                          'Rules belong to this connection and use live CPU or '
+                          'storage readings. Scheduled checks can also evaluate '
+                          'supported rules when separately enabled for this connection.',
                           style: Theme.of(context).textTheme.bodyMedium,
                         ),
                       ),
@@ -246,7 +248,7 @@ class _ForegroundThresholdAlertRulesPageState
                               '${rule.metric.label} • at or above '
                               '${rule.thresholdPercent}% • '
                               '${rule.consecutiveSamples} sample(s) • '
-                              '${rule.minimumDurationMinutes} min • '
+                              '${_durationLabel(rule.minimumDurationSeconds, compact: true)} • '
                               '${rule.hysteresisPercent}% hysteresis • '
                               '${rule.severity.name}',
                             ),
@@ -282,8 +284,12 @@ class _ThresholdRuleEditorPage extends StatefulWidget {
   const _ThresholdRuleEditorPage({
     required this.targets,
     required this.existing,
+    required this.controller,
+    required this.isCurrent,
   });
 
+  final AppController controller;
+  final bool Function() isCurrent;
   final List<_ThresholdTarget> targets;
   final ForegroundThresholdAlertRule? existing;
 
@@ -297,11 +303,11 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
   late String _selectedKey;
   late double _threshold;
   late int _consecutiveSamples;
-  late int _minimumDurationMinutes;
+  late int _minimumDurationSeconds;
   late double _hysteresis;
   late ForegroundAlertSeverity _severity;
 
-  static const List<int> _durationOptions = <int>[0, 5, 10, 15, 30, 60];
+  static const _durationPresets = [0, 300, 600, 900, 1800, 3600];
 
   bool get _editing => widget.existing != null;
 
@@ -315,10 +321,7 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
         : widget.targets.first.key;
     _threshold = (existing?.thresholdPercent ?? 80).toDouble();
     _consecutiveSamples = (existing?.consecutiveSamples ?? 1).clamp(1, 10);
-    _minimumDurationMinutes =
-        _durationOptions.contains(existing?.minimumDurationMinutes ?? 0)
-        ? (existing?.minimumDurationMinutes ?? 0)
-        : 0;
+    _minimumDurationSeconds = existing?.minimumDurationSeconds ?? 0;
     _hysteresis = (existing?.hysteresisPercent ?? 0).toDouble().clamp(
       0,
       _threshold - 1,
@@ -332,29 +335,42 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      builder: (sheetContext) => Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
-        ),
-        child: FractionallySizedBox(
-          heightFactor: 0.85,
-          child: _ThresholdTargetPicker(
-            targets: widget.targets,
-            selectedKey: _selectedKey,
-          ),
-        ),
+      builder: (sheetContext) => AnimatedBuilder(
+        animation: widget.controller,
+        builder: (context, _) => !widget.isCurrent()
+            ? const SafeArea(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('Connection changed. Close this target picker.'),
+                ),
+              )
+            : Padding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+                ),
+                child: FractionallySizedBox(
+                  heightFactor: 0.85,
+                  child: _ThresholdTargetPicker(
+                    targets: widget.targets,
+                    selectedKey: _selectedKey,
+                  ),
+                ),
+              ),
       ),
     );
-    if (selected == null || !mounted) return;
+    if (selected == null || !mounted || !widget.isCurrent()) return;
     setState(() => _selectedKey = selected);
   }
 
   void _save() {
+    if (!widget.isCurrent() || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     final target = _byKey[_selectedKey];
     if (target == null) return;
     final threshold = _threshold.round();
     final hysteresis = _hysteresis.round().clamp(0, threshold - 1);
-    final minimumDurationSeconds = _minimumDurationMinutes * 60;
+    final minimumDurationSeconds = _minimumDurationSeconds;
     final existing = widget.existing;
     final rule = existing == null
         ? target.toRule(
@@ -383,9 +399,29 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: widget.controller,
+    builder: (context, _) => widget.isCurrent()
+        ? _buildEditor(context)
+        : Scaffold(
+            appBar: AppBar(title: const Text('Rule editor unavailable')),
+            body: const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text('Connection changed. Reopen the rule to edit it.'),
+              ),
+            ),
+          ),
+  );
+
+  Widget _buildEditor(BuildContext context) {
     final target = _byKey[_selectedKey]!;
     final clearAt = _threshold.round() - _hysteresis.round();
+    final resolution = _hysteresis.round() == 0
+        ? 'Resolves below $clearAt%.'
+        : 'Resolves at or below $clearAt%.';
+    final durations = {..._durationPresets, _minimumDurationSeconds}.toList()
+      ..sort();
     final largeText = MediaQuery.textScalerOf(context).scale(12) > 16;
     final confirm = FilledButton(
       key: const Key('confirm-threshold-rule'),
@@ -398,23 +434,13 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
     );
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          _editing ? 'Edit foreground threshold' : 'Add foreground threshold',
-        ),
+        title: Text(_editing ? 'Edit alert rule' : 'New alert rule'),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(18, 16, 18, 30),
         children: [
-          Text(
-            'This rule is evaluated during foreground live refreshes. Node CPU '
-            'rules can also be evaluated by Scheduled checks when separately '
-            'enabled. Missing samples reset pending confirmation but never '
-            'resolve a prior firing. Scheduled runs are inexact and at least '
-            '15 minutes apart, so a minimum duration is a lower bound checked '
-            'at the next run.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 16),
+          const SectionHeading(title: 'Monitor'),
+          const SizedBox(height: 8),
           Card(
             child: ListTile(
               key: const Key('threshold-rule-target'),
@@ -425,7 +451,9 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
               onTap: _pickTarget,
             ),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 20),
+          const SectionHeading(title: 'Trigger'),
+          const SizedBox(height: 8),
           Text(
             'Threshold: ${_threshold.round()}%',
             style: Theme.of(context).textTheme.titleSmall,
@@ -433,9 +461,9 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
           Slider(
             key: const Key('threshold-rule-slider'),
             value: _threshold,
-            min: 10,
+            min: 1,
             max: 100,
-            divisions: 18,
+            divisions: 99,
             label: '${_threshold.round()}%',
             onChanged: (value) {
               setState(() {
@@ -449,6 +477,8 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
           DropdownButtonFormField<int>(
             key: const Key('threshold-rule-consecutive-samples'),
             initialValue: _consecutiveSamples,
+            isExpanded: true,
+            itemHeight: null,
             decoration: const InputDecoration(
               labelText: 'Consecutive live samples',
             ),
@@ -467,29 +497,32 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
           const SizedBox(height: 12),
           DropdownButtonFormField<int>(
             key: const Key('threshold-rule-minimum-duration'),
-            initialValue: _minimumDurationMinutes,
+            initialValue: _minimumDurationSeconds,
+            isExpanded: true,
+            itemHeight: null,
             decoration: const InputDecoration(
-              labelText: 'Minimum wall-clock duration',
-              helperText: 'Time is measured from the first breaching sample.',
+              labelText: 'Minimum duration',
+              helperText: 'Measured from the first breaching sample.',
+              helperMaxLines: 3,
             ),
             items: [
-              for (final minutes in _durationOptions)
+              for (final seconds in durations)
                 DropdownMenuItem(
-                  value: minutes,
-                  child: Text(
-                    minutes == 0 ? 'No minimum' : '$minutes minute(s)',
-                  ),
+                  value: seconds,
+                  child: Text(_durationLabel(seconds)),
                 ),
             ],
             onChanged: (value) {
               if (value == null) return;
-              setState(() => _minimumDurationMinutes = value);
+              setState(() => _minimumDurationSeconds = value);
             },
           ),
           const SizedBox(height: 20),
+          const SectionHeading(title: 'Recovery'),
+          const SizedBox(height: 8),
           Text(
-            'Clear hysteresis: ${_hysteresis.round()}% '
-            '(resolve at or below $clearAt%)',
+            'Clear margin: ${_hysteresis.round()} percentage points. $resolution',
+            key: const Key('threshold-clear-explanation'),
             style: Theme.of(context).textTheme.titleSmall,
           ),
           Slider(
@@ -506,7 +539,7 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
             },
           ),
           const SizedBox(height: 12),
-          Text('Severity', style: Theme.of(context).textTheme.labelLarge),
+          const SectionHeading(title: 'Severity'),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -546,12 +579,26 @@ class _ThresholdRuleEditorPageState extends State<_ThresholdRuleEditorPage> {
                     '${target.metric == ForegroundThresholdMetric.storageUsage ? 'usage' : 'CPU'} '
                     'is at or above ${_threshold.round()}% for '
                     '$_consecutiveSamples usable sample(s)'
-                    '${_minimumDurationMinutes == 0 ? '' : ' spanning at least $_minimumDurationMinutes minute(s)'}'
-                    '. Resolve at or below $clearAt%.',
+                    '${_minimumDurationSeconds == 0 ? '' : ' spanning at least ${_durationLabel(_minimumDurationSeconds)}'}'
+                    '. $resolution',
                   ),
                 ],
               ),
             ),
+          ),
+          const SizedBox(height: 12),
+          const ExpansionTile(
+            title: Text('When rules run'),
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Text(
+                  'VirtHelm evaluates rules during live refreshes. Missing samples reset '
+                  'pending confirmation but never clear a firing rule. Scheduled checks '
+                  'are enabled separately and may run later than the minimum duration.',
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -672,6 +719,24 @@ class _ThresholdTargetPickerState extends State<_ThresholdTargetPicker> {
   }
 }
 
+String _durationLabel(int seconds, {bool compact = false}) {
+  if (seconds == 0) return compact ? '0 min' : 'No minimum';
+  final minutes = seconds ~/ 60;
+  final remainder = seconds % 60;
+  if (compact) {
+    return remainder == 0
+        ? '$minutes min'
+        : minutes == 0
+        ? '$remainder s'
+        : '$minutes min $remainder s';
+  }
+  if (remainder == 0) return '$minutes ${minutes == 1 ? 'minute' : 'minutes'}';
+  final secondsLabel = '$remainder ${remainder == 1 ? 'second' : 'seconds'}';
+  return minutes == 0
+      ? secondsLabel
+      : '$minutes ${minutes == 1 ? 'minute' : 'minutes'} $secondsLabel';
+}
+
 IconData _targetIcon(ForegroundThresholdMetric metric) => switch (metric) {
   ForegroundThresholdMetric.nodeCpu => Icons.dns_outlined,
   ForegroundThresholdMetric.guestCpu => Icons.computer_outlined,
@@ -693,7 +758,7 @@ class _ThresholdTarget {
   factory _ThresholdTarget.fromRule(ForegroundThresholdAlertRule rule) =>
       _ThresholdTarget(
         key: rule.resourceKey,
-        label: '${rule.displayName} • ${rule.metric.label}',
+        label: '${rule.displayName} • ${rule.metric.label} (saved target)',
         metric: rule.metric,
         node: rule.node,
         displayName: rule.displayName,
