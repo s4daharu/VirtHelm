@@ -18,6 +18,9 @@ Displayed scalar values accept only strings, JSON numbers and booleans, remove u
 
 This deliberately favors incomplete-but-safe inspection over accidentally surfacing a newly introduced sensitive server field.
 
+The [separate opt-in guest notes viewer](183-implementation-guest-notes.md)
+reads only the description; the general configuration model still withholds it.
+
 ## Session and authorization safety
 
 The controller requires the active profile ID, connection generation and exact node/kind/VMID to match live inventory before the request and again after it returns. Android default-network loss blocks a new read. An observed HTTP 401 follows the existing authenticated-read-loss path and invalidates live write safety until a clean authenticated refresh.

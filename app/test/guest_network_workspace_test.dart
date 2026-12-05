@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/guest_network.dart';
+import 'package:virthelm/core/guest_notes.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
@@ -38,7 +39,7 @@ const _container = Guest(
   status: 'running',
 );
 
-class _Gateway implements PveGateway, GuestNetworkGateway {
+class _Gateway implements PveGateway, GuestNetworkGateway, GuestNotesGateway {
   _Gateway(this.release);
   final String release;
   List<Guest> guests = const [_vm];
@@ -65,6 +66,16 @@ class _Gateway implements PveGateway, GuestNetworkGateway {
     reads.add(guest);
     final response = Completer<GuestNetworkInventory>();
     pending.add(response);
+    return response.future;
+  }
+
+  final noteReads = <Guest>[];
+  final pendingNotes = <Completer<GuestNotes>>[];
+  @override
+  Future<GuestNotes> guestNotes(Guest guest) {
+    noteReads.add(guest);
+    final response = Completer<GuestNotes>();
+    pendingNotes.add(response);
     return response.future;
   }
 
@@ -121,6 +132,13 @@ Future<(AppController, _Gateway)> _fixture({
 
 GuestNetworkScope? _scope(AppController controller, {Guest guest = _vm}) =>
     controller.guestNetworkScope(
+      profileId: controller.active!.id,
+      generation: controller.connectionGeneration,
+      guest: guest,
+    );
+
+GuestNotesScope? _notesScope(AppController controller, Guest guest) =>
+    controller.guestNotesScope(
       profileId: controller.active!.id,
       generation: controller.connectionGeneration,
       guest: guest,
@@ -225,6 +243,108 @@ void main() {
       expect(await read, isNull);
       expect(_scope(controller, guest: _container), isNull);
       expect(_scope(controller), isNotNull);
+    },
+  );
+
+  test(
+    'guest notes reject in-flight results from a reused VMID and stale authorization',
+    () async {
+      final (controller, gateway) = await _fixture(guest: _container);
+      final previous = _notesScope(controller, _container)!;
+      final pending = controller.inspectGuestNotes(previous);
+      gateway.guests = const [_vm];
+      await controller.refresh();
+      gateway.pendingNotes.single.complete(
+        const GuestNotes(text: 'Do not display'),
+      );
+      expect(await pending, isNull);
+      expect(await controller.inspectGuestNotes(previous), isNull);
+      expect(gateway.noteReads, [_container]);
+
+      final current = _notesScope(controller, _vm)!;
+      final denied = controller.inspectGuestNotes(current);
+      gateway.pendingNotes.last.completeError(
+        const PveFailure('Authentication expired.', status: 401),
+      );
+      expect(await denied, isNull);
+      expect(_notesScope(controller, _vm), isNull);
+    },
+  );
+
+  testWidgets(
+    'Configuration opens notes explicitly, keeps markup literal, and hides it on background',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final (controller, gateway) = (await tester.runAsync(
+        () => _fixture(guest: _container),
+      ))!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: virthelmTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: GuestPage(
+            controller: controller,
+            guest: _container,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('guest-sections-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('guest-section-2')));
+      await tester.pumpAndSettle();
+      expect(gateway.noteReads, isEmpty);
+      final entry = find.byKey(const Key('open-guest-notes'));
+      final configuration = find.descendant(
+        of: find.byKey(const Key('guest-configuration-list')),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      );
+      await tester.scrollUntilVisible(entry, 120, scrollable: configuration);
+      await tester.pumpAndSettle();
+      await tester.tap(entry.hitTestable());
+      await tester.pumpAndSettle();
+      expect(gateway.noteReads.single, _container);
+      gateway.pendingNotes.last.completeError(
+        const PveFailure('untrusted error body', status: 403),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This token cannot read the guest’s notes.'),
+        findsOneWidget,
+      );
+      expect(find.text('untrusted error body'), findsNothing);
+      await tester.tap(find.byKey(const Key('reload-guest-notes')));
+      await tester.pumpAndSettle();
+      gateway.pendingNotes.last.complete(
+        const GuestNotes(
+          text: '<b>Maintenance note</b>\n[link](https://pve.invalid)',
+          truncated: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('<b>Maintenance note</b>\n[link](https://pve.invalid)'),
+        findsOneWidget,
+      );
+      controller.setForeground(false);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('guest-notes-text')), findsNothing);
+      expect(find.text('Notes hidden'), findsOneWidget);
+      expect(gateway.noteReads, [_container, _container]);
+      expect(tester.takeException(), isNull);
     },
   );
 

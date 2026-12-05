@@ -11,6 +11,7 @@ import '../core/snapshot_ancestry.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
 import 'guest_network_page.dart';
+import 'guest_notes_page.dart';
 import 'history_comparison_ui.dart';
 import 'inventory_presentation.dart';
 import 'operation_review_dialog.dart';
@@ -2833,6 +2834,43 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
+  Widget _guestNotesEntry(Guest guest) {
+    final controller = widget.controller;
+    GuestNotesScope? current() => controller.guestNotesScope(
+      profileId: widget.profileId,
+      generation: widget.generation,
+      guest: guest,
+    );
+    final ready = current() != null;
+    return Card(
+      child: ListTile(
+        key: const Key('open-guest-notes'),
+        leading: const Icon(Icons.notes_outlined),
+        title: const Text('Guest notes'),
+        subtitle: Text(
+          ready
+              ? 'Read from Proxmox · not saved'
+              : 'Requires a current guest on PVE 8.4 or 9.2',
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: ready
+            ? () {
+                final scope = current();
+                if (scope == null) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => GuestNotesPage(
+                      controller: controller,
+                      initialScope: scope,
+                    ),
+                  ),
+                );
+              }
+            : null,
+      ),
+    );
+  }
+
   Widget _configurationTab(Guest? guest) {
     final visibleConfiguration = guest == null ? null : configuration;
     final theme = Theme.of(context);
@@ -2909,6 +2947,10 @@ class _GuestPageState extends State<GuestPage> {
             ),
           ),
         ),
+        if (guest != null) ...[
+          const SizedBox(height: 8),
+          _guestNotesEntry(guest),
+        ],
         if (guest != null && configurationError != null) ...[
           const SizedBox(height: 10),
           MessageCard(text: configurationError!, tone: MessageTone.error),

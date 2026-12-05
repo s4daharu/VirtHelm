@@ -16,6 +16,7 @@ import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
 import 'guest_backup_overview.dart';
 import 'guest_network.dart';
+import 'guest_notes.dart';
 import 'guest_saved_view.dart';
 import 'incident_center.dart';
 import 'incident_history.dart';
@@ -46,6 +47,12 @@ typedef GuestNetworkScope = ({
   int foregroundEpoch,
 });
 
+typedef GuestNotesScope = ({
+  ReadConnectionSession session,
+  Inventory observation,
+  Guest guest,
+  int foregroundEpoch,
+});
 typedef SnapshotAncestryScope = ({
   String profileId,
   int generation,
@@ -1589,6 +1596,73 @@ class AppController extends ChangeNotifier {
         await _recordAuthenticatedReadLoss(
           scope.session.generation,
           error.message,
+        );
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  GuestNotesScope? guestNotesScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    final session = _validatedReadSession;
+    final snapshot = inventory;
+    if (session == null ||
+        session.profileId != profileId ||
+        session.generation != generation ||
+        !_foreground ||
+        !isInventoryFresh ||
+        refreshing ||
+        snapshot == null ||
+        inventoryWarning != null ||
+        snapshot.malformedGuestRecords != 0 ||
+        !supportsGuestNotesVersion(active?.lastServerVersion) ||
+        _gateway is! GuestNotesGateway) {
+      return null;
+    }
+    final matches = snapshot.guests
+        .where((item) => item.vmid == guest.vmid)
+        .take(2);
+    if (matches.length != 1) return null;
+    final target = matches.single;
+    if (!isGuestNotesTarget(target) ||
+        target.kind != guest.kind ||
+        target.node != guest.node ||
+        target.name != guest.name) {
+      return null;
+    }
+    return (
+      session: session,
+      observation: snapshot,
+      guest: target,
+      foregroundEpoch: _foregroundEpoch,
+    );
+  }
+
+  Future<GuestNotes?> inspectGuestNotes(GuestNotesScope scope) async {
+    final gateway = _gateway;
+    bool current() =>
+        guestNotesScope(
+          profileId: scope.session.profileId,
+          generation: scope.session.generation,
+          guest: scope.guest,
+        ) ==
+        scope;
+    if (gateway is! GuestNotesGateway || !current()) return null;
+    try {
+      final notes = await (gateway as GuestNotesGateway).guestNotes(
+        scope.guest,
+      );
+      return current() ? notes : null;
+    } on PveFailure catch (failure) {
+      if (!current()) return null;
+      if (failure.status == 401) {
+        await _recordAuthenticatedReadLoss(
+          scope.session.generation,
+          failure.message,
         );
         return null;
       }

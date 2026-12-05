@@ -8,6 +8,7 @@ import 'backup_schedule.dart';
 import 'ceph_status.dart';
 import 'cluster_status.dart';
 import 'guest_network.dart';
+import 'guest_notes.dart';
 import 'ha_status.dart';
 import 'models.dart';
 import 'sdn_inventory.dart';
@@ -44,6 +45,10 @@ abstract class BackupScheduleGateway {
 
 abstract class GuestNetworkGateway {
   Future<GuestNetworkInventory> guestNetworkAddresses(Guest guest);
+}
+
+abstract class GuestNotesGateway {
+  Future<GuestNotes> guestNotes(Guest guest);
 }
 
 abstract class GuestPermissionGateway {
@@ -158,6 +163,7 @@ class DioPveGateway
         BackupScheduleGateway,
         GuestPermissionGateway,
         GuestNetworkGateway,
+        GuestNotesGateway,
         GuestBackupGateway,
         GuestSnapshotCreateGateway,
         GuestSnapshotMutationGateway,
@@ -1086,6 +1092,26 @@ class DioPveGateway
           : GuestNetworkInventory.fromApi(raw);
     } on FormatException {
       throw const PveFailure('Unexpected guest network response.');
+    }
+  }
+
+  @override
+  Future<GuestNotes> guestNotes(Guest guest) async {
+    if (!isGuestNotesTarget(guest)) {
+      throw const PveFailure('Invalid guest for notes.');
+    }
+    final raw = await _request(
+      '${_guestPath(guest)}/config',
+      queryParameters: {'current': 1},
+      retryRead: false,
+    );
+    if (raw is! Map) {
+      throw const PveFailure('Unexpected guest notes response.');
+    }
+    try {
+      return GuestNotes.fromConfig(raw);
+    } on FormatException {
+      throw const PveFailure('Unexpected guest notes response.');
     }
   }
 
