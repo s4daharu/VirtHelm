@@ -70,6 +70,62 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('elapsed-time dots and hit targets use the same coordinates', (
+    tester,
+  ) async {
+    final start = DateTime.utc(2026, 12, 5, 10);
+    final times = [
+      start,
+      start.add(const Duration(minutes: 5)),
+      start.add(const Duration(hours: 1)),
+    ];
+    await tester.pumpWidget(_chart(timestamps: times));
+    final plot = find.byKey(const ValueKey('sparkline-plot-CPU average'));
+    final painting = find.descendant(
+      of: plot,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.painter is SparklinePainter,
+      ),
+    );
+    final painter =
+        tester.widget<CustomPaint>(painting).painter! as SparklinePainter;
+    expect(painter.timePositions, [0, 1 / 12, 1]);
+    final bounds = tester.getRect(plot);
+    // At 65% of a one-hour plot, 11:00 is nearer than 10:05.
+    await tester.tapAt(
+      Offset(bounds.left + bounds.width * .65, bounds.center.dy),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('75.0% • 2026-12-05 11:00 UTC'), findsOneWidget);
+    expect(
+      (tester.widget<CustomPaint>(painting).painter! as SparklinePainter)
+          .selected,
+      2,
+    );
+  });
+
+  testWidgets('coincident timestamps remain readable without a time span', (
+    tester,
+  ) async {
+    final time = DateTime.utc(2026, 12, 5, 10);
+    await tester.pumpWidget(_chart(timestamps: [time, time, time]));
+    final plot = find.byKey(const ValueKey('sparkline-plot-CPU average'));
+    await tester.tapAt(tester.getCenter(plot));
+    await tester.pumpAndSettle();
+    expect(find.text('25.0% • 2026-12-05 10:00 UTC'), findsOneWidget);
+    await tester.tap(find.byTooltip('Next reading'));
+    await tester.pumpAndSettle();
+    expect(find.text('50.0% • 2026-12-05 10:00 UTC'), findsOneWidget);
+  });
+
+  testWidgets('unordered data does not claim to be a time axis', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_chart(timestamps: _timestamps.reversed.toList()));
+    expect(find.text('Sample order'), findsOneWidget);
+    expect(find.text('Time • Hour'), findsNothing);
+  });
+
   testWidgets('refresh and expiry discard the selected reading', (
     tester,
   ) async {

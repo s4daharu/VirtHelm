@@ -31,11 +31,11 @@ readings](178-implementation-qemu-guest-network.md) and [LXC runtime IP
 readings](179-implementation-lxc-guest-network.md) now have bounded previews.
 The [isolated read-only PBS browser](180-implementation-pbs-browser-preview.md)
 has a session-only preview. Android app lock/widgets and a gated guest
-console remain on the roadmap. [Chart point inspection](182-implementation-history-point-inspection.md) is implemented. [Read-only guest notes](183-implementation-guest-notes.md) are implemented in source; [Read-only Ceph pool/OSD detail](184-implementation-ceph-detail.md) now has a bounded preview.
+console remain on the roadmap. [Chart point inspection](182-implementation-history-point-inspection.md) now plots [observations by elapsed time](192-implementation-elapsed-history.md). [Read-only guest notes](183-implementation-guest-notes.md) are implemented in source; [Read-only Ceph pool/OSD detail](184-implementation-ceph-detail.md) now has a bounded preview.
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.148 scope review
+## Open acceptance after the 0.1.149 scope review
 
 Status here refers to the app source, not to a production certification.
 

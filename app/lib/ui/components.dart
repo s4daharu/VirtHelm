@@ -374,6 +374,37 @@ String fractionRangeSummary(List<double> values) {
       'Range ${formatPercent(minimum)}–${formatPercent(maximum)}';
 }
 
+// A timed plot uses the observed interval, not the requested window or
+// sample positions. Unordered input must not be labeled as a time axis.
+List<double>? _elapsedPositions(List<DateTime>? timestamps, int sampleCount) {
+  if (timestamps == null ||
+      timestamps.isEmpty ||
+      timestamps.length != sampleCount) {
+    return null;
+  }
+  for (var index = 1; index < timestamps.length; index++) {
+    if (timestamps[index].isBefore(timestamps[index - 1])) return null;
+  }
+  final start = timestamps.first;
+  final span = timestamps.last.difference(start).inMicroseconds;
+  if (span == 0) return List.filled(sampleCount, 0.5, growable: false);
+  return [
+    for (final timestamp in timestamps)
+      timestamp.difference(start).inMicroseconds / span,
+  ];
+}
+
+int _nearestPosition(List<double> positions, double fraction) {
+  var nearest = 0;
+  for (var index = 1; index < positions.length; index++) {
+    if ((positions[index] - fraction).abs() <
+        (positions[nearest] - fraction).abs()) {
+      nearest = index;
+    }
+  }
+  return nearest;
+}
+
 /// Simple sparkline with visible axes and an accessible data-table alternative.
 class SparklineCard extends StatefulWidget {
   const SparklineCard({
@@ -632,7 +663,14 @@ class _SparklineCardState extends State<SparklineCard> {
     final scheme = Theme.of(context).colorScheme;
     final accent = color ?? scheme.primary;
     final tableAvailable = _canInspect;
-    final selected = _canInspect ? _selection : null;
+    final selected = tableAvailable ? _selection : null;
+    final positions = _elapsedPositions(widget.timestamps, values.length);
+    final plotLabel = positions == null
+        ? 'Sample order'
+        : 'Time • ${timeframeLabel ?? 'observed interval'}';
+    final axisDescription = positions == null
+        ? 'Horizontal axis is sample order.'
+        : 'Horizontal axis is elapsed time. Dots show observed readings only.';
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
@@ -663,10 +701,7 @@ class _SparklineCardState extends State<SparklineCard> {
               runSpacing: 4,
               children: [
                 Text(axisLabel, style: Theme.of(context).textTheme.labelSmall),
-                Text(
-                  'Time • ${timeframeLabel ?? 'requested range'}',
-                  style: Theme.of(context).textTheme.labelSmall,
-                ),
+                Text(plotLabel, style: Theme.of(context).textTheme.labelSmall),
               ],
             ),
             const SizedBox(height: 8),
@@ -675,7 +710,7 @@ class _SparklineCardState extends State<SparklineCard> {
                   '$title. $summary. '
                   '${secondaryText == null ? '' : '$secondaryText. '}'
                   '${values.length} samples. Vertical axis 0 to 100 percent. '
-                  'Horizontal axis is time.',
+                  '$axisDescription',
               child: ExcludeSemantics(
                 child: SizedBox(
                   height: 112,
@@ -709,10 +744,16 @@ class _SparklineCardState extends State<SparklineCard> {
                             key: ValueKey('sparkline-plot-$title'),
                             onTapUp: tableAvailable && constraints.maxWidth > 0
                                 ? (details) => _select(
-                                    (details.localPosition.dx /
-                                            constraints.maxWidth *
-                                            (values.length - 1))
-                                        .round(),
+                                    positions == null
+                                        ? (details.localPosition.dx /
+                                                  constraints.maxWidth *
+                                                  (values.length - 1))
+                                              .round()
+                                        : _nearestPosition(
+                                            positions,
+                                            details.localPosition.dx /
+                                                constraints.maxWidth,
+                                          ),
                                   )
                                 : null,
                             child: RepaintBoundary(
@@ -721,6 +762,7 @@ class _SparklineCardState extends State<SparklineCard> {
                                   values: values,
                                   color: accent,
                                   selected: selected,
+                                  timePositions: positions,
                                 ),
                               ),
                             ),
@@ -766,11 +808,13 @@ class SparklinePainter extends CustomPainter {
     required this.values,
     required this.color,
     this.selected,
-  });
+    this.timePositions,
+  }) : assert(timePositions == null || timePositions.length == values.length);
 
   final List<double> values;
   final Color color;
   final int? selected;
+  final List<double>? timePositions;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -781,6 +825,28 @@ class SparklinePainter extends CustomPainter {
     for (final fraction in const [0.0, 0.5, 1.0]) {
       final y = size.height * (1 - fraction);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+    final positions = timePositions;
+    if (positions != null) {
+      final pointPaint = Paint()..color = color;
+      Offset point(int index) => Offset(
+        size.width * positions[index],
+        size.height * (1 - values[index].clamp(0.0, 1.0).toDouble()),
+      );
+      for (var index = 0; index < values.length; index++) {
+        canvas.drawCircle(point(index), 2, pointPaint);
+      }
+      final sample = selected;
+      if (sample != null && sample >= 0 && sample < values.length) {
+        final marker = point(sample);
+        canvas.drawLine(
+          Offset(marker.dx, 0),
+          Offset(marker.dx, size.height),
+          Paint()..color = color.withValues(alpha: 0.5),
+        );
+        canvas.drawCircle(marker, 4, pointPaint);
+      }
+      return;
     }
     final paint = Paint()
       ..color = color
@@ -834,6 +900,7 @@ class SparklinePainter extends CustomPainter {
   @override
   bool shouldRepaint(SparklinePainter oldDelegate) =>
       !listEquals(oldDelegate.values, values) ||
+      !listEquals(oldDelegate.timePositions, timePositions) ||
       oldDelegate.color != color ||
       oldDelegate.selected != selected;
 }

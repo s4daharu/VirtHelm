@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.149 [plots history by elapsed time](docs/192-implementation-elapsed-history.md), so missing guest, node, and storage readings no longer look like a continuous trend.
+
 VirtHelm 0.1.148 adds [read-only installer media browsing](docs/191-implementation-storage-installer-media.md) for ISO images and container templates on the selected storage.
 
 VirtHelm 0.1.138 adds [Android screen capture protection and a device unlock test](docs/181-implementation-local-security-foundation.md). Automatic app lock is not enabled.
