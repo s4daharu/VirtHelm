@@ -78,7 +78,6 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     _searchController.clear();
     setState(() {
       _query = '';
-      _focusedIncidentKey = null;
       filter = _IncidentFilter.all;
       source = _IncidentSourceFilter.all;
       view = records.single.isAcknowledged
@@ -104,8 +103,17 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     _searchController.clear();
     setState(() {
       _query = '';
+      _focusedIncidentKey = null;
       filter = _IncidentFilter.all;
       source = _IncidentSourceFilter.all;
+    });
+  }
+
+  void _selectView(_IncidentTriageView selection) {
+    if (selection == view) return;
+    setState(() {
+      view = selection;
+      _focusedIncidentKey = null;
     });
   }
 
@@ -345,6 +353,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
       onRefresh: controller.refresh,
       child: ListView(
         key: const Key('incident-inbox-list'),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 30),
         children: [
@@ -472,27 +481,24 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
               ChoiceChip(
                 label: Text('Needs review (${needsReview.length})'),
                 selected: view == _IncidentTriageView.needsReview,
-                onSelected: (_) =>
-                    setState(() => view = _IncidentTriageView.needsReview),
+                onSelected: (_) => _selectView(_IncidentTriageView.needsReview),
               ),
               ChoiceChip(
                 label: Text('Acknowledged (${acknowledged.length})'),
                 selected: view == _IncidentTriageView.acknowledged,
                 onSelected: (_) =>
-                    setState(() => view = _IncidentTriageView.acknowledged),
+                    _selectView(_IncidentTriageView.acknowledged),
               ),
               ChoiceChip(
                 label: Text('Earlier (${earlier.length})'),
                 selected: view == _IncidentTriageView.earlier,
-                onSelected: (_) =>
-                    setState(() => view = _IncidentTriageView.earlier),
+                onSelected: (_) => _selectView(_IncidentTriageView.earlier),
               ),
               ChoiceChip(
                 key: const Key('incident-history-view'),
                 label: Text('History (${history.length})'),
                 selected: view == _IncidentTriageView.history,
-                onSelected: (_) =>
-                    setState(() => view = _IncidentTriageView.history),
+                onSelected: (_) => _selectView(_IncidentTriageView.history),
               ),
             ],
           ),
@@ -508,7 +514,6 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             autocorrect: false,
             decoration: InputDecoration(
               labelText: 'Search incidents',
-              hintText: 'Name, node, task or source',
               prefixIcon: const Icon(Icons.search_rounded),
               suffixIcon: _query.isEmpty
                   ? null
@@ -528,9 +533,14 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             tilePadding: EdgeInsets.zero,
             childrenPadding: const EdgeInsets.only(bottom: 8),
             title: const Text('Refine results'),
+            onExpansionChanged: (expanded) {
+              if (expanded) FocusScope.of(context).unfocus();
+            },
             subtitle: Text(filterSummary),
             leading: const Icon(Icons.filter_alt_outlined),
             children: [
+              const SectionHeading(title: 'Severity'),
+              const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
                 child: Wrap(
@@ -558,7 +568,9 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
+              const SectionHeading(title: 'Signal source'),
+              const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
                 child: Wrap(
@@ -595,7 +607,20 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
               ),
             ],
           ),
-          if (_hasActiveFilters)
+          if (hasSelected) ...[
+            const SizedBox(height: 8),
+            SectionHeading(
+              title: switch (view) {
+                _IncidentTriageView.needsReview => 'Needs review',
+                _IncidentTriageView.acknowledged => 'Acknowledged',
+                _IncidentTriageView.earlier => 'Earlier this session',
+                _IncidentTriageView.history => 'Saved history',
+              },
+              trailing:
+                  '${view == _IncidentTriageView.history ? selectedHistory.length : selected.length} SHOWN',
+            ),
+          ],
+          if (_hasActiveFilters && hasSelected && _focusedIncidentKey == null)
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
@@ -633,14 +658,20 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
           else if (!hasSelected && _hasActiveFilters)
             EmptyState(
               icon: Icons.filter_alt_off_outlined,
-              title: 'No matching signals',
-              body:
-                  'Try a different search, severity or source. '
-                  'The unfiltered incident count has not changed.',
-              action: TextButton(
-                onPressed: _clearFilters,
-                child: const Text('Reset filters'),
-              ),
+              title: _focusedIncidentKey == null
+                  ? 'No matching signals'
+                  : 'Notification signal is not in this view',
+              body: _focusedIncidentKey == null
+                  ? 'Try a different search, severity or source. '
+                        'The unfiltered incident count has not changed.'
+                  : 'Choose Show all to return to the full list.',
+              action: _focusedIncidentKey != null
+                  ? null
+                  : TextButton(
+                      key: const Key('incident-reset-filters'),
+                      onPressed: _clearFilters,
+                      child: const Text('Reset filters'),
+                    ),
             )
           else if (!hasSelected && view == _IncidentTriageView.earlier)
             const EmptyState(

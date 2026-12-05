@@ -353,6 +353,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Node pve-b is offline'), findsOneWidget);
     expect(find.text('Node pve-a is offline'), findsNothing);
+
+    final scroll = find
+        .descendant(
+          of: find.byKey(const Key('incident-inbox-list')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final clear = find.byKey(const Key('notification-target-clear'));
+    await tester.scrollUntilVisible(clear, -180, scrollable: scroll);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('notification-target-focus')), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Node pve-a is offline'),
+      180,
+      scrollable: scroll,
+    );
+    expect(find.text('Node pve-a is offline'), findsOneWidget);
   });
 
   testWidgets(

@@ -1987,7 +1987,16 @@ class _TasksTabState extends State<_TasksTab> {
     });
   }
 
-  Future<void> _openActorFilter(TaskHistoryIndex index) async {
+  static const _unknownActorLabel = 'Unknown actor';
+
+  Future<void> _openTaskChoice({
+    required String title,
+    required String allLabel,
+    required List<String> choices,
+    required String? selected,
+    required Key searchKey,
+    required ValueChanged<String?> apply,
+  }) async {
     final controller = widget.controller;
     final profile = controller.active?.id;
     final generation = controller.connectionGeneration;
@@ -1996,13 +2005,6 @@ class _TasksTabState extends State<_TasksTab> {
         identical(widget.controller, controller) &&
         controller.active?.id == profile &&
         controller.connectionGeneration == generation;
-    const unknown = 'Unknown actor'; // Never a valid server actor ID.
-    final choices = [
-      ...index.actors,
-      if (index.hasUnknownActor || actorFilter == unknownTaskActor) unknown,
-      if (actorFilter.actor case final actor?)
-        if (!index.actors.contains(actor)) actor,
-    ];
     FocusScope.of(context).unfocus();
     final result = await Navigator.of(context).push<({String? value})>(
       MaterialPageRoute(
@@ -2010,28 +2012,52 @@ class _TasksTabState extends State<_TasksTab> {
           animation: controller,
           builder: (context, _) => current()
               ? _FilterChoicePage(
-                  title: 'Actor',
-                  allLabel: 'All actors',
+                  title: title,
+                  allLabel: allLabel,
                   choices: choices,
-                  selected: actorFilter.applied
-                      ? actorFilter.actor ?? unknown
-                      : null,
-                  searchKey: const Key('task-actor-search'),
+                  selected: selected,
+                  searchKey: searchKey,
                 )
               : const _ChangedFilterConnectionPage(),
         ),
       ),
     );
     if (result == null || !current()) return;
-    final value = result.value;
-    setState(() {
+    setState(() => apply(result.value));
+  }
+
+  Future<void> _openActorFilter(TaskHistoryIndex index) => _openTaskChoice(
+    title: 'Actor',
+    allLabel: 'All actors',
+    choices: [
+      ...index.actors,
+      if (index.hasUnknownActor || actorFilter == unknownTaskActor)
+        _unknownActorLabel,
+      if (actorFilter.actor case final actor?)
+        if (!index.actors.contains(actor)) actor,
+    ],
+    selected: actorFilter.applied
+        ? actorFilter.actor ?? _unknownActorLabel
+        : null,
+    searchKey: const Key('task-actor-search'),
+    apply: (value) {
       actorFilter = value == null
           ? anyTaskActor
-          : value == unknown
+          : value == _unknownActorLabel
           ? unknownTaskActor
           : (applied: true, actor: value);
-    });
-  }
+    },
+  );
+
+  Future<void> _openNodeFilter(List<String> nodes, bool missingNode) =>
+      _openTaskChoice(
+        title: 'Node',
+        allLabel: 'All nodes',
+        choices: [...nodes, if (missingNode) nodeFilter],
+        selected: nodeFilter.isEmpty ? null : nodeFilter,
+        searchKey: const Key('task-node-search'),
+        apply: (value) => nodeFilter = value ?? '',
+      );
 
   @override
   void dispose() {
@@ -2056,6 +2082,25 @@ class _TasksTabState extends State<_TasksTab> {
         (actorFilter.actor == null
             ? !index.hasUnknownActor
             : !index.actors.contains(actorFilter.actor));
+    final stateLabel = switch (stateFilter) {
+      ServerTaskStateFilter.all => 'All states',
+      ServerTaskStateFilter.running => 'Running',
+      ServerTaskStateFilter.succeeded => 'Succeeded',
+      ServerTaskStateFilter.failed => 'Failed',
+      ServerTaskStateFilter.unknown => 'Unknown',
+    };
+    final nodeLabel = nodeFilter.isEmpty
+        ? 'All nodes'
+        : '$nodeFilter${missingNode ? ' (not visible)' : ''}';
+    final actorLabel = !actorFilter.applied
+        ? 'All actors'
+        : '${actorFilter.actor ?? _unknownActorLabel}'
+              '${missingActor ? ' (not visible)' : ''}';
+    final filterSummary = [
+      if (stateFilter != ServerTaskStateFilter.all) stateLabel,
+      if (nodeFilter.isNotEmpty) 'Node: $nodeLabel',
+      if (actorFilter.applied) 'Actor: $actorLabel',
+    ].join(' • ');
     final visible = index.visible(
       search: query,
       node: nodeFilter,
@@ -2071,6 +2116,7 @@ class _TasksTabState extends State<_TasksTab> {
       onRefresh: controller.refresh,
       child: CustomScrollView(
         key: const Key('task-history-scroll'),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           if (empty)
@@ -2152,6 +2198,8 @@ class _TasksTabState extends State<_TasksTab> {
                         key: const Key('task-history-search'),
                         controller: search,
                         onChanged: (value) => setState(() => query = value),
+                        textInputAction: TextInputAction.search,
+                        autocorrect: false,
                         decoration: InputDecoration(
                           labelText: 'Search recent tasks',
                           prefixIcon: const Icon(Icons.search_rounded),
@@ -2168,107 +2216,90 @@ class _TasksTabState extends State<_TasksTab> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final largeText =
-                              MediaQuery.textScalerOf(context).scale(14) >= 21;
-                          final fullWidth = constraints.maxWidth;
-                          final width = largeText || fullWidth < 330
-                              ? fullWidth
-                              : (fullWidth - 12) / 2;
-                          return Wrap(
-                            spacing: 12,
-                            runSpacing: 8,
-                            children: [
-                              SizedBox(
-                                width: width,
-                                child: Semantics(
-                                  label: 'Filter recent tasks by node',
-                                  child: DropdownButton<String>(
-                                    key: const Key('task-node-filter'),
-                                    isExpanded: true,
-                                    itemHeight: null,
-                                    value: nodeFilter,
-                                    items: [
-                                      const DropdownMenuItem(
-                                        value: '',
-                                        child: Text('All nodes'),
-                                      ),
-                                      if (missingNode)
-                                        DropdownMenuItem(
-                                          value: nodeFilter,
-                                          child: Text(
-                                            '$nodeFilter (not visible)',
-                                          ),
-                                        ),
-                                      for (final node in nodes)
-                                        DropdownMenuItem(
-                                          value: node,
-                                          child: Text(node),
-                                        ),
-                                    ],
-                                    onChanged: (value) => setState(
-                                      () => nodeFilter = value ?? '',
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              SizedBox(
-                                width: width,
-                                child: Semantics(
-                                  label: 'Filter recent tasks by state',
-                                  child: DropdownButton<ServerTaskStateFilter>(
-                                    key: const Key('task-state-filter'),
-                                    isExpanded: true,
-                                    itemHeight: null,
-                                    value: stateFilter,
-                                    items: const [
-                                      DropdownMenuItem(
-                                        value: ServerTaskStateFilter.all,
-                                        child: Text('All states'),
-                                      ),
-                                      DropdownMenuItem(
-                                        value: ServerTaskStateFilter.running,
-                                        child: Text('Running'),
-                                      ),
-                                      DropdownMenuItem(
-                                        value: ServerTaskStateFilter.succeeded,
-                                        child: Text('Succeeded'),
-                                      ),
-                                      DropdownMenuItem(
-                                        value: ServerTaskStateFilter.failed,
-                                        child: Text('Failed'),
-                                      ),
-                                      DropdownMenuItem(
-                                        value: ServerTaskStateFilter.unknown,
-                                        child: Text('Unknown'),
-                                      ),
-                                    ],
-                                    onChanged: (value) => setState(
-                                      () => stateFilter =
-                                          value ?? ServerTaskStateFilter.all,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          );
+                      ExpansionTile(
+                        key: const Key('task-refine-filters'),
+                        tilePadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.filter_alt_outlined),
+                        title: const Text('Refine recent tasks'),
+                        onExpansionChanged: (expanded) {
+                          if (expanded) FocusScope.of(context).unfocus();
                         },
-                      ),
-                      if (index.actors.isNotEmpty || actorFilter.applied)
-                        ListTile(
-                          key: const Key('task-actor-filter'),
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('Actor'),
-                          subtitle: Text(
-                            !actorFilter.applied
-                                ? 'All actors'
-                                : '${actorFilter.actor ?? 'Unknown actor'}'
-                                      '${missingActor ? ' (not visible)' : ''}',
-                          ),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => _openActorFilter(index),
+                        subtitle: Text(
+                          filterSummary.isEmpty
+                              ? 'State, node and actor'
+                              : filterSummary,
                         ),
+                        children: [
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              start: 0,
+                              end: 12,
+                              bottom: 4,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const Text('State'),
+                                DropdownButton<ServerTaskStateFilter>(
+                                  key: const Key('task-state-filter'),
+                                  isExpanded: true,
+                                  itemHeight: null,
+                                  value: stateFilter,
+                                  items: const [
+                                    DropdownMenuItem(
+                                      value: ServerTaskStateFilter.all,
+                                      child: Text('All states'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: ServerTaskStateFilter.running,
+                                      child: Text('Running'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: ServerTaskStateFilter.succeeded,
+                                      child: Text('Succeeded'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: ServerTaskStateFilter.failed,
+                                      child: Text('Failed'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: ServerTaskStateFilter.unknown,
+                                      child: Text('Unknown'),
+                                    ),
+                                  ],
+                                  onChanged: (value) => setState(
+                                    () => stateFilter =
+                                        value ?? ServerTaskStateFilter.all,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          ListTile(
+                            key: const Key('task-node-filter'),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Node'),
+                            subtitle: Text(nodeLabel),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: nodes.isEmpty && !missingNode
+                                ? null
+                                : () => _openNodeFilter(nodes, missingNode),
+                          ),
+                          ListTile(
+                            key: const Key('task-actor-filter'),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Actor'),
+                            subtitle: Text(actorLabel),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap:
+                                index.actors.isEmpty &&
+                                    !index.hasUnknownActor &&
+                                    !actorFilter.applied
+                                ? null
+                                : () => _openActorFilter(index),
+                          ),
+                        ],
+                      ),
                       if (_hasActiveFilters)
                         Align(
                           alignment: AlignmentDirectional.centerStart,

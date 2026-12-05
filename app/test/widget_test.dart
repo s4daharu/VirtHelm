@@ -1529,22 +1529,36 @@ void main() {
     );
     await tester.tap(find.text('Tasks'));
     await tester.pumpAndSettle();
-    expect(find.text('Start VM • 101'), findsOneWidget);
-    expect(find.text('Shut down container • 202'), findsOneWidget);
+    expect(find.text('2 OF 2 VISIBLE'), findsOneWidget);
 
     await tester.enterText(
       find.byKey(const Key('task-history-search')),
       'pve2',
     );
     await tester.pumpAndSettle();
+    expect(find.text('1 OF 2 VISIBLE'), findsOneWidget);
     expect(find.text('Start VM • 101'), findsNothing);
     expect(find.text('Shut down container • 202'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('task-state-filter')));
+    await _tapAndSettle(tester, find.byKey(const Key('task-refine-filters')));
+    await _tapAndSettle(tester, find.byKey(const Key('task-state-filter')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Succeeded').last);
     await tester.pumpAndSettle();
     expect(find.text('Shut down container • 202'), findsNothing);
-    expect(find.textContaining('No recent tasks match'), findsOneWidget);
+    expect(find.text('0 OF 2 VISIBLE'), findsOneWidget);
+    await _tapAndSettle(tester, find.text('Refine recent tasks'));
+    final noMatches = find.textContaining('No recent tasks match');
+    await tester.scrollUntilVisible(
+      noMatches,
+      120,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('task-history-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(noMatches, findsOneWidget);
 
     // A different profile must never inherit another profile's task query.
     controller.active = const ConnectionProfile(
@@ -1556,8 +1570,7 @@ void main() {
       MaterialApp(home: ShellPage(controller: controller)),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Start VM • 101'), findsOneWidget);
-    expect(find.text('Shut down container • 202'), findsOneWidget);
+    expect(find.text('2 OF 2 VISIBLE'), findsOneWidget);
     expect(find.textContaining('No recent tasks match'), findsNothing);
   });
 
@@ -1632,6 +1645,9 @@ void main() {
     await tester.scrollUntilVisible(total, 150, scrollable: scroll);
     expect(total, findsOneWidget);
     expect(find.text('Start VM • 1199'), findsNothing);
+    final refine = find.byKey(const Key('task-refine-filters'));
+    await tester.scrollUntilVisible(refine, 150, scrollable: scroll);
+    await _tapAndSettle(tester, refine);
     await tester.scrollUntilVisible(actor, 150, scrollable: scroll);
     await _tapAndSettle(tester, actor);
     await tester.enterText(
@@ -1664,6 +1680,91 @@ void main() {
     expect(controller.requestedStarts, isEmpty);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'task refinements keep exact nodes and missing actors selectable',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final controller = _TaskInspectionController(
+        ProfileRepository(await SharedPreferences.getInstance(), _EmptyVault()),
+      );
+      addTearDown(controller.dispose);
+      controller.active = const ConnectionProfile(
+        id: 'a',
+        name: 'A',
+        endpoint: 'https://a.example',
+      );
+      final tasks = List<RecentServerTask>.unmodifiable([
+        for (var i = 0; i < 30; i++)
+          RecentServerTask.fromApi({
+            'upid': 'UPID:fixture:$i',
+            'type': 'qmstart',
+            'id': '${1000 + i}',
+            'status': 'stopped',
+            'exitstatus': 'OK',
+          }, node: 'node-$i'),
+      ]);
+      controller.serverTasks = tasks;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (_, _) => ShellPage(controller: controller),
+          ),
+        ),
+      );
+      await _tapAndSettle(tester, find.text('Tasks'));
+      final refine = find.byKey(const Key('task-refine-filters'));
+      await _tapAndSettle(tester, refine);
+      final actor = find.byKey(const Key('task-actor-filter'));
+      await _tapAndSettle(tester, actor);
+      await _tapAndSettle(tester, find.text('Unknown actor'));
+      final node = find.byKey(const Key('task-node-filter'));
+      await _tapAndSettle(tester, node);
+      await tester.enterText(
+        find.byKey(const Key('task-node-search')),
+        'NODE-24',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('node-2'), findsNothing);
+      await _tapAndSettle(tester, find.text('node-24'));
+      await _tapAndSettle(tester, find.text('Refine recent tasks'));
+      expect(find.text('Node: node-24 • Actor: Unknown actor'), findsOneWidget);
+      expect(find.text('1 OF 30 VISIBLE'), findsOneWidget);
+
+      controller.serverTasks = tasks
+          .where((task) => task.node != 'node-24')
+          .toList();
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Node: node-24 (not visible) • Actor: Unknown actor'),
+        findsOneWidget,
+      );
+      expect(find.text('0 OF 29 VISIBLE'), findsOneWidget);
+      await _tapAndSettle(tester, find.text('Refine recent tasks'));
+      await _tapAndSettle(tester, node);
+      controller.active = const ConnectionProfile(
+        id: 'b',
+        name: 'B',
+        endpoint: 'https://b.example',
+      );
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('task-node-search')), findsNothing);
+      expect(find.text('node-24'), findsNothing);
+      expect(
+        find.text('Connection changed. Go back to reopen filters.'),
+        findsOneWidget,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('29 OF 29 VISIBLE'), findsOneWidget);
+
+      expect(controller.requestedStarts, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('onboarding stages server token and verification', (
     tester,

@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.95 simplifies [incident and task review](docs/138-implementation-mobile-triage-filters.md): expandable task filters, a searchable node picker, and a working exit from notification-focused incidents.
+
 VirtHelm 0.1.94 improves [saved connections](docs/137-implementation-mobile-saved-connections.md): the active connection is first, routine actions are easier to find, and a server response without TLS verification is labeled accurately.
 
 VirtHelm 0.1.93 improves [Scheduled checks](docs/136-implementation-mobile-scheduled-checks.md): run evidence comes first, and saved rules are counted and applied for the connection being configured.
