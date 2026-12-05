@@ -214,3 +214,114 @@ final class BackupScheduleInventory {
     );
   }
 }
+
+/// A narrow view of Proxmox's configured inclusion tree, not backup evidence.
+final class BackupCoverageGuest {
+  const BackupCoverageGuest._({
+    required this.vmid,
+    required this.kind,
+    required this.volumes,
+  });
+
+  final int vmid;
+  final String kind;
+  final ({int included, int excluded, int unreadable, bool truncated})? volumes;
+
+  static const maxVolumes = 64;
+
+  static BackupCoverageGuest? _row(Object? value) {
+    if (value is! Map) return null;
+    final vmid = BackupSchedule._natural(value['id']);
+    final kind = value['type'];
+    if (vmid == null ||
+        vmid < 100 ||
+        vmid >= 1000000000 ||
+        (kind != 'qemu' && kind != 'lxc' && kind != 'unknown')) {
+      return null;
+    }
+    final children = value['children'];
+    if (kind == 'unknown' || children is! List) {
+      return BackupCoverageGuest._(
+        vmid: vmid,
+        kind: kind as String,
+        volumes: null,
+      );
+    }
+    final flags = <String, bool>{};
+    final seen = <String>{};
+    var unreadable = 0;
+    for (final child in children.take(maxVolumes)) {
+      final rawKey = child is Map ? child['id'] : null;
+      final key = rawKey is String && rawKey.length <= 80
+          ? (rawKey.startsWith('$vmid:')
+                ? rawKey.substring('$vmid:'.length)
+                : rawKey)
+          : null;
+      if (key == null || !BackupSchedule._identifier.hasMatch(key)) {
+        unreadable++;
+        continue;
+      }
+      if (!seen.add(key)) {
+        // Neither copy is evidence when an identifier is repeated.
+        unreadable += flags.remove(key) == null ? 1 : 2;
+        continue;
+      }
+      final flag = child is Map
+          ? BackupSchedule._boolean(child['included'])
+          : null;
+      if (flag == null) {
+        unreadable++;
+      } else {
+        flags[key] = flag;
+      }
+    }
+    final included = flags.values.where((flag) => flag).length;
+    return BackupCoverageGuest._(
+      vmid: vmid,
+      kind: kind as String,
+      volumes: (
+        included: included,
+        excluded: flags.length - included,
+        unreadable: unreadable,
+        truncated: children.length > maxVolumes,
+      ),
+    );
+  }
+}
+
+final class BackupScheduleCoverage {
+  const BackupScheduleCoverage._({
+    required this.guests,
+    required this.skipped,
+    required this.truncated,
+  });
+
+  static const maxGuests = 200;
+  final List<BackupCoverageGuest> guests;
+  final int skipped;
+  final bool truncated;
+
+  factory BackupScheduleCoverage.fromRows(List<Object?> raw) {
+    final guests = <int, BackupCoverageGuest>{};
+    final duplicates = <int>{};
+    var skipped = 0;
+    for (final value in raw.take(maxGuests)) {
+      final guest = BackupCoverageGuest._row(value);
+      if (guest == null || duplicates.contains(guest.vmid)) {
+        skipped++;
+      } else if (guests.remove(guest.vmid) != null) {
+        skipped += 2;
+        duplicates.add(guest.vmid);
+      } else {
+        guests[guest.vmid] = guest;
+      }
+    }
+    return BackupScheduleCoverage._(
+      guests: List.unmodifiable(
+        guests.values.toList()..sort((a, b) => a.vmid.compareTo(b.vmid)),
+      ),
+      skipped: skipped,
+      truncated: raw.length > maxGuests,
+    );
+  }
+}

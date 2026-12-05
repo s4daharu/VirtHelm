@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.119 adds [read-only cluster backup schedules](docs/162-implementation-cluster-backup-schedules.md) from Home. See configured jobs, storage and reported retention overrides without editing or starting anything.
+VirtHelm 0.1.120 adds [on-demand backup job inclusion](docs/163-implementation-backup-job-inclusion.md). Inspect guest IDs and volume inclusion counts that Proxmox reports for one configured job.
 
 VirtHelm 0.1.114 adds [read-only cached Guest and Node details](docs/157-implementation-offline-resource-details.md) for opted-in connections. Open last-observed identities and workload context without live requests or new cached data.
 

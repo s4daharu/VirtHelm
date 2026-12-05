@@ -37,6 +37,21 @@ final _job = <String, Object>{
   'notification-target': 'private-notification',
 };
 
+final _coverageRows = <Object?>[
+  {
+    'id': 101,
+    'type': 'qemu',
+    'name': 'synthetic-guest-not-shown',
+    'children': [
+      {'id': '101:scsi0', 'included': 1, 'name': 'hidden-volume'},
+      {'id': '101:scsi1', 'included': 0},
+      {'id': '101:ide2', 'included': 'ambiguous'},
+    ],
+  },
+  {'id': 202, 'type': 'lxc', 'children': []},
+  {'id': 303, 'type': 'unknown'},
+];
+
 class _Vault implements CredentialVault {
   @override
   Future<ApiCredentials?> retrieve(String id) async => _credentials;
@@ -49,9 +64,10 @@ class _Vault implements CredentialVault {
 }
 
 class _UiGateway implements PveGateway, BackupScheduleGateway {
-  _UiGateway(this.schedules);
+  _UiGateway(this.schedules, {this.coverage});
 
   final FutureOr<(int, Object?)> Function() schedules;
+  final FutureOr<BackupScheduleCoverage> Function(BackupSchedule job)? coverage;
 
   @override
   Future<String> version() async => '9.2.0';
@@ -82,6 +98,11 @@ class _UiGateway implements PveGateway, BackupScheduleGateway {
       fetchedAt: DateTime.utc(2026, 12, 5),
     );
   }
+
+  @override
+  Future<BackupScheduleCoverage> backupScheduleCoverage(
+    BackupSchedule job,
+  ) async => coverage!(job);
 
   @override
   void close() {}
@@ -214,9 +235,88 @@ void main() {
     },
   );
 
+  test(
+    'coverage counts only unambiguous flags and bounds both array levels',
+    () {
+      final report = BackupScheduleCoverage.fromRows([
+        ..._coverageRows,
+        {
+          'id': 401,
+          'type': 'qemu',
+          'children': [
+            {'id': '401:scsi0', 'included': 0},
+            {'id': 'scsi0', 'included': 1},
+            {'id': '401:scsi1', 'included': false},
+            {'id': '402:scsi2', 'included': true},
+            ...List.generate(100, (n) => {'id': 'virtio$n', 'included': true}),
+          ],
+        },
+        {'id': 500, 'type': 'lxc'},
+        {'id': 500, 'type': 'qemu'},
+        {'id': -101, 'type': 'qemu'},
+        ...List.generate(250, (n) => {'id': 1000 + n, 'type': 'qemu'}),
+      ]);
+      final a = report.guests.first.volumes!;
+      expect(a, (included: 1, excluded: 1, unreadable: 1, truncated: false));
+      expect(report.guests[1].volumes!.included, 0);
+      expect(report.guests[2].volumes, isNull);
+      final bounded = report.guests[3].volumes!;
+      expect(bounded, (
+        included: 60,
+        excluded: 1,
+        unreadable: 3,
+        truncated: true,
+      ));
+      expect(report.skipped, 3);
+      expect(report.truncated, isTrue);
+      expect(report.guests.length, BackupScheduleCoverage.maxGuests - 3);
+    },
+  );
+
+  test(
+    'coverage reads only the exact selected job with an authenticated GET',
+    () async {
+      final requests = <RequestOptions>[];
+      var malformed = false;
+      final gateway = DioPveGateway(
+        _profile,
+        _credentials,
+        http: _dio((request) {
+          requests.add(request);
+          return (
+            200,
+            malformed ? {'children': {}} : {'children': _coverageRows},
+          );
+        }),
+      );
+      addTearDown(gateway.close);
+      final job = BackupScheduleInventory.fromRows([
+        _job,
+      ], fetchedAt: DateTime.now()).rows.single;
+      final result = await gateway.backupScheduleCoverage(job);
+      expect(result.guests.map((guest) => guest.vmid), [101, 202, 303]);
+      malformed = true;
+      await expectLater(
+        gateway.backupScheduleCoverage(job),
+        throwsA(isA<PveFailure>()),
+      );
+      expect(requests.length, 2);
+      for (final request in requests) {
+        expect(request.method, 'GET');
+        expect(
+          request.uri.path,
+          '/api2/json/cluster/backup/nightly-job/included_volumes',
+        );
+        expect(request.uri.query, isEmpty);
+        expect(request.followRedirects, isFalse);
+      }
+    },
+  );
+
   Future<AppController> openController(
-    FutureOr<(int, Object?)> Function() schedules,
-  ) async {
+    FutureOr<(int, Object?)> Function() schedules, {
+    FutureOr<BackupScheduleCoverage> Function(BackupSchedule job)? coverage,
+  }) async {
     final repo = ProfileRepository(
       await SharedPreferences.getInstance(),
       _Vault(),
@@ -224,7 +324,7 @@ void main() {
     await repo.save(_profile, _credentials);
     final controller = AppController(
       repository: repo,
-      gatewayFactory: (_, _) => _UiGateway(schedules),
+      gatewayFactory: (_, _) => _UiGateway(schedules, coverage: coverage),
     );
     addTearDown(controller.dispose);
     await controller.initialize();
@@ -328,6 +428,64 @@ void main() {
         find.textContaining('then reopen backup schedules'),
         findsOneWidget,
       );
+      controller.setForeground(false);
+    },
+  );
+  testWidgets(
+    'inspect only the selected job, then drop late coverage after reconnect',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final requestedIds = <String>[];
+      final late = Completer<BackupScheduleCoverage>();
+      final initial = BackupScheduleCoverage.fromRows(_coverageRows);
+      final controller = await openController(
+        () => (
+          200,
+          [
+            _job,
+            {..._job, 'id': 'other-job'},
+          ],
+        ),
+        coverage: (job) {
+          requestedIds.add(job.id);
+          return requestedIds.length == 1 ? initial : late.future;
+        },
+      );
+      await tester.pumpWidget(shell(controller));
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      expect(requestedIds, isEmpty);
+      final inspect = find.byKey(
+        const ValueKey('inspect-backup-inclusion-nightly-job'),
+      );
+      await tester.scrollUntilVisible(
+        inspect.hitTestable(),
+        150,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('backup-schedule-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(inspect);
+      await tester.pumpAndSettle();
+      expect(requestedIds, ['nightly-job']);
+      expect(find.text('VM 101'), findsOneWidget);
+      expect(find.text('Volumes: 1 included, 1 excluded'), findsOneWidget);
+      expect(find.text('synthetic-guest-not-shown'), findsNothing);
+      expect(find.text('hidden-volume'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byTooltip('Reload backup inclusion'));
+      await tester.pump();
+      expect(requestedIds, ['nightly-job', 'nightly-job']);
+      await controller.activate(_profile);
+      late.complete(initial);
+      await tester.pumpAndSettle();
+      expect(find.text('VM 101'), findsNothing);
+      expect(find.textContaining('Reopen the job'), findsOneWidget);
       controller.setForeground(false);
     },
   );

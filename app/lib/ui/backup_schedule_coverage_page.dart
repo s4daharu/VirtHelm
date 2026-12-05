@@ -1,0 +1,231 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/app_controller.dart';
+import '../core/backup_schedule.dart';
+import '../core/models.dart';
+import 'components.dart';
+
+class BackupScheduleCoveragePage extends StatefulWidget {
+  const BackupScheduleCoveragePage({
+    super.key,
+    required this.controller,
+    required this.session,
+    required this.job,
+  });
+
+  final AppController controller;
+  final BackupScheduleSession session;
+  final BackupSchedule job;
+
+  @override
+  State<BackupScheduleCoveragePage> createState() =>
+      _BackupScheduleCoveragePageState();
+}
+
+class _BackupScheduleCoveragePageState
+    extends State<BackupScheduleCoveragePage> {
+  BackupScheduleCoverage? _coverage;
+  String? _error;
+  bool _closed = false;
+  bool _loading = false;
+
+  bool get _current =>
+      !_closed && widget.controller.backupScheduleSession == widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_checkSession);
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_checkSession);
+    super.dispose();
+  }
+
+  void _checkSession() {
+    if (_current || _closed || !mounted) return;
+    setState(() {
+      _closed = true;
+      _loading = false;
+      _coverage = null;
+      _error = null;
+    });
+  }
+
+  Future<void> _load() async {
+    if (!_current || _loading) return;
+    setState(() {
+      _coverage = null;
+      _error = null;
+      _loading = true;
+    });
+    BackupScheduleCoverage? result;
+    String? error;
+    try {
+      result = await widget.controller.inspectBackupScheduleCoverage(
+        widget.session,
+        widget.job,
+      );
+    } on PveFailure catch (failure) {
+      error = switch (failure.status) {
+        403 => 'This token cannot read inclusion for this job.',
+        404 => 'Proxmox did not return this job. Reload the schedules list.',
+        _ => 'Could not read included guests from Proxmox.',
+      };
+    } catch (_) {
+      error = 'Could not read included guests from Proxmox.';
+    }
+    if (!mounted || !_current) return;
+    setState(() {
+      _coverage = result;
+      _error =
+          error ?? (result == null ? 'No current result is available.' : null);
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _current;
+    final coverage = current ? _coverage : null;
+    final compactTitle = MediaQuery.textScalerOf(context).scale(20) >= 30;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(compactTitle ? 'Inclusion' : 'Backup inclusion'),
+        actions: [
+          IconButton(
+            tooltip: 'Reload backup inclusion',
+            onPressed: current && !_loading ? () => unawaited(_load()) : null,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: CustomScrollView(
+            key: const Key('backup-coverage-list'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SectionHeading(
+                        title: 'Included guests',
+                        trailing: 'READ ONLY',
+                      ),
+                      const SizedBox(height: 8),
+                      if (!current)
+                        const MessageCard(
+                          text:
+                              'This connection is no longer available here. Reopen the job from backup schedules.',
+                        )
+                      else ...[
+                        Text(
+                          widget.job.id,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Proxmox reports only guests this token can audit. Inclusion is not proof of a backup.',
+                        ),
+                        const SizedBox(height: 12),
+                        if (_loading)
+                          const LinearProgressIndicator(
+                            semanticsLabel: 'Reading backup inclusion',
+                          )
+                        else if (_error != null)
+                          MessageCard(text: _error!)
+                        else if (coverage != null) ...[
+                          if (coverage.truncated)
+                            const MessageCard(
+                              text:
+                                  'Only the first ${BackupScheduleCoverage.maxGuests} guests returned by Proxmox were checked.',
+                            ),
+                          if (coverage.skipped > 0)
+                            MessageCard(
+                              text:
+                                  '${coverage.skipped} duplicate or unreadable guest entries were omitted.',
+                            ),
+                          if (coverage.guests.isEmpty)
+                            const MessageCard(
+                              text:
+                                  'Proxmox returned no readable guest entries for this job.',
+                            ),
+                        ],
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              if (coverage != null)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  sliver: SliverList.builder(
+                    itemCount: coverage.guests.length,
+                    itemBuilder: (context, index) =>
+                        _CoverageGuestCard(guest: coverage.guests[index]),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CoverageGuestCard extends StatelessWidget {
+  const _CoverageGuestCard({required this.guest});
+
+  final BackupCoverageGuest guest;
+
+  @override
+  Widget build(BuildContext context) {
+    final volumes = guest.volumes;
+    final kind = switch (guest.kind) {
+      'qemu' => 'VM',
+      'lxc' => 'Container',
+      _ => 'Guest',
+    };
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '$kind ${guest.vmid}',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 6),
+            if (volumes == null)
+              const Text('Volume details not reported')
+            else ...[
+              Text(
+                'Volumes: ${volumes.included} included, ${volumes.excluded} excluded',
+              ),
+              if (volumes.unreadable > 0)
+                Text(
+                  '${volumes.unreadable} duplicate or unreadable volume entries',
+                ),
+              if (volumes.truncated)
+                const Text(
+                  'Only the first ${BackupCoverageGuest.maxVolumes} volume entries were checked.',
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

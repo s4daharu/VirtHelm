@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/backup_schedule.dart';
 import '../core/models.dart';
+import 'backup_schedule_coverage_page.dart';
 import 'components.dart';
 
 class BackupSchedulesPage extends StatefulWidget {
@@ -160,8 +161,28 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                   sliver: SliverList.builder(
                     itemCount: inventory.rows.length,
-                    itemBuilder: (context, index) =>
-                        _ScheduleCard(job: inventory.rows[index]),
+                    itemBuilder: (context, index) {
+                      final job = inventory.rows[index];
+                      return _ScheduleCard(
+                        job: job,
+                        onInspect: () {
+                          if (!_current || !identical(_inventory, inventory)) {
+                            return;
+                          }
+                          unawaited(
+                            Navigator.of(context).push<void>(
+                              MaterialPageRoute<void>(
+                                builder: (_) => BackupScheduleCoveragePage(
+                                  controller: widget.controller,
+                                  session: widget.session,
+                                  job: job,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                    },
                   ),
                 ),
             ],
@@ -180,9 +201,10 @@ String _timestamp(BuildContext context, DateTime timestamp) {
 }
 
 class _ScheduleCard extends StatelessWidget {
-  const _ScheduleCard({required this.job});
+  const _ScheduleCard({required this.job, required this.onInspect});
 
   final BackupSchedule job;
+  final VoidCallback onInspect;
 
   String get _targets => switch (job.targets) {
     BackupScheduleTargets.all => 'All guests in scope',
@@ -241,6 +263,15 @@ class _ScheduleCard extends StatelessWidget {
             Text('Storage: ${job.storage ?? 'Not reported'}'),
             Text('Targets: $_targets'),
             Text('Retention override: $_retention'),
+            const SizedBox(height: 8),
+            Tooltip(
+              message: 'View included guests for ${job.id}',
+              child: OutlinedButton(
+                key: ValueKey('inspect-backup-inclusion-${job.id}'),
+                onPressed: onInspect,
+                child: const Text('View included guests'),
+              ),
+            ),
           ],
         ),
       ),

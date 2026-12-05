@@ -534,13 +534,26 @@ class AppController extends ChangeNotifier {
 
   Future<BackupScheduleInventory?> inspectBackupSchedules(
     BackupScheduleSession session,
+  ) => _readBackupSchedule(session, (gateway) => gateway.backupSchedules());
+
+  Future<BackupScheduleCoverage?> inspectBackupScheduleCoverage(
+    BackupScheduleSession session,
+    BackupSchedule job,
+  ) => _readBackupSchedule(
+    session,
+    (gateway) => gateway.backupScheduleCoverage(job),
+  );
+
+  Future<T?> _readBackupSchedule<T>(
+    BackupScheduleSession session,
+    Future<T> Function(BackupScheduleGateway gateway) fetch,
   ) async {
     final gateway = _gateway;
     if (gateway is! BackupScheduleGateway || backupScheduleSession != session) {
       return null;
     }
     try {
-      final result = await (gateway as BackupScheduleGateway).backupSchedules();
+      final result = await fetch(gateway as BackupScheduleGateway);
       return backupScheduleSession == session ? result : null;
     } on PveFailure catch (failure) {
       if (backupScheduleSession != session) return null;

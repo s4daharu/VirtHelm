@@ -9,6 +9,7 @@ import 'models.dart';
 
 abstract class BackupScheduleGateway {
   Future<BackupScheduleInventory> backupSchedules();
+  Future<BackupScheduleCoverage> backupScheduleCoverage(BackupSchedule job);
 }
 
 abstract class GuestPermissionGateway {
@@ -368,6 +369,19 @@ class DioPveGateway
       raw,
       fetchedAt: DateTime.now().toUtc(),
     );
+  }
+
+  @override
+  Future<BackupScheduleCoverage> backupScheduleCoverage(
+    BackupSchedule job,
+  ) async {
+    final response = await _request(
+      '/cluster/backup/${_segment(job.id)}/included_volumes',
+    );
+    if (response is! Map || response['children'] is! List) {
+      throw const PveFailure('Proxmox returned invalid backup inclusion data.');
+    }
+    return BackupScheduleCoverage.fromRows(response['children'] as List);
   }
 
   @override
