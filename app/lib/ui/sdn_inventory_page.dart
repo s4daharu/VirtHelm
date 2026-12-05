@@ -26,7 +26,7 @@ class SdnInventoryPage extends StatefulWidget {
 }
 
 class _SdnInventoryPageState extends State<SdnInventoryPage> {
-  List<_SdnResult>? _results;
+  final _results = <SdnListKind, _SdnResult>{};
   bool _loading = false;
   bool _expired = false;
 
@@ -53,7 +53,7 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
     setState(() {
       _expired = true;
       _loading = false;
-      _results = null;
+      _results.clear();
     });
   }
 
@@ -84,19 +84,21 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
     if (!_current || _loading) return;
     setState(() {
       _loading = true;
-      _results = null;
+      _results.clear();
     });
-    final results = await Future.wait(SdnListKind.values.map(_readKind));
+    await Future.wait(
+      SdnListKind.values.map((kind) async {
+        final result = await _readKind(kind);
+        if (mounted && _current) setState(() => _results[kind] = result);
+      }),
+    );
     if (!mounted || !_current) return;
-    setState(() {
-      _loading = false;
-      _results = results;
-    });
+    setState(() => _loading = false);
   }
 
   @override
   Widget build(BuildContext context) {
-    final results = _current ? _results : null;
+    final current = _current;
     return Scaffold(
       appBar: AppBar(
         title: Text(_pending ? 'Pending SDN' : 'SDN inventory'),
@@ -162,18 +164,14 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
                         const MessageCard(
                           text:
                               'The connection changed. Reopen SDN inventory from Cluster status.',
-                        )
-                      else if (_loading)
-                        const LinearProgressIndicator(
-                          semanticsLabel: 'Reading SDN inventory',
                         ),
                     ],
                   ),
                 ),
               ),
-              if (results != null)
+              if (current)
                 for (final kind in SdnListKind.values)
-                  ..._section(kind, results[kind.index]),
+                  ..._section(kind, _results[kind]),
             ],
           ),
         ),
@@ -181,8 +179,8 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
     );
   }
 
-  List<Widget> _section(SdnListKind kind, _SdnResult result) {
-    final rows = result.rows;
+  List<Widget> _section(SdnListKind kind, _SdnResult? result) {
+    final rows = result?.rows;
     final zoneList = kind == SdnListKind.zones;
     return [
       SliverPadding(
@@ -192,7 +190,9 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SectionHeading(title: zoneList ? 'Zones' : 'Virtual networks'),
-              if (result.message case final message?)
+              if (result == null)
+                const Text('Reading this list…')
+              else if (result.message case final message?)
                 MessageCard(text: message)
               else if (rows?.entries.isEmpty == true)
                 MessageCard(

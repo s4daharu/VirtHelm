@@ -1,5 +1,21 @@
 # Premium Quality Engineering, Verification and Release Gates
-**Truthful baseline:** executable Flutter Android source and CI debug APKs exist as of 2026-11-04. Real PVE 8.4/9.2 lab evidence, physical-device release validation, penetration/security review, signed release artifacts and production support SLA do not yet exist.
+**Current evidence:** automated Flutter/Android checks, signed Android
+prereleases, bounded device UI observations, and
+[GET-only PVE 9.2.26 smoke evidence](93-whole-repository-cross-check-2026-11-11.md)
+exist. These do not establish full PVE 8.4/9.2 integration, physical-device
+release acceptance, independent security review, or production certification.
+
+**Scope cross-check (2026-12-05):** API-token connections and profile
+isolation, inventory and history, guarded guest actions, bounded alerts and
+offline review are implemented slices. Restore planning and infrastructure
+maintenance are evidence-only; provisioning and backup/snapshot operations
+are limited to documented workflows. Ticket/MFA, console/SPICE, restore
+execution, privileged infrastructure editing, and optional PBS/PDM/relay
+integration are not implemented. See the [roadmap](32-delivery-epics-sequencing.md)
+and [claim-to-source matrix](15-verification-matrix.md) for exact scope.
+The disposable dual-version lab, restricted ACL/fault cases, representative
+physical Android accessibility/performance, and independent security review
+remain acceptance gates.
 
 ## Test layers
 | Layer | Scope | Release evidence |

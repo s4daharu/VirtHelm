@@ -22,3 +22,9 @@ validation, timing and evacuation/recovery plans, and all write gates remain
 separate. Synthetic checks cover a narrow large-text layout, an ACL denial,
 exact node flags and workload counts, obsolete replies and ambiguous node
 identity.
+
+In 0.1.133, each evidence card reports its own progress and renders as soon
+as its read completes; a slow HA response cannot hide already-read quorum.
+The page labels the request start and inventory observation with fixed UTC
+timestamps. The 320dp/200% fixture now holds HA open while checking that
+the available quorum is visible and the top bar leaves room for Reload.

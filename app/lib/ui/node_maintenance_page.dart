@@ -89,20 +89,25 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
       _loading = true;
       _cluster = null;
       _ha = null;
-      _reviewedAt = null;
-    });
-    final (cluster, ha) = await (
-      _read(() => widget.controller.inspectClusterStatus(widget.session)),
-      _read(() => widget.controller.inspectHaStatus(widget.session)),
-    ).wait;
-    if (!mounted || !_current) return;
-    setState(() {
-      _loading = false;
       _reviewedAt = requestedAt;
-      _cluster = cluster;
-      _ha = ha;
     });
+    final cluster =
+        _read(
+          () => widget.controller.inspectClusterStatus(widget.session),
+        ).then((result) {
+          if (mounted && _current) setState(() => _cluster = result);
+        });
+    final ha = _read(() => widget.controller.inspectHaStatus(widget.session))
+        .then((result) {
+          if (mounted && _current) setState(() => _ha = result);
+        });
+    await Future.wait([cluster, ha]);
+    if (!mounted || !_current) return;
+    setState(() => _loading = false);
   }
+
+  String _utcStamp(DateTime time) =>
+      '${time.toUtc().toIso8601String().substring(0, 19).replaceFirst('T', ' ')} UTC';
 
   Widget _card(String title, List<String> lines) => Card(
     child: Padding(
@@ -175,7 +180,11 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
         : null;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Maintenance review'),
+        title: Text(
+          MediaQuery.textScalerOf(context).scale(20) >= 30
+              ? 'Maintenance'
+              : 'Maintenance review',
+        ),
         actions: [
           IconButton(
             tooltip: 'Reload maintenance evidence',
@@ -210,24 +219,26 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
                 _card('Visible workloads', [
                   'Running: ${workload.running} · Stopped: ${workload.stopped} '
                       '· Other or unknown: ${workload.other}',
-                  'Inventory observed ${formatAge(workload.observedAt)}. '
+                  'Inventory observed ${_utcStamp(workload.observedAt)}. '
                       'Templates are excluded; access may hide workloads.',
                 ]),
-                if (_loading)
-                  const LinearProgressIndicator(
-                    semanticsLabel: 'Reading cluster and HA evidence',
-                  )
-                else ...[
-                  if (_reviewedAt case final time?)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Text(
-                        'Cluster and HA requested ${formatAge(time)}.',
-                      ),
-                    ),
-                  _card('Cluster quorum and membership', _quorum()),
-                  _card('HA maintenance flags', _maintenance()),
-                ],
+                if (_reviewedAt case final time?)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text('Cluster and HA requested ${_utcStamp(time)}.'),
+                  ),
+                _card(
+                  'Cluster quorum and membership',
+                  _loading && _cluster == null
+                      ? ['Reading cluster evidence…']
+                      : _quorum(),
+                ),
+                _card(
+                  'HA maintenance flags',
+                  _loading && _ha == null
+                      ? ['Reading HA evidence…']
+                      : _maintenance(),
+                ),
               ],
             ],
           ),

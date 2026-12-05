@@ -4035,13 +4035,14 @@ void main() {
       final vnets = SdnInventoryList.fromRows(SdnListKind.vnets, [
         {'vnet': 'testnet', 'zone': 'testzone', 'type': 'vnet'},
       ]);
+      final firstVnets = Completer<SdnInventoryList>();
       final pending = Completer<SdnInventoryList>();
       final gateway = _SdnObservationGateway()
         ..statusReader = () => ClusterStatusObservation.fromRows([]);
       gateway.sdnReader = (kind) {
         if (gateway.sdnReads.length > 2) return pending.future;
         if (kind == SdnListKind.zones) return zones;
-        throw const PveFailure('redacted server message', status: 403);
+        return firstVnets.future;
       };
       final controller = await _backupScanController(gateway);
       await tester.pumpWidget(
@@ -4073,6 +4074,20 @@ void main() {
       await tester.tap(find.byKey(const Key('open-sdn-inventory')));
       await tester.pumpAndSettle();
       expect(gateway.sdnReads, SdnListKind.values);
+      final scrollable = find.descendant(
+        of: find.byKey(const Key('sdn-inventory-list')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('testzone').hitTestable(),
+        120,
+        scrollable: scrollable,
+      );
+      expect(find.text('Proxmox denied access to this list.'), findsNothing);
+      firstVnets.completeError(
+        const PveFailure('redacted server message', status: 403),
+      );
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Proxmox denied access to this list.').hitTestable(),
         120,
@@ -4252,6 +4267,7 @@ void main() {
         {'type': 'cluster', 'id': 'cluster', 'quorate': 0, 'nodes': 2},
         {'type': 'node', 'id': 'node/pve2', 'name': 'pve2', 'online': 1},
       ]);
+      final firstHa = Completer<HaStatusObservation>();
       final late = Completer<HaStatusObservation>();
       final gateway = _HaObservationGateway()
         ..inventoryResources = [
@@ -4274,7 +4290,11 @@ void main() {
         }
         return cluster;
       };
-      gateway.haReader = () => gateway.haReads < 3 ? ha : late.future;
+      gateway.haReader = () => switch (gateway.haReads) {
+        1 => firstHa.future,
+        2 => ha,
+        _ => late.future,
+      };
       final controller = await _backupScanController(gateway);
       final node = controller.inventory!.nodes.first;
       await tester.pumpWidget(
@@ -4301,6 +4321,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(gateway.reads, 1);
       expect(gateway.haReads, 1);
+      expect(find.text('Maintenance'), findsOneWidget);
       final scrollable = find.descendant(
         of: find.byKey(const Key('maintenance-review-list')),
         matching: find.byType(Scrollable),
@@ -4322,6 +4343,13 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Membership evidence is partial.'), findsOneWidget);
+      expect(find.text('Maintenance requested: No'), findsNothing);
+      expect(
+        find.textContaining(RegExp(r'Cluster and HA requested .+ UTC\.')),
+        findsOneWidget,
+      );
+      firstHa.complete(ha);
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Maintenance request queued: Not reported').hitTestable(),
         120,

@@ -22,3 +22,8 @@ authentication state. A changed scope clears both lists and rejects late
 responses. No data is cached and no SDN, firewall, or connectivity settings
 are changed. Live PVE 8.4/9.2 ACL and mixed running/pending fixtures and physical
 Android checks remain open.
+
+In 0.1.133, zones and virtual networks appear independently while the other
+read is pending. Applied and pending views use the same behavior; a delayed
+or denied list does not hide the other list. Session invalidation still
+clears both lists and rejects late responses.
