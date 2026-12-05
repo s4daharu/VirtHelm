@@ -1,0 +1,238 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/app_controller.dart';
+import '../core/cluster_status.dart';
+import '../core/ha_status.dart';
+import '../core/models.dart';
+import 'components.dart';
+
+typedef _Read<T> = ({T? value, String? issue});
+
+class NodeMaintenancePage extends StatefulWidget {
+  const NodeMaintenancePage({
+    super.key,
+    required this.controller,
+    required this.session,
+    required this.node,
+  });
+
+  final AppController controller;
+  final ReadConnectionSession session;
+  final String node;
+
+  @override
+  State<NodeMaintenancePage> createState() => _NodeMaintenancePageState();
+}
+
+class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
+  _Read<ClusterStatusObservation>? _cluster;
+  _Read<HaStatusObservation>? _ha;
+  DateTime? _reviewedAt;
+  bool _loading = false;
+  bool _expired = false;
+
+  bool get _current =>
+      !_expired &&
+      widget.controller.maintenanceReviewSession(widget.node) == widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_inventoryChanged);
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_inventoryChanged);
+    super.dispose();
+  }
+
+  void _inventoryChanged() {
+    if (_expired) return;
+    setState(() {
+      if (!_current) {
+        _expired = true;
+        _cluster = null;
+        _ha = null;
+        _reviewedAt = null;
+        _loading = false;
+      }
+    });
+  }
+
+  Future<_Read<T>> _read<T>(Future<T?> Function() read) async {
+    try {
+      final value = await read();
+      return (
+        value: value,
+        issue: value == null ? 'No current observation available.' : null,
+      );
+    } on PveFailure catch (error) {
+      return (
+        value: null,
+        issue: error.status == 403
+            ? 'Access denied for this connection.'
+            : 'Could not read this observation.',
+      );
+    } catch (_) {
+      return (value: null, issue: 'Could not read this observation.');
+    }
+  }
+
+  Future<void> _load() async {
+    if (!_current || _loading) return;
+    final requestedAt = DateTime.now();
+    setState(() {
+      _loading = true;
+      _cluster = null;
+      _ha = null;
+      _reviewedAt = null;
+    });
+    final (cluster, ha) = await (
+      _read(() => widget.controller.inspectClusterStatus(widget.session)),
+      _read(() => widget.controller.inspectHaStatus(widget.session)),
+    ).wait;
+    if (!mounted || !_current) return;
+    setState(() {
+      _loading = false;
+      _reviewedAt = requestedAt;
+      _cluster = cluster;
+      _ha = ha;
+    });
+  }
+
+  Widget _card(String title, List<String> lines) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionHeading(title: title),
+          for (final line in lines) ...[const SizedBox(height: 6), Text(line)],
+        ],
+      ),
+    ),
+  );
+
+  List<String> _quorum() {
+    final status = _cluster?.value;
+    if (status == null) return [_cluster?.issue ?? 'Not read yet.'];
+    final members = status.nodes.where((entry) => entry.name == widget.node);
+    final online = members.firstOrNull?.online;
+    return [
+      switch (status.quorum) {
+        ClusterQuorumState.quorate => 'Server reports quorum.',
+        ClusterQuorumState.notQuorate => 'Server reports no quorum.',
+        ClusterQuorumState.notReported => 'Quorum not reported.',
+        ClusterQuorumState.conflicting => 'Conflicting quorum records.',
+      },
+      if (members.isEmpty)
+        'This node was not reported in readable membership.'
+      else
+        switch (online) {
+          true => 'This node was reported online in membership.',
+          false => 'This node was reported offline in membership.',
+          null => 'This node’s membership state was not reported.',
+        },
+      if (status.incomplete) 'Membership evidence is partial.',
+    ];
+  }
+
+  List<String> _maintenance() {
+    final status = _ha?.value;
+    if (status == null) return [_ha?.issue ?? 'Not read yet.'];
+    final local = status.entries
+        .where(
+          (entry) =>
+              entry.kind == HaEntryKind.localManager &&
+              entry.node == widget.node,
+        )
+        .firstOrNull;
+    String flag(bool? value) => switch (value) {
+      true => 'Yes',
+      false => 'No',
+      null => 'Not reported',
+    };
+    return [
+      if (local == null)
+        'No readable local HA manager entry for this node.'
+      else ...[
+        'Maintenance requested: ${flag(local.maintenanceRequested)}',
+        'Maintenance request queued: ${flag(local.maintenanceQueued)}',
+      ],
+      if (status.omittedRows > 0 || status.truncated) 'HA evidence is partial.',
+      'These flags do not confirm that maintenance has started or ended.',
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final workload = _current
+        ? widget.controller.maintenanceWorkloads(widget.session, widget.node)
+        : null;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Maintenance review'),
+        actions: [
+          IconButton(
+            tooltip: 'Reload maintenance evidence',
+            onPressed: _current && !_loading ? () => unawaited(_load()) : null,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            key: const Key('maintenance-review-list'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            children: [
+              if (workload == null)
+                const MessageCard(
+                  text:
+                      'This node is no longer current. Refresh inventory '
+                      'and reopen Maintenance review.',
+                )
+              else ...[
+                SectionHeading(title: widget.node, trailing: 'READ ONLY'),
+                const SizedBox(height: 8),
+                const Text(
+                  'This review does not establish maintenance readiness. '
+                  'Check the effect on quorum, workload evacuation and '
+                  'recovery in Proxmox before taking action.',
+                ),
+                const SizedBox(height: 12),
+                _card('Visible workloads', [
+                  'Running: ${workload.running} · Stopped: ${workload.stopped} '
+                      '· Other or unknown: ${workload.other}',
+                  'Inventory observed ${formatAge(workload.observedAt)}. '
+                      'Templates are excluded; access may hide workloads.',
+                ]),
+                if (_loading)
+                  const LinearProgressIndicator(
+                    semanticsLabel: 'Reading cluster and HA evidence',
+                  )
+                else ...[
+                  if (_reviewedAt case final time?)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'Cluster and HA requested ${formatAge(time)}.',
+                      ),
+                    ),
+                  _card('Cluster quorum and membership', _quorum()),
+                  _card('HA maintenance flags', _maintenance()),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

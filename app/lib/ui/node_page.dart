@@ -7,6 +7,7 @@ import 'components.dart';
 import 'history_comparison_ui.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
+import 'node_maintenance_page.dart';
 import 'theme.dart';
 import 'zfs_pool_page.dart';
 
@@ -438,6 +439,30 @@ class _NodePageState extends State<NodePage> {
               Navigator.of(context).push<void>(
                 MaterialPageRoute<void>(
                   builder: (_) => ZfsPoolPage(
+                    controller: widget.controller,
+                    session: session,
+                    node: node.name,
+                  ),
+                ),
+              );
+            },
+          ),
+      if (node != null)
+        if (widget.controller.maintenanceReviewSession(node.name)
+            case final session?)
+          OutlinedButton.icon(
+            key: const Key('open-node-maintenance-review'),
+            icon: const Icon(Icons.fact_check_outlined),
+            label: const Text('Maintenance review'),
+            onPressed: () {
+              if (!_currentSession ||
+                  widget.controller.maintenanceReviewSession(node.name) !=
+                      session) {
+                return;
+              }
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => NodeMaintenancePage(
                     controller: widget.controller,
                     session: session,
                     node: node.name,

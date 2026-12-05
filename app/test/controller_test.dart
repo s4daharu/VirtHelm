@@ -4226,6 +4226,157 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Maintenance review separates scoped workloads, ACL and exact HA flags',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final ha = HaStatusObservation.fromRows([
+        {
+          'type': 'lrm',
+          'id': 'lrm:pve1',
+          'node': 'pve1',
+          'maintenance-requested': 0,
+        },
+        {
+          'type': 'lrm',
+          'id': 'lrm:pve2',
+          'node': 'pve2',
+          'maintenance-requested': 1,
+          'maintenance-request-queued': 1,
+        },
+      ]);
+      final cluster = ClusterStatusObservation.fromRows([
+        {'type': 'cluster', 'id': 'cluster', 'quorate': 0, 'nodes': 2},
+        {'type': 'node', 'id': 'node/pve2', 'name': 'pve2', 'online': 1},
+      ]);
+      final late = Completer<HaStatusObservation>();
+      final gateway = _HaObservationGateway()
+        ..inventoryResources = [
+          {'type': 'node', 'node': 'pve1', 'status': 'online'},
+          {'type': 'node', 'node': 'pve2', 'status': 'online'},
+          {'type': 'qemu', 'node': 'pve1', 'vmid': 111, 'status': 'running'},
+          {'type': 'lxc', 'node': 'pve1', 'vmid': 112, 'status': 'unknown'},
+          {'type': 'qemu', 'node': 'pve2', 'vmid': 113, 'status': 'running'},
+          {
+            'type': 'qemu',
+            'node': 'pve1',
+            'vmid': 114,
+            'template': 1,
+            'status': 'stopped',
+          },
+        ];
+      gateway.statusReader = () {
+        if (gateway.reads == 2) {
+          throw const PveFailure('Synthetic denial', status: 403);
+        }
+        return cluster;
+      };
+      gateway.haReader = () => gateway.haReads < 3 ? ha : late.future;
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.first;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.reads + gateway.haReads, 0);
+      final open = find.byKey(const Key('open-node-maintenance-review'));
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(gateway.reads, 1);
+      expect(gateway.haReads, 1);
+      final scrollable = find.descendant(
+        of: find.byKey(const Key('maintenance-review-list')),
+        matching: find.byType(Scrollable),
+      );
+      final counts = find.text('Running: 1 · Stopped: 0 · Other or unknown: 1');
+      await tester.scrollUntilVisible(
+        counts.hitTestable(),
+        120,
+        scrollable: scrollable,
+      );
+      expect(counts, findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Server reports no quorum.').hitTestable(),
+        120,
+        scrollable: scrollable,
+      );
+      expect(
+        find.text('This node was not reported in readable membership.'),
+        findsOneWidget,
+      );
+      expect(find.text('Membership evidence is partial.'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Maintenance request queued: Not reported').hitTestable(),
+        120,
+        scrollable: scrollable,
+      );
+      expect(find.text('Maintenance requested: No'), findsOneWidget);
+      expect(find.text('Maintenance requested: Yes'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byTooltip('Reload maintenance evidence'));
+      await tester.pumpAndSettle();
+      expect(gateway.haReads, 2);
+      await tester.scrollUntilVisible(
+        find.text('Access denied for this connection.').hitTestable(),
+        -120,
+        scrollable: scrollable,
+      );
+      expect(find.text('Server reports no quorum.'), findsNothing);
+
+      await tester.tap(find.byTooltip('Reload maintenance evidence'));
+      await tester.pump();
+      expect(gateway.haReads, 3);
+      expect(find.text('Maintenance requested: No'), findsNothing);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      late.complete(ha);
+      await tester.pumpAndSettle();
+      expect(find.text('Maintenance requested: No'), findsNothing);
+      expect(
+        find.textContaining('This node is no longer current'),
+        findsOneWidget,
+      );
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      controller.setForeground(false);
+    },
+  );
+
+  test(
+    'Maintenance review rejects ambiguous and invalidated node scopes',
+    () async {
+      final gateway = _HaObservationGateway();
+      final controller = await _backupScanController(gateway);
+      final session = controller.maintenanceReviewSession('pve1');
+      expect(session, isNotNull);
+      expect(controller.maintenanceReviewSession('PVE1'), isNull);
+      expect(controller.maintenanceReviewSession(' pve1'), isNull);
+      gateway.inventoryResources = [
+        {'type': 'node', 'node': 'pve1', 'status': 'online'},
+        {'type': 'node', 'node': ' pve1', 'status': 'offline'},
+      ];
+      await controller.refresh();
+      expect(controller.maintenanceWorkloads(session!, 'pve1'), isNull);
+      expect(gateway.reads + gateway.haReads, 0);
+    },
+  );
+
   test('cache never appears for TLS or authentication errors', () async {
     final prefs = await SharedPreferences.getInstance();
     final vault = _Vault();

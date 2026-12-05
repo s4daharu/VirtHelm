@@ -716,6 +716,51 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  ReadConnectionSession? maintenanceReviewSession(String node) {
+    final session = _validatedReadSession;
+    final snapshot = inventory;
+    if (session == null ||
+        snapshot == null ||
+        !isInventoryFresh ||
+        inventoryWarning != null ||
+        node.isEmpty ||
+        node != node.trim() ||
+        (_gateway is! ClusterStatusGateway && _gateway is! HaStatusGateway)) {
+      return null;
+    }
+    final matches = snapshot.nodes
+        .where((candidate) => candidate.name.trim() == node)
+        .take(2)
+        .toList();
+    return matches.length == 1 && matches.single.name == node ? session : null;
+  }
+
+  ({int running, int stopped, int other, DateTime observedAt})?
+  maintenanceWorkloads(ReadConnectionSession session, String node) {
+    if (maintenanceReviewSession(node) != session) return null;
+    final snapshot = inventory!;
+    var running = 0;
+    var stopped = 0;
+    var other = 0;
+    for (final guest in snapshot.guests) {
+      if (guest.node != node || guest.isTemplate) continue;
+      switch (guest.status) {
+        case 'running':
+          running++;
+        case 'stopped':
+          stopped++;
+        default:
+          other++;
+      }
+    }
+    return (
+      running: running,
+      stopped: stopped,
+      other: other,
+      observedAt: snapshot.fetchedAt,
+    );
+  }
+
   ReadConnectionSession? zfsPoolSession(String node) {
     final session = _validatedReadSession;
     if (session == null ||
