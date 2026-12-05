@@ -17,6 +17,7 @@ import 'inventory_presentation.dart';
 import 'guest_page.dart';
 import 'incident_center_tab.dart';
 import 'lxc_create_page.dart';
+import 'node_browser_page.dart';
 import 'node_page.dart';
 import 'qemu_create_page.dart';
 import 'settings_page.dart';
@@ -439,6 +440,9 @@ class _OverviewTab extends StatelessWidget {
     final live = controller.isInventoryFresh;
     final storageLastObserved = storageInventoryLastObserved(controller);
     final storageRows = controller.storages;
+    const nodePreviewLimit = 3;
+    final nodeCount = inv?.nodes.length ?? cachedInventory?.nodes.length ?? 0;
+    final nodesLastObserved = nodeInventoryLastObserved(controller);
     const storagePreviewLimit = 3;
     final scheme = Theme.of(context).colorScheme;
     final profileId = controller.active?.id;
@@ -592,61 +596,85 @@ class _OverviewTab extends StatelessWidget {
           const SizedBox(height: 24),
           SectionHeading(
             title: 'Nodes',
-            trailing: inv == null
-                ? ''
-                : live
-                ? '${inv.nodes.length} FOUND'
-                : 'LAST OBSERVED',
+            action: profileId != null && nodeCount > 0
+                ? TextButton.icon(
+                    key: const Key('browse-nodes'),
+                    icon: const Icon(Icons.arrow_forward_rounded),
+                    iconAlignment: IconAlignment.end,
+                    label: const Text('Browse nodes'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => NodeBrowserPage(
+                          controller: controller,
+                          profileId: profileId,
+                          generation: generation,
+                        ),
+                      ),
+                    ),
+                  )
+                : null,
           ),
+          if (nodeCount > nodePreviewLimit ||
+              (nodeCount > 0 && nodesLastObserved))
+            Text(
+              [
+                if (inv == null)
+                  'Cached / not live'
+                else if (nodesLastObserved)
+                  'Last observed',
+                if (nodeCount > nodePreviewLimit)
+                  'Showing $nodePreviewLimit of $nodeCount visible nodes'
+                else
+                  '$nodeCount visible ${nodeCount == 1 ? 'node' : 'nodes'}',
+              ].join(' • '),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           const SizedBox(height: 12),
           if (inv == null && cachedInventory == null)
             const MessageCard(
               text: 'Connect to load node health. Pull to refresh.',
             )
-          else if (inv != null && inv.nodes.isEmpty)
-            const MessageCard(
-              text: 'No nodes are visible to this token. Review permissions.',
+          else if (nodeCount == 0)
+            MessageCard(
+              text: nodesLastObserved
+                  ? 'No node entries were retained from the last snapshot.'
+                  : 'No nodes are visible to this token. Review permissions.',
             )
           else if (inv != null)
-            for (final node in inv.nodes) ...[
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.storage_rounded),
-                  title: Text(
-                    node.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: controller.showNodeMetrics
-                      ? Text(
-                          'CPU ${formatPercent(node.cpu)} • '
-                          'RAM ${formatBytes(node.mem)} • '
-                          'Uptime ${formatUptime(node.uptime)}',
-                        )
-                      : null,
-                  trailing: StatusChip(
-                    status: node.status,
-                    lastObserved: !live,
-                  ),
-                  onTap: profileId == null
-                      ? null
-                      : () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => NodePage(
-                              controller: controller,
-                              node: node,
-                              profileId: profileId,
-                              generation: generation,
-                            ),
+            for (final node
+                in inv.nodes
+                    .where((node) => node.status != 'online')
+                    .followedBy(
+                      inv.nodes.where((node) => node.status == 'online'),
+                    )
+                    .take(nodePreviewLimit)) ...[
+              NodeInventoryTile(
+                node: node,
+                lastObserved: nodesLastObserved,
+                showMetrics: controller.showNodeMetrics,
+                onTap: profileId == null
+                    ? null
+                    : () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => NodePage(
+                            controller: controller,
+                            node: node,
+                            profileId: profileId,
+                            generation: generation,
                           ),
                         ),
-                ),
+                      ),
               ),
               const SizedBox(height: 8),
             ]
           else
-            for (final node in cachedInventory!.nodes) ...[
-              _OfflineNodeTile(node: node),
+            for (final node in cachedInventory!.nodes.take(
+              nodePreviewLimit,
+            )) ...[
+              NodeInventoryTile.cached(
+                key: ValueKey('offline-node-${node.name}'),
+                node: node,
+              ),
               const SizedBox(height: 8),
             ],
 
@@ -996,23 +1024,6 @@ class _MetricCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _OfflineNodeTile extends StatelessWidget {
-  const _OfflineNodeTile({required this.node});
-
-  final OfflineInventoryNode node;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    key: ValueKey('offline-node-${node.name}'),
-    child: ListTile(
-      leading: const Icon(Icons.history_rounded),
-      title: Text(node.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: const Text('CACHED / NOT LIVE • metrics unavailable'),
-      trailing: StatusChip(status: node.status, lastObserved: true),
-    ),
-  );
 }
 
 class _OfflineGuestTile extends StatelessWidget {

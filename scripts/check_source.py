@@ -29,6 +29,8 @@ required = [
   'app/lib/ui/connect_page.dart','app/lib/ui/connections_page.dart','app/lib/ui/shell.dart',
   'app/lib/ui/background_checks_page.dart','app/lib/ui/settings_page.dart',
   'app/lib/ui/guest_page.dart','app/lib/ui/node_page.dart','app/lib/ui/storage_page.dart',
+  'app/lib/ui/inventory_browser_page.dart','app/lib/ui/node_browser_page.dart',
+  'app/lib/ui/storage_browser_page.dart',
   'app/lib/ui/alert_rules_page.dart','app/lib/ui/incident_center_tab.dart',
   'app/lib/ui/task_details_page.dart','app/lib/ui/template_clone_page.dart',
   'app/lib/ui/qemu_create_page.dart',
@@ -301,7 +303,9 @@ assert 'repository.clearOfflineInventory(profileId)' in files['app/lib/core/app_
 assert "Key('offline-inventory-preference')" in files['app/lib/ui/settings_page.dart']
 assert "Key('offline-inventory-banner')" in files['app/lib/ui/shell.dart']
 assert 'class _OfflineGuestTile' in files['app/lib/ui/shell.dart']
-assert 'class _OfflineNodeTile' in files['app/lib/ui/shell.dart']
+assert 'NodeInventoryTile.cached' in files['app/lib/ui/shell.dart']
+assert 'NodeInventoryTile.cached' in files['app/lib/ui/node_browser_page.dart']
+assert 'onTap = null' in files['app/lib/ui/node_browser_page.dart']
 assert 'Details and actions require a fresh live connection.' in files['app/lib/ui/shell.dart']
 assert 'mayHaveExecuted' in files['app/lib/core/pve_api.dart']
 assert 'setThemePreference' in files['app/lib/core/app_controller.dart']

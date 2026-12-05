@@ -284,10 +284,10 @@ void main() {
     await tester.drag(overviewList, const Offset(0, -750));
     await tester.pump();
     expect(find.byKey(const ValueKey('offline-node-node-a')), findsOneWidget);
-    final cachedNodeTile = tester.widget<ListTile>(
+    final cachedNodeTile = tester.widget<InkWell>(
       find.descendant(
         of: find.byKey(const ValueKey('offline-node-node-a')),
-        matching: find.byType(ListTile),
+        matching: find.byType(InkWell),
       ),
     );
     expect(cachedNodeTile.onTap, isNull);

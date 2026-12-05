@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.98 adds [searchable node browsing](docs/141-implementation-mobile-node-browser.md): Home surfaces up to three nodes with non-online states first, and Browse nodes keeps names, metrics, and cached status readable at large text.
+
 VirtHelm 0.1.97 adds [searchable storage browsing](docs/140-implementation-mobile-storage-browser.md): Home previews three entries, while Browse storage shows the full per-node list and flags incomplete or last-observed data.
 
 VirtHelm 0.1.96 improves [connection setup](docs/139-implementation-mobile-connection-setup.md): the next action stays in reach, and server identity, token authentication and inventory permissions are reported separately.

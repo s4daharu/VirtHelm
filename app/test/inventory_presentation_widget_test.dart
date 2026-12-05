@@ -4,8 +4,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/models.dart';
+import 'package:virthelm/core/offline_inventory.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/guest_page.dart';
+import 'package:virthelm/ui/node_browser_page.dart';
 import 'package:virthelm/ui/node_page.dart';
 import 'package:virthelm/ui/shell.dart';
 import 'package:virthelm/ui/storage_browser_page.dart';
@@ -190,13 +192,15 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Infrastructure').hitTestable(), findsOneWidget);
-    expect(find.text('lab-node').hitTestable(), findsOneWidget);
     final scroll = find
         .descendant(
           of: find.byKey(const Key('home-overview-list')),
           matching: find.byType(Scrollable),
         )
         .first;
+    final node = find.text('lab-node');
+    await tester.scrollUntilVisible(node, 100, scrollable: scroll);
+    expect(node.hitTestable(), findsOneWidget);
     final capacity = find.byKey(const Key('capacity-review'));
     await tester.scrollUntilVisible(capacity, 140, scrollable: scroll);
     expect(
@@ -407,6 +411,125 @@ void main() {
       expect(find.text('Storage view expired'), findsOneWidget);
       expect(find.textContaining('node-b'), findsNothing);
       expect(find.byKey(const Key('storage-browser-search')), findsNothing);
+    },
+  );
+
+  testWidgets('Browse nodes reflows at 320dp and opens the exact result', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _controller(DateTime.now);
+    controller.inventory = Inventory(
+      nodes: [
+        for (var i = 0; i < 20; i++)
+          Node(
+            name: 'lab-node-with-a-long-name-$i',
+            status: i == 19 ? 'offline' : 'online',
+            cpu: 0.12,
+          ),
+      ],
+      guests: const [],
+      fetchedAt: DateTime.now(),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: ShellPage(controller: controller),
+      ),
+    );
+    final home = find
+        .descendant(
+          of: find.byKey(const Key('home-overview-list')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final browse = find.byKey(const Key('browse-nodes'));
+    await tester.scrollUntilVisible(browse, 190, scrollable: home);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Showing 3 of 20 visible nodes'),
+      findsOneWidget,
+    );
+    expect(find.text('lab-node-with-a-long-name-19'), findsOneWidget);
+    expect(find.text('lab-node-with-a-long-name-10'), findsNothing);
+    await tester.tap(browse);
+    await tester.pumpAndSettle();
+    final search = find.byKey(const Key('node-browser-search'));
+    await tester.enterText(search, 'OFFLINE');
+    await tester.pumpAndSettle();
+    expect(find.text('1 OF 20 VISIBLE'), findsOneWidget);
+    final targeted = find.widgetWithText(
+      NodeInventoryTile,
+      'lab-node-with-a-long-name-19',
+    );
+    await tester.ensureVisible(targeted);
+    await tester.pumpAndSettle();
+    await tester.tap(targeted);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NodePage>(find.byType(NodePage)).node.name,
+      'lab-node-with-a-long-name-19',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'cached node browser is read-only and redacts on profile change',
+    (tester) async {
+      final controller = await _controller(DateTime.now);
+      controller.inventory = null;
+      controller.cachedInventory = OfflineInventorySnapshot(
+        fetchedAt: DateTime.now(),
+        nodes: const [
+          OfflineInventoryNode(name: 'cached-lab-alpha', status: 'online'),
+          OfflineInventoryNode(name: 'cached-lab-beta', status: 'offline'),
+        ],
+        guests: const [],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NodeBrowserPage(
+            controller: controller,
+            profileId: 'lab',
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      expect(find.text('Cached node list'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('node-browser-search')),
+        'BETA',
+      );
+      await tester.pumpAndSettle();
+      final cached = find.widgetWithText(NodeInventoryTile, 'cached-lab-beta');
+      final widget = tester.widget<NodeInventoryTile>(cached);
+      expect(widget.onTap, isNull);
+      expect(widget.metrics, isNull);
+      expect(widget.lastObserved, isTrue);
+      expect(find.text('1 OF 2 VISIBLE'), findsOneWidget);
+      await tester.ensureVisible(cached);
+      await tester.pumpAndSettle();
+      await tester.tap(cached);
+      await tester.pumpAndSettle();
+      expect(find.byType(NodePage), findsNothing);
+      controller.active = const ConnectionProfile(
+        id: 'other',
+        name: 'Different lab',
+        endpoint: 'https://other.example',
+      );
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Nodes view expired'), findsOneWidget);
+      expect(find.textContaining('cached-lab-'), findsNothing);
+      expect(find.byKey(const Key('node-browser-search')), findsNothing);
     },
   );
 

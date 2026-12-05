@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'inventory_browser_page.dart';
 import 'storage_page.dart';
 import 'theme.dart';
 
@@ -11,7 +12,7 @@ bool storageInventoryLastObserved(AppController controller) =>
     controller.refreshing ||
     controller.storageMessage != null;
 
-class StorageBrowserPage extends StatefulWidget {
+class StorageBrowserPage extends StatelessWidget {
   const StorageBrowserPage({
     super.key,
     required this.controller,
@@ -24,194 +25,63 @@ class StorageBrowserPage extends StatefulWidget {
   final int generation;
 
   @override
-  State<StorageBrowserPage> createState() => _StorageBrowserPageState();
-}
-
-class _StorageBrowserPageState extends State<StorageBrowserPage> {
-  final _search = TextEditingController();
-  final _scroll = ScrollController();
-  String _query = '';
-
-  bool get _current =>
-      widget.controller.active?.id == widget.profileId &&
-      widget.controller.connectionGeneration == widget.generation;
-
-  @override
-  void dispose() {
-    _search.dispose();
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  bool _matches(StoragePool storage, String query) =>
-      query.isEmpty ||
-      [
-        storage.id,
-        storage.node,
-        storage.type,
-        ...storage.contentTypes,
-      ].any((value) => value.toLowerCase().contains(query));
-
-  void _open(StoragePool storage) {
-    if (!_current) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => StoragePage(
-          controller: widget.controller,
-          storage: storage,
-          profileId: widget.profileId,
-          generation: widget.generation,
-        ),
-      ),
-    );
-  }
-
-  void _updateQuery(String query) {
-    if (_scroll.hasClients) _scroll.jumpTo(0);
-    setState(() => _query = query);
-  }
-
-  void _clear() {
-    _search.clear();
-    _updateQuery('');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = widget.controller;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Storage')),
-      body: AnimatedBuilder(
-        animation: controller,
-        builder: (context, _) {
-          if (!_current) {
-            return const SafeArea(
-              child: EmptyState(
-                icon: Icons.storage_outlined,
-                title: 'Storage view expired',
-                body:
-                    'Return to Home and reopen Storage for the current connection.',
-              ),
-            );
-          }
-
-          final rows = controller.storages;
-          final query = _query.trim().toLowerCase();
-          final visible = query.isEmpty
-              ? rows
-              : rows.where((storage) => _matches(storage, query)).toList();
-          final lastObserved = storageInventoryLastObserved(controller);
-          final warning = controller.storageMessage;
-          return SafeArea(
-            child: RefreshIndicator(
-              onRefresh: () async {
-                if (_current) await controller.refresh();
-              },
-              child: CustomScrollView(
-                key: const Key('storage-browser-list'),
-                controller: _scroll,
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
-                    sliver: SliverToBoxAdapter(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const Text(
-                            'Entries are listed by node. A shared pool can appear on more than one node.',
-                          ),
-                          const SizedBox(height: 12),
-                          if (lastObserved) ...[
-                            MessageCard(
-                              key: const Key('storage-browser-evidence'),
-                              title: warning != null
-                                  ? 'Storage data is incomplete'
-                                  : 'Last observed storage',
-                              tone: MessageTone.warning,
-                              text:
-                                  warning ??
-                                  'These entries are not a current assessment of capacity or availability.',
-                            ),
-                            const SizedBox(height: 12),
-                          ],
-                          TextField(
-                            key: const Key('storage-browser-search'),
-                            controller: _search,
-                            autocorrect: false,
-                            textInputAction: TextInputAction.search,
-                            onChanged: _updateQuery,
-                            decoration: InputDecoration(
-                              labelText: 'Search storage',
-                              prefixIcon: const Icon(Icons.search_rounded),
-                              suffixIcon: _query.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: 'Clear storage search',
-                                      onPressed: _clear,
-                                      icon: const Icon(Icons.close_rounded),
-                                    ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          SectionHeading(
-                            title: 'Storage entries',
-                            trailing:
-                                '${visible.length} OF ${rows.length} VISIBLE',
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (visible.isEmpty)
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(18, 0, 18, 20),
-                      sliver: SliverToBoxAdapter(
-                        child: EmptyState(
-                          icon: Icons.storage_outlined,
-                          title: rows.isEmpty
-                              ? 'No storage entries available'
-                              : 'No matching entries',
-                          body: rows.isEmpty
-                              ? 'Pull to refresh. Storage visibility depends on the connection and token permissions.'
-                              : 'Search by storage name, node, type or content, such as backup.',
-                          action: query.isEmpty
-                              ? null
-                              : TextButton(
-                                  onPressed: _clear,
-                                  child: const Text('Clear search'),
-                                ),
-                        ),
-                      ),
-                    )
-                  else
-                    SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(18, 0, 18, 20),
-                      sliver: SliverList.builder(
-                        itemCount: visible.length,
-                        itemBuilder: (_, index) {
-                          final storage = visible[index];
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: StorageInventoryTile(
-                              storage: storage,
-                              lastObserved: lastObserved,
-                              onTap: () => _open(storage),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
+  Widget build(BuildContext context) => InventoryBrowserPage<StoragePool>(
+    key: ValueKey((controller, profileId, generation)),
+    controller: controller,
+    profileId: profileId,
+    generation: generation,
+    label: 'Storage',
+    resourceKey: 'storage',
+    listHeading: 'Storage entries',
+    searchLabel: 'Search storage',
+    emptyTitle: 'No storage entries available',
+    noMatchHelp:
+        'Search by storage name, node, type or content, such as backup.',
+    icon: Icons.storage_outlined,
+    intro:
+        'Entries are listed by node. A shared pool can appear on more than one node.',
+    snapshot: () {
+      final warning = controller.storageMessage;
+      return (
+        rows: controller.storages,
+        evidence: storageInventoryLastObserved(controller)
+            ? MessageCard(
+                key: const Key('storage-browser-evidence'),
+                title: warning != null
+                    ? 'Storage data is incomplete'
+                    : 'Last observed storage',
+                tone: MessageTone.warning,
+                text:
+                    warning ??
+                    'These entries are not a current assessment of capacity or availability.',
+              )
+            : null,
+      );
+    },
+    matches: (storage, query) => [
+      storage.id,
+      storage.node,
+      storage.type,
+      ...storage.contentTypes,
+    ].any((value) => value.toLowerCase().contains(query)),
+    rowBuilder: (context, storage, isCurrent) => StorageInventoryTile(
+      storage: storage,
+      lastObserved: storageInventoryLastObserved(controller),
+      onTap: () {
+        if (!isCurrent()) return;
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => StoragePage(
+              controller: controller,
+              storage: storage,
+              profileId: profileId,
+              generation: generation,
             ),
-          );
-        },
-      ),
-    );
-  }
+          ),
+        );
+      },
+    ),
+  );
 }
 
 class StorageInventoryTile extends StatelessWidget {
