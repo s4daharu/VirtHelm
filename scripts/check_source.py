@@ -30,6 +30,7 @@ required = [
   'app/lib/ui/background_checks_page.dart','app/lib/ui/settings_page.dart',
   'app/lib/ui/guest_page.dart','app/lib/ui/node_page.dart','app/lib/ui/storage_page.dart',
   'app/lib/ui/inventory_browser_page.dart','app/lib/ui/node_browser_page.dart',
+  'app/lib/ui/cached_guests_panel.dart',
   'app/lib/ui/storage_browser_page.dart',
   'app/lib/ui/alert_rules_page.dart','app/lib/ui/incident_center_tab.dart',
   'app/lib/ui/task_details_page.dart','app/lib/ui/template_clone_page.dart',
@@ -301,12 +302,12 @@ assert 'clearOfflineInventory' in files['app/lib/core/profile_repository.dart']
 assert 'cachedInventory = null' in files['app/lib/core/app_controller.dart']
 assert 'repository.clearOfflineInventory(profileId)' in files['app/lib/core/app_controller.dart']
 assert "Key('offline-inventory-preference')" in files['app/lib/ui/settings_page.dart']
-assert "Key('offline-inventory-banner')" in files['app/lib/ui/shell.dart']
-assert 'class _OfflineGuestTile' in files['app/lib/ui/shell.dart']
+assert "Key('offline-inventory-banner')" in files['app/lib/ui/cached_guests_panel.dart']
+assert 'class CachedGuestTile' in files['app/lib/ui/cached_guests_panel.dart']
 assert 'NodeInventoryTile.cached' in files['app/lib/ui/shell.dart']
 assert 'NodeInventoryTile.cached' in files['app/lib/ui/node_browser_page.dart']
 assert 'onTap = null' in files['app/lib/ui/node_browser_page.dart']
-assert 'Details and actions require a fresh live connection.' in files['app/lib/ui/shell.dart']
+assert 'Details and actions require a fresh live connection.' in files['app/lib/ui/cached_guests_panel.dart']
 assert 'mayHaveExecuted' in files['app/lib/core/pve_api.dart']
 assert 'setThemePreference' in files['app/lib/core/app_controller.dart']
 assert 'AppThemePreference.amoled' in files['app/lib/main.dart']

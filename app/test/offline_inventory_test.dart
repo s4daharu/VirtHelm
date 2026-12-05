@@ -8,6 +8,7 @@ import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/offline_inventory.dart';
 import 'package:virthelm/core/profile_repository.dart';
+import 'package:virthelm/ui/cached_guests_panel.dart';
 import 'package:virthelm/ui/shell.dart';
 
 class _Vault implements CredentialVault {
@@ -360,6 +361,116 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('offline-guest-qemu-101')), findsNothing);
     expect(find.byKey(const ValueKey('offline-guest-lxc-202')), findsOneWidget);
+  });
+
+  testWidgets(
+    'cached type and search filters stay usable at 320dp / 200% text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final snapshot = OfflineInventorySnapshot(
+        fetchedAt: DateTime.now().subtract(const Duration(minutes: 5)),
+        nodes: const [],
+        guests: [
+          for (var i = 0; i < 5000; i++)
+            OfflineInventoryGuest(
+              node: 'lab-node',
+              vmid: 100 + i,
+              kind: i.isEven ? 'qemu' : 'lxc',
+              name: 'Guest with a descriptive name $i',
+              status: 'stopped',
+              isTemplate: i == 4999,
+            ),
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: CachedGuestsPanel(snapshot: snapshot, onRefresh: () async {}),
+          ),
+        ),
+      );
+      final list = find.byKey(const Key('cached-guests-list'));
+      final scroll = find
+          .descendant(of: list, matching: find.byType(Scrollable))
+          .first;
+      final templates = find.widgetWithText(ChoiceChip, 'Templates');
+      await tester.scrollUntilVisible(templates, 180, scrollable: scroll);
+      await tester.pumpAndSettle();
+      expect(templates.hitTestable(), findsOneWidget);
+      await tester.tap(templates);
+      await tester.pumpAndSettle();
+      expect(find.text('1 OF 5000 SHOWN'), findsOneWidget);
+      final template = find.byKey(const ValueKey('offline-guest-lxc-5099'));
+      await tester.scrollUntilVisible(template, 180, scrollable: scroll);
+      expect(
+        tester
+            .widget<ListTile>(
+              find.descendant(of: template, matching: find.byType(ListTile)),
+            )
+            .onTap,
+        isNull,
+      );
+      final search = find.byKey(const Key('offline-inventory-search'));
+      await tester.scrollUntilVisible(search, -180, scrollable: scroll);
+      await tester.enterText(search, '5098');
+      await tester.pumpAndSettle();
+      final reset = find.text('Reset cached filters');
+      await tester.scrollUntilVisible(reset, 160, scrollable: scroll);
+      await tester.pumpAndSettle();
+      expect(reset.hitTestable(), findsOneWidget);
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+      expect(find.text('5000 OF 5000 SHOWN'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('cached search does not overwrite live guest search', (
+    tester,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final controller = AppController(
+      repository: ProfileRepository(prefs, _Vault()),
+    );
+    addTearDown(controller.dispose);
+    final live = liveInventory(DateTime.now().toUtc());
+    controller.active = profile;
+    controller.inventory = live;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AnimatedBuilder(
+          animation: controller,
+          builder: (_, _) => ShellPage(controller: controller),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Guests'));
+    await tester.pumpAndSettle();
+    final liveSearch = find.byKey(const Key('guest-search'));
+    await tester.enterText(liveSearch, 'private-vm');
+    controller.cachedInventory = OfflineInventorySnapshot.fromInventory(live);
+    controller.inventory = null;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    final cachedSearch = find.byKey(const Key('offline-inventory-search'));
+    expect(tester.widget<TextField>(cachedSearch).controller!.text, isEmpty);
+    await tester.enterText(cachedSearch, '202');
+    await tester.pumpAndSettle();
+    controller.inventory = live;
+    controller.cachedInventory = null;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(liveSearch).controller!.text, 'private-vm');
+    expect(cachedSearch, findsNothing);
   });
 
   testWidgets('Settings exposes detailed stale cache as a separate opt-in', (

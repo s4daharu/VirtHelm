@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../core/offline_inventory.dart';
 import '../core/offline_overview.dart';
 import '../core/task_history_filter.dart';
+import 'cached_guests_panel.dart';
 import 'components.dart';
 import 'connect_page.dart';
 import 'connections_page.dart';
@@ -764,7 +765,7 @@ class _OverviewTab extends StatelessWidget {
             ]
           else if (cachedWorkloads != null)
             for (final guest in cachedWorkloads.rows) ...[
-              _OfflineGuestTile(guest: guest),
+              CachedGuestTile(guest: guest),
               const SizedBox(height: 8),
             ],
           if (totalPreviewCandidates == 0)
@@ -1085,35 +1086,6 @@ class _MetricCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _OfflineGuestTile extends StatelessWidget {
-  const _OfflineGuestTile({required this.guest});
-
-  final OfflineInventoryGuest guest;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    key: ValueKey('offline-guest-${guest.kind}-${guest.vmid}'),
-    child: ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      title: Text(guest.name),
-      subtitle: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'CACHED / NOT LIVE • '
-            '${guest.isTemplate ? 'TEMPLATE • ' : ''}'
-            '${guest.kind.toUpperCase()} • ${guest.vmid} • ${guest.node}',
-          ),
-          const SizedBox(height: 6),
-          StatusChip(status: guest.status, lastObserved: true),
-          const Text('Details and actions require a fresh live connection.'),
-        ],
-      ),
-    ),
-  );
 }
 
 class _GuestTile extends StatelessWidget {
@@ -1643,123 +1615,6 @@ class _GuestsTabState extends State<_GuestsTab> {
     super.dispose();
   }
 
-  List<OfflineInventoryGuest> _visibleOfflineGuests(
-    OfflineInventorySnapshot snapshot,
-  ) {
-    final needle = query.trim().toLowerCase();
-    final result = snapshot.guests.where((guest) {
-      if (needle.isEmpty) return true;
-      return guest.name.toLowerCase().contains(needle) ||
-          guest.vmid.toString().contains(needle) ||
-          guest.node.toLowerCase().contains(needle) ||
-          guest.kind.contains(needle);
-    }).toList();
-    result.sort((left, right) {
-      final byName = left.name.toLowerCase().compareTo(
-        right.name.toLowerCase(),
-      );
-      if (byName != 0) return byName;
-      final byVmid = left.vmid.compareTo(right.vmid);
-      if (byVmid != 0) return byVmid;
-      return left.node.compareTo(right.node);
-    });
-    return result;
-  }
-
-  Widget _buildOfflineInventory(
-    BuildContext context,
-    OfflineInventorySnapshot snapshot,
-  ) {
-    final guests = _visibleOfflineGuests(snapshot);
-    return RefreshIndicator(
-      onRefresh: widget.controller.refresh,
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const MessageCard(
-                    key: Key('offline-inventory-banner'),
-                    text:
-                        'CACHED / NOT LIVE • This is a last-known inventory list. '
-                        'Guest/node details, metrics, task reads and every server '
-                        'action remain unavailable until a fresh live refresh succeeds.',
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    key: const Key('offline-inventory-search'),
-                    controller: search,
-                    onChanged: (value) => setState(() => query = value),
-                    decoration: const InputDecoration(
-                      hintText: 'Search cached guest, VMID, node, or type',
-                      prefixIcon: Icon(Icons.search_rounded),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    spacing: 16,
-                    runSpacing: 8,
-                    children: [
-                      Text(
-                        '${guests.length} cached entries',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      Text(
-                        'Snapshot ${formatAge(snapshot.fetchedAt)} • max 24h',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (guests.isEmpty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: EmptyState(
-                icon: Icons.search_off_rounded,
-                title: query.trim().isEmpty
-                    ? 'No cached workloads'
-                    : 'No cached workloads found',
-                body: query.trim().isEmpty
-                    ? 'The last eligible live inventory contained no cached guest entries.'
-                    : 'Try another cached guest name, VMID, node, or type.',
-                action: query.trim().isEmpty
-                    ? null
-                    : TextButton(
-                        onPressed: () {
-                          search.clear();
-                          setState(() => query = '');
-                        },
-                        child: const Text('Clear search'),
-                      ),
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
-              sliver: SliverList.builder(
-                itemCount: guests.length,
-                itemBuilder: (context, index) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: _OfflineGuestTile(guest: guests[index]),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final inv = widget.controller.inventory;
@@ -1768,7 +1623,20 @@ class _GuestsTabState extends State<_GuestsTab> {
     if (cachedInventory != null) {
       _indexedSource = null;
       _guestIndex = null;
-      return _buildOfflineInventory(context, cachedInventory);
+      final id = controller.active?.id;
+      final generation = controller.connectionGeneration;
+      return CachedGuestsPanel(
+        key: ValueKey((controller, id, generation)),
+        snapshot: cachedInventory,
+        onRefresh: () async {
+          if (mounted &&
+              widget.controller == controller &&
+              controller.active?.id == id &&
+              controller.connectionGeneration == generation) {
+            await controller.refresh();
+          }
+        },
+      );
     }
     final source = (
       controller,
