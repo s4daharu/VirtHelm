@@ -15,6 +15,7 @@ import 'connect_page.dart';
 import 'connections_page.dart';
 import 'inventory_presentation.dart';
 import 'guest_page.dart';
+import 'home_workload_preview.dart';
 import 'incident_center_tab.dart';
 import 'lxc_create_page.dart';
 import 'node_browser_page.dart';
@@ -447,21 +448,31 @@ class _OverviewTab extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final profileId = controller.active?.id;
     final generation = controller.connectionGeneration;
+    final workloads = inv == null
+        ? null
+        : summarizeHomeGuests(
+            inv.guests,
+            isFavorite: controller.isGuestFavorite,
+          );
+    final cachedWorkloads = cachedInventory == null
+        ? null
+        : summarizeCachedHomeGuests(cachedInventory.guests);
     final countGuests =
-        inv?.guests.where((g) => !g.isTemplate).length ??
-        cached?.totalGuests ??
-        cachedInventory?.totalGuests ??
-        0;
+        workloads?.count ?? cached?.totalGuests ?? cachedWorkloads?.count ?? 0;
     final countRunning =
-        inv?.guests.where((g) => !g.isTemplate && g.isRunning).length ??
+        workloads?.running ??
         cached?.runningGuests ??
-        cachedInventory?.runningGuests ??
+        cachedWorkloads?.running ??
         0;
     final countStopped =
-        inv?.guests.where((g) => !g.isTemplate && g.isStopped).length ??
+        workloads?.stopped ??
         cached?.stoppedGuests ??
-        cachedInventory?.stoppedGuests ??
+        cachedWorkloads?.stopped ??
         0;
+    final previewCount =
+        workloads?.rows.length ?? cachedWorkloads?.rows.length ?? 0;
+    final totalPreviewCandidates = workloads?.count ?? cachedWorkloads?.count;
+    final previewClipped = previewCount < (totalPreviewCandidates ?? 0);
     final nodeOnline =
         inv?.nodes.where((n) => n.status == 'online').length ??
         cached?.onlineNodes ??
@@ -756,44 +767,52 @@ class _OverviewTab extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 22),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Expanded(
-                child: Text(
-                  'Workloads',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
-                ),
-              ),
-              TextButton(
-                onPressed: onOpenGuests,
-                child: const Text('View all'),
-              ),
-            ],
+          SectionHeading(
+            title: 'Workloads',
+            action: TextButton.icon(
+              key: const Key('browse-home-workloads'),
+              icon: const Icon(Icons.arrow_forward_rounded),
+              iconAlignment: IconAlignment.end,
+              onPressed: onOpenGuests,
+              label: const Text('Browse guests'),
+            ),
           ),
+          if (previewCount > 0 &&
+              (inv == null || !live || controller.refreshing || previewClipped))
+            Text(
+              [
+                if (inv == null)
+                  'Cached / not live'
+                else if (!live || controller.refreshing)
+                  'Last observed',
+                if (previewClipped)
+                  'Showing $previewCount of $totalPreviewCandidates visible workloads',
+              ].join(' • '),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           const SizedBox(height: 8),
-          if (inv != null)
-            for (final guest in inv.guests.take(5)) ...[
-              _GuestTile(guest: guest, controller: controller),
+          if (workloads != null)
+            for (final guest in workloads.rows) ...[
+              _GuestTile(
+                guest: guest,
+                controller: controller,
+                homePreview: true,
+              ),
               const SizedBox(height: 8),
             ]
-          else if (cachedInventory != null)
-            for (final guest in cachedInventory.guests.take(5)) ...[
+          else if (cachedWorkloads != null)
+            for (final guest in cachedWorkloads.rows) ...[
               _OfflineGuestTile(guest: guest),
               const SizedBox(height: 8),
             ],
-          if (inv != null && inv.guests.isEmpty)
-            const MessageCard(
-              text: 'No QEMU VMs or LXC containers are visible.',
+          if (totalPreviewCandidates == 0)
+            MessageCard(
+              text: inv == null
+                  ? 'No cached workloads. Templates are listed in Guests.'
+                  : 'No workloads in this snapshot. Browse guests to see templates.',
             )
-          else if (inv == null &&
-              cachedInventory != null &&
-              cachedInventory.guests.isEmpty)
-            const MessageCard(
-              text: 'No cached QEMU VMs or LXC containers were visible.',
-            ),
+          else if (totalPreviewCandidates == null)
+            const MessageCard(text: 'Connect to load the workload list.'),
         ],
       ),
     );
@@ -1035,34 +1054,35 @@ class _OfflineGuestTile extends StatelessWidget {
   Widget build(BuildContext context) => Card(
     key: ValueKey('offline-guest-${guest.kind}-${guest.vmid}'),
     child: ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      leading: CircleAvatar(
-        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
-        foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
-        child: Icon(
-          guest.kind == 'qemu'
-              ? Icons.computer_outlined
-              : Icons.view_in_ar_outlined,
-        ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      title: Text(guest.name),
+      subtitle: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'CACHED / NOT LIVE • '
+            '${guest.isTemplate ? 'TEMPLATE • ' : ''}'
+            '${guest.kind.toUpperCase()} • ${guest.vmid} • ${guest.node}',
+          ),
+          const SizedBox(height: 6),
+          StatusChip(status: guest.status, lastObserved: true),
+          const Text('Details and actions require a fresh live connection.'),
+        ],
       ),
-      title: Text(guest.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        'CACHED / NOT LIVE • '
-        '${guest.isTemplate ? 'TEMPLATE • ' : ''}'
-        '${guest.kind.toUpperCase()} • ${guest.vmid} • ${guest.node}\n'
-        'Details and actions require a fresh live connection.',
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: StatusChip(status: guest.status, lastObserved: true),
     ),
   );
 }
 
 class _GuestTile extends StatelessWidget {
-  const _GuestTile({required this.guest, required this.controller});
+  const _GuestTile({
+    required this.guest,
+    required this.controller,
+    this.homePreview = false,
+  });
   final Guest guest;
   final AppController controller;
+  final bool homePreview;
 
   Future<void> _toggleFavorite(BuildContext context, String profileId) async {
     try {
@@ -1080,7 +1100,9 @@ class _GuestTile extends StatelessWidget {
   Widget build(BuildContext context) {
     // Capture scope when this tile is rendered, not later when a route builds.
     final profileId = controller.active?.id;
-    final stacked = MediaQuery.textScalerOf(context).scale(14) >= 21;
+    final generation = controller.connectionGeneration;
+    final stacked =
+        homePreview || MediaQuery.textScalerOf(context).scale(14) >= 21;
     final favorite = IconButton(
       tooltip: controller.isGuestFavorite(guest)
           ? 'Remove from favorites'
@@ -1096,13 +1118,15 @@ class _GuestTile extends StatelessWidget {
     );
     final status = StatusChip(
       status: guest.status,
-      lastObserved: !controller.isInventoryFresh,
+      lastObserved:
+          !controller.isInventoryFresh ||
+          (homePreview && controller.refreshing),
     );
     final identity = Text(
       '${guest.isTemplate ? 'TEMPLATE • ' : ''}'
       '${guest.kind.toUpperCase()} • ${guest.vmid} • ${guest.node}'
-      '${guest.pool == null ? '' : '\nPool: ${guest.pool}'}'
-      '${guest.tags.isEmpty ? '' : '\nTags: ${guest.tags.join(', ')}'}',
+      '${homePreview || guest.pool == null ? '' : '\nPool: ${guest.pool}'}'
+      '${homePreview || guest.tags.isEmpty ? '' : '\nTags: ${guest.tags.join(', ')}'}',
       maxLines: stacked ? null : 3,
       overflow: stacked ? null : TextOverflow.ellipsis,
     );
@@ -1147,7 +1171,6 @@ class _GuestTile extends StatelessWidget {
         onTap: profileId == null
             ? null
             : () {
-                final generation = controller.connectionGeneration;
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => GuestPage(

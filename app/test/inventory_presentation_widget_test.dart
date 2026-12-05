@@ -533,6 +533,93 @@ void main() {
     },
   );
 
+  testWidgets('Home previews favorite workloads without mixing in templates', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _controller(DateTime.now);
+    const favorite = Guest(
+      node: 'lab-node',
+      vmid: 104,
+      kind: 'qemu',
+      name: 'A favorite workload with a long name',
+      status: 'running',
+    );
+    controller.inventory = Inventory(
+      nodes: const [_node],
+      guests: [
+        const Guest(
+          node: 'lab-node',
+          vmid: 100,
+          kind: 'qemu',
+          name: 'Only a template',
+          status: 'stopped',
+          isTemplate: true,
+        ),
+        for (var i = 101; i <= 103; i++)
+          Guest(
+            node: 'lab-node',
+            vmid: i,
+            kind: 'lxc',
+            name: 'Container $i',
+            status: 'stopped',
+          ),
+        favorite,
+      ],
+      fetchedAt: DateTime.now(),
+    );
+    await controller.repository.save(
+      controller.active!,
+      const ApiCredentials(
+        tokenId: 'test@pve!sample',
+        secret: 'fixture-secret',
+      ),
+    );
+    await controller.setGuestFavorite(favorite, true);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: ShellPage(controller: controller),
+      ),
+    );
+    final home = find.byKey(const Key('home-overview-list'));
+    final scroll = find
+        .descendant(of: home, matching: find.byType(Scrollable))
+        .first;
+    final browse = find.byKey(const Key('browse-home-workloads'));
+    await tester.scrollUntilVisible(browse, 220, scrollable: scroll);
+    await tester.pumpAndSettle();
+    final shown = find.descendant(of: home, matching: find.text(favorite.name));
+    await tester.scrollUntilVisible(shown, 150, scrollable: scroll);
+    expect(tester.widget<Text>(shown).maxLines, isNull);
+    expect(find.text('Showing 3 of 4 visible workloads'), findsOneWidget);
+    expect(
+      find.descendant(of: home, matching: find.text('Only a template')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: home, matching: find.text('Container 103')),
+      findsNothing,
+    );
+    await tester.ensureVisible(browse);
+    await tester.pumpAndSettle();
+    await tester.tap(browse);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      1,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('manual-refresh shell relabels inventory when it expires', (
     tester,
   ) async {

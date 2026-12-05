@@ -280,10 +280,16 @@ void main() {
 
     expect(find.textContaining('CACHED INVENTORY'), findsOneWidget);
 
-    final overviewList = find.byType(ListView).first;
-    await tester.drag(overviewList, const Offset(0, -750));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('offline-node-node-a')), findsOneWidget);
+    final home = find.byKey(const Key('home-overview-list'));
+    final scroll = find
+        .descendant(of: home, matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('offline-node-node-a')),
+      180,
+      scrollable: scroll,
+    );
+    await tester.pumpAndSettle();
     final cachedNodeTile = tester.widget<InkWell>(
       find.descendant(
         of: find.byKey(const ValueKey('offline-node-node-a')),
@@ -292,8 +298,12 @@ void main() {
     );
     expect(cachedNodeTile.onTap, isNull);
 
-    await tester.drag(overviewList, const Offset(0, -900));
-    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('offline-guest-qemu-101')),
+      180,
+      scrollable: scroll,
+    );
+    await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey('offline-guest-qemu-101')),
       findsOneWidget,
@@ -330,15 +340,23 @@ void main() {
     expect(find.byKey(const Key('offline-inventory-search')), findsOneWidget);
     expect(find.byKey(const Key('guest-create-qemu')), findsNothing);
     expect(find.byKey(const Key('guest-create-lxc')), findsNothing);
+    final search = find.byKey(const Key('offline-inventory-search'));
+    final scroll = find
+        .ancestor(of: search, matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('offline-guest-qemu-101')),
+      180,
+      scrollable: scroll,
+    );
+    await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey('offline-guest-qemu-101')),
       findsOneWidget,
     );
 
-    await tester.enterText(
-      find.byKey(const Key('offline-inventory-search')),
-      '202',
-    );
+    await tester.ensureVisible(search);
+    await tester.enterText(search, '202');
     await tester.pump();
     expect(find.byKey(const ValueKey('offline-guest-qemu-101')), findsNothing);
     expect(find.byKey(const ValueKey('offline-guest-lxc-202')), findsOneWidget);
