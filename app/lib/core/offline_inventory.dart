@@ -198,7 +198,7 @@ class OfflineInventorySnapshot {
       return null;
     }
     final age = (now ?? DateTime.now()).toUtc().difference(fetchedAt);
-    if (age.isNegative || age > maxAge) return null;
+    if (age.isNegative || age >= maxAge) return null;
 
     final nodes = <OfflineInventoryNode>[];
     final nodeNames = <String>{};

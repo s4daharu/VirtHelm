@@ -364,7 +364,13 @@ class ProfileRepository {
         !readProfiles().any((profile) => profile.id == profileId)) {
       return null;
     }
-    final raw = _prefs.get(_offlineCountsKey(profileId));
+    return _decodeOfflineOverview(
+      _prefs.get(_offlineCountsKey(profileId)),
+      now,
+    );
+  }
+
+  static OfflineOverview? _decodeOfflineOverview(Object? raw, DateTime? now) {
     if (raw is! String || raw.length > 512) return null;
     try {
       return OfflineOverview.fromJson(jsonDecode(raw), now: now);
@@ -430,7 +436,16 @@ class ProfileRepository {
         !readProfiles().any((profile) => profile.id == profileId)) {
       return null;
     }
-    final raw = _prefs.get(_offlineInventoryKey(profileId));
+    return _decodeOfflineInventory(
+      _prefs.get(_offlineInventoryKey(profileId)),
+      now,
+    );
+  }
+
+  static OfflineInventorySnapshot? _decodeOfflineInventory(
+    Object? raw,
+    DateTime? now,
+  ) {
     if (raw is! String || raw.length > maxOfflineInventorySerializedBytes) {
       return null;
     }
@@ -440,6 +455,38 @@ class ProfileRepository {
       return null;
     }
   }
+
+  /// Best-effort foreground maintenance of the two existing cache namespaces.
+  Future<void> pruneOfflineCaches(
+    DateTime Function() clock,
+  ) => _mutate(() async {
+    final profileIds = readProfiles().map((profile) => profile.id).toSet();
+    final now = clock();
+    // Inspect the current value inside the write queue. A refresh may have
+    // replaced an expired snapshot before this operation reached the queue.
+    for (final key in _prefs.getKeys()) {
+      final counts = key.startsWith(_offlineCountsPrefix);
+      final prefix = counts ? _offlineCountsPrefix : _offlineInventoryPrefix;
+      if (!key.startsWith(prefix)) continue;
+      final id = key.substring(prefix.length);
+      final consent = counts
+          ? offlineOverviewEnabled(id)
+          : offlineInventoryEnabled(id);
+      if (profileIds.contains(id) && consent) {
+        final raw = _prefs.get(key);
+        final valid = counts
+            ? _decodeOfflineOverview(raw, now) != null
+            : _decodeOfflineInventory(raw, now) != null;
+        if (valid) continue;
+      }
+      try {
+        await _prefs.remove(key);
+      } catch (_) {
+        // Reads already reject unusable records. A platform write failure must
+        // not block connection setup or cleanup of the other cache entries.
+      }
+    }
+  });
 
   Future<void> setOfflineInventoryEnabled(String profileId, bool value) =>
       _mutate(() async {

@@ -155,7 +155,8 @@
       "GET-only smoke testing against one PVE 9.2.26 server exercised HTTP schemas and actual gateway parsers, including server-side free/occupied VMID checks. No mutations were attempted; 8.4, restricted ACL, backend variants, physical-device and production gates remain open."
     ],
     "full_premium_scope_complete": false,
-    "current_flutter_tests_defined": 522,
+    "current_flutter_tests_defined": 524,
+    "offline_cache_retention_followup": "docs/159-implementation-offline-cache-retention.md",
     "offline_cache_expiry_followup": "docs/158-implementation-offline-cache-expiry.md",
     "offline_resource_details_followup": "docs/157-implementation-offline-resource-details.md",
     "mobile_storage_history_followup": "docs/156-implementation-mobile-storage-history.md",
@@ -754,7 +755,7 @@
     "privacy": "Stored fields are timestamp, node name/status, and guest name/VMID/QEMU-or-LXC type/node/status/template marker. Metrics, uptime, I/O, tags, pools, storage, configuration, snapshots, backups, permissions, task history/UPIDs/logs, endpoints, credentials and raw PVE responses are excluded.",
     "bounds": "Schema v1; maximum age 24 hours; maximum 256 nodes, 5000 guest rows and 512 KiB serialized payload. Control-character/oversized identities, duplicate node names/VMIDs, unknown versions, extra fields, future timestamps, malformed and expired records are rejected.",
     "consent": "Detailed inventory consent is separate from the existing counts-only offline overview and is off by default. Opt-out purges the detailed cache; profile edit/credential replacement, profile deletion and observed HTTP 401 also purge it.",
-    "safety": "Cached identities are never converted back into live Inventory. Cached node/guest cards have no tap handlers; cached Guests omits create, favorites, saved-view/filter editing and all detail/action routes. isInventoryFresh/isInventoryWriteSafe and every server read/mutation authorization remain live-session only.",
+    "safety": "Cached identities are never converted back into live Inventory. Cached node/guest cards can open display-only details; cached Guests omits create, favorites, live detail/action routes and saved-view editing. isInventoryFresh/isInventoryWriteSafe and every server read/mutation authorization remain live-session only.",
     "verification": "Exact-head PR run 43164552217 passed repository source/docs checks, generated Android checks, pinned Dart formatting, flutter analyze --fatal-infos, 403 Flutter runtime tests and debug APK compilation. Model/repository/controller/widget regressions cover allowlist serialization, expiry/corruption/ambiguity rejection, consent/purge, live snapshot save/erase, non-interactive cached Home cards, dedicated cached Guests search and the separate Settings opt-in. Physical-device process-death/radio/VPN/storage inspection remains a release gate.",
     "report": "docs/102-implementation-offline-stale-inventory.md",
     "deferred": "physical-device process-death/radio/VPN/storage inspection, persistent node/guest detail/metrics/config/storage/task caches, PVE 8.4/9.2 ACL fixture matrix, production signing/device verification and independent security review"

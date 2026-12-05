@@ -141,6 +141,7 @@ class AppController extends ChangeNotifier {
         _cachedInventory = null;
       }
       _scheduleOfflineCacheExpiry();
+      unawaited(repository.pruneOfflineCaches(_inventoryClock));
       _notify();
     });
   }
@@ -1438,6 +1439,7 @@ class AppController extends ChangeNotifier {
         _incidentNotifier.setLockScreenPrivacy(notificationLockScreenPrivacy),
       );
       profiles = repository.readProfiles();
+      unawaited(repository.pruneOfflineCaches(_inventoryClock));
       final selected = repository.activeId;
       if (selected != null) {
         final matches = profiles.where((profile) => profile.id == selected);
@@ -4317,6 +4319,7 @@ class AppController extends ChangeNotifier {
       if (resumed) {
         _scheduleInventoryExpiry();
         _scheduleOfflineCacheExpiry();
+        unawaited(repository.pruneOfflineCaches(_inventoryClock));
         _notify();
       }
       if (resumed && deviceNetworkState != DeviceNetworkState.unavailable) {

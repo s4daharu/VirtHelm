@@ -263,15 +263,93 @@ void main() {
     },
   );
 
+  test(
+    'foreground startup and resume prune both caches without a network',
+    () async {
+      var now = DateTime.now().toUtc();
+      final prefs = await SharedPreferences.getInstance();
+      final repo = ProfileRepository(prefs, _Vault());
+      await repo.save(profile, credentials);
+      await repo.setActive(profile.id);
+      await repo.setOfflineInventoryEnabled(profile.id, true);
+      await repo.setOfflineOverviewEnabled(profile.id, true);
+
+      final inventory = liveInventory(now.subtract(const Duration(days: 1)));
+      final details = OfflineInventorySnapshot.fromInventory(inventory)!;
+      final counts = OfflineOverview.fromInventory(inventory);
+      const inventoryKey = 'offline_inventory_v1:lab';
+      const countsKey = 'offline_counts_v1:lab';
+      // Seed past-process values directly rather than going through current save
+      // guards. Exact-boundary entries must not appear during a fresh launch.
+      await prefs.setString(inventoryKey, jsonEncode(details.toJson()));
+      await prefs.setString(countsKey, jsonEncode(counts.toJson()));
+      final controller = AppController(
+        repository: repo,
+        gatewayFactory: (_, _) => throw StateError('No network expected'),
+        inventoryClock: () => now,
+      );
+      addTearDown(controller.dispose);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      await controller.initialize();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.active?.id, profile.id);
+      expect(controller.cachedInventory, isNull);
+      expect(prefs.get(inventoryKey), isNull);
+      expect(prefs.get(countsKey), isNotNull);
+
+      controller.setForeground(false);
+      now = inventory.fetchedAt.add(OfflineOverview.maxAge);
+      controller.setForeground(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.cachedOverview, isNull);
+      expect(prefs.get(countsKey), isNull);
+      expect(repo.offlineInventoryEnabled(profile.id), isTrue);
+      expect(repo.offlineOverviewEnabled(profile.id), isTrue);
+      expect(controller.isInventoryWriteSafe, isFalse);
+    },
+  );
+
+  test(
+    'pruning preserves a queued refresh and unrelated preferences',
+    () async {
+      final now = DateTime.now().toUtc();
+      final prefs = await SharedPreferences.getInstance();
+      final repo = ProfileRepository(prefs, _Vault());
+      const inventoryKey = 'offline_inventory_v1:lab';
+      const countsKey = 'offline_counts_v1:lab';
+      const orphanKey = 'offline_counts_v1:removed';
+      const untouchedKey = 'ui_test_setting';
+      await repo.save(profile, credentials);
+      await repo.setOfflineInventoryEnabled(profile.id, true);
+      await repo.setOfflineOverviewEnabled(profile.id, true);
+      await prefs.setString(inventoryKey, '{malformed');
+      await prefs.setBool(countsKey, true);
+      await prefs.setString(orphanKey, '{}');
+      await prefs.setString(untouchedKey, 'keep');
+      final fresh = OfflineInventorySnapshot.fromInventory(liveInventory(now))!;
+
+      final save = repo.saveOfflineInventory(profile.id, fresh);
+      final sweep = repo.pruneOfflineCaches(() => now);
+      await Future.wait([save, sweep]);
+      expect(repo.readOfflineInventory(profile.id, now: now)?.guests.length, 2);
+      expect(prefs.get(countsKey), isNull);
+      expect(prefs.get(orphanKey), isNull);
+      expect(prefs.get(untouchedKey), 'keep');
+      expect(repo.offlineOverviewEnabled(profile.id), isTrue);
+    },
+  );
+
   testWidgets(
     'open Home stops showing identities and then counts at their deadlines',
     (tester) async {
       var now = DateTime.utc(2026, 12, 5, 9);
+      final prefs = await SharedPreferences.getInstance();
+      final repo = ProfileRepository(prefs, _Vault());
+      await repo.save(profile, credentials);
+      await repo.setOfflineInventoryEnabled(profile.id, true);
+      await repo.setOfflineOverviewEnabled(profile.id, true);
       final controller = AppController(
-        repository: ProfileRepository(
-          await SharedPreferences.getInstance(),
-          _Vault(),
-        ),
+        repository: repo,
         inventoryClock: () => now,
       );
       addTearDown(controller.dispose);
@@ -291,6 +369,16 @@ void main() {
           now.subtract(OfflineOverview.maxAge - const Duration(seconds: 8)),
         ),
       );
+      const inventoryKey = 'offline_inventory_v1:lab';
+      const countsKey = 'offline_counts_v1:lab';
+      await prefs.setString(
+        inventoryKey,
+        jsonEncode(controller.cachedInventory!.toJson()),
+      );
+      await prefs.setString(
+        countsKey,
+        jsonEncode(controller.cachedOverview!.toJson()),
+      );
       await tester.pumpWidget(
         MaterialApp(
           home: AnimatedBuilder(
@@ -305,6 +393,8 @@ void main() {
       now = now.add(const Duration(seconds: 4));
       await tester.pump(const Duration(seconds: 4));
       expect(controller.cachedInventory, isNull);
+      expect(prefs.get(inventoryKey), isNull);
+      expect(prefs.get(countsKey), isNotNull);
       expect(find.text('CACHED INVENTORY'), findsNothing);
       expect(find.text('CACHED COUNTS'), findsOneWidget);
       expect(find.text('private-vm'), findsNothing);
@@ -312,6 +402,7 @@ void main() {
       now = now.add(const Duration(seconds: 4));
       await tester.pump(const Duration(seconds: 4));
       expect(controller.cachedOverview, isNull);
+      expect(prefs.get(countsKey), isNull);
       expect(find.text('CACHED COUNTS'), findsNothing);
       expect(find.text('No live inventory'), findsOneWidget);
     },

@@ -78,7 +78,7 @@ class OfflineOverview {
         isUtc: true,
       );
       final age = (now ?? DateTime.now()).difference(fetchedAt);
-      if (age.isNegative || age > maxAge) return null;
+      if (age.isNegative || age >= maxAge) return null;
       return OfflineOverview(
         fetchedAt: fetchedAt,
         totalNodes: totalNodes,
