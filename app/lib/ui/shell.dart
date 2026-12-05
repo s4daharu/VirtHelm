@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../core/offline_inventory.dart';
 import '../core/offline_overview.dart';
 import '../core/task_history_filter.dart';
+import 'backup_schedules_page.dart';
 import 'cached_guests_panel.dart';
 import 'cached_resource_details.dart';
 import 'components.dart';
@@ -591,6 +592,27 @@ class _OverviewTab extends StatelessWidget {
             _OverviewIncidentSummary(
               controller: controller,
               onTap: onOpenIncidents,
+            ),
+          ],
+          if (controller.backupScheduleSession case final session?) ...[
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              key: const Key('open-backup-schedules'),
+              onPressed: () {
+                if (controller.backupScheduleSession != session) return;
+                unawaited(
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => BackupSchedulesPage(
+                        controller: controller,
+                        session: session,
+                      ),
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.event_repeat_outlined),
+              label: const Text('Backup schedules'),
             ),
           ],
           const SizedBox(height: 24),

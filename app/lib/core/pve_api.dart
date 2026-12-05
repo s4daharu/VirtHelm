@@ -4,7 +4,12 @@ import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
+import 'backup_schedule.dart';
 import 'models.dart';
+
+abstract class BackupScheduleGateway {
+  Future<BackupScheduleInventory> backupSchedules();
+}
 
 abstract class GuestPermissionGateway {
   Future<GuestPermissionSnapshot> guestPermissions(Guest guest);
@@ -108,6 +113,7 @@ typedef GatewayFactory =
 class DioPveGateway
     implements
         PveGateway,
+        BackupScheduleGateway,
         GuestPermissionGateway,
         GuestBackupGateway,
         GuestSnapshotCreateGateway,
@@ -348,6 +354,20 @@ class DioPveGateway
         transportFailure: transportFailure,
       );
     }
+  }
+
+  @override
+  Future<BackupScheduleInventory> backupSchedules() async {
+    final raw = await _request('/cluster/backup');
+    if (raw is! List) {
+      throw const PveFailure(
+        'Proxmox returned an invalid backup schedule list.',
+      );
+    }
+    return BackupScheduleInventory.fromRows(
+      raw,
+      fetchedAt: DateTime.now().toUtc(),
+    );
   }
 
   @override

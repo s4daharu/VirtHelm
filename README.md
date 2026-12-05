@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.118 [keeps offline snapshots scoped to the current connection](docs/161-implementation-offline-session-fencing.md). Delayed reads from an old session cannot restore a cleared cache after a profile or credential change.
+VirtHelm 0.1.119 adds [read-only cluster backup schedules](docs/162-implementation-cluster-backup-schedules.md) from Home. See configured jobs, storage and reported retention overrides without editing or starting anything.
 
 VirtHelm 0.1.114 adds [read-only cached Guest and Node details](docs/157-implementation-offline-resource-details.md) for opted-in connections. Open last-observed identities and workload context without live requests or new cached data.
 

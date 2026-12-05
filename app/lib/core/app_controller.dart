@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'alert_rules.dart';
 import 'app_preferences.dart';
+import 'backup_schedule.dart';
 import 'background_checks.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
@@ -18,6 +19,14 @@ import 'offline_inventory.dart';
 import 'offline_overview.dart';
 import 'profile_repository.dart';
 import 'pve_api.dart';
+
+typedef BackupScheduleSession = ({
+  String profileId,
+  int generation,
+  int networkEpoch,
+  int authEpoch,
+  Object configuration,
+});
 
 enum _GuestSnapshotLifecycleAction { delete, rollback }
 
@@ -499,6 +508,49 @@ class AppController extends ChangeNotifier {
 
   /// Identifies the active connection session, even across reconnects.
   int get connectionGeneration => _generation;
+
+  BackupScheduleSession? get backupScheduleSession {
+    final profileId = active?.id;
+    final configuration = _offlineCacheScope;
+    if (_disposed ||
+        !_gatewayValidated ||
+        _requiresRecovery ||
+        _gateway is! BackupScheduleGateway ||
+        deviceNetworkState == DeviceNetworkState.unavailable ||
+        message != null ||
+        profileId == null ||
+        configuration == null ||
+        !identical(configuration, repository.offlineCacheScope(profileId))) {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      generation: _generation,
+      networkEpoch: _networkEpoch,
+      authEpoch: _offlineAuthEpoch,
+      configuration: configuration,
+    );
+  }
+
+  Future<BackupScheduleInventory?> inspectBackupSchedules(
+    BackupScheduleSession session,
+  ) async {
+    final gateway = _gateway;
+    if (gateway is! BackupScheduleGateway || backupScheduleSession != session) {
+      return null;
+    }
+    try {
+      final result = await (gateway as BackupScheduleGateway).backupSchedules();
+      return backupScheduleSession == session ? result : null;
+    } on PveFailure catch (failure) {
+      if (backupScheduleSession != session) return null;
+      if (failure.status == 401) {
+        await _recordAuthenticatedReadLoss(session.generation, failure.message);
+        return null;
+      }
+      rethrow;
+    }
+  }
 
   Future<TaskInspection?> inspectTask({
     required String profileId,

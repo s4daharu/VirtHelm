@@ -1,0 +1,249 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/app_controller.dart';
+import '../core/backup_schedule.dart';
+import '../core/models.dart';
+import 'components.dart';
+
+class BackupSchedulesPage extends StatefulWidget {
+  const BackupSchedulesPage({
+    super.key,
+    required this.controller,
+    required this.session,
+  });
+
+  final AppController controller;
+  final BackupScheduleSession session;
+
+  @override
+  State<BackupSchedulesPage> createState() => _BackupSchedulesPageState();
+}
+
+class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
+  BackupScheduleInventory? _inventory;
+  String? _error;
+  bool _loading = false;
+  bool _invalidated = false;
+
+  bool get _current =>
+      !_invalidated &&
+      widget.controller.backupScheduleSession == widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_checkSession);
+    unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_checkSession);
+    super.dispose();
+  }
+
+  void _checkSession() {
+    if (_current || _invalidated || !mounted) return;
+    setState(() {
+      _invalidated = true;
+      _inventory = null;
+      _error = null;
+      _loading = false;
+    });
+  }
+
+  Future<void> _load() async {
+    if (!_current || _loading) return;
+    setState(() {
+      _loading = true;
+      _inventory = null;
+      _error = null;
+    });
+    BackupScheduleInventory? result;
+    String? error;
+    try {
+      result = await widget.controller.inspectBackupSchedules(widget.session);
+      if (result == null) error = 'Schedules are no longer available.';
+    } on PveFailure catch (failure) {
+      error = failure.status == 403
+          ? 'This token cannot read cluster backup schedules. Proxmox requires Sys.Audit on /.'
+          : 'Could not read backup schedules from Proxmox.';
+    } catch (_) {
+      error = 'Could not read backup schedules from Proxmox.';
+    }
+    if (!mounted || !_current) return;
+    setState(() {
+      _inventory = result;
+      _error = error;
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _current;
+    final inventory = current ? _inventory : null;
+    final compactTitle = MediaQuery.textScalerOf(context).scale(20) >= 30;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(compactTitle ? 'Schedules' : 'Backup schedules'),
+        actions: [
+          IconButton(
+            tooltip: 'Reload backup schedules',
+            onPressed: current && !_loading ? () => unawaited(_load()) : null,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: CustomScrollView(
+            key: const Key('backup-schedule-list'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SectionHeading(
+                        title: 'Cluster jobs',
+                        trailing: 'READ ONLY',
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Schedules don’t prove guest coverage, backup success, or a tested restore.',
+                      ),
+                      const SizedBox(height: 12),
+                      if (!current)
+                        const MessageCard(
+                          text:
+                              'This connection is no longer available here. Check it on Home, then reopen backup schedules.',
+                        )
+                      else if (_loading)
+                        const LinearProgressIndicator(
+                          semanticsLabel: 'Reading backup schedules',
+                        )
+                      else if (_error != null)
+                        MessageCard(text: _error!)
+                      else if (inventory != null) ...[
+                        Text(
+                          'Read ${_timestamp(context, inventory.fetchedAt)}',
+                        ),
+                        if (inventory.truncated)
+                          const MessageCard(
+                            text:
+                                'Only the first ${BackupScheduleInventory.maxRows} jobs returned by Proxmox were checked.',
+                          ),
+                        if (inventory.skipped > 0)
+                          MessageCard(
+                            text:
+                                '${inventory.skipped} duplicate or unreadable job entries were omitted.',
+                          ),
+                        if (inventory.rows.isEmpty)
+                          MessageCard(
+                            text: inventory.truncated || inventory.skipped > 0
+                                ? 'No readable jobs in this response.'
+                                : 'Proxmox returned no configured jobs.',
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              if (inventory != null)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  sliver: SliverList.builder(
+                    itemCount: inventory.rows.length,
+                    itemBuilder: (context, index) =>
+                        _ScheduleCard(job: inventory.rows[index]),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _timestamp(BuildContext context, DateTime timestamp) {
+  final local = timestamp.toLocal();
+  final locale = MaterialLocalizations.of(context);
+  return '${locale.formatMediumDate(local)}, '
+      '${locale.formatTimeOfDay(TimeOfDay.fromDateTime(local), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))} (local)';
+}
+
+class _ScheduleCard extends StatelessWidget {
+  const _ScheduleCard({required this.job});
+
+  final BackupSchedule job;
+
+  String get _targets => switch (job.targets) {
+    BackupScheduleTargets.all => 'All guests in scope',
+    BackupScheduleTargets.allExcept => 'All guests with exclusions',
+    BackupScheduleTargets.selected => 'Selected guests',
+    BackupScheduleTargets.pool => 'Pool-based selection',
+    BackupScheduleTargets.unknown => 'Not reported or unreadable',
+  };
+
+  String get _retention {
+    final status = job.retentionKind;
+    if (status == BackupRetentionKind.notReported) {
+      return 'No job override reported';
+    }
+    if (status == BackupRetentionKind.unreadable) {
+      return 'Not readable for this job';
+    }
+    if (job.retention['keep-all'] == 1) return 'Keep all backups';
+    const labels = {
+      'keep-last': 'last',
+      'keep-hourly': 'hourly',
+      'keep-daily': 'daily',
+      'keep-weekly': 'weekly',
+      'keep-monthly': 'monthly',
+      'keep-yearly': 'yearly',
+    };
+    return [
+      for (final entry in labels.entries)
+        if ((job.retention[entry.key] ?? 0) > 0)
+          '${job.retention[entry.key]} ${entry.value}',
+    ].join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = job.enabled;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(job.id, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(switch (enabled) {
+              true => 'Enabled',
+              false => 'Disabled',
+              null => 'Enabled state not reported',
+            }),
+            const SizedBox(height: 8),
+            Text('Schedule: ${job.schedule ?? 'Not reported'}'),
+            if (job.nextRun case final next?)
+              Text('Server estimate: ${_timestamp(context, next)}'),
+            Text('Node restriction: ${job.node ?? 'Not reported'}'),
+            Text('Storage: ${job.storage ?? 'Not reported'}'),
+            Text('Targets: $_targets'),
+            Text('Retention override: $_retention'),
+          ],
+        ),
+      ),
+    );
+  }
+}
