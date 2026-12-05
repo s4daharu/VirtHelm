@@ -26,6 +26,7 @@ import 'offline_overview.dart';
 import 'profile_repository.dart';
 import 'pve_api.dart';
 import 'sdn_inventory.dart';
+import 'zfs_pools.dart';
 
 typedef ReadConnectionSession = ({
   String profileId,
@@ -707,6 +708,45 @@ class AppController extends ChangeNotifier {
       return sdnInventorySession == session ? result : null;
     } on PveFailure catch (error) {
       if (sdnInventorySession != session) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  ReadConnectionSession? zfsPoolSession(String node) {
+    final session = _validatedReadSession;
+    if (session == null ||
+        _gateway is! ZfsPoolGateway ||
+        !isInventoryFresh ||
+        inventoryWarning != null ||
+        !ZfsPoolList.isNodeName(node)) {
+      return null;
+    }
+    final matches = inventory!.nodes
+        .where((candidate) => candidate.name == node)
+        .take(2)
+        .toList();
+    return matches.length == 1 && matches.single.status == 'online'
+        ? session
+        : null;
+  }
+
+  Future<ZfsPoolList?> inspectZfsPools(
+    ReadConnectionSession session,
+    String node,
+  ) async {
+    final gateway = _gateway;
+    if (gateway is! ZfsPoolGateway || zfsPoolSession(node) != session) {
+      return null;
+    }
+    try {
+      final result = await (gateway as ZfsPoolGateway).zfsPools(node);
+      return zfsPoolSession(node) == session ? result : null;
+    } on PveFailure catch (error) {
+      if (zfsPoolSession(node) != session) return null;
       if (error.status == 401) {
         await _recordAuthenticatedReadLoss(session.generation, error.message);
         return null;

@@ -10,6 +10,11 @@ import 'cluster_status.dart';
 import 'ha_status.dart';
 import 'models.dart';
 import 'sdn_inventory.dart';
+import 'zfs_pools.dart';
+
+abstract class ZfsPoolGateway {
+  Future<ZfsPoolList> zfsPools(String node);
+}
 
 abstract class SdnInventoryGateway {
   Future<SdnInventoryList> sdnInventoryList(
@@ -144,6 +149,7 @@ class DioPveGateway
         HaStatusGateway,
         CephStatusGateway,
         SdnInventoryGateway,
+        ZfsPoolGateway,
         BackupScheduleGateway,
         GuestPermissionGateway,
         GuestBackupGateway,
@@ -385,6 +391,20 @@ class DioPveGateway
         transportFailure: transportFailure,
       );
     }
+  }
+
+  @override
+  Future<ZfsPoolList> zfsPools(String node) async {
+    if (!ZfsPoolList.isNodeName(node)) {
+      throw const PveFailure('Invalid node name.');
+    }
+    final response = await _request(
+      '/nodes/${Uri.encodeComponent(node)}/disks/zfs',
+    );
+    if (response is! List) {
+      throw const PveFailure('Proxmox returned an invalid ZFS pool list.');
+    }
+    return ZfsPoolList.fromRows(response);
   }
 
   @override

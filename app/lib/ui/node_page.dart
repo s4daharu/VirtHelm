@@ -8,6 +8,7 @@ import 'history_comparison_ui.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'theme.dart';
+import 'zfs_pool_page.dart';
 
 class NodePage extends StatefulWidget {
   const NodePage({
@@ -423,6 +424,28 @@ class _NodePageState extends State<NodePage> {
           ),
         ),
       ),
+      if (node != null)
+        if (widget.controller.zfsPoolSession(node.name) case final session?)
+          OutlinedButton.icon(
+            key: const Key('open-zfs-pools'),
+            icon: const Icon(Icons.storage_outlined),
+            label: const Text('ZFS pools'),
+            onPressed: () {
+              if (!_currentSession ||
+                  widget.controller.zfsPoolSession(node.name) != session) {
+                return;
+              }
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => ZfsPoolPage(
+                    controller: widget.controller,
+                    session: session,
+                    node: node.name,
+                  ),
+                ),
+              );
+            },
+          ),
       const SizedBox(height: 22),
       Text(
         widget.controller.utilizationLabel(hasTarget: node != null),

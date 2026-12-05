@@ -18,6 +18,8 @@ import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
 import 'package:virthelm/core/sdn_inventory.dart';
+import 'package:virthelm/core/zfs_pools.dart';
+import 'package:virthelm/ui/node_page.dart';
 import 'package:virthelm/ui/connections_page.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/shell.dart';
@@ -185,6 +187,18 @@ class _SdnObservationGateway extends _ClusterObservationGateway
     sdnReads.add(kind);
     sdnModes.add(mode);
     return sdnReader(kind);
+  }
+}
+
+class _ZfsObservationGateway extends _BackupScanGateway
+    implements ZfsPoolGateway {
+  final zfsReads = <String>[];
+  late FutureOr<ZfsPoolList> Function() zfsReader;
+
+  @override
+  Future<ZfsPoolList> zfsPools(String node) async {
+    zfsReads.add(node);
+    return zfsReader();
   }
 }
 
@@ -4155,6 +4169,62 @@ void main() {
     expect(gateway.submissions + gateway.backupSubmissions, 0);
     controller.setForeground(false);
   });
+
+  testWidgets(
+    'ZFS is explicit, node-scoped and clears late data on network loss',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final status = ZfsPoolList.fromRows([
+        {'name': 'tank', 'health': 'DEGRADED', 'size': 200, 'alloc': 50},
+      ]);
+      final late = Completer<ZfsPoolList>();
+      final gateway = _ZfsObservationGateway();
+      gateway.zfsReader = () =>
+          gateway.zfsReads.length == 1 ? status : late.future;
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.single;
+      expect(controller.zfsPoolSession('another-node'), isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.zfsReads, isEmpty);
+      await tester.tap(find.byKey(const Key('open-zfs-pools')));
+      await tester.pumpAndSettle();
+      expect(gateway.zfsReads, [node.name]);
+      expect(find.text('Reported health: DEGRADED'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('Reload ZFS pools'));
+      await tester.pump();
+      expect(gateway.zfsReads, [node.name, node.name]);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      late.complete(status);
+      await tester.pumpAndSettle();
+      expect(find.text('tank'), findsNothing);
+      expect(
+        find.textContaining('This node is no longer current'),
+        findsOneWidget,
+      );
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      controller.setForeground(false);
+    },
+  );
 
   test('cache never appears for TLS or authentication errors', () async {
     final prefs = await SharedPreferences.getInstance();
