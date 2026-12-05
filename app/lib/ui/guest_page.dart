@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
@@ -5,6 +7,7 @@ import '../core/app_controller.dart';
 import '../core/guest_history_comparison.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'guest_backup_overview_page.dart';
 import 'history_comparison_ui.dart';
 import 'inventory_presentation.dart';
 import 'operation_review_dialog.dart';
@@ -3551,6 +3554,13 @@ class _GuestPageState extends State<GuestPage> {
       backupTasks: backupTasks,
     );
     final scheme = Theme.of(context).colorScheme;
+    final scanScope = guest == null || !_currentSession
+        ? null
+        : widget.controller.guestBackupScanScope(
+            profileId: widget.profileId,
+            generation: widget.generation,
+            guest: guest,
+          );
     return [
       Card(
         key: const Key('guest-backup-validation-confidence'),
@@ -3638,6 +3648,40 @@ class _GuestPageState extends State<GuestPage> {
           ),
         ),
       ),
+      const SizedBox(height: 12),
+      if (guest != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            key: const Key('compare-guest-backup-storage'),
+            onPressed: scanScope == null
+                ? null
+                : () {
+                    if (!widget.controller.isGuestBackupScanCurrent(
+                      scanScope,
+                    )) {
+                      return;
+                    }
+                    unawaited(
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => GuestBackupOverviewPage(
+                            controller: widget.controller,
+                            scope: scanScope,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+            icon: const Icon(Icons.storage_outlined),
+            label: const Text('Compare backup storage'),
+          ),
+        ),
+      if (guest != null && scanScope == null)
+        Text(
+          'Needs a fresh guest inventory and visible backup storage.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
       const SizedBox(height: 22),
       Text(
         'Recent backup tasks',

@@ -7,12 +7,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/app_preferences.dart';
 import 'package:virthelm/core/device_connectivity.dart';
+import 'package:virthelm/core/guest_backup_overview.dart';
 import 'package:virthelm/core/guest_saved_view.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/shell.dart';
+
+import 'support/recovery_navigation.dart';
 
 class _Vault implements CredentialVault {
   final Map<String, ApiCredentials> values = {};
@@ -95,6 +99,79 @@ class _PausedOfflineRepository extends ProfileRepository {
     await resume.future;
   }
 }
+
+class _BackupScanGateway extends _Gateway {
+  final checked = <String>[];
+  FutureOr<GuestBackupArchiveInventory> Function(Guest, String)? respond;
+
+  @override
+  Future<GuestBackupArchiveInventory> guestBackupArchives(
+    Guest guest,
+    String storage,
+  ) async {
+    checked.add(storage);
+    final response = respond;
+    if (response != null) return response(guest, storage);
+    return GuestBackupArchiveInventory(storage: storage, archives: []);
+  }
+}
+
+StoragePool _backupScanStorage(
+  String id, {
+  String node = 'pve1',
+  bool? active = true,
+  bool enabled = true,
+}) => StoragePool(
+  node: node,
+  id: id,
+  type: 'dir',
+  enabled: enabled,
+  active: active,
+  contentTypes: const ['backup'],
+);
+
+GuestBackupArchive _comparisonArchive(
+  Guest guest,
+  String storage,
+  DateTime? time, {
+  String name = 'fixture',
+}) => GuestBackupArchive(
+  node: guest.node,
+  kind: guest.kind,
+  vmid: guest.vmid,
+  storage: storage,
+  volid: '$storage:backup/$name',
+  createdAt: time,
+);
+
+Future<AppController> _backupScanController(_BackupScanGateway gateway) async {
+  final repo = ProfileRepository(
+    await SharedPreferences.getInstance(),
+    _Vault(),
+  );
+  await repo.save(
+    const ConnectionProfile(
+      id: 'scan-lab',
+      name: 'Scan lab',
+      endpoint: 'https://scan.example:8006',
+    ),
+    const ApiCredentials(tokenId: 'audit@pve!test', secret: 'synthetic'),
+  );
+  final controller = AppController(
+    repository: repo,
+    gatewayFactory: (profile, credentials) => gateway,
+  );
+  addTearDown(controller.dispose);
+  await controller.initialize();
+  return controller;
+}
+
+GuestBackupScanScope _scanScope(AppController controller) =>
+    controller.guestBackupScanScope(
+      profileId: controller.active!.id,
+      generation: controller.connectionGeneration,
+      guest: controller.inventory!.guests.single,
+    )!;
 
 class _Gateway
     implements
@@ -3239,6 +3316,204 @@ void main() {
       await controller.activate(profile);
       expect(repo.readOfflineOverview(profile.id), isNotNull);
       expect(repo.readOfflineInventory(profile.id), isNotNull);
+    },
+  );
+
+  test(
+    'guest backup comparison bounds reads and distinguishes partial sources',
+    () async {
+      final gateway = _BackupScanGateway()
+        ..storageResult = ReadCollection(
+          values: [
+            for (final name in ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+              _backupScanStorage(name),
+            _backupScanStorage('other-node', node: 'pve2'),
+            _backupScanStorage('disabled', enabled: false),
+            _backupScanStorage('unknown', active: null),
+            _backupScanStorage('duplicate'),
+            _backupScanStorage('duplicate'),
+          ],
+        );
+      final earlier = DateTime.utc(2026, 11, 1);
+      final newer = DateTime.utc(2026, 11, 8);
+      final stillNewer = DateTime.utc(2026, 11, 10);
+      gateway.respond = (guest, storage) {
+        if (storage == 'a') {
+          throw const PveFailure('Denied.', status: 403);
+        }
+        return GuestBackupArchiveInventory(
+          storage: storage,
+          ignoredRecords: storage == 'd' ? 1 : 0,
+          archives: [
+            if (storage == 'b') _comparisonArchive(guest, storage, earlier),
+            if (storage == 'c' || storage == 'e')
+              _comparisonArchive(guest, storage, newer),
+            if (storage == 'd') ...[
+              _comparisonArchive(guest, storage, stillNewer, name: 'same'),
+              _comparisonArchive(guest, storage, earlier, name: 'same'),
+              _comparisonArchive(guest, storage, null, name: 'undated'),
+              _comparisonArchive(
+                guest,
+                storage,
+                DateTime.utc(2099),
+                name: 'future',
+              ),
+            ],
+          ],
+        );
+      };
+      final controller = await _backupScanController(gateway);
+      final scope = _scanScope(controller);
+      final result = (await controller.inspectGuestBackupOverview(scope))!;
+      expect(gateway.checked, ['a', 'b', 'c', 'd', 'e', 'f']);
+      expect(result.eligibleCount, 7);
+      expect(result.uncheckedCount, 1);
+      expect(result.discoveryLimited, isTrue);
+      expect(result.partial, isTrue);
+      expect(result.newestVisible.map((check) => check.storage), ['c', 'e']);
+      expect(result.checks[0].status, BackupStorageCheckStatus.denied);
+      expect(result.checks[3].status, BackupStorageCheckStatus.partial);
+      expect(result.checks[3].latestAt, isNull);
+      expect(result.checks[5].hasMatchingArchive, isFalse);
+      expect(gateway.backupSubmissions, 0);
+      expect(gateway.submissions, 0);
+
+      gateway.respond = (_, _) =>
+          throw const PveFailure('Denied.', status: 403);
+      final denied = (await controller.inspectGuestBackupOverview(scope))!;
+      expect(denied.hasReadableResponse, isFalse);
+      expect(denied.newestVisible, isEmpty);
+      expect(denied.partial, isTrue);
+    },
+  );
+
+  test(
+    'network loss discards the in-flight pair and prevents later storage reads',
+    () async {
+      final gateway = _BackupScanGateway()
+        ..storageResult = ReadCollection(
+          values: [
+            for (final name in ['a', 'b', 'c']) _backupScanStorage(name),
+          ],
+        );
+      final controller = await _backupScanController(gateway);
+      final first = Completer<GuestBackupArchiveInventory>();
+      final second = Completer<GuestBackupArchiveInventory>();
+      gateway.respond = (_, storage) =>
+          storage == 'a' ? first.future : second.future;
+      final scope = _scanScope(controller);
+      final checking = controller.inspectGuestBackupOverview(scope);
+      expect(gateway.checked, ['a', 'b']);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      first.complete(
+        const GuestBackupArchiveInventory(storage: 'a', archives: []),
+      );
+      second.complete(
+        const GuestBackupArchiveInventory(storage: 'b', archives: []),
+      );
+      expect(await checking, isNull);
+      expect(gateway.checked, ['a', 'b']);
+      expect(controller.isGuestBackupScanCurrent(scope), isFalse);
+    },
+  );
+
+  test(
+    'authentication rejection ends the backup comparison before the next pair',
+    () async {
+      final gateway = _BackupScanGateway()
+        ..storageResult = ReadCollection(
+          values: [
+            for (final name in ['a', 'b', 'c']) _backupScanStorage(name),
+          ],
+        )
+        ..respond = (_, storage) {
+          if (storage == 'a') {
+            throw const PveFailure('Authentication rejected.', status: 401);
+          }
+          return GuestBackupArchiveInventory(storage: storage, archives: []);
+        };
+      final controller = await _backupScanController(gateway);
+      final scope = _scanScope(controller);
+      expect(await controller.inspectGuestBackupOverview(scope), isNull);
+      expect(gateway.checked, ['a', 'b']);
+      expect(controller.message, 'Authentication rejected.');
+      expect(controller.isInventoryWriteSafe, isFalse);
+    },
+  );
+
+  testWidgets(
+    'Backup evidence opens the comparison and labels an incomplete scan',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _BackupScanGateway()
+        ..storageResult = ReadCollection(
+          values: [
+            _backupScanStorage('visible'),
+            _backupScanStorage('restricted'),
+          ],
+        )
+        ..respond = (guest, storage) {
+          if (storage == 'restricted') {
+            throw const PveFailure('Denied.', status: 403);
+          }
+          return GuestBackupArchiveInventory(
+            storage: storage,
+            archives: [
+              _comparisonArchive(guest, storage, DateTime.utc(2026, 11, 8)),
+            ],
+          );
+        };
+      final controller = await _backupScanController(gateway);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: GuestPage(
+            controller: controller,
+            guest: controller.inventory!.guests.single,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('guest-sections-menu')));
+      await tester.pumpAndSettle();
+      final recovery = find.byKey(const ValueKey('guest-section-5'));
+      await tester.ensureVisible(recovery);
+      await tester.tap(recovery);
+      await tester.pumpAndSettle();
+      await selectRecoverySection(tester, 'evidence');
+      expect(gateway.checked, isEmpty);
+      final compare = find.byKey(const Key('compare-guest-backup-storage'));
+      final scrollable = find.descendant(
+        of: find.byKey(const Key('guest-recovery-list')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        compare.hitTestable(),
+        150,
+        scrollable: scrollable.first,
+      );
+      await tester.tap(compare);
+      await tester.pumpAndSettle();
+      expect(gateway.checked, ['restricted', 'visible']);
+      expect(find.text('Newest visible archive'), findsOneWidget);
+      expect(find.textContaining('Partial view'), findsOneWidget);
+      expect(find.textContaining('backup/fixture'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      await tester.pumpAndSettle();
+      expect(find.text('Newest visible archive'), findsNothing);
+      expect(find.textContaining('reopen the comparison'), findsOneWidget);
+      controller.setForeground(false);
     },
   );
 

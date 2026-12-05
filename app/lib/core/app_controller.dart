@@ -9,6 +9,7 @@ import 'backup_schedule.dart';
 import 'background_checks.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
+import 'guest_backup_overview.dart';
 import 'guest_saved_view.dart';
 import 'incident_center.dart';
 import 'incident_history.dart';
@@ -27,6 +28,34 @@ typedef BackupScheduleSession = ({
   int authEpoch,
   Object configuration,
 });
+
+final class GuestBackupScanScope {
+  const GuestBackupScanScope._({
+    required this.guest,
+    required this.eligibleStorageIds,
+    required this.discoveryLimited,
+    required this._profileId,
+    required this._generation,
+    required this._networkEpoch,
+    required this._authEpoch,
+    required this._inventory,
+    required this._storages,
+    required this._configuration,
+    required this._storageMessage,
+  });
+
+  final Guest guest;
+  final List<String> eligibleStorageIds;
+  final bool discoveryLimited;
+  final String _profileId;
+  final int _generation;
+  final int _networkEpoch;
+  final int _authEpoch;
+  final Inventory _inventory;
+  final List<StoragePool> _storages;
+  final Object _configuration;
+  final String? _storageMessage;
+}
 
 enum _GuestSnapshotLifecycleAction { delete, rollback }
 
@@ -672,6 +701,145 @@ class AppController extends ChangeNotifier {
       }
       rethrow;
     }
+  }
+
+  static final _backupStorageId = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
+
+  GuestBackupScanScope? guestBackupScanScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    final observation = inventory;
+    final configuration = _offlineCacheScope;
+    if (_disposed ||
+        !_foreground ||
+        !_gatewayValidated ||
+        !isInventoryFresh ||
+        refreshing ||
+        active?.id != profileId ||
+        generation != _generation ||
+        observation == null ||
+        configuration == null ||
+        !identical(configuration, repository.offlineCacheScope(profileId))) {
+      return null;
+    }
+    final matches = observation.guests.where((item) => item.vmid == guest.vmid);
+    if (matches.length != 1) return null;
+    final target = matches.single;
+    if (target.node != guest.node ||
+        target.kind != guest.kind ||
+        target.isTemplate ||
+        (target.kind != 'qemu' && target.kind != 'lxc')) {
+      return null;
+    }
+
+    final seen = <String>{};
+    final ambiguous = <String>{};
+    final eligible = <String>{};
+    var limited = storageMessage != null || inventoryWarning != null;
+    for (final storage in storages) {
+      if (storage.node != target.node) continue;
+      if (!seen.add(storage.id)) ambiguous.add(storage.id);
+      if (!storage.contentTypes.contains('backup') ||
+          storage.enabled == false ||
+          storage.active == false) {
+        continue;
+      }
+      if (!_backupStorageId.hasMatch(storage.id) ||
+          storage.enabled == null ||
+          storage.active == null) {
+        limited = true;
+        continue;
+      }
+      if (storage.enabled == true && storage.active == true) {
+        eligible.add(storage.id);
+      }
+    }
+    if (ambiguous.any(eligible.contains)) limited = true;
+    eligible.removeAll(ambiguous);
+    final ids = eligible.toList()..sort();
+    if (ids.isEmpty) return null;
+    return GuestBackupScanScope._(
+      guest: target,
+      eligibleStorageIds: List.unmodifiable(ids),
+      discoveryLimited: limited,
+      profileId: profileId,
+      generation: generation,
+      networkEpoch: _networkEpoch,
+      authEpoch: _offlineAuthEpoch,
+      inventory: observation,
+      storages: storages,
+      configuration: configuration,
+      storageMessage: storageMessage,
+    );
+  }
+
+  bool isGuestBackupScanCurrent(GuestBackupScanScope scope) =>
+      !_disposed &&
+      _foreground &&
+      _gatewayValidated &&
+      !refreshing &&
+      isInventoryFresh &&
+      active?.id == scope._profileId &&
+      _generation == scope._generation &&
+      _networkEpoch == scope._networkEpoch &&
+      _offlineAuthEpoch == scope._authEpoch &&
+      identical(inventory, scope._inventory) &&
+      identical(storages, scope._storages) &&
+      storageMessage == scope._storageMessage &&
+      identical(
+        scope._configuration,
+        repository.offlineCacheScope(scope._profileId),
+      );
+
+  Future<GuestBackupOverview?> inspectGuestBackupOverview(
+    GuestBackupScanScope scope,
+  ) async {
+    final gateway = _gateway;
+    if (gateway == null || !isGuestBackupScanCurrent(scope)) return null;
+    final now = _inventoryClock();
+    final ids = scope.eligibleStorageIds
+        .take(GuestBackupOverview.maxStorages)
+        .toList();
+    Future<BackupStorageCheck> read(String storage) async {
+      try {
+        final result = await gateway.guestBackupArchives(scope.guest, storage);
+        return BackupStorageCheck.fromInventory(
+          storage: storage,
+          guest: scope.guest,
+          inventory: result,
+          now: now,
+        );
+      } on PveFailure catch (error) {
+        if (error.status == 401 && isGuestBackupScanCurrent(scope)) {
+          await _recordAuthenticatedReadLoss(scope._generation, error.message);
+        }
+        return BackupStorageCheck(
+          storage: storage,
+          status: error.status == 403
+              ? BackupStorageCheckStatus.denied
+              : BackupStorageCheckStatus.unavailable,
+        );
+      } catch (_) {
+        return BackupStorageCheck(
+          storage: storage,
+          status: BackupStorageCheckStatus.unavailable,
+        );
+      }
+    }
+
+    final checks = <BackupStorageCheck>[];
+    for (var i = 0; i < ids.length; i += 2) {
+      if (!isGuestBackupScanCurrent(scope)) return null;
+      checks.addAll(await Future.wait(ids.skip(i).take(2).map(read)));
+    }
+    if (!isGuestBackupScanCurrent(scope)) return null;
+    return GuestBackupOverview(
+      checks: checks,
+      eligibleCount: scope.eligibleStorageIds.length,
+      discoveryLimited: scope.discoveryLimited,
+    );
   }
 
   Future<GuestBackupArchiveInventory?> inspectGuestBackupArchives({
