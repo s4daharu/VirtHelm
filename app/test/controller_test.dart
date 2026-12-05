@@ -17,6 +17,7 @@ import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/core/sdn_inventory.dart';
 import 'package:virthelm/ui/connections_page.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/shell.dart';
@@ -167,6 +168,18 @@ class _CephObservationGateway extends _ClusterObservationGateway
   Future<CephStatusObservation> cephStatus() async {
     cephReads++;
     return cephReader();
+  }
+}
+
+class _SdnObservationGateway extends _ClusterObservationGateway
+    implements SdnInventoryGateway {
+  final sdnReads = <SdnListKind>[];
+  late FutureOr<SdnRunningList> Function(SdnListKind) sdnReader;
+
+  @override
+  Future<SdnRunningList> sdnRunningList(SdnListKind kind) async {
+    sdnReads.add(kind);
+    return sdnReader(kind);
   }
 }
 
@@ -3985,6 +3998,81 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Ceph reports a warning'), findsNothing);
       expect(find.textContaining('Reopen Ceph status'), findsOneWidget);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      controller.setForeground(false);
+    },
+  );
+
+  testWidgets(
+    'SDN inventory loads only on opening and discards obsolete replies',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final zones = SdnRunningList.fromRows(SdnListKind.zones, [
+        {'zone': 'testzone', 'type': 'vlan'},
+      ]);
+      final vnets = SdnRunningList.fromRows(SdnListKind.vnets, [
+        {'vnet': 'testnet', 'zone': 'testzone', 'type': 'vnet'},
+      ]);
+      final pending = Completer<SdnRunningList>();
+      final gateway = _SdnObservationGateway()
+        ..statusReader = () => ClusterStatusObservation.fromRows([]);
+      gateway.sdnReader = (kind) {
+        if (gateway.sdnReads.length > 2) return pending.future;
+        if (kind == SdnListKind.zones) return zones;
+        throw const PveFailure('redacted server message', status: 403);
+      };
+      final controller = await _backupScanController(gateway);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (context, _) => ShellPage(controller: controller),
+          ),
+        ),
+      );
+      final cluster = find.byKey(const Key('open-cluster-status'));
+      await tester.scrollUntilVisible(
+        cluster.hitTestable(),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('home-overview-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(cluster);
+      await tester.pumpAndSettle();
+      expect(gateway.sdnReads, isEmpty);
+      await tester.tap(find.byKey(const Key('open-sdn-inventory')));
+      await tester.pumpAndSettle();
+      expect(gateway.sdnReads, SdnListKind.values);
+      await tester.scrollUntilVisible(
+        find.text('Proxmox denied access to this list.').hitTestable(),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('sdn-inventory-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(find.text('testzone'), findsOneWidget);
+      expect(find.text('redacted server message'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('Reload SDN inventory'));
+      await tester.pump();
+      expect(gateway.sdnReads, [...SdnListKind.values, ...SdnListKind.values]);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      pending.complete(vnets);
+      await tester.pumpAndSettle();
+      expect(find.text('testnet'), findsNothing);
+      expect(find.textContaining('Reopen SDN inventory'), findsOneWidget);
       expect(gateway.submissions + gateway.backupSubmissions, 0);
       controller.setForeground(false);
     },

@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.128 adds [read-only Ceph status](docs/171-implementation-ceph-status.md) under **Home → Cluster status**, showing reported health, raw capacity and object counts.
+VirtHelm 0.1.129 adds [read-only SDN inventory](docs/172-implementation-sdn-inventory.md) for the applied zones and virtual networks visible to the active token.
 
 VirtHelm 0.1.114 adds [read-only cached Guest and Node details](docs/157-implementation-offline-resource-details.md) for opted-in connections. Open last-observed identities and workload context without live requests or new cached data.
 

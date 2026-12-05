@@ -9,6 +9,11 @@ import 'ceph_status.dart';
 import 'cluster_status.dart';
 import 'ha_status.dart';
 import 'models.dart';
+import 'sdn_inventory.dart';
+
+abstract class SdnInventoryGateway {
+  Future<SdnRunningList> sdnRunningList(SdnListKind kind);
+}
 
 abstract class CephStatusGateway {
   Future<CephStatusObservation> cephStatus();
@@ -135,6 +140,7 @@ class DioPveGateway
         ClusterStatusGateway,
         HaStatusGateway,
         CephStatusGateway,
+        SdnInventoryGateway,
         BackupScheduleGateway,
         GuestPermissionGateway,
         GuestBackupGateway,
@@ -376,6 +382,22 @@ class DioPveGateway
         transportFailure: transportFailure,
       );
     }
+  }
+
+  @override
+  Future<SdnRunningList> sdnRunningList(SdnListKind kind) async {
+    final path = switch (kind) {
+      SdnListKind.zones => '/cluster/sdn/zones',
+      SdnListKind.vnets => '/cluster/sdn/vnets',
+    };
+    final response = await _request(
+      path,
+      queryParameters: const {'running': 1},
+    );
+    if (response is! List) {
+      throw const PveFailure('Proxmox returned an invalid SDN list.');
+    }
+    return SdnRunningList.fromRows(kind, response);
   }
 
   @override

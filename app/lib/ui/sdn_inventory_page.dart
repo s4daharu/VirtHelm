@@ -1,0 +1,213 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/app_controller.dart';
+import '../core/models.dart';
+import '../core/sdn_inventory.dart';
+import 'components.dart';
+
+typedef _SdnResult = ({SdnRunningList? rows, String? message});
+
+class SdnInventoryPage extends StatefulWidget {
+  const SdnInventoryPage({
+    super.key,
+    required this.controller,
+    required this.session,
+  });
+
+  final AppController controller;
+  final ReadConnectionSession session;
+
+  @override
+  State<SdnInventoryPage> createState() => _SdnInventoryPageState();
+}
+
+class _SdnInventoryPageState extends State<SdnInventoryPage> {
+  List<_SdnResult>? _results;
+  bool _loading = false;
+  bool _expired = false;
+
+  bool get _current =>
+      !_expired && widget.controller.sdnInventorySession == widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_checkSession);
+    unawaited(_read());
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_checkSession);
+    super.dispose();
+  }
+
+  void _checkSession() {
+    if (_current || _expired) return;
+    setState(() {
+      _expired = true;
+      _loading = false;
+      _results = null;
+    });
+  }
+
+  Future<_SdnResult> _readKind(SdnListKind kind) async {
+    try {
+      final rows = await widget.controller.inspectSdnRunningList(
+        widget.session,
+        kind,
+      );
+      return (
+        rows: rows,
+        message: rows == null ? 'No current result is available.' : null,
+      );
+    } on PveFailure catch (error) {
+      return (
+        rows: null,
+        message: error.status == 403
+            ? 'Proxmox denied access to this list.'
+            : 'This list could not be read from Proxmox.',
+      );
+    } catch (_) {
+      return (rows: null, message: 'This list could not be read from Proxmox.');
+    }
+  }
+
+  Future<void> _read() async {
+    if (!_current || _loading) return;
+    setState(() {
+      _loading = true;
+      _results = null;
+    });
+    final results = await Future.wait(SdnListKind.values.map(_readKind));
+    if (!mounted || !_current) return;
+    setState(() {
+      _loading = false;
+      _results = results;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final results = _current ? _results : null;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('SDN inventory'),
+        actions: [
+          IconButton(
+            tooltip: 'Reload SDN inventory',
+            onPressed: _current && !_loading ? () => unawaited(_read()) : null,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _read,
+          child: CustomScrollView(
+            key: const Key('sdn-inventory-list'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.all(16),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SectionHeading(
+                        title: 'Applied configuration',
+                        trailing: 'READ ONLY',
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Proxmox reports zones and virtual networks separately. Pending edits and network reachability are not checked.',
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Your token may only see part of the inventory.',
+                      ),
+                      const SizedBox(height: 12),
+                      if (!_current)
+                        const MessageCard(
+                          text:
+                              'The connection changed. Reopen SDN inventory from Cluster status.',
+                        )
+                      else if (_loading)
+                        const LinearProgressIndicator(
+                          semanticsLabel: 'Reading SDN inventory',
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (results != null)
+                for (final kind in SdnListKind.values)
+                  ..._section(kind, results[kind.index]),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _section(SdnListKind kind, _SdnResult result) {
+    final rows = result.rows;
+    final zoneList = kind == SdnListKind.zones;
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        sliver: SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SectionHeading(title: zoneList ? 'Zones' : 'Virtual networks'),
+              if (result.message case final message?)
+                MessageCard(text: message)
+              else if (rows?.entries.isEmpty == true)
+                MessageCard(
+                  text: zoneList
+                      ? 'No readable zones returned.'
+                      : 'No readable virtual networks returned.',
+                ),
+              if (rows?.partial == true)
+                const Text(
+                  'Partial list. Some entries were unreadable, ambiguous or outside the display limit.',
+                ),
+            ],
+          ),
+        ),
+      ),
+      if (rows != null)
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          sliver: SliverList.builder(
+            itemCount: rows.entries.length,
+            itemBuilder: (context, index) {
+              final entry = rows.entries[index];
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.name,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text(
+                        zoneList
+                            ? 'Type: ${entry.zoneType?.toUpperCase() ?? 'Not reported'}'
+                            : 'Reported zone: ${entry.zone}',
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+    ];
+  }
+}

@@ -8,6 +8,7 @@ import '../core/models.dart';
 import 'ceph_status_page.dart';
 import 'components.dart';
 import 'ha_status_page.dart';
+import 'sdn_inventory_page.dart';
 
 class ClusterStatusPage extends StatefulWidget {
   const ClusterStatusPage({
@@ -168,6 +169,31 @@ class _ClusterStatusPageState extends State<ClusterStatusPage> {
                           },
                           icon: const Icon(Icons.storage_outlined),
                           label: const Text('Ceph status'),
+                        ),
+                      if (current &&
+                          widget.controller.sdnInventorySession ==
+                              widget.session)
+                        OutlinedButton.icon(
+                          key: const Key('open-sdn-inventory'),
+                          onPressed: () {
+                            if (!_current ||
+                                widget.controller.sdnInventorySession !=
+                                    widget.session) {
+                              return;
+                            }
+                            unawaited(
+                              Navigator.of(context).push<void>(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => SdnInventoryPage(
+                                    controller: widget.controller,
+                                    session: widget.session,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.lan_outlined),
+                          label: const Text('SDN inventory'),
                         ),
                       if (!current)
                         const MessageCard(

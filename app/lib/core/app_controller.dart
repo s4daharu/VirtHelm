@@ -25,6 +25,7 @@ import 'offline_inventory.dart';
 import 'offline_overview.dart';
 import 'profile_repository.dart';
 import 'pve_api.dart';
+import 'sdn_inventory.dart';
 
 typedef ReadConnectionSession = ({
   String profileId,
@@ -678,6 +679,32 @@ class AppController extends ChangeNotifier {
       return cephStatusSession == session ? result : null;
     } on PveFailure catch (error) {
       if (cephStatusSession != session) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  ReadConnectionSession? get sdnInventorySession =>
+      _gateway is SdnInventoryGateway ? _validatedReadSession : null;
+
+  Future<SdnRunningList?> inspectSdnRunningList(
+    ReadConnectionSession session,
+    SdnListKind kind,
+  ) async {
+    final gateway = _gateway;
+    if (gateway is! SdnInventoryGateway || sdnInventorySession != session) {
+      return null;
+    }
+    try {
+      final result = await (gateway as SdnInventoryGateway).sdnRunningList(
+        kind,
+      );
+      return sdnInventorySession == session ? result : null;
+    } on PveFailure catch (error) {
+      if (sdnInventorySession != session) return null;
       if (error.status == 401) {
         await _recordAuthenticatedReadLoss(session.generation, error.message);
         return null;
