@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.123 adds a [read-only backup destination check](docs/166-implementation-backup-destination-observations.md) against the current storage inventory without predicting whether a job will succeed.
+VirtHelm 0.1.124 adds [read-only snapshot ancestry](docs/167-implementation-snapshot-ancestry.md). Inspect loaded branches and Proxmox’s reported current state without opening any mutation controls.
 
 VirtHelm 0.1.114 adds [read-only cached Guest and Node details](docs/157-implementation-offline-resource-details.md) for opted-in connections. Open last-observed identities and workload context without live requests or new cached data.
 

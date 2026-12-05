@@ -22,6 +22,15 @@ import 'offline_overview.dart';
 import 'profile_repository.dart';
 import 'pve_api.dart';
 
+typedef SnapshotAncestryScope = ({
+  String profileId,
+  int generation,
+  int networkEpoch,
+  int authEpoch,
+  Inventory observation,
+  Object configuration,
+});
+
 typedef BackupScheduleSession = ({
   String profileId,
   int generation,
@@ -695,6 +704,30 @@ class AppController extends ChangeNotifier {
       log: log,
       statusError: statusError,
       logError: logError,
+    );
+  }
+
+  SnapshotAncestryScope? get snapshotAncestryScope {
+    final profileId = active?.id;
+    final observation = inventory;
+    final configuration = _offlineCacheScope;
+    if (_disposed ||
+        !_gatewayValidated ||
+        refreshing ||
+        !isInventoryFresh ||
+        profileId == null ||
+        observation == null ||
+        configuration == null ||
+        !identical(configuration, repository.offlineCacheScope(profileId))) {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      generation: _generation,
+      networkEpoch: _networkEpoch,
+      authEpoch: _offlineAuthEpoch,
+      observation: observation,
+      configuration: configuration,
     );
   }
 

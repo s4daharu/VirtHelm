@@ -6,12 +6,14 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/guest_history_comparison.dart';
 import '../core/models.dart';
+import '../core/snapshot_ancestry.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
 import 'history_comparison_ui.dart';
 import 'inventory_presentation.dart';
 import 'operation_review_dialog.dart';
 import 'snapshot_action_dialog.dart';
+import 'snapshot_ancestry_page.dart';
 import 'template_clone_page.dart';
 import 'theme.dart';
 
@@ -61,6 +63,7 @@ class _GuestPageState extends State<GuestPage> {
   GuestSnapshotInventory? snapshotInventory;
   String? snapshotError;
   DateTime? snapshotsLoadedAt;
+  SnapshotAncestryScope? _loadedSnapshotAncestryScope;
   bool loadingBackupArchives = false;
   GuestBackupArchiveInventory? backupArchiveInventory;
   String? backupArchiveError;
@@ -563,6 +566,7 @@ class _GuestPageState extends State<GuestPage> {
 
   Future<void> loadSnapshots() async {
     final guest = currentGuest();
+    final scope = widget.controller.snapshotAncestryScope;
     if (loadingSnapshots || !_currentSession || guest == null) return;
     setState(() {
       loadingSnapshots = true;
@@ -577,6 +581,12 @@ class _GuestPageState extends State<GuestPage> {
       if (!mounted || !_currentSession) return;
       setState(() {
         snapshotInventory = result;
+        _loadedSnapshotAncestryScope =
+            result != null &&
+                scope != null &&
+                scope == widget.controller.snapshotAncestryScope
+            ? scope
+            : null;
         snapshotsLoadedAt = result == null ? null : DateTime.now();
         if (result == null) {
           snapshotError =
@@ -3206,8 +3216,46 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
+  bool _canOpenSnapshotAncestry(
+    GuestSnapshotInventory snapshots,
+    SnapshotAncestryScope scope,
+  ) =>
+      mounted &&
+      _currentSession &&
+      !loadingSnapshots &&
+      !submitting &&
+      currentGuest() != null &&
+      identical(snapshotInventory, snapshots) &&
+      scope == _loadedSnapshotAncestryScope &&
+      scope == widget.controller.snapshotAncestryScope &&
+      scope.observation.guests
+              .where((guest) => guest.vmid == widget.guest.vmid)
+              .length ==
+          1;
+
+  void _openSnapshotAncestry(
+    GuestSnapshotInventory snapshots,
+    SnapshotAncestryScope scope,
+  ) {
+    if (!_canOpenSnapshotAncestry(snapshots, scope)) return;
+    final ancestry = SnapshotAncestry.fromInventory(snapshots);
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => SnapshotAncestryPage(
+            controller: widget.controller,
+            scope: scope,
+            ancestry: ancestry,
+            isStillLoaded: () => _canOpenSnapshotAncestry(snapshots, scope),
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _recoverySnapshots(Guest? guest) {
     final visibleSnapshots = guest == null ? null : snapshotInventory;
+    final ancestryScope = _loadedSnapshotAncestryScope;
     final snapshots = visibleSnapshots?.snapshots ?? const <GuestSnapshot>[];
     final recoveryPoints = snapshots.where((item) => !item.isCurrent).length;
     final scheme = Theme.of(context).colorScheme;
@@ -3269,6 +3317,27 @@ class _GuestPageState extends State<GuestPage> {
       ],
       if (visibleSnapshots != null && guest != null) ...[
         const SizedBox(height: 10),
+        if (snapshots.isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: const Key('view-snapshot-ancestry'),
+              onPressed:
+                  ancestryScope != null &&
+                      _canOpenSnapshotAncestry(visibleSnapshots, ancestryScope)
+                  ? () => _openSnapshotAncestry(visibleSnapshots, ancestryScope)
+                  : null,
+              icon: const Icon(Icons.account_tree_outlined),
+              label: const Text('View ancestry'),
+            ),
+          ),
+        if (snapshots.isNotEmpty &&
+            (ancestryScope == null ||
+                !_canOpenSnapshotAncestry(visibleSnapshots, ancestryScope)))
+          Text(
+            'Refresh inventory and reload snapshots to view ancestry.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         Text(
           '$recoveryPoints snapshot${recoveryPoints == 1 ? '' : 's'}'
           '${visibleSnapshots.malformedRecords > 0 ? ' • ${visibleSnapshots.malformedRecords} malformed ignored' : ''}'

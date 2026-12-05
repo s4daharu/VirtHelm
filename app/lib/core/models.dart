@@ -752,6 +752,7 @@ class GuestSnapshot {
   const GuestSnapshot({
     required this.name,
     this.parent,
+    this.parentUnreadable = false,
     this.description,
     this.createdAt,
     this.includesMemory,
@@ -760,6 +761,7 @@ class GuestSnapshot {
 
   final String name;
   final String? parent;
+  final bool parentUnreadable;
   final String? description;
   final DateTime? createdAt;
   final bool? includesMemory;
@@ -798,9 +800,11 @@ class GuestSnapshot {
     if (name == null) {
       throw const FormatException('Snapshot record is missing a valid name.');
     }
+    final parent = _snapshotIdentityText(json['parent']);
     return GuestSnapshot(
       name: name,
-      parent: _snapshotIdentityText(json['parent']),
+      parent: parent,
+      parentUnreadable: json['parent'] != null && parent == null,
       description: _snapshotDescription(json['description']),
       createdAt: asUnixSeconds(json['snaptime']),
       includesMemory: asFlag(json['vmstate']),

@@ -3517,6 +3517,92 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Snapshot ancestry is read-only, reuses the loaded list and redacts on network loss',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _BackupScanGateway()
+        ..guestSnapshotResult = const GuestSnapshotInventory(
+          snapshots: [
+            GuestSnapshot(name: 'current', parent: 'branch-b'),
+            GuestSnapshot(name: 'branch-b', parent: 'base'),
+            GuestSnapshot(name: 'branch-a', parent: 'base'),
+            GuestSnapshot(name: 'base'),
+            GuestSnapshot(name: 'unknown-base', parent: 'absent'),
+          ],
+        );
+      final controller = await _backupScanController(gateway);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: GuestPage(
+            controller: controller,
+            guest: controller.inventory!.guests.single,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('guest-sections-menu')));
+      await tester.pumpAndSettle();
+      final recovery = find.byKey(const ValueKey('guest-section-5'));
+      await tester.ensureVisible(recovery);
+      await tester.tap(recovery);
+      await tester.pumpAndSettle();
+      final load = find.byKey(const Key('guest-load-snapshots'));
+      final recoveryList = find
+          .descendant(
+            of: find.byKey(const Key('guest-recovery-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        load.hitTestable(),
+        100,
+        scrollable: recoveryList,
+      );
+      await tester.tap(load);
+      await tester.pumpAndSettle();
+      expect(gateway.guestSnapshotCalls, 1);
+      final ancestry = find.byKey(const Key('view-snapshot-ancestry'));
+      await tester.scrollUntilVisible(
+        ancestry.hitTestable(),
+        120,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('guest-recovery-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(ancestry);
+      await tester.pumpAndSettle();
+      expect(gateway.guestSnapshotCalls, 1);
+      expect(find.text('Reported parent: branch-b'), findsOneWidget);
+      expect(find.text('This is not a restore point.'), findsOneWidget);
+      expect(find.text('Tap for rollback or delete'), findsNothing);
+      expect(find.byKey(const Key('guest-create-snapshot')), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      await tester.pumpAndSettle();
+      expect(find.text('Reported parent: branch-b'), findsNothing);
+      expect(find.textContaining('no longer current'), findsOneWidget);
+      expect(gateway.snapshotCreateSubmissions, 0);
+      expect(gateway.snapshotRollbackSubmissions, 0);
+      expect(gateway.snapshotDeleteSubmissions, 0);
+      controller.setForeground(false);
+    },
+  );
+
   test('cache never appears for TLS or authentication errors', () async {
     final prefs = await SharedPreferences.getInstance();
     final vault = _Vault();
