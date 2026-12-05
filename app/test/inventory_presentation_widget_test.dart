@@ -64,6 +64,114 @@ Future<AppController> _controller(DateTime Function() now) async {
 }
 
 void main() {
+  for (final kind in ['node', 'storage']) {
+    testWidgets('$kind section menu works at 320dp and 200% text', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _controller(DateTime.now);
+      final generation = controller.connectionGeneration;
+      const storage = StoragePool(
+        node: 'lab-node',
+        id: 'sample-storage',
+        type: 'dir',
+        active: true,
+        enabled: true,
+        used: 600 * 1024 * 1024,
+        total: 1024 * 1024 * 1024,
+        available: 389 * 1024 * 1024,
+      );
+      controller.storages = const [storage];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: virthelmTheme(Brightness.dark, highContrast: true),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: kind == 'node'
+              ? NodePage(
+                  controller: controller,
+                  node: _node,
+                  profileId: 'lab',
+                  generation: generation,
+                )
+              : StoragePage(
+                  controller: controller,
+                  storage: storage,
+                  profileId: 'lab',
+                  generation: generation,
+                ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final menu = find.byKey(ValueKey('$kind-section-menu'));
+      expect(menu.hitTestable(), findsOneWidget);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      final overview = find.byKey(ValueKey('$kind-section-0'));
+      final history = find.byKey(ValueKey('$kind-section-1'));
+      expect(
+        tester.widget<CheckedPopupMenuItem<int>>(overview).checked,
+        isTrue,
+      );
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      final listKey = Key(
+        kind == 'node' ? 'node-metrics-list' : 'storage-capacity-list',
+      );
+      expect(find.byKey(listKey).hitTestable(), findsOneWidget);
+      if (kind == 'node') {
+        expect(find.textContaining('Node: lab-node'), findsOneWidget);
+      }
+      final scrollable = find.descendant(
+        of: find.byKey(listKey),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Load history'),
+        110,
+        scrollable: scrollable,
+      );
+      expect(find.text('Load history'), findsOneWidget);
+      if (kind == 'storage') {
+        final amount = find.byKey(const Key('storage-history-available'));
+        await tester.scrollUntilVisible(amount, 120, scrollable: scrollable);
+        expect(find.text('Available: 389.0 MiB'), findsOneWidget);
+        expect(find.text('Capacity snapshot'), findsOneWidget);
+        controller.storageMessage = 'Could not refresh storage.';
+        controller.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(find.text('Last observed capacity'), findsOneWidget);
+        expect(find.text('Capacity snapshot'), findsNothing);
+        controller.storages = const [];
+      } else {
+        controller.inventory = Inventory.fromResources([]);
+      }
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Load history'), findsNothing);
+      expect(find.textContaining('is unavailable because'), findsOneWidget);
+      expect(find.byKey(const Key('storage-history-snapshot')), findsNothing);
+      expect(menu.hitTestable(), findsOneWidget);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckedPopupMenuItem<int>>(history).checked, isTrue);
+      await tester.tap(overview);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(Key('$kind-overview-list')).hitTestable(),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('Home shows the infrastructure summary before capacity caveats', (
     tester,
   ) async {

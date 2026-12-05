@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'storage_history_review_card.dart';
 import 'theme.dart';
@@ -65,7 +66,7 @@ class _StoragePageState extends State<StoragePage> {
         storage: storage,
         timeframe: metricTimeframe,
       );
-      if (!mounted || !_currentSession) return;
+      if (!mounted || !_currentSession || currentStorage() == null) return;
       setState(() {
         metricSeries = result;
         if (result == null) {
@@ -113,12 +114,9 @@ class _StoragePageState extends State<StoragePage> {
       );
 
   Widget _overviewTab(StoragePool? storage, ColorScheme scheme) {
-    final usage = storage?.usageFraction;
     final content = storage == null || storage.contentTypes.isEmpty
         ? 'Content types unavailable'
         : storage.contentTypes.join(', ');
-    final capacity =
-        '${formatBytes(storage?.used)} / ${formatBytes(storage?.total)}';
     final notice =
         widget.controller.inventoryNotice ?? widget.controller.storageMessage;
     return _tabList(
@@ -143,22 +141,7 @@ class _StoragePageState extends State<StoragePage> {
                 ),
                 if (storage != null) ...[
                   const SizedBox(height: 12),
-                  Text(
-                    _storageLastObserved
-                        ? 'Last observed capacity'
-                        : 'Capacity',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '$capacity${usage == null ? '' : ' • ${formatPercent(usage)}'}',
-                    key: const Key('storage-detail-capacity'),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 8),
-                  UsageBar(fraction: usage, semanticsLabel: 'Storage usage'),
-                ],
-                if (storage != null) ...[
+                  _capacitySnapshot(storage, overview: true),
                   const SizedBox(height: 12),
                   if (storage.shared == true)
                     const _InfoPill(
@@ -204,8 +187,48 @@ class _StoragePageState extends State<StoragePage> {
     );
   }
 
-  Widget _capacityTab() {
-    final storage = currentStorage();
+  Widget _capacitySnapshot(StoragePool storage, {bool overview = false}) {
+    final appearance = Theme.of(context).textTheme;
+    final usage = storage.usageFraction;
+    final available = storage.available;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          _storageLastObserved ? 'Last observed capacity' : 'Capacity snapshot',
+          style: appearance.titleSmall,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${formatBytes(storage.used)} used of ${formatBytes(storage.total)}'
+          '${usage == null ? '' : ' • ${formatPercent(usage)}'}',
+          key: overview ? const Key('storage-detail-capacity') : null,
+          style: appearance.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        if (available case final bytes? when bytes >= 0)
+          Text(
+            'Available: ${formatBytes(bytes)}',
+            key: overview
+                ? const Key('storage-detail-available')
+                : const Key('storage-history-available'),
+          ),
+        const SizedBox(height: 8),
+        UsageBar(fraction: usage, semanticsLabel: 'Storage usage'),
+      ],
+    );
+  }
+
+  Widget _capacityTab(StoragePool? storage) {
+    if (storage == null) {
+      return _tabList(
+        key: const Key('storage-capacity-list'),
+        children: const [
+          Text(
+            'Capacity history is unavailable because this storage is not in the current overview.',
+          ),
+        ],
+      );
+    }
     final usablePoints = (metricSeries?.points ?? const <StorageMetricPoint>[])
         .where(
           (point) =>
@@ -239,8 +262,8 @@ class _StoragePageState extends State<StoragePage> {
         Text('Capacity history', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 6),
         Text(
-          'Read-only Proxmox storage RRD averages loaded only when requested. '
-          'History stays in this screen and is not cached.',
+          '${storage.id} on ${storage.node}\n'
+          'Load history to read Proxmox averages. Results are not cached.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 10),
@@ -252,7 +275,7 @@ class _StoragePageState extends State<StoragePage> {
               ChoiceChip(
                 label: Text(timeframe.label),
                 selected: metricTimeframe == timeframe,
-                onSelected: currentStorage() == null || loadingMetrics
+                onSelected: loadingMetrics
                     ? null
                     : (_) => selectMetricTimeframe(timeframe),
               ),
@@ -262,9 +285,7 @@ class _StoragePageState extends State<StoragePage> {
         Align(
           alignment: Alignment.centerLeft,
           child: FilledButton.tonalIcon(
-            onPressed: currentStorage() == null || loadingMetrics
-                ? null
-                : loadMetrics,
+            onPressed: loadingMetrics ? null : loadMetrics,
             icon: loadingMetrics
                 ? const SizedBox.square(
                     dimension: 18,
@@ -274,6 +295,14 @@ class _StoragePageState extends State<StoragePage> {
             label: Text(
               metricSeries == null ? 'Load history' : 'Refresh history',
             ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          key: const Key('storage-history-snapshot'),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: _capacitySnapshot(storage),
           ),
         ),
         if (metricError != null) ...[
@@ -313,8 +342,8 @@ class _StoragePageState extends State<StoragePage> {
                 widget.controller.inventoryWarning == null &&
                 widget.controller.storageMessage == null &&
                 !widget.controller.refreshing &&
-                storage?.active == true &&
-                storage?.enabled != false,
+                storage.active == true &&
+                storage.enabled != false,
           ),
         ],
       ],
@@ -343,31 +372,15 @@ class _StoragePageState extends State<StoragePage> {
 
       final storage = currentStorage();
       final scheme = Theme.of(context).colorScheme;
-      return DefaultTabController(
-        length: 2,
-        child: Scaffold(
-          appBar: AppBar(
-            title: Text(storage?.id ?? widget.storage.id),
-            actions: [
-              IconButton(
-                icon: const Icon(Icons.refresh_rounded),
-                tooltip: 'Refresh',
-                onPressed: widget.controller.refresh,
-              ),
-            ],
-            bottom: const TabBar(
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              tabs: [
-                Tab(key: Key('storage-overview-tab'), text: 'Overview'),
-                Tab(key: Key('storage-capacity-tab'), text: 'Capacity'),
-              ],
-            ),
-          ),
-          body: TabBarView(
-            children: [_overviewTab(storage, scheme), _capacityTab()],
-          ),
-        ),
+      return InfrastructureDetailFrame(
+        title: storage?.id ?? widget.storage.id,
+        kind: 'storage',
+        sections: const [
+          (Key('storage-overview-tab'), 'Overview'),
+          (Key('storage-capacity-tab'), 'Capacity'),
+        ],
+        refresh: widget.controller.refresh,
+        pages: [_overviewTab(storage, scheme), _capacityTab(storage)],
       );
     },
   );

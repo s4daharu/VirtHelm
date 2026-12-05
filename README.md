@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.91 improves [node and storage detail navigation](docs/134-implementation-mobile-infrastructure-details.md) at large text and shows the last capacity observation next to storage history.
+
 VirtHelm 0.1.90 improves [mobile provisioning](docs/133-implementation-mobile-provisioning.md): grouped fields, a review button that stays in reach, and clearer summaries of what will be created or cloned.
 
 VirtHelm 0.1.89 updates [read-only restore planning](docs/132-implementation-mobile-restore-planning.md): source and destination are easier to review, and preflight results appear beside the selected archive. Restore execution is still unavailable.

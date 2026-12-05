@@ -4,6 +4,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/node_history_comparison.dart';
 import 'components.dart';
+import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'theme.dart';
 
@@ -72,7 +73,7 @@ class _NodePageState extends State<NodePage> {
         node: node,
         timeframe: metricTimeframe,
       );
-      if (!mounted || !_currentSession) return;
+      if (!mounted || !_currentSession || currentNode() == null) return;
       setState(() {
         metricSeries = result;
         if (result == null) {
@@ -408,7 +409,17 @@ class _NodePageState extends State<NodePage> {
     ],
   );
 
-  Widget _metricsTab() {
+  Widget _metricsTab(Node? node) {
+    if (node == null) {
+      return _tabList(
+        key: const Key('node-metrics-list'),
+        children: const [
+          Text(
+            'Node history is unavailable because this node is not in the current inventory.',
+          ),
+        ],
+      );
+    }
     final points = metricSeries?.points ?? const <NodeMetricPoint>[];
     final cpuPoints = points
         .where((point) => point.cpuFraction != null)
@@ -431,8 +442,8 @@ class _NodePageState extends State<NodePage> {
         ),
         const SizedBox(height: 6),
         Text(
-          'Read-only Proxmox node RRD averages loaded only when requested. '
-          'History stays in this screen and is not cached.',
+          'Node: ${node.name}\n'
+          'Load history to read Proxmox averages. Results are not cached.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 10),
@@ -444,8 +455,7 @@ class _NodePageState extends State<NodePage> {
               ChoiceChip(
                 label: Text(timeframe.label),
                 selected: metricTimeframe == timeframe,
-                onSelected:
-                    currentNode() == null || loadingMetrics || comparisonLoading
+                onSelected: loadingMetrics || comparisonLoading
                     ? null
                     : (_) => selectMetricTimeframe(timeframe),
               ),
@@ -455,10 +465,7 @@ class _NodePageState extends State<NodePage> {
         Align(
           alignment: Alignment.centerLeft,
           child: FilledButton.tonalIcon(
-            onPressed:
-                currentNode() == null || loadingMetrics || comparisonLoading
-                ? null
-                : loadMetrics,
+            onPressed: loadingMetrics || comparisonLoading ? null : loadMetrics,
             icon: loadingMetrics
                 ? const SizedBox.square(
                     dimension: 18,
@@ -536,31 +543,15 @@ class _NodePageState extends State<NodePage> {
 
       final node = currentNode();
       final scheme = Theme.of(context).colorScheme;
-      return DefaultTabController(
-        length: 2,
-        child: Scaffold(
-          appBar: AppBar(
-            title: Text(node?.name ?? widget.node.name),
-            actions: [
-              IconButton(
-                icon: const Icon(Icons.refresh_rounded),
-                tooltip: 'Refresh',
-                onPressed: widget.controller.refresh,
-              ),
-            ],
-            bottom: const TabBar(
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              tabs: [
-                Tab(key: Key('node-overview-tab'), text: 'Overview'),
-                Tab(key: Key('node-metrics-tab'), text: 'Metrics'),
-              ],
-            ),
-          ),
-          body: TabBarView(
-            children: [_overviewTab(node, scheme), _metricsTab()],
-          ),
-        ),
+      return InfrastructureDetailFrame(
+        title: node?.name ?? widget.node.name,
+        kind: 'node',
+        sections: const [
+          (Key('node-overview-tab'), 'Overview'),
+          (Key('node-metrics-tab'), 'Metrics'),
+        ],
+        refresh: widget.controller.refresh,
+        pages: [_overviewTab(node, scheme), _metricsTab(node)],
       );
     },
   );
