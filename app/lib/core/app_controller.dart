@@ -9,6 +9,7 @@ import 'backup_destination.dart';
 import 'backup_schedule.dart';
 import 'background_checks.dart';
 import 'cluster_status.dart';
+import 'ha_status.dart';
 import 'connection_audit.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
@@ -630,6 +631,29 @@ class AppController extends ChangeNotifier {
       return clusterStatusSession == session ? result : null;
     } on PveFailure catch (error) {
       if (clusterStatusSession != session) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  ReadConnectionSession? get haStatusSession =>
+      _gateway is HaStatusGateway ? _validatedReadSession : null;
+
+  Future<HaStatusObservation?> inspectHaStatus(
+    ReadConnectionSession session,
+  ) async {
+    final gateway = _gateway;
+    if (gateway is! HaStatusGateway || haStatusSession != session) {
+      return null;
+    }
+    try {
+      final result = await (gateway as HaStatusGateway).haStatus();
+      return haStatusSession == session ? result : null;
+    } on PveFailure catch (error) {
+      if (haStatusSession != session) return null;
       if (error.status == 401) {
         await _recordAuthenticatedReadLoss(session.generation, error.message);
         return null;

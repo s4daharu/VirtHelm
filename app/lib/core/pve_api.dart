@@ -6,7 +6,12 @@ import 'package:dio/io.dart';
 
 import 'backup_schedule.dart';
 import 'cluster_status.dart';
+import 'ha_status.dart';
 import 'models.dart';
+
+abstract class HaStatusGateway {
+  Future<HaStatusObservation> haStatus();
+}
 
 abstract class ClusterStatusGateway {
   Future<ClusterStatusObservation> clusterStatus();
@@ -123,6 +128,7 @@ class DioPveGateway
     implements
         PveGateway,
         ClusterStatusGateway,
+        HaStatusGateway,
         BackupScheduleGateway,
         GuestPermissionGateway,
         GuestBackupGateway,
@@ -364,6 +370,15 @@ class DioPveGateway
         transportFailure: transportFailure,
       );
     }
+  }
+
+  @override
+  Future<HaStatusObservation> haStatus() async {
+    final response = await _request('/cluster/ha/status/current');
+    if (response is! List) {
+      throw const PveFailure('Proxmox returned invalid HA status.');
+    }
+    return HaStatusObservation.fromRows(response);
   }
 
   @override

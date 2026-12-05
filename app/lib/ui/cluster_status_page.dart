@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/cluster_status.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'ha_status_page.dart';
 
 class ClusterStatusPage extends StatefulWidget {
   const ClusterStatusPage({
@@ -119,6 +120,30 @@ class _ClusterStatusPageState extends State<ClusterStatusPage> {
                         'A server observation, not permission or a safety check for cluster changes.',
                       ),
                       const SizedBox(height: 12),
+                      if (current &&
+                          widget.controller.haStatusSession == widget.session)
+                        OutlinedButton.icon(
+                          key: const Key('open-ha-status'),
+                          onPressed: () {
+                            if (!_current ||
+                                widget.controller.haStatusSession !=
+                                    widget.session) {
+                              return;
+                            }
+                            unawaited(
+                              Navigator.of(context).push<void>(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => HaStatusPage(
+                                    controller: widget.controller,
+                                    session: widget.session,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.monitor_heart_outlined),
+                          label: const Text('High availability'),
+                        ),
                       if (!current)
                         const MessageCard(
                           text:

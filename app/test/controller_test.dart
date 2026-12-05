@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/app_preferences.dart';
 import 'package:virthelm/core/cluster_status.dart';
+import 'package:virthelm/core/ha_status.dart';
 import 'package:virthelm/core/connection_audit.dart';
 import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/guest_backup_overview.dart';
@@ -141,6 +142,18 @@ class _ClusterObservationGateway extends _BackupScanGateway
   Future<ClusterStatusObservation> clusterStatus() async {
     reads++;
     return statusReader();
+  }
+}
+
+class _HaObservationGateway extends _ClusterObservationGateway
+    implements HaStatusGateway {
+  int haReads = 0;
+  late FutureOr<HaStatusObservation> Function() haReader;
+
+  @override
+  Future<HaStatusObservation> haStatus() async {
+    haReads++;
+    return haReader();
   }
 }
 
@@ -3822,6 +3835,78 @@ void main() {
       controller.setForeground(false);
     },
   );
+
+  testWidgets('HA status loads only on opening and discards obsolete replies', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final status = HaStatusObservation.fromRows([
+      {
+        'type': 'service',
+        'id': 'service:ct:103',
+        'sid': 'ct:103',
+        'crm_state': 'stopped',
+        'request_state': 'started',
+      },
+    ]);
+    final pending = Completer<HaStatusObservation>();
+    final gateway = _HaObservationGateway()
+      ..statusReader = () => ClusterStatusObservation.fromRows([]);
+    gateway.haReader = () => gateway.haReads == 1 ? status : pending.future;
+    final controller = await _backupScanController(gateway);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: AnimatedBuilder(
+          animation: controller,
+          builder: (context, _) => ShellPage(controller: controller),
+        ),
+      ),
+    );
+    final cluster = find.byKey(const Key('open-cluster-status'));
+    await tester.scrollUntilVisible(
+      cluster.hitTestable(),
+      120,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('home-overview-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(cluster);
+    await tester.pumpAndSettle();
+    expect(gateway.haReads, 0);
+    await tester.tap(find.byKey(const Key('open-ha-status')));
+    await tester.pumpAndSettle();
+    expect(gateway.haReads, 1);
+    await tester.scrollUntilVisible(
+      find.text('Requested state: started').hitTestable(),
+      120,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('ha-status-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(find.text('Reported manager state: stopped'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Reload HA status'));
+    await tester.pump();
+    expect(gateway.haReads, 2);
+    controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+    pending.complete(status);
+    await tester.pumpAndSettle();
+    expect(find.text('Container 103'), findsNothing);
+    expect(find.textContaining('Reopen HA status'), findsOneWidget);
+    expect(gateway.submissions + gateway.backupSubmissions, 0);
+    controller.setForeground(false);
+  });
 
   test('cache never appears for TLS or authentication errors', () async {
     final prefs = await SharedPreferences.getInstance();
