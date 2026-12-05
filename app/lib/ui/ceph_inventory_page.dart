@@ -15,7 +15,7 @@ class CephInventoryPage extends StatefulWidget {
   });
 
   final AppController controller;
-  final CephInventoryScope scope;
+  final NodeObservationScope scope;
 
   @override
   State<CephInventoryPage> createState() => _CephInventoryPageState();

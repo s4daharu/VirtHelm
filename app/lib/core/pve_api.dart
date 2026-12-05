@@ -12,6 +12,7 @@ import 'guest_network.dart';
 import 'guest_notes.dart';
 import 'ha_status.dart';
 import 'models.dart';
+import 'node_services.dart';
 import 'sdn_inventory.dart';
 import 'zfs_pools.dart';
 
@@ -24,6 +25,10 @@ abstract class SdnInventoryGateway {
     SdnListKind kind, {
     SdnViewMode mode = SdnViewMode.running,
   });
+}
+
+abstract class NodeServicesGateway {
+  Future<NodeServices> nodeServices(String node);
 }
 
 abstract class CephInventoryGateway {
@@ -165,6 +170,7 @@ class DioPveGateway
         HaStatusGateway,
         CephStatusGateway,
         CephInventoryGateway,
+        NodeServicesGateway,
         SdnInventoryGateway,
         ZfsPoolGateway,
         BackupScheduleGateway,
@@ -458,6 +464,20 @@ class DioPveGateway
       throw const PveFailure('Proxmox returned an invalid SDN list.');
     }
     return SdnInventoryList.fromRows(kind, response, mode: mode);
+  }
+
+  @override
+  Future<NodeServices> nodeServices(String node) async {
+    if (!NodeServices.isNodeName(node)) {
+      throw const PveFailure('Invalid node name for service status.');
+    }
+    final response = await _request(
+      '/nodes/${Uri.encodeComponent(node)}/services',
+    );
+    if (response is! List) {
+      throw const PveFailure('Proxmox returned an invalid service list.');
+    }
+    return NodeServices.fromRows(response);
   }
 
   Future<dynamic> _readCephInventory(String node, CephInventoryKind kind) {

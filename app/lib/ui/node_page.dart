@@ -9,6 +9,7 @@ import 'history_comparison_ui.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'node_maintenance_page.dart';
+import 'node_services_page.dart';
 import 'theme.dart';
 import 'zfs_pool_page.dart';
 
@@ -426,6 +427,27 @@ class _NodePageState extends State<NodePage> {
           ),
         ),
       ),
+      if (node != null)
+        if (widget.controller.nodeServicesScope(node.name) case final scope?)
+          OutlinedButton.icon(
+            key: const Key('open-node-services'),
+            icon: const Icon(Icons.monitor_heart_outlined),
+            label: const Text('Services'),
+            onPressed: () {
+              if (!_currentSession ||
+                  widget.controller.nodeServicesScope(node.name) != scope) {
+                return;
+              }
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => NodeServicesPage(
+                    controller: widget.controller,
+                    scope: scope,
+                  ),
+                ),
+              );
+            },
+          ),
       if (node != null)
         if (widget.controller.cephInventoryScope(node.name) case final scope?)
           OutlinedButton.icon(

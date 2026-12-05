@@ -15,6 +15,7 @@ import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/guest_backup_overview.dart';
 import 'package:virthelm/core/guest_saved_view.dart';
 import 'package:virthelm/core/models.dart';
+import 'package:virthelm/core/node_services.dart';
 import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
@@ -211,6 +212,29 @@ class _CephInventoryGateway extends _BackupScanGateway
     return CephInventory.readOsds([
       {'id': 6, 'type': 'osd', 'status': 'down', 'in': 1},
     ]);
+  }
+}
+
+class _NodeServicesGateway extends _BackupScanGateway
+    implements NodeServicesGateway {
+  final serviceReads = <String>[];
+  final lateServices = Completer<NodeServices>();
+
+  @override
+  Future<NodeServices> nodeServices(String node) async {
+    serviceReads.add(node);
+    return switch (serviceReads.length) {
+      1 => NodeServices.fromRows([
+        {
+          'service': 'pveproxy',
+          'active-state': 'failed',
+          'unit-state': 'enabled',
+        },
+        {'service': 'pvestatd', 'active-state': 'active', 'state': 'running'},
+      ]),
+      2 => throw const PveFailure('Synthetic denial', status: 403),
+      _ => lateServices.future,
+    };
   }
 }
 
@@ -4306,6 +4330,66 @@ void main() {
       controller.setForeground(false);
     },
   );
+
+  testWidgets('Node services load on demand and hide denied or late evidence', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final gateway = _NodeServicesGateway();
+    final controller = await _backupScanController(gateway);
+    final node = controller.inventory!.nodes.single;
+    expect(controller.nodeServicesScope('another-node'), isNull);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: NodePage(
+          controller: controller,
+          node: node,
+          profileId: controller.active!.id,
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.serviceReads, isEmpty);
+    await tester.tap(find.byKey(const Key('open-node-services')));
+    await tester.pumpAndSettle();
+    expect(find.text('pveproxy'), findsOneWidget);
+    expect(find.text('pvestatd'), findsOneWidget);
+    expect(find.text('Failed'), findsOneWidget);
+    expect(find.text('Active · Running'), findsOneWidget);
+    final reload = find.byTooltip('Reload node services');
+    await tester.tap(reload);
+    await tester.pumpAndSettle();
+    expect(find.text('pveproxy'), findsNothing);
+    expect(find.textContaining('Permission denied.'), findsOneWidget);
+    await tester.tap(reload);
+    await tester.pump();
+    await tester.tap(reload);
+    expect(gateway.serviceReads, [node.name, node.name, node.name]);
+    controller.setForeground(false);
+    gateway.lateServices.complete(
+      NodeServices.fromRows([
+        {'service': 'late.service'},
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('late.service'), findsNothing);
+    expect(
+      find.textContaining('This node is no longer current.'),
+      findsOneWidget,
+    );
+    expect(gateway.submissions + gateway.backupSubmissions, 0);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'ZFS is explicit, node-scoped and clears late data on network loss',

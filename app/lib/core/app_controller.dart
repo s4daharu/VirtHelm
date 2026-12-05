@@ -23,6 +23,7 @@ import 'incident_center.dart';
 import 'incident_history.dart';
 import 'incident_triage.dart';
 import 'models.dart';
+import 'node_services.dart';
 import 'notification_navigation.dart';
 import 'offline_inventory.dart';
 import 'offline_overview.dart';
@@ -41,7 +42,7 @@ typedef ReadConnectionSession = ({
 
 typedef ConnectionAuditSession = ReadConnectionSession;
 
-typedef CephInventoryScope = ({
+typedef NodeObservationScope = ({
   ReadConnectionSession session,
   Inventory observation,
   String node,
@@ -785,13 +786,24 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  CephInventoryScope? cephInventoryScope(String node) {
+  NodeObservationScope? cephInventoryScope(String node) =>
+      _nodeObservationScope(
+        node,
+        supported:
+            _gateway is CephInventoryGateway && CephInventory.isNodeName(node),
+      );
+
+  NodeObservationScope? nodeServicesScope(String node) => _nodeObservationScope(
+    node,
+    supported: _gateway is NodeServicesGateway && NodeServices.isNodeName(node),
+  );
+
+  NodeObservationScope? _nodeObservationScope(
+    String node, {
+    required bool supported,
+  }) {
     if (!_foreground || refreshing) return null;
-    final session = _nodeReadSession(
-      node,
-      supported:
-          _gateway is CephInventoryGateway && CephInventory.isNodeName(node),
-    );
+    final session = _nodeReadSession(node, supported: supported);
     return session == null
         ? null
         : (
@@ -802,15 +814,15 @@ class AppController extends ChangeNotifier {
           );
   }
 
-  Future<CephInventory<T>?> _inspectCephInventory<T>(
-    CephInventoryScope scope,
-    Future<CephInventory<T>> Function(CephInventoryGateway gateway) read,
-  ) async {
-    final gateway = _gateway;
-    bool current() => cephInventoryScope(scope.node) == scope;
-    if (gateway is! CephInventoryGateway || !current()) return null;
+  Future<T?> _inspectNodeObservation<T>(
+    NodeObservationScope scope, {
+    required NodeObservationScope? Function(String node) currentScope,
+    required Future<T> Function() read,
+  }) async {
+    bool current() => currentScope(scope.node) == scope;
+    if (!current()) return null;
     try {
-      final result = await read(gateway as CephInventoryGateway);
+      final result = await read();
       return current() ? result : null;
     } on PveFailure catch (error) {
       if (!current()) return null;
@@ -825,11 +837,27 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<CephInventory<CephPool>?> inspectCephPools(CephInventoryScope scope) =>
-      _inspectCephInventory(scope, (gateway) => gateway.cephPools(scope.node));
+  Future<CephInventory<CephPool>?> inspectCephPools(
+    NodeObservationScope scope,
+  ) => _inspectNodeObservation(
+    scope,
+    currentScope: cephInventoryScope,
+    read: () => (_gateway as CephInventoryGateway).cephPools(scope.node),
+  );
 
-  Future<CephInventory<CephOsd>?> inspectCephOsds(CephInventoryScope scope) =>
-      _inspectCephInventory(scope, (gateway) => gateway.cephOsds(scope.node));
+  Future<CephInventory<CephOsd>?> inspectCephOsds(NodeObservationScope scope) =>
+      _inspectNodeObservation(
+        scope,
+        currentScope: cephInventoryScope,
+        read: () => (_gateway as CephInventoryGateway).cephOsds(scope.node),
+      );
+
+  Future<NodeServices?> inspectNodeServices(NodeObservationScope scope) =>
+      _inspectNodeObservation(
+        scope,
+        currentScope: nodeServicesScope,
+        read: () => (_gateway as NodeServicesGateway).nodeServices(scope.node),
+      );
 
   ReadConnectionSession? zfsPoolSession(String node) => _nodeReadSession(
     node,
