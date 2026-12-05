@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import 'theme.dart';
@@ -374,7 +375,7 @@ String fractionRangeSummary(List<double> values) {
 }
 
 /// Simple sparkline with visible axes and an accessible data-table alternative.
-class SparklineCard extends StatelessWidget {
+class SparklineCard extends StatefulWidget {
   const SparklineCard({
     super.key,
     required this.title,
@@ -499,7 +500,126 @@ class SparklineCard extends StatelessWidget {
   );
 
   @override
+  State<SparklineCard> createState() => _SparklineCardState();
+}
+
+class _SparklineCardState extends State<SparklineCard> {
+  int? _selection;
+  late bool _previouslyInspectable;
+
+  bool get _canInspect =>
+      widget.timestamps != null &&
+      widget.values.isNotEmpty &&
+      widget.timestamps!.length == widget.values.length &&
+      widget.tableScope?.isCurrent() != false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.tableScope?.changes.addListener(_scopeChanged);
+    _previouslyInspectable = _canInspect;
+  }
+
+  @override
+  void didUpdateWidget(covariant SparklineCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.tableScope?.changes, widget.tableScope?.changes)) {
+      oldWidget.tableScope?.changes.removeListener(_scopeChanged);
+      widget.tableScope?.changes.addListener(_scopeChanged);
+      _selection = null;
+    }
+    _previouslyInspectable = _canInspect;
+    if (!_previouslyInspectable ||
+        oldWidget.tableScope?.isCurrent() == false ||
+        oldWidget.title != widget.title ||
+        oldWidget.axisLabel != widget.axisLabel ||
+        oldWidget.timeframeLabel != widget.timeframeLabel ||
+        !listEquals(oldWidget.timestamps, widget.timestamps) ||
+        !listEquals(oldWidget.values, widget.values)) {
+      _selection = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.tableScope?.changes.removeListener(_scopeChanged);
+    super.dispose();
+  }
+
+  void _scopeChanged() {
+    final available = _canInspect;
+    if (available == _previouslyInspectable) return;
+    setState(() {
+      _previouslyInspectable = available;
+      if (!available) _selection = null;
+    });
+  }
+
+  void _select(int index) {
+    if (!_canInspect) return;
+    setState(() => _selection = index.clamp(0, widget.values.length - 1));
+  }
+
+  Widget _reading(int selected) {
+    final timestamp = widget._timestampLabel(widget.timestamps![selected]);
+    final reading = formatPercent(widget.values[selected]);
+    final description =
+        '${widget.title} sample ${selected + 1} of ${widget.values.length}: '
+        '$reading at $timestamp.';
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            _select(selected - 1),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            _select(selected + 1),
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            label: description,
+            excludeSemantics: true,
+            child: Text('$reading • $timestamp'),
+          ),
+          Wrap(
+            children: [
+              IconButton(
+                tooltip: 'Previous reading',
+                icon: const Icon(Icons.chevron_left_rounded),
+                onPressed: selected > 0 ? () => _select(selected - 1) : null,
+              ),
+              IconButton(
+                tooltip: 'Next reading',
+                icon: const Icon(Icons.chevron_right_rounded),
+                onPressed: selected + 1 < widget.values.length
+                    ? () => _select(selected + 1)
+                    : null,
+              ),
+              IconButton(
+                tooltip: 'Clear selected reading',
+                icon: const Icon(Icons.close_rounded),
+                onPressed: () => setState(() => _selection = null),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final SparklineCard(
+      :title,
+      :icon,
+      :values,
+      :summary,
+      :secondaryText,
+      :color,
+      :axisLabel,
+      :timeframeLabel,
+    ) = widget;
     if (values.isEmpty) {
       return Card(
         child: ListTile(
@@ -511,8 +631,8 @@ class SparklineCard extends StatelessWidget {
     }
     final scheme = Theme.of(context).colorScheme;
     final accent = color ?? scheme.primary;
-    final tableAvailable =
-        timestamps != null && timestamps!.length == values.length;
+    final tableAvailable = _canInspect;
+    final selected = _canInspect ? _selection : null;
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
@@ -535,10 +655,7 @@ class SparklineCard extends StatelessWidget {
             Text(summary),
             if (secondaryText != null) ...[
               const SizedBox(height: 3),
-              Text(
-                secondaryText!,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              Text(secondaryText, style: Theme.of(context).textTheme.bodySmall),
             ],
             const SizedBox(height: 8),
             Wrap(
@@ -586,11 +703,26 @@ class SparklineCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: RepaintBoundary(
-                          child: CustomPaint(
-                            painter: SparklinePainter(
-                              values: values,
-                              color: accent,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) => GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            key: ValueKey('sparkline-plot-$title'),
+                            onTapUp: tableAvailable && constraints.maxWidth > 0
+                                ? (details) => _select(
+                                    (details.localPosition.dx /
+                                            constraints.maxWidth *
+                                            (values.length - 1))
+                                        .round(),
+                                  )
+                                : null,
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: SparklinePainter(
+                                  values: values,
+                                  color: accent,
+                                  selected: selected,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -600,13 +732,23 @@ class SparklineCard extends StatelessWidget {
                 ),
               ),
             ),
+            if (selected != null) ...[
+              const SizedBox(height: 8),
+              _reading(selected),
+            ],
             if (tableAvailable) ...[
               const SizedBox(height: 8),
+              if (selected == null)
+                TextButton(
+                  key: ValueKey('sparkline-inspect-$title'),
+                  onPressed: () => _select(values.length - 1),
+                  child: const Text('Inspect readings'),
+                ),
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
                   key: ValueKey('sparkline-table-$title'),
-                  onPressed: () => _showDataTable(context),
+                  onPressed: () => widget._showDataTable(context),
                   icon: const Icon(Icons.table_rows_outlined),
                   label: const Text('View data table'),
                 ),
@@ -620,10 +762,15 @@ class SparklineCard extends StatelessWidget {
 }
 
 class SparklinePainter extends CustomPainter {
-  const SparklinePainter({required this.values, required this.color});
+  const SparklinePainter({
+    required this.values,
+    required this.color,
+    this.selected,
+  });
 
   final List<double> values;
   final Color color;
+  final int? selected;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -644,7 +791,7 @@ class SparklinePainter extends CustomPainter {
     if (values.length == 1) {
       canvas.drawCircle(
         Offset(size.width / 2, size.height * (1 - values.single)),
-        2.5,
+        selected == 0 ? 4 : 2.5,
         paint..style = PaintingStyle.fill,
       );
       return;
@@ -671,9 +818,22 @@ class SparklinePainter extends CustomPainter {
         ..style = PaintingStyle.fill,
     );
     canvas.drawPath(path, paint);
+    final sample = selected;
+    if (sample != null && sample >= 0 && sample < values.length) {
+      final x = size.width * sample / (values.length - 1);
+      final y = size.height * (1 - values[sample].clamp(0.0, 1.0).toDouble());
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, size.height),
+        Paint()..color = color.withValues(alpha: 0.5),
+      );
+      canvas.drawCircle(Offset(x, y), 4, Paint()..color = color);
+    }
   }
 
   @override
   bool shouldRepaint(SparklinePainter oldDelegate) =>
-      !listEquals(oldDelegate.values, values) || oldDelegate.color != color;
+      !listEquals(oldDelegate.values, values) ||
+      oldDelegate.color != color ||
+      oldDelegate.selected != selected;
 }

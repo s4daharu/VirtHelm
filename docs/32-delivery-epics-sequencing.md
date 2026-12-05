@@ -31,7 +31,7 @@ readings](178-implementation-qemu-guest-network.md) and [LXC runtime IP
 readings](179-implementation-lxc-guest-network.md) now have bounded previews.
 The [isolated read-only PBS browser](180-implementation-pbs-browser-preview.md)
 has a session-only preview. Android app lock/widgets and a gated guest
-console remain on the roadmap. Chart, note and Ceph refinements can proceed independently.
+console remain on the roadmap. [Chart point inspection](182-implementation-history-point-inspection.md) is implemented. Guest notes and Ceph detail can proceed independently.
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
