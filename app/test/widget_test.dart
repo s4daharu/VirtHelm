@@ -230,6 +230,7 @@ class _GuestPermissionController extends AppController {
     : super(repository: repository);
 
   final List<int> requestedVmids = [];
+  GuestPermissionSnapshot? report;
 
   @override
   Future<GuestPermissionSnapshot?> inspectGuestPermissions({
@@ -238,16 +239,17 @@ class _GuestPermissionController extends AppController {
     required Guest guest,
   }) async {
     requestedVmids.add(guest.vmid);
-    return const GuestPermissionSnapshot(
-      privileges: {
-        'VM.Audit',
-        'VM.PowerMgmt',
-        'VM.Snapshot',
-        'VM.Config.Disk',
-        'VM.GuestAgent.Audit',
-      },
-      malformedPrivileges: 1,
-    );
+    return report ??
+        const GuestPermissionSnapshot(
+          privileges: {
+            'VM.Audit',
+            'VM.PowerMgmt',
+            'VM.Snapshot',
+            'VM.Config.Disk',
+            'VM.GuestAgent.Audit',
+          },
+          malformedPrivileges: 1,
+        );
   }
 }
 
@@ -1016,14 +1018,20 @@ void main() {
     await tester.tap(find.byKey(const Key('guest-load-permissions')));
     await tester.pumpAndSettle();
     expect(controller.requestedVmids, [101]);
-    expect(find.text('Power controls'), findsOneWidget);
-    expect(find.text('VM.PowerMgmt'), findsOneWidget);
     expect(find.textContaining('1 malformed ignored'), findsOneWidget);
 
     final accessScroll = find.descendant(
       of: find.byKey(const Key('guest-access-list')),
       matching: find.byType(Scrollable),
     );
+    await tester.scrollUntilVisible(
+      find.text('Power controls'),
+      150,
+      scrollable: accessScroll,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Power controls'), findsOneWidget);
+    expect(find.text('VM.PowerMgmt'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Configure disks'),
       200,
@@ -1045,6 +1053,123 @@ void main() {
     await tester.pump();
     expect(find.text('Web'), findsNothing);
     expect(find.text('Guest unavailable'), findsOneWidget);
+  });
+
+  testWidgets('Guest Access distinguishes partial evidence at 200% text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final controller =
+        _GuestPermissionController(
+            ProfileRepository(
+              await SharedPreferences.getInstance(),
+              _EmptyVault(),
+            ),
+          )
+          ..report = const GuestPermissionSnapshot(
+            privileges: {
+              'VM.Allocate',
+              'VM.Config.Disk',
+              'VM.GuestAgent.Audit',
+            },
+            malformedPrivileges: 1,
+            truncated: true,
+          );
+    addTearDown(controller.dispose);
+    controller.active = const ConnectionProfile(
+      id: 'a',
+      name: 'A',
+      endpoint: 'https://lab.example',
+    );
+    controller.inventory = Inventory.fromResources([
+      {
+        'type': 'qemu',
+        'node': 'pve1',
+        'vmid': 101,
+        'name': 'Sample VM',
+        'status': 'stopped',
+      },
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: GuestPage(
+          controller: controller,
+          guest: controller.inventory!.guests.single,
+          profileId: 'a',
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('guest-sections-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('guest-section-1')));
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: find.byKey(const Key('guest-access-list')),
+      matching: find.byType(Scrollable),
+    );
+    final load = find.byKey(const Key('guest-load-permissions'));
+    expect(controller.requestedVmids, isEmpty);
+    final power = find.byKey(const Key('guest-primary-action'));
+    final initialPower = tester.widget<FilledButton>(power).onPressed != null;
+    await tester.scrollUntilVisible(load, 140, scrollable: scroll);
+    await tester.pumpAndSettle();
+    await tester.tap(load);
+    await tester.pumpAndSettle();
+    final coverage = find.byKey(const Key('guest-access-coverage'));
+    await tester.scrollUntilVisible(coverage, 130, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(find.text('Partial permission report'), findsOneWidget);
+    expect(
+      find.textContaining('Reviewed privileges reported: 2'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Other privileges not shown: 1'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Privilege list truncated locally'),
+      findsOneWidget,
+    );
+
+    final inspect = find.byKey(const ValueKey('guest-permission-VM.Audit'));
+    await tester.scrollUntilVisible(inspect, 140, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: inspect, matching: find.text('Not reported')),
+      findsOneWidget,
+    );
+    expect(find.text('Not granted'), findsNothing);
+
+    final filter = find.byKey(const Key('guest-permissions-reported-only'));
+    await tester.scrollUntilVisible(filter, -140, scrollable: scroll);
+    await tester.pumpAndSettle();
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilterChip>(filter).selected, isTrue);
+    final allocate = find.byKey(const ValueKey('guest-permission-VM.Allocate'));
+    await tester.scrollUntilVisible(allocate, 140, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: allocate, matching: find.text('Reported')),
+      findsOneWidget,
+    );
+    expect(inspect, findsNothing);
+    expect(find.text('VM.GuestAgent.Audit'), findsNothing);
+    expect(controller.requestedVmids, [101]);
+    expect(tester.widget<FilledButton>(power).onPressed != null, initialPower);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

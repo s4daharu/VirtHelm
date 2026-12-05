@@ -76,6 +76,7 @@ class _GuestPageState extends State<GuestPage> {
   GuestPermissionSnapshot? permissionSnapshot;
   String? permissionError;
   DateTime? permissionsLoadedAt;
+  bool _reportedPermissionsOnly = false;
 
   @override
   void dispose() {
@@ -2475,31 +2476,86 @@ class _GuestPageState extends State<GuestPage> {
     ),
   );
 
+  static const _permissionGroups = [
+    (
+      'Guest operations',
+      [
+        ('VM.Audit', 'Inspect guest', Icons.visibility_outlined),
+        ('VM.PowerMgmt', 'Power controls', Icons.power_settings_new_rounded),
+        ('VM.Backup', 'Guest backup', Icons.backup_outlined),
+        ('VM.Snapshot', 'Create / delete snapshots', Icons.camera_outlined),
+        ('VM.Snapshot.Rollback', 'Rollback snapshots', Icons.restore_rounded),
+        ('VM.Clone', 'Clone guest', Icons.copy_all_outlined),
+        ('VM.Migrate', 'Migrate guest', Icons.drive_file_move_outline),
+        (
+          'VM.Allocate',
+          'Delete guest / allocate VMID',
+          Icons.delete_forever_outlined,
+        ),
+      ],
+    ),
+    (
+      'Configuration privileges',
+      [
+        ('VM.Config.CPU', 'Configure CPU', Icons.memory_rounded),
+        (
+          'VM.Config.Memory',
+          'Configure memory',
+          Icons.developer_board_outlined,
+        ),
+        ('VM.Config.Disk', 'Configure disks', Icons.storage_rounded),
+        ('VM.Config.Network', 'Configure network', Icons.hub_outlined),
+        ('VM.Config.Options', 'Configure other options', Icons.tune_rounded),
+      ],
+    ),
+  ];
+
   Widget _permissionTile({
     required GuestPermissionSnapshot snapshot,
     required String privilege,
     required String label,
     required IconData icon,
   }) {
-    final granted = snapshot.has(privilege);
-    final scheme = Theme.of(context).colorScheme;
+    final reported = snapshot.has(privilege);
+    final theme = Theme.of(context);
+    final color = reported
+        ? theme.colorScheme.primary
+        : theme.colorScheme.onSurfaceVariant;
     return Card(
-      child: ListTile(
-        key: ValueKey('guest-permission-$privilege'),
-        leading: Icon(icon),
-        title: Text(label),
-        subtitle: Text(privilege),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              granted ? Icons.check_circle_outline : Icons.block_outlined,
-              size: 18,
-              color: granted ? scheme.primary : scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 6),
-            Text(granted ? 'Granted' : 'Not granted'),
-          ],
+      key: ValueKey('guest-permission-$privilege'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: MergeSemantics(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 20, color: theme.colorScheme.onSurfaceVariant),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: theme.textTheme.titleSmall),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(privilege, style: theme.textTheme.bodySmall),
+                        Text(
+                          reported ? 'Reported' : 'Not reported',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: color,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2507,39 +2563,41 @@ class _GuestPageState extends State<GuestPage> {
 
   Widget _accessTab(Guest? guest) {
     final visible = guest == null ? null : permissionSnapshot;
-    final scheme = Theme.of(context).colorScheme;
-    const knownPrivileges = <String>{
-      'VM.Audit',
-      'VM.PowerMgmt',
-      'VM.Backup',
-      'VM.Snapshot',
-      'VM.Snapshot.Rollback',
-      'VM.Clone',
-      'VM.Migrate',
-      'VM.Config.CPU',
-      'VM.Config.Memory',
-      'VM.Config.Disk',
-      'VM.Config.Network',
-      'VM.Config.Options',
-    };
-    final otherCount = visible == null
+    final theme = Theme.of(context);
+    final reported = visible == null
         ? 0
-        : visible.privileges
-              .where((item) => !knownPrivileges.contains(item))
+        : _permissionGroups
+              .expand((group) => group.$2)
+              .where((entry) => visible.has(entry.$1))
               .length;
+    final otherCount = (visible?.privileges.length ?? 0) - reported;
+    final partial =
+        visible != null &&
+        (visible.truncated || visible.malformedPrivileges > 0);
+    final groups = [
+      if (visible != null)
+        for (final (label, entries) in _permissionGroups)
+          (
+            label,
+            entries
+                .where(
+                  (entry) => !_reportedPermissionsOnly || visible.has(entry.$1),
+                )
+                .toList(growable: false),
+          ),
+    ];
 
     return _tabList(
       key: const Key('guest-access-list'),
       children: [
-        Text('Effective access', style: Theme.of(context).textTheme.titleLarge),
+        const SectionHeading(title: 'Guest access'),
         const SizedBox(height: 6),
         Text(
           guest == null
-              ? 'Permission hints are unavailable because this guest is no longer in the live inventory.'
-              : 'Loaded on demand from Proxmox for the exact /vms/${guest.vmid} ACL path. '
-                    'These are capability hints only: Proxmox authorization and '
-                    'VirtHelm live mutation preflight remain authoritative.',
-          style: Theme.of(context).textTheme.bodySmall,
+              ? 'Permission hints are unavailable because this guest is not visible in inventory.'
+              : 'Shows the active token’s privileges on /vms/${guest.vmid}. '
+                    'These are capability hints only. Proxmox still decides whether to allow each operation.',
+          style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 10),
         Align(
@@ -2556,7 +2614,9 @@ class _GuestPageState extends State<GuestPage> {
                   )
                 : const Icon(Icons.admin_panel_settings_outlined),
             label: Text(
-              visible == null
+              loadingPermissions
+                  ? 'Loading permission hints…'
+                  : visible == null
                   ? 'Load permission hints'
                   : 'Refresh permission hints',
             ),
@@ -2564,114 +2624,65 @@ class _GuestPageState extends State<GuestPage> {
         ),
         if (guest != null && permissionError != null) ...[
           const SizedBox(height: 10),
-          Text(permissionError!, style: TextStyle(color: scheme.error)),
+          MessageCard(text: permissionError!, tone: MessageTone.error),
         ],
         if (visible != null) ...[
           const SizedBox(height: 10),
-          Text(
-            '${visible.privileges.length} effective privileges reported'
-            '${visible.malformedPrivileges > 0 ? ' • ${visible.malformedPrivileges} malformed ignored' : ''}'
-            '${visible.truncated ? ' • privilege list truncated locally' : ''}'
-            '${otherCount > 0 ? ' • $otherCount other privileges not shown' : ''}'
-            '${permissionsLoadedAt != null ? ' • loaded ${formatAge(permissionsLoadedAt!)}' : ''}',
-            style: Theme.of(context).textTheme.bodySmall,
+          MessageCard(
+            key: const Key('guest-access-coverage'),
+            title: partial ? 'Partial permission report' : 'Permission report',
+            text: [
+              'Reviewed privileges reported: $reported',
+              if (otherCount > 0) 'Other privileges not shown: $otherCount',
+              if (visible.malformedPrivileges > 0)
+                '${visible.malformedPrivileges} malformed ignored',
+              if (visible.truncated) 'Privilege list truncated locally',
+              if (permissionsLoadedAt != null)
+                '${loadingPermissions ? 'Previous read' : 'Loaded'} ${formatAge(permissionsLoadedAt!)}',
+            ].join('\n'),
+            icon: Icons.fact_check_outlined,
+            tone: partial ? MessageTone.warning : MessageTone.neutral,
           ),
           const SizedBox(height: 8),
           Text(
-            'Current operator capabilities',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Audit',
-            label: 'Inspect guest',
-            icon: Icons.visibility_outlined,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.PowerMgmt',
-            label: 'Power controls',
-            icon: Icons.power_settings_new_rounded,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Backup',
-            label: 'Back up / restore',
-            icon: Icons.backup_outlined,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Snapshot',
-            label: 'Create / delete snapshots',
-            icon: Icons.camera_outlined,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Snapshot.Rollback',
-            label: 'Rollback snapshots',
-            icon: Icons.restore_rounded,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Clone',
-            label: 'Clone guest',
-            icon: Icons.copy_all_outlined,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Migrate',
-            label: 'Migrate guest',
-            icon: Icons.drive_file_move_outline,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Allocate',
-            label: 'Delete guest / allocate VMID',
-            icon: Icons.delete_forever_outlined,
+            'Reported privileges do not enable configuration editing or restore. '
+            'Other checks and permissions may still be required.',
+            style: theme.textTheme.bodySmall,
           ),
           const SizedBox(height: 8),
-          Text(
-            'Configuration privileges',
-            style: Theme.of(context).textTheme.titleMedium,
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilterChip(
+              key: const Key('guest-permissions-reported-only'),
+              label: const Text('Reported only'),
+              selected: _reportedPermissionsOnly,
+              onSelected: (value) =>
+                  setState(() => _reportedPermissionsOnly = value),
+            ),
           ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Config.CPU',
-            label: 'Configure CPU',
-            icon: Icons.memory_rounded,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Config.Memory',
-            label: 'Configure memory',
-            icon: Icons.developer_board_outlined,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Config.Disk',
-            label: 'Configure disks',
-            icon: Icons.storage_rounded,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Config.Network',
-            label: 'Configure network',
-            icon: Icons.hub_outlined,
-          ),
-          _permissionTile(
-            snapshot: visible,
-            privilege: 'VM.Config.Options',
-            label: 'Configure other options',
-            icon: Icons.tune_rounded,
-          ),
+          if (_reportedPermissionsOnly && reported == 0) ...[
+            const SizedBox(height: 8),
+            const MessageCard(
+              title: 'No reviewed privileges reported',
+              text: 'Clear the filter to see the full list VirtHelm checks.',
+            ),
+          ],
+          for (final (title, entries) in groups)
+            if (entries.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              SectionHeading(title: title),
+              const SizedBox(height: 8),
+              for (final (privilege, label, icon) in entries) ...[
+                _permissionTile(
+                  snapshot: visible,
+                  privilege: privilege,
+                  label: label,
+                  icon: icon,
+                ),
+                const SizedBox(height: 6),
+              ],
+            ],
         ],
-        const SizedBox(height: 14),
-        Text(
-          'A granted privilege does not enable an unimplemented M4 operation, '
-          'prove that every required companion privilege is present, or replace '
-          'server-side ACL checks.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
       ],
     );
   }
