@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.101 clarifies [Home inventory status](docs/144-implementation-mobile-home-status.md): one observation card explains what the app knows, and counts match the snapshot being shown.
+
 VirtHelm 0.1.100 improves the [Home Capacity review](docs/143-implementation-mobile-capacity-review.md): readings come first, and measured, missing, and capped coverage stay explicit.
 
 VirtHelm 0.1.99 refines the [Home workload preview](docs/142-implementation-mobile-home-workloads.md): three actual workloads, favorites first, with templates still available in Guests and cached entries visibly read-only.

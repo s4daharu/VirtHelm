@@ -9,6 +9,7 @@ import '../core/guest_saved_view.dart';
 import '../core/incident_center.dart';
 import '../core/models.dart';
 import '../core/offline_inventory.dart';
+import '../core/offline_overview.dart';
 import '../core/task_history_filter.dart';
 import 'components.dart';
 import 'connect_page.dart';
@@ -216,8 +217,16 @@ class _ShellPageState extends State<ShellPage> {
                 ? 'No default network'
                 : profile == null || inventory == null
                 ? null
+                : controller.refreshing
+                ? 'Refreshing inventory'
+                : controller.isInventoryFresh &&
+                      controller.inventoryWarning != null
+                ? 'Partial snapshot'
                 : controller.inventoryLabel,
-            fresh: controller.isInventoryFresh,
+            fresh:
+                controller.isInventoryFresh &&
+                !controller.refreshing &&
+                controller.inventoryWarning == null,
           ),
           if (controller.isDeviceOffline)
             const Padding(
@@ -438,7 +447,8 @@ class _OverviewTab extends StatelessWidget {
     final cached = inv == null ? controller.cachedOverview : null;
     final cachedInventory = inv == null ? controller.cachedInventory : null;
     final hasCounts = inv != null || cached != null || cachedInventory != null;
-    final live = controller.isInventoryFresh;
+    final live = controller.isInventoryFresh && !controller.refreshing;
+    final partial = live && controller.inventoryWarning != null;
     final storageLastObserved = storageInventoryLastObserved(controller);
     final storageRows = controller.storages;
     const nodePreviewLimit = 3;
@@ -458,25 +468,26 @@ class _OverviewTab extends StatelessWidget {
         ? null
         : summarizeCachedHomeGuests(cachedInventory.guests);
     final countGuests =
-        workloads?.count ?? cached?.totalGuests ?? cachedWorkloads?.count ?? 0;
+        workloads?.count ?? cachedWorkloads?.count ?? cached?.totalGuests ?? 0;
     final countRunning =
         workloads?.running ??
-        cached?.runningGuests ??
         cachedWorkloads?.running ??
+        cached?.runningGuests ??
         0;
     final countStopped =
         workloads?.stopped ??
-        cached?.stoppedGuests ??
         cachedWorkloads?.stopped ??
+        cached?.stoppedGuests ??
         0;
+    final otherWorkloads = countGuests - countRunning - countStopped;
     final previewCount =
         workloads?.rows.length ?? cachedWorkloads?.rows.length ?? 0;
     final totalPreviewCandidates = workloads?.count ?? cachedWorkloads?.count;
     final previewClipped = previewCount < (totalPreviewCandidates ?? 0);
     final nodeOnline =
         inv?.nodes.where((n) => n.status == 'online').length ??
-        cached?.onlineNodes ??
         cachedInventory?.onlineNodes ??
+        cached?.onlineNodes ??
         0;
     return RefreshIndicator(
       onRefresh: controller.refresh,
@@ -484,35 +495,15 @@ class _OverviewTab extends StatelessWidget {
         key: const Key('home-overview-list'),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          Card(
-            key: const Key('home-observation-summary'),
-            color: scheme.surfaceContainerLow,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(
-                children: [
-                  Icon(
-                    live ? Icons.monitor_heart_outlined : Icons.history_rounded,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      inv == null
-                          ? cachedInventory != null
-                                ? 'CACHED INVENTORY • ${formatAge(cachedInventory.fetchedAt)} • not live'
-                                : cached == null
-                                ? 'Waiting for live inventory'
-                                : 'CACHED COUNTS • ${formatAge(cached.fetchedAt)} • not live'
-                          : live
-                          ? 'Updated ${formatAge(inv.fetchedAt)}'
-                          : '${controller.inventoryLabel} • ${formatAge(inv.fetchedAt)}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          _HomeObservationCard(
+            profile: controller.active,
+            inventory: inv,
+            cachedInventory: cachedInventory,
+            cachedOverview: cached,
+            live: live,
+            partial: partial,
+            inventoryWarning: controller.inventoryWarning,
+            refreshing: controller.refreshing,
           ),
           if (controller.message != null) ...[
             const SizedBox(height: 14),
@@ -538,39 +529,12 @@ class _OverviewTab extends StatelessWidget {
               ),
             ),
           ],
-          if (cachedInventory != null) ...[
-            const SizedBox(height: 14),
-            const MessageCard(
-              text:
-                  'CACHED / NOT LIVE • Node and guest identity/status are last-known '
-                  'display-only data. Metrics, details, task reads and every '
-                  'server action require a fresh live connection.',
-            ),
-          ] else if (cached != null) ...[
-            const SizedBox(height: 14),
-            const MessageCard(
-              text:
-                  'Last-known counts only. Guest details and power '
-                  'actions require a fresh live connection.',
-            ),
-          ],
-          if (controller.inventoryWarning != null) ...[
-            const SizedBox(height: 14),
-            MessageCard(text: controller.inventoryWarning!),
-          ],
-          if (controller.active != null &&
-              (controller.inventory != null ||
-                  controller.incidents.isNotEmpty)) ...[
-            const SizedBox(height: 18),
-            _OverviewIncidentSummary(
-              controller: controller,
-              onTap: onOpenIncidents,
-            ),
-          ],
           const SizedBox(height: 24),
           SectionHeading(
             title: 'Infrastructure',
-            trailing: live
+            trailing: partial
+                ? 'PARTIAL SNAPSHOT'
+                : live
                 ? 'LIVE SNAPSHOT'
                 : hasCounts
                 ? 'LAST OBSERVED'
@@ -582,7 +546,7 @@ class _OverviewTab extends StatelessWidget {
               _MetricCard(
                 title: 'Nodes online',
                 value: hasCounts
-                    ? '$nodeOnline / ${inv?.nodes.length ?? cached?.totalNodes ?? cachedInventory?.nodes.length ?? 0}'
+                    ? '$nodeOnline / ${inv?.nodes.length ?? cachedInventory?.nodes.length ?? cached?.totalNodes ?? 0}'
                     : '—',
                 icon: Icons.hub_outlined,
               ),
@@ -600,10 +564,27 @@ class _OverviewTab extends StatelessWidget {
                 title: 'Stopped',
                 value: hasCounts ? '$countStopped' : '—',
                 icon: Icons.pause_circle_outline,
-                warning: true,
               ),
             ],
           ),
+          if (otherWorkloads > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              otherWorkloads == 1
+                  ? '1 workload has another or unknown state.'
+                  : '$otherWorkloads workloads have other or unknown states.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+          if (controller.active != null &&
+              (controller.inventory != null ||
+                  controller.incidents.isNotEmpty)) ...[
+            const SizedBox(height: 18),
+            _OverviewIncidentSummary(
+              controller: controller,
+              onTap: onOpenIncidents,
+            ),
+          ],
           const SizedBox(height: 24),
           SectionHeading(
             title: 'Nodes',
@@ -819,6 +800,80 @@ class _OverviewTab extends StatelessWidget {
   }
 }
 
+class _HomeObservationCard extends StatelessWidget {
+  const _HomeObservationCard({
+    required this.profile,
+    required this.inventory,
+    required this.cachedInventory,
+    required this.cachedOverview,
+    required this.live,
+    required this.partial,
+    required this.inventoryWarning,
+    required this.refreshing,
+  });
+
+  final ConnectionProfile? profile;
+  final Inventory? inventory;
+  final OfflineInventorySnapshot? cachedInventory;
+  final OfflineOverview? cachedOverview;
+  final bool live;
+  final bool partial;
+  final String? inventoryWarning;
+  final bool refreshing;
+
+  @override
+  Widget build(BuildContext context) {
+    final (title, detail, icon) = switch ((
+      inventory,
+      cachedInventory,
+      cachedOverview,
+    )) {
+      (final observation?, _, _) => (
+        refreshing
+            ? 'Refreshing inventory'
+            : partial
+            ? 'Partial live inventory'
+            : live
+            ? 'Live inventory'
+            : 'Last observed inventory',
+        '${refreshing || !live ? 'Previous observation' : 'Updated'} '
+            '${formatAge(observation.fetchedAt)}.'
+            '${inventoryWarning == null ? '' : '\n$inventoryWarning'}',
+        live ? Icons.monitor_heart_outlined : Icons.history_rounded,
+      ),
+      (_, final cache?, _) => (
+        'CACHED INVENTORY',
+        'Last observed ${formatAge(cache.fetchedAt)}. Names and statuses only. '
+            'Details and actions require a fresh live connection.',
+        Icons.history_rounded,
+      ),
+      (_, _, final counts?) => (
+        'CACHED COUNTS',
+        'Last-known counts only, observed ${formatAge(counts.fetchedAt)}. '
+            'Details and actions require a fresh live connection.',
+        Icons.history_rounded,
+      ),
+      _ => (
+        profile == null
+            ? 'No active connection'
+            : refreshing
+            ? 'Loading inventory'
+            : 'No live inventory',
+        profile == null
+            ? 'Choose a connection to load inventory.'
+            : 'Node and workload counts are unavailable until a live read succeeds.',
+        Icons.dns_outlined,
+      ),
+    };
+    return MessageCard(
+      key: const Key('home-observation-summary'),
+      title: title,
+      text: detail,
+      icon: icon,
+    );
+  }
+}
+
 class _OverviewIncidentSummary extends StatelessWidget {
   const _OverviewIncidentSummary({
     required this.controller,
@@ -850,7 +905,11 @@ class _OverviewIncidentSummary extends StatelessWidget {
           (incident) => incident.severity == CockpitIncidentSeverity.warning,
         )
         .length;
-    final stale = !controller.isInventoryFresh;
+    final stale = !controller.isInventoryFresh || controller.refreshing;
+    final incomplete =
+        controller.inventoryWarning != null ||
+        controller.serverTaskMessage != null ||
+        controller.storageMessage != null;
     return Card(
       key: const Key('overview-incident-summary'),
       clipBehavior: Clip.antiAlias,
@@ -865,10 +924,12 @@ class _OverviewIncidentSummary extends StatelessWidget {
                 children: [
                   Icon(
                     incidents.isEmpty
-                        ? Icons.verified_outlined
+                        ? Icons.info_outline_rounded
                         : Icons.notifications_active_outlined,
                     size: 20,
-                    color: incidents.isEmpty ? status.positive : status.error,
+                    color: incidents.isEmpty
+                        ? scheme.onSurfaceVariant
+                        : status.error,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -886,9 +947,11 @@ class _OverviewIncidentSummary extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 10),
-              if (stale) ...[
+              if (stale || incomplete) ...[
                 Text(
-                  'MAY BE STALE • Confirm with a clean refresh.',
+                  stale
+                      ? 'MAY BE STALE • Confirm with a clean refresh.'
+                      : 'PARTIAL COVERAGE • Some data could not be read.',
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w800,
@@ -902,7 +965,9 @@ class _OverviewIncidentSummary extends StatelessWidget {
                 Text(
                   stale
                       ? 'No retained incidents, but live health cannot be confirmed.'
-                      : 'No current node or task incidents in the foreground snapshot.',
+                      : incomplete
+                      ? 'No incidents in the available data. Other resources are unknown.'
+                      : 'No incidents in the current foreground snapshot.',
                   style: Theme.of(context).textTheme.bodySmall,
                 )
               else
@@ -1003,19 +1068,15 @@ class _MetricCard extends StatelessWidget {
     required this.title,
     required this.value,
     required this.icon,
-    this.warning = false,
   });
   final String title;
   final String value;
   final IconData icon;
-  final bool warning;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final status = theme.extension<VirtHelmStatusColors>();
-    final color = warning ? status?.warning ?? colors.primary : colors.primary;
+    final color = theme.colorScheme.primary;
     return Semantics(
       container: true,
       label: '$title: $value',

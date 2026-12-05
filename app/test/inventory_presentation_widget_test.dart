@@ -5,6 +5,7 @@ import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/offline_inventory.dart';
+import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/node_browser_page.dart';
@@ -619,6 +620,85 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Home pairs counts with their source and labels partial inventory',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final semantics = tester.ensureSemantics();
+      try {
+        final now = DateTime.now();
+        final controller = await _controller(() => now);
+        final observation = controller.inventory!;
+        controller.inventory = null;
+        controller.cachedInventory = OfflineInventorySnapshot.fromInventory(
+          observation,
+        );
+        controller.cachedOverview = OfflineOverview(
+          fetchedAt: now.subtract(const Duration(hours: 2)),
+          totalNodes: 7,
+          onlineNodes: 4,
+          totalGuests: 99,
+          runningGuests: 80,
+          stoppedGuests: 19,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: AnimatedBuilder(
+              animation: controller,
+              builder: (_, _) => ShellPage(controller: controller),
+            ),
+          ),
+        );
+        expect(find.text('CACHED INVENTORY'), findsOneWidget);
+        expect(find.text('CACHED COUNTS'), findsNothing);
+        final list = find.byKey(const Key('home-overview-list'));
+        final scroll = find
+            .descendant(of: list, matching: find.byType(Scrollable))
+            .first;
+        await tester.scrollUntilVisible(
+          find.bySemanticsLabel('Guests total: 1'),
+          160,
+          scrollable: scroll,
+        );
+        expect(find.bySemanticsLabel('Guests total: 99'), findsNothing);
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('home-observation-summary')),
+          -180,
+          scrollable: scroll,
+        );
+        controller.inventory = observation;
+        controller.inventoryWarning = 'Some guest records were omitted.';
+        controller.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(find.text('Partial live inventory'), findsOneWidget);
+        expect(find.text('Partial snapshot'), findsOneWidget);
+        expect(
+          find.textContaining('Some guest records were omitted.'),
+          findsOneWidget,
+        );
+        expect(find.text('CACHED INVENTORY'), findsNothing);
+        controller.refreshing = true;
+        controller.notifyListeners();
+        await tester.pump();
+        expect(find.text('Refreshing inventory'), findsWidgets);
+        expect(find.textContaining('Previous observation'), findsOneWidget);
+        expect(find.text('Live inventory'), findsNothing);
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
 
   testWidgets('manual-refresh shell relabels inventory when it expires', (
     tester,
