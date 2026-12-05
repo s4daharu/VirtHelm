@@ -71,10 +71,17 @@ class _GuestPageState extends State<GuestPage> {
   GuestConfiguration? configuration;
   String? configurationError;
   DateTime? configurationLoadedAt;
+  final _configurationSearch = TextEditingController();
   bool loadingPermissions = false;
   GuestPermissionSnapshot? permissionSnapshot;
   String? permissionError;
   DateTime? permissionsLoadedAt;
+
+  @override
+  void dispose() {
+    _configurationSearch.dispose();
+    super.dispose();
+  }
 
   bool get _currentSession =>
       widget.controller.active?.id == widget.profileId &&
@@ -2437,9 +2444,12 @@ class _GuestPageState extends State<GuestPage> {
               Icon(icon, size: 20),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleMedium,
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
               ),
             ],
@@ -2668,60 +2678,56 @@ class _GuestPageState extends State<GuestPage> {
 
   Widget _configurationTab(Guest? guest) {
     final visibleConfiguration = guest == null ? null : configuration;
-    final scheme = Theme.of(context).colorScheme;
-    final sections = <Widget>[];
-    if (visibleConfiguration != null) {
-      if (visibleConfiguration.compute.isNotEmpty) {
-        sections.add(
-          _configurationSection(
-            'Compute',
-            Icons.memory_rounded,
-            visibleConfiguration.compute,
-          ),
-        );
-      }
-      if (visibleConfiguration.platform.isNotEmpty) {
-        sections.add(
-          _configurationSection(
-            'Platform & boot',
-            Icons.settings_suggest_outlined,
-            visibleConfiguration.platform,
-          ),
-        );
-      }
-      if (visibleConfiguration.storage.isNotEmpty) {
-        sections.add(
-          _configurationSection(
-            'Storage',
-            Icons.storage_rounded,
-            visibleConfiguration.storage,
-          ),
-        );
-      }
-      if (visibleConfiguration.network.isNotEmpty) {
-        sections.add(
-          _configurationSection(
-            'Network',
-            Icons.hub_outlined,
-            visibleConfiguration.network,
-          ),
-        );
-      }
+    final theme = Theme.of(context);
+    final query = _configurationSearch.text.trim().toLowerCase();
+    final filterActive = query.isNotEmpty;
+    List<GuestConfigurationField> matching(
+      List<GuestConfigurationField> fields,
+    ) {
+      if (!filterActive) return fields;
+      return fields
+          .where(
+            (field) =>
+                field.label.toLowerCase().contains(query) ||
+                field.key.toLowerCase().contains(query) ||
+                field.value.toLowerCase().contains(query),
+          )
+          .toList(growable: false);
     }
 
+    final sections = [
+      if (visibleConfiguration != null) ...[
+        (
+          'Compute',
+          Icons.memory_rounded,
+          matching(visibleConfiguration.compute),
+        ),
+        (
+          'Platform & boot',
+          Icons.settings_suggest_outlined,
+          matching(visibleConfiguration.platform),
+        ),
+        (
+          'Storage',
+          Icons.storage_rounded,
+          matching(visibleConfiguration.storage),
+        ),
+        ('Network', Icons.hub_outlined, matching(visibleConfiguration.network)),
+      ],
+    ];
+    final matchCount = sections.fold(
+      0,
+      (count, section) => count + section.$3.length,
+    );
     return _tabList(
       key: const Key('guest-configuration-list'),
       children: [
-        Text(
-          'Guest configuration',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
+        const SectionHeading(title: 'Guest configuration'),
         const SizedBox(height: 6),
         Text(
-          'Loaded only when requested and never persisted. VirtHelm displays '
-          'only reviewed allowlisted fields; passwords, SSH keys, arbitrary '
-          'arguments, hooks, descriptions, and unknown keys are not rendered.',
-          style: Theme.of(context).textTheme.bodySmall,
+          'Read-only. VirtHelm shows only reviewed allowlisted fields and never '
+          'saves them on this device.',
+          style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 10),
         Align(
@@ -2738,7 +2744,9 @@ class _GuestPageState extends State<GuestPage> {
                   )
                 : const Icon(Icons.tune_rounded),
             label: Text(
-              visibleConfiguration == null
+              loadingConfiguration
+                  ? 'Loading configuration…'
+                  : visibleConfiguration == null
                   ? 'Load configuration'
                   : 'Refresh configuration',
             ),
@@ -2746,44 +2754,82 @@ class _GuestPageState extends State<GuestPage> {
         ),
         if (guest != null && configurationError != null) ...[
           const SizedBox(height: 10),
-          Text(configurationError!, style: TextStyle(color: scheme.error)),
+          MessageCard(text: configurationError!, tone: MessageTone.error),
         ],
         if (visibleConfiguration != null) ...[
           const SizedBox(height: 10),
-          Text(
-            '${visibleConfiguration.visibleFieldCount} reviewed fields'
-            '${visibleConfiguration.withheldFields > 0 ? ' • ${visibleConfiguration.withheldFields} withheld/unsupported' : ''}'
-            '${visibleConfiguration.malformedFields > 0 ? ' • ${visibleConfiguration.malformedFields} malformed ignored' : ''}'
-            '${visibleConfiguration.truncated ? ' • device lists truncated locally' : ''}'
-            '${configurationLoadedAt != null ? ' • loaded ${formatAge(configurationLoadedAt!)}' : ''}',
-            style: Theme.of(context).textTheme.bodySmall,
+          MessageCard(
+            key: const Key('guest-configuration-coverage'),
+            title: configurationLoadedAt == null
+                ? 'Configuration snapshot'
+                : '${loadingConfiguration ? 'Previous read' : 'Loaded'} ${formatAge(configurationLoadedAt!)}',
+            text: [
+              '${visibleConfiguration.visibleFieldCount} reviewed fields',
+              if (visibleConfiguration.withheldFields > 0)
+                '${visibleConfiguration.withheldFields} withheld/unsupported',
+              if (visibleConfiguration.malformedFields > 0)
+                '${visibleConfiguration.malformedFields} malformed ignored',
+              if (visibleConfiguration.truncated)
+                'Device lists truncated locally',
+            ].join('\n'),
+            icon: Icons.fact_check_outlined,
           ),
           if (visibleConfiguration.visibleFieldCount == 0) ...[
             const SizedBox(height: 8),
-            const Card(
-              child: ListTile(
-                leading: Icon(Icons.visibility_off_outlined),
-                title: Text('No reviewed fields available'),
-                subtitle: Text(
-                  'The server response contained no configuration fields '
-                  'currently approved for display.',
-                ),
+            const MessageCard(
+              title: 'No reviewed fields available',
+              text:
+                  'The server did not return configuration fields approved for display.',
+              icon: Icons.visibility_off_outlined,
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('guest-configuration-search'),
+              controller: _configurationSearch,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              textInputAction: TextInputAction.search,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Find a field',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: _configurationSearch.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear field search',
+                        onPressed: () {
+                          setState(_configurationSearch.clear);
+                          FocusScope.of(context).unfocus();
+                        },
+                        icon: const Icon(Icons.close_rounded),
+                      ),
               ),
             ),
-          ],
-          for (final section in sections) ...[
-            const SizedBox(height: 8),
-            section,
+            if (filterActive) ...[
+              const SizedBox(height: 8),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  matchCount == 0
+                      ? 'No reviewed fields match'
+                      : '$matchCount of ${visibleConfiguration.visibleFieldCount} reviewed fields',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ],
+            for (final (title, icon, fields) in sections)
+              if (fields.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                _configurationSection(title, icon, fields),
+              ],
           ],
         ],
         const SizedBox(height: 14),
         Text(
-          'Configuration editing remains disabled. Guarded same-cluster migration is available from the action bar. Empty QEMU VM '
-          'creation and template cloning are available only through their '
-          'separately guarded provisioning workflows; storage/network/media '
-          'configuration remains gated. Unprivileged LXC creation is available '
-          'through its separately guarded provisioning workflow.',
-          style: Theme.of(context).textTheme.bodySmall,
+          'Configuration editing remains disabled.',
+          style: theme.textTheme.bodySmall,
         ),
       ],
     );

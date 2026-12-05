@@ -204,6 +204,7 @@ class _GuestConfigurationController extends AppController {
     : super(repository: repository);
 
   final List<int> requestedVmids = [];
+  String diskValue = 'local-lvm:vm-101-disk-0,size=64G';
 
   @override
   Future<GuestConfiguration?> inspectGuestConfiguration({
@@ -216,7 +217,7 @@ class _GuestConfigurationController extends AppController {
       'cores': 4,
       'memory': 4096,
       'cpu': 'x86-64-v2-AES',
-      'scsi0': 'local-lvm:vm-101-disk-0,size=64G',
+      'scsi0': diskValue,
       'net0': 'virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0',
       'cipassword': 'must-not-render',
       'args': 'secret=must-not-render',
@@ -800,15 +801,25 @@ void main() {
       await tester.tap(find.byKey(const Key('guest-load-configuration')));
       await tester.pumpAndSettle();
       expect(controller.requestedVmids, [101]);
-      expect(find.text('CPU cores'), findsOneWidget);
-      expect(find.text('4'), findsOneWidget);
       expect(find.textContaining('2 withheld/unsupported'), findsOneWidget);
       expect(find.textContaining('must-not-render'), findsNothing);
 
       final configurationScroll = find.descendant(
         of: find.byKey(const Key('guest-configuration-list')),
-        matching: find.byType(Scrollable),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
       );
+      await tester.scrollUntilVisible(
+        find.text('CPU cores'),
+        120,
+        scrollable: configurationScroll,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('CPU cores'), findsOneWidget);
+      expect(find.text('4'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Storage'),
         200,
@@ -839,6 +850,126 @@ void main() {
       expect(find.text('Guest unavailable'), findsOneWidget);
     },
   );
+
+  testWidgets('configuration search uses reviewed fields at 200% text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    SharedPreferences.setMockInitialValues({});
+    final controller =
+        _GuestConfigurationController(
+            ProfileRepository(
+              await SharedPreferences.getInstance(),
+              _EmptyVault(),
+            ),
+          )
+          ..diskValue =
+              'homelab-fast-storage:vm-101-disk-0,cache=writeback,discard=on,'
+              'iothread=1,ssd=1,backup=1,size=64G';
+    addTearDown(controller.dispose);
+    controller.active = const ConnectionProfile(
+      id: 'a',
+      name: 'A',
+      endpoint: 'https://lab.example',
+    );
+    controller.inventory = Inventory.fromResources([
+      {
+        'type': 'qemu',
+        'node': 'pve1',
+        'vmid': 101,
+        'name': 'Sample VM',
+        'status': 'running',
+      },
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: GuestPage(
+          controller: controller,
+          guest: controller.inventory!.guests.single,
+          profileId: 'a',
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('guest-sections-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('guest-section-2')));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const Key('guest-configuration-search'));
+    expect(search, findsNothing);
+    expect(controller.requestedVmids, isEmpty);
+    final scroll = find.descendant(
+      of: find.byKey(const Key('guest-configuration-list')),
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is Scrollable && widget.axisDirection == AxisDirection.down,
+      ),
+    );
+    final load = find.byKey(const Key('guest-load-configuration'));
+    await tester.scrollUntilVisible(load, 130, scrollable: scroll);
+    await tester.pumpAndSettle();
+    await tester.tap(load);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(search, 130, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(search.hitTestable(), findsOneWidget);
+    final input = tester.widget<TextField>(search);
+    expect(input.enableIMEPersonalizedLearning, isFalse);
+
+    await tester.enterText(search, '   CACHE=WRITEBACK  ');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 255);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    final matchCount = find.text('1 of 5 reviewed fields');
+    await tester.scrollUntilVisible(matchCount, 110, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(matchCount, findsOneWidget);
+    final value = find.text(controller.diskValue);
+    await tester.scrollUntilVisible(value, 120, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(value).maxLines, isNull);
+    expect(tester.widget<Text>(value).overflow, isNull);
+    expect(find.text('CPU cores'), findsNothing);
+    expect(controller.requestedVmids, [101]);
+
+    await tester.scrollUntilVisible(search, -130, scrollable: scroll);
+    await tester.enterText(search, 'must-not-render');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text('No reviewed fields match'), findsOneWidget);
+    expect(value, findsNothing);
+    await tester.tap(find.byTooltip('Clear field search'));
+    await tester.pumpAndSettle();
+    expect(find.text('No reviewed fields match'), findsNothing);
+    expect(input.controller!.text, isEmpty);
+    expect(controller.requestedVmids, [101]);
+
+    controller.active = const ConnectionProfile(
+      id: 'b',
+      name: 'B',
+      endpoint: 'https://other.example',
+    );
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(search, findsNothing);
+    expect(value, findsNothing);
+    expect(find.text('Guest unavailable'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('guest access hints are on-demand and session redacted', (
     tester,

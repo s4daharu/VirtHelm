@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.108 adds [local search for reviewed guest configuration](docs/151-implementation-mobile-guest-configuration.md). Find fields by name or value and see what was withheld without leaving the read-only screen.
+
 VirtHelm 0.1.107 adds a [Guest Recovery section picker](docs/150-implementation-mobile-guest-recovery.md). Jump directly to snapshots, backup archives and restore planning, or backup evidence.
 
 VirtHelm 0.1.106 separates [Guest overview readings](docs/149-implementation-mobile-guest-overview.md) from action availability. Guest identity, the age and coverage of readings, and long pool and tag names are easier to scan.
