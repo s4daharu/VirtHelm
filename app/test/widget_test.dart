@@ -2353,7 +2353,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(controller.checks, 1);
-    expect(find.text('Connection verified'), findsOneWidget);
+    expect(find.text('Server responded'), findsOneWidget);
     expect(
       find.textContaining('TLS identity verification was disabled'),
       findsOneWidget,
@@ -2361,6 +2361,143 @@ void main() {
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('connection actions stay scoped at 320dp and 200% text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final controller = _RecordingController(
+      ProfileRepository(await SharedPreferences.getInstance(), _EmptyVault()),
+    );
+    addTearDown(controller.dispose);
+    const active = ConnectionProfile(
+      id: 'active',
+      name: 'Primary',
+      endpoint: 'https://primary.example.invalid',
+    );
+    const secondary = ConnectionProfile(
+      id: 'secondary',
+      name: 'Secondary',
+      endpoint: 'https://secondary.example.invalid',
+      allowInvalidCertificates: true,
+    );
+    controller.profiles = const [secondary, active];
+    controller.active = active;
+    controller.inventory = Inventory.fromResources([
+      {'type': 'node', 'node': 'sample', 'status': 'online'},
+    ]);
+    controller.inventoryWarning = 'Some inventory rows were not usable.';
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: ConnectionsPage(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Active connection').hitTestable(), findsOneWidget);
+    expect(find.text('Partial inventory'), findsOneWidget);
+    expect(find.text('Live'), findsNothing);
+    final mainMenu = find.byKey(const ValueKey('connection-actions-active'));
+    final otherMenu = find.byKey(
+      const ValueKey('connection-actions-secondary'),
+    );
+    expect(mainMenu.hitTestable(), findsOneWidget);
+    await tester.scrollUntilVisible(
+      otherMenu,
+      170,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await Scrollable.ensureVisible(tester.element(otherMenu), alignment: 0.5);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('connection-remove-secondary')),
+      findsNothing,
+    );
+    await tester.tap(otherMenu);
+    await tester.pumpAndSettle();
+    final remove = find.byKey(const ValueKey('connection-remove-secondary'));
+    expect(remove.hitTestable(), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('connection-background-checks-secondary')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('connection-edit-active')), findsNothing);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    expect(find.text('Remove connection?'), findsOneWidget);
+    expect(
+      find.descendant(of: dialog, matching: find.text('Secondary')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: dialog,
+        matching: find.text('https://secondary.example.invalid'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(controller.profiles.map((p) => p.id), ['secondary', 'active']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'saved connection review refuses testing after the endpoint changes',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final controller = _RecordingController(
+        ProfileRepository(await SharedPreferences.getInstance(), _EmptyVault()),
+      );
+      addTearDown(controller.dispose);
+      const profile = ConnectionProfile(
+        id: 'lab',
+        name: 'Lab',
+        endpoint: 'https://old.example.invalid',
+        allowInvalidCertificates: true,
+      );
+      controller.profiles = const [profile];
+      await tester.pumpWidget(
+        MaterialApp(home: ConnectionsPage(controller: controller)),
+      );
+      await _tapVisible(
+        tester,
+        find.byKey(const ValueKey('connection-test-lab')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Test without certificate verification?'),
+        findsOneWidget,
+      );
+      controller.profiles = const [
+        ConnectionProfile(
+          id: 'lab',
+          name: 'Lab',
+          endpoint: 'https://new.example.invalid',
+          allowInvalidCertificates: true,
+        ),
+      ];
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Test without verification'));
+      await tester.pumpAndSettle();
+      expect(controller.checks, 0);
+      expect(
+        find.text('Connection changed. Review it again before continuing.'),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets(
     'connection manager fits a narrow phone at 200 percent text scale',

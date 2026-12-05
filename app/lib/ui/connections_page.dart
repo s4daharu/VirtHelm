@@ -6,6 +6,9 @@ import '../core/models.dart';
 import 'background_checks_page.dart';
 import 'components.dart';
 import 'connect_page.dart';
+import 'operation_review_dialog.dart';
+
+enum _ConnectionAction { scheduledChecks, edit, remove }
 
 class ConnectionsPage extends StatefulWidget {
   const ConnectionsPage({
@@ -24,6 +27,33 @@ class ConnectionsPage extends StatefulWidget {
 class _ConnectionsPageState extends State<ConnectionsPage> {
   String? testingProfileId;
   String? removingProfileId;
+
+  bool get _operationBusy =>
+      testingProfileId != null ||
+      removingProfileId != null ||
+      widget.controller.connecting;
+
+  bool _matchesSavedProfile(ConnectionProfile reviewed) {
+    final matches = widget.controller.profiles.where(
+      (item) => item.id == reviewed.id,
+    );
+    if (matches.length != 1) return false;
+    final current = matches.single;
+    return current.name == reviewed.name &&
+        current.endpoint == reviewed.endpoint &&
+        current.allowInvalidCertificates == reviewed.allowInvalidCertificates;
+  }
+
+  bool _allowAction(ConnectionProfile profile) =>
+      mounted && !_operationBusy && _matchesSavedProfile(profile);
+
+  void _showChangedProfile() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Connection changed. Review it again before continuing.'),
+      ),
+    );
+  }
 
   Future<void> _openAdd() async {
     await Navigator.of(context).push(
@@ -61,14 +91,8 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     if (!profile.allowInvalidCertificates) return true;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Test without certificate verification?'),
-        content: Text(
-          'Server: ${profile.endpoint}\n\n'
-          'This saved connection disables certificate and hostname '
-          'verification. The test can confirm that a server responded, but '
-          'cannot prove its identity. The saved TLS setting is not changed.',
-        ),
+      builder: (dialogContext) => OperationReviewDialog(
+        title: 'Test without certificate verification?',
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -79,18 +103,40 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
             child: const Text('Test without verification'),
           ),
         ],
+        children: [
+          Text(
+            profile.name,
+            style: Theme.of(dialogContext).textTheme.titleSmall,
+          ),
+          Text('Server: ${profile.endpoint}'),
+          const SizedBox(height: 10),
+          const Text(
+            'This saved connection disables certificate and hostname verification. '
+            'The test cannot prove the server’s identity and will not change the saved TLS setting.',
+          ),
+        ],
       ),
     );
     return confirmed == true;
   }
 
   Future<void> _test(ConnectionProfile profile) async {
-    if (testingProfileId != null || widget.controller.connecting) return;
+    if (!_allowAction(profile) || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     if (!await _confirmInsecureTest(profile) || !mounted) return;
+    if (!_allowAction(profile)) {
+      _showChangedProfile();
+      return;
+    }
     setState(() => testingProfileId = profile.id);
     try {
       final result = await widget.controller.testSavedConnection(profile.id);
       if (!mounted) return;
+      if (!_matchesSavedProfile(profile)) {
+        _showChangedProfile();
+        return;
+      }
       await _showCheckResult(profile, result);
     } on Object catch (error) {
       if (!mounted) return;
@@ -123,40 +169,43 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
         : 'Inventory access could not be confirmed.';
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          result.inventoryAccessible
-              ? 'Connection verified'
-              : 'Limited connection access',
-        ),
-        content: SingleChildScrollView(
-          child: Text(
-            '${profile.name}\n'
-            'PVE ${result.serverVersion}\n\n'
-            '$tls\n\n'
-            '$inventory',
-          ),
-        ),
+      builder: (dialogContext) => OperationReviewDialog(
+        title: !result.inventoryAccessible
+            ? 'Limited connection access'
+            : result.certificateVerificationEnabled
+            ? 'Connection verified'
+            : 'Server responded',
         actions: [
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Done'),
           ),
         ],
+        children: [
+          Text(
+            profile.name,
+            style: Theme.of(dialogContext).textTheme.titleMedium,
+          ),
+          Text('PVE ${result.serverVersion}'),
+          const SizedBox(height: 12),
+          const SectionHeading(title: 'Server identity'),
+          Text(tls),
+          const SizedBox(height: 12),
+          const SectionHeading(title: 'Inventory'),
+          Text(inventory),
+        ],
       ),
     );
   }
 
   Future<void> _remove(ConnectionProfile profile) async {
-    if (removingProfileId != null) return;
+    if (!_allowAction(profile) || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Remove connection?'),
-        content: Text(
-          'Delete ${profile.name} and its locally stored API token. '
-          'This does not revoke the token on the Proxmox server.',
-        ),
+      builder: (dialogContext) => OperationReviewDialog(
+        title: 'Remove connection?',
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -167,9 +216,25 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
             child: const Text('Remove'),
           ),
         ],
+        children: [
+          Text(
+            profile.name,
+            style: Theme.of(dialogContext).textTheme.titleSmall,
+          ),
+          Text(profile.endpoint),
+          const SizedBox(height: 10),
+          const Text(
+            'Removes this saved connection and its token from this device. '
+            'It does not revoke the token on the Proxmox server.',
+          ),
+        ],
       ),
     );
     if (confirmed != true || !mounted) return;
+    if (!_allowAction(profile)) {
+      _showChangedProfile();
+      return;
+    }
     setState(() => removingProfileId = profile.id);
     try {
       await widget.controller.deleteProfile(profile.id);
@@ -211,9 +276,17 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
       );
     }
     if (controller.inventory == null) {
+      return Chip(
+        avatar: const Icon(Icons.sync_rounded, size: 17),
+        label: Text(
+          controller.connecting ? 'Connecting' : 'Waiting for inventory',
+        ),
+      );
+    }
+    if (controller.inventoryWarning != null) {
       return const Chip(
-        avatar: Icon(Icons.sync_rounded, size: 17),
-        label: Text('Connecting'),
+        avatar: Icon(Icons.warning_amber_rounded, size: 17),
+        label: Text('Partial inventory'),
       );
     }
     if (controller.isInventoryFresh) {
@@ -224,7 +297,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     }
     return const Chip(
       avatar: Icon(Icons.history_rounded, size: 17),
-      label: Text('Stale'),
+      label: Text('Last observed'),
     );
   }
 
@@ -232,11 +305,8 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     final controller = widget.controller;
     final active = controller.active?.id == profile.id;
     final testing = testingProfileId == profile.id;
-    final removing = removingProfileId == profile.id;
-    final disabled =
-        testingProfileId != null ||
-        removingProfileId != null ||
-        controller.connecting;
+    final disabled = _operationBusy;
+    final notice = controller.message ?? controller.inventoryWarning;
     return Card(
       key: ValueKey('connection-card-${profile.id}'),
       child: Padding(
@@ -252,25 +322,62 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        profile.name,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        profile.endpoint,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
+                  child: Text(
+                    profile.name,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
+                PopupMenuButton<_ConnectionAction>(
+                  key: ValueKey('connection-actions-${profile.id}'),
+                  tooltip: 'Actions for ${profile.name}',
+                  enabled: !disabled,
+                  onSelected: (action) {
+                    if (!_allowAction(profile)) return;
+                    switch (action) {
+                      case _ConnectionAction.scheduledChecks:
+                        _openBackgroundChecks(profile);
+                      case _ConnectionAction.edit:
+                        _openEdit(profile);
+                      case _ConnectionAction.remove:
+                        _remove(profile);
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      key: ValueKey(
+                        'connection-background-checks-${profile.id}',
+                      ),
+                      value: _ConnectionAction.scheduledChecks,
+                      child: const Text('Scheduled checks'),
+                    ),
+                    PopupMenuItem(
+                      key: ValueKey('connection-edit-${profile.id}'),
+                      value: _ConnectionAction.edit,
+                      child: const Text('Edit connection'),
+                    ),
+                    const PopupMenuDivider(),
+                    PopupMenuItem(
+                      key: ValueKey('connection-remove-${profile.id}'),
+                      value: _ConnectionAction.remove,
+                      child: Text(
+                        'Remove connection',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              profile.endpoint,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
             Wrap(
@@ -311,9 +418,9 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                   : 'PVE ${profile.lastServerVersion} • last observed',
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            if (active && controller.message != null) ...[
+            if (active && notice != null) ...[
               const SizedBox(height: 12),
-              MessageCard(text: controller.message!, tone: MessageTone.warning),
+              MessageCard(text: notice, tone: MessageTone.warning),
             ],
             const SizedBox(height: 14),
             Wrap(
@@ -338,39 +445,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                       : const Icon(Icons.fact_check_outlined),
                   label: Text(testing ? 'Testing…' : 'Test'),
                 ),
-                OutlinedButton.icon(
-                  key: ValueKey('connection-background-checks-${profile.id}'),
-                  onPressed: disabled
-                      ? null
-                      : () => _openBackgroundChecks(profile),
-                  icon: const Icon(Icons.schedule_rounded),
-                  label: const Text('Scheduled checks'),
-                ),
-                TextButton.icon(
-                  key: ValueKey('connection-edit-${profile.id}'),
-                  onPressed: disabled ? null : () => _openEdit(profile),
-                  icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Edit'),
-                ),
               ],
-            ),
-            const Divider(height: 12),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                key: ValueKey('connection-remove-${profile.id}'),
-                onPressed: disabled ? null : () => _remove(profile),
-                style: TextButton.styleFrom(
-                  foregroundColor: Theme.of(context).colorScheme.error,
-                ),
-                icon: removing
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.delete_outline_rounded),
-                label: Text(removing ? 'Removing…' : 'Remove'),
-              ),
             ),
           ],
         ),
@@ -383,6 +458,9 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     animation: widget.controller,
     builder: (context, _) {
       final profiles = widget.controller.profiles;
+      final activeId = widget.controller.active?.id;
+      final active = profiles.where((profile) => profile.id == activeId);
+      final others = profiles.where((profile) => profile.id != activeId);
       return Scaffold(
         appBar: AppBar(
           automaticallyImplyLeading: !widget.chooserMode,
@@ -403,19 +481,19 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                 ),
                 const SizedBox(height: 16),
               ],
-              Row(
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: Text(
-                      profiles.isEmpty
-                          ? 'No saved connections'
-                          : '${profiles.length} saved connection${profiles.length == 1 ? '' : 's'}',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
+                  SectionHeading(
+                    title: profiles.isEmpty
+                        ? 'No saved connections'
+                        : '${profiles.length} saved connection${profiles.length == 1 ? '' : 's'}',
                   ),
                   FilledButton.tonalIcon(
                     key: const Key('connections-add'),
-                    onPressed: widget.controller.connecting ? null : _openAdd,
+                    onPressed: _operationBusy ? null : _openAdd,
                     icon: const Icon(Icons.add_rounded),
                     label: const Text('Add'),
                   ),
@@ -429,11 +507,23 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                   text:
                       'Add a Proxmox VE server and verify its API token before use.',
                 )
-              else
-                for (final profile in profiles) ...[
-                  _profileCard(profile),
-                  const SizedBox(height: 10),
+              else ...[
+                if (active.isNotEmpty) ...[
+                  const SectionHeading(title: 'Active connection'),
+                  const SizedBox(height: 6),
+                  for (final profile in active) _profileCard(profile),
+                  const SizedBox(height: 14),
                 ],
+                if (others.isNotEmpty) ...[
+                  if (active.isNotEmpty)
+                    const SectionHeading(title: 'Other saved connections'),
+                  const SizedBox(height: 6),
+                  for (final profile in others) ...[
+                    _profileCard(profile),
+                    const SizedBox(height: 10),
+                  ],
+                ],
+              ],
               const SizedBox(height: 10),
               Text(
                 'Connection tests are read-only. They check the configured '
