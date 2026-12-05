@@ -34,6 +34,7 @@ import 'offline_overview.dart';
 import 'profile_repository.dart';
 import 'pve_api.dart';
 import 'sdn_inventory.dart';
+import 'storage_media.dart';
 import 'zfs_pools.dart';
 
 typedef ReadConnectionSession = ({
@@ -52,6 +53,8 @@ typedef NodeObservationScope = ({
   String node,
   int foregroundEpoch,
 });
+
+typedef StorageMediaScope = ({NodeObservationScope node, StoragePool storage});
 
 typedef GuestNetworkScope = ({
   ReadConnectionSession session,
@@ -2120,6 +2123,63 @@ class AppController extends ChangeNotifier {
     } on PveFailure catch (error) {
       if (error.status == 401 && current()) {
         await _recordAuthenticatedReadLoss(generation, error.message);
+      }
+      rethrow;
+    }
+  }
+
+  StorageMediaScope? storageMediaScope(String node, String id) {
+    final scope = _nodeObservationScope(
+      node,
+      supported:
+          _gateway is StorageMediaGateway &&
+          StorageMedia.validLocation(node, id),
+    );
+    if (scope == null ||
+        storageMessage != null ||
+        _storageObservation != _currentStorageObservation ||
+        !identical(storages, _observedStorageRows)) {
+      return null;
+    }
+    final matches = storages
+        .where((storage) => storage.node == node && storage.id == id)
+        .take(2)
+        .toList();
+    if (matches.length != 1) return null;
+    final storage = matches.single;
+    if (storage.enabled != true ||
+        storage.active != true ||
+        !StorageMediaKind.values.any(
+          (kind) => storage.contentTypes.contains(kind.content),
+        )) {
+      return null;
+    }
+    return (node: scope, storage: storage);
+  }
+
+  Future<StorageMedia?> inspectStorageMedia(
+    StorageMediaScope scope,
+    StorageMediaKind kind,
+  ) async {
+    bool current() =>
+        storageMediaScope(scope.storage.node, scope.storage.id) == scope;
+    if (!current() || !scope.storage.contentTypes.contains(kind.content)) {
+      return null;
+    }
+    try {
+      final result = await (_gateway as StorageMediaGateway).storageMedia(
+        scope.storage,
+        kind,
+      );
+      return current() ? result : null;
+    } on PveFailure catch (error) {
+      if (!current()) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(
+          scope.node.session.generation,
+          error.message,
+        );
+        return null;
       }
       rethrow;
     }

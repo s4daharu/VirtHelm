@@ -24,11 +24,13 @@ import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
 import 'package:virthelm/core/sdn_inventory.dart';
+import 'package:virthelm/core/storage_media.dart';
 import 'package:virthelm/core/zfs_pools.dart';
 import 'package:virthelm/ui/node_page.dart';
 import 'package:virthelm/ui/connections_page.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/shell.dart';
+import 'package:virthelm/ui/storage_page.dart';
 
 import 'support/recovery_navigation.dart';
 
@@ -216,6 +218,28 @@ class _CephInventoryGateway extends _BackupScanGateway
     return CephInventory.readOsds([
       {'id': 6, 'type': 'osd', 'status': 'down', 'in': 1},
     ]);
+  }
+}
+
+class _StorageMediaGateway extends _BackupScanGateway
+    implements StorageMediaGateway {
+  final reads = <(String, String, StorageMediaKind)>[];
+  final lateIso = Completer<StorageMedia>();
+
+  @override
+  Future<StorageMedia> storageMedia(
+    StoragePool storage,
+    StorageMediaKind kind,
+  ) async {
+    reads.add((storage.node, storage.id, kind));
+    if (kind == StorageMediaKind.iso) return lateIso.future;
+    return StorageMedia.fromRows(
+      [
+        {'volid': '${storage.id}:vztmpl/container.tar.zst', 'size': 1024},
+      ],
+      storage: storage.id,
+      kind: kind,
+    );
   }
 }
 
@@ -4482,6 +4506,117 @@ void main() {
     expect(tester.takeException(), isNull);
     controller.setForeground(false);
   });
+
+  testWidgets(
+    'Installer media opens on demand and stays scoped by node, storage and type',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const storage = StoragePool(
+        node: 'pve1',
+        id: 'library',
+        type: 'dir',
+        enabled: true,
+        active: true,
+        contentTypes: ['iso', 'vztmpl'],
+      );
+      final gateway = _StorageMediaGateway()
+        ..inventoryResources = [
+          {'type': 'node', 'node': 'pve1', 'status': 'online'},
+          {'type': 'node', 'node': 'pve2', 'status': 'online'},
+        ]
+        ..storageResult = ReadCollection(
+          values: const [
+            storage,
+            StoragePool(
+              node: 'pve2',
+              id: 'library',
+              type: 'dir',
+              enabled: true,
+              active: true,
+              contentTypes: ['iso'],
+            ),
+          ],
+        );
+      final controller = await _backupScanController(gateway);
+      expect(
+        controller.storageMediaScope('pve2', storage.id)?.storage.node,
+        'pve2',
+      );
+      expect(
+        controller.storageMediaScope('different-node', storage.id),
+        isNull,
+      );
+      expect(
+        await controller.inspectStorageMedia(
+          controller.storageMediaScope('pve2', storage.id)!,
+          StorageMediaKind.template,
+        ),
+        isNull,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: StoragePage(
+            controller: controller,
+            storage: storage,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('open-storage-media')).hitTestable(),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('storage-overview-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('open-storage-media')));
+      await tester.pumpAndSettle();
+      expect(gateway.reads, isEmpty);
+      await tester.tap(find.text('ISO images'));
+      await tester.pump();
+      await tester.tap(find.text('Container templates'));
+      await tester.pumpAndSettle();
+      expect(find.text('container.tar.zst'), findsOneWidget);
+      gateway.lateIso.complete(
+        StorageMedia.fromRows(
+          [
+            {'volid': 'library:iso/late.iso'},
+          ],
+          storage: 'library',
+          kind: StorageMediaKind.iso,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('late.iso'), findsNothing);
+      expect(find.text('container.tar.zst'), findsOneWidget);
+      expect(gateway.reads, [
+        ('pve1', 'library', StorageMediaKind.iso),
+        ('pve1', 'library', StorageMediaKind.template),
+      ]);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      await tester.pumpAndSettle();
+      expect(find.text('container.tar.zst'), findsNothing);
+      expect(
+        find.textContaining('This storage is no longer current.'),
+        findsOneWidget,
+      );
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
 
   testWidgets(
     'Node package versions distinguish running and installed components',

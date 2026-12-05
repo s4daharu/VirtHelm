@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.147 brings the existing node tools together in the [Inspect tab](docs/190-implementation-node-inspect-workspace.md), keeping status and utilization in Overview.
+VirtHelm 0.1.148 adds [read-only installer media browsing](docs/191-implementation-storage-installer-media.md) for ISO images and container templates on the selected storage.
 
 VirtHelm 0.1.138 adds [Android screen capture protection and a device unlock test](docs/181-implementation-local-security-foundation.md). Automatic app lock is not enabled.
 

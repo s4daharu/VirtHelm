@@ -18,6 +18,7 @@ import 'node_interfaces.dart';
 import 'node_services.dart';
 import 'node_versions.dart';
 import 'sdn_inventory.dart';
+import 'storage_media.dart';
 import 'zfs_pools.dart';
 
 abstract class ZfsPoolGateway {
@@ -41,6 +42,10 @@ abstract class NodeDisksGateway {
 
 abstract class NodeInterfacesGateway {
   Future<NodeInterfaces> nodeInterfaces(String node);
+}
+
+abstract class StorageMediaGateway {
+  Future<StorageMedia> storageMedia(StoragePool storage, StorageMediaKind kind);
 }
 
 abstract class NodeVersionsGateway {
@@ -195,6 +200,7 @@ class DioPveGateway
         NodeDisksGateway,
         NodeInterfacesGateway,
         NodeVersionsGateway,
+        StorageMediaGateway,
         SdnInventoryGateway,
         ZfsPoolGateway,
         BackupScheduleGateway,
@@ -511,6 +517,25 @@ class DioPveGateway
         return NodeInterfaces.fromRows(rows, changes: changes);
       },
     );
+  }
+
+  @override
+  Future<StorageMedia> storageMedia(
+    StoragePool storage,
+    StorageMediaKind kind,
+  ) async {
+    if (!StorageMedia.validLocation(storage.node, storage.id) ||
+        !storage.contentTypes.contains(kind.content)) {
+      throw const PveFailure('Invalid storage or media type.');
+    }
+    final response = await _request(
+      '/nodes/${_segment(storage.node)}/storage/${_segment(storage.id)}/content',
+      queryParameters: {'content': kind.content},
+    );
+    if (response is! List) {
+      throw const PveFailure('Proxmox returned an invalid media list.');
+    }
+    return StorageMedia.fromRows(response, storage: storage.id, kind: kind);
   }
 
   @override

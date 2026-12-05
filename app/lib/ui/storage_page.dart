@@ -6,6 +6,7 @@ import 'components.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'storage_history_review_card.dart';
+import 'storage_media_page.dart';
 import 'theme.dart';
 
 class StoragePage extends StatefulWidget {
@@ -189,6 +190,34 @@ class _StoragePageState extends State<StoragePage> {
             ),
           ),
         ),
+        if (storage != null)
+          if (widget.controller.storageMediaScope(storage.node, storage.id)
+              case final scope?) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('open-storage-media'),
+              icon: const Icon(Icons.folder_open_outlined),
+              label: const Text('Installer media'),
+              onPressed: () {
+                if (!_currentSession ||
+                    widget.controller.storageMediaScope(
+                          storage.node,
+                          storage.id,
+                        ) !=
+                        scope) {
+                  return;
+                }
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => StorageMediaPage(
+                      controller: widget.controller,
+                      scope: scope,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
       ],
     );
   }
