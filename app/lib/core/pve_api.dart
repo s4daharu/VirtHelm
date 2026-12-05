@@ -12,6 +12,7 @@ import 'guest_network.dart';
 import 'guest_notes.dart';
 import 'ha_status.dart';
 import 'models.dart';
+import 'node_certificates.dart';
 import 'node_services.dart';
 import 'sdn_inventory.dart';
 import 'zfs_pools.dart';
@@ -25,6 +26,10 @@ abstract class SdnInventoryGateway {
     SdnListKind kind, {
     SdnViewMode mode = SdnViewMode.running,
   });
+}
+
+abstract class NodeCertificatesGateway {
+  Future<NodeCertificates> nodeCertificates(String node);
 }
 
 abstract class NodeServicesGateway {
@@ -171,6 +176,7 @@ class DioPveGateway
         CephStatusGateway,
         CephInventoryGateway,
         NodeServicesGateway,
+        NodeCertificatesGateway,
         SdnInventoryGateway,
         ZfsPoolGateway,
         BackupScheduleGateway,
@@ -464,6 +470,20 @@ class DioPveGateway
       throw const PveFailure('Proxmox returned an invalid SDN list.');
     }
     return SdnInventoryList.fromRows(kind, response, mode: mode);
+  }
+
+  @override
+  Future<NodeCertificates> nodeCertificates(String node) async {
+    if (!NodeCertificates.isNodeName(node)) {
+      throw const PveFailure('Invalid node name for certificate inventory.');
+    }
+    final response = await _request(
+      '/nodes/${Uri.encodeComponent(node)}/certificates/info',
+    );
+    if (response is! List) {
+      throw const PveFailure('Proxmox returned an invalid certificate list.');
+    }
+    return NodeCertificates.fromRows(response);
   }
 
   @override

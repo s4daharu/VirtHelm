@@ -8,6 +8,7 @@ import 'components.dart';
 import 'history_comparison_ui.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
+import 'node_certificates_page.dart';
 import 'node_maintenance_page.dart';
 import 'node_services_page.dart';
 import 'theme.dart';
@@ -441,6 +442,28 @@ class _NodePageState extends State<NodePage> {
               Navigator.of(context).push<void>(
                 MaterialPageRoute<void>(
                   builder: (_) => NodeServicesPage(
+                    controller: widget.controller,
+                    scope: scope,
+                  ),
+                ),
+              );
+            },
+          ),
+      if (node != null)
+        if (widget.controller.nodeCertificatesScope(node.name)
+            case final scope?)
+          OutlinedButton.icon(
+            key: const Key('open-node-certificates'),
+            icon: const Icon(Icons.verified_user_outlined),
+            label: const Text('Certificates'),
+            onPressed: () {
+              if (!_currentSession ||
+                  widget.controller.nodeCertificatesScope(node.name) != scope) {
+                return;
+              }
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => NodeCertificatesPage(
                     controller: widget.controller,
                     scope: scope,
                   ),

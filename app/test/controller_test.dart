@@ -15,6 +15,7 @@ import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/guest_backup_overview.dart';
 import 'package:virthelm/core/guest_saved_view.dart';
 import 'package:virthelm/core/models.dart';
+import 'package:virthelm/core/node_certificates.dart';
 import 'package:virthelm/core/node_services.dart';
 import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
@@ -212,6 +213,23 @@ class _CephInventoryGateway extends _BackupScanGateway
     return CephInventory.readOsds([
       {'id': 6, 'type': 'osd', 'status': 'down', 'in': 1},
     ]);
+  }
+}
+
+class _NodeCertificatesGateway extends _BackupScanGateway
+    implements NodeCertificatesGateway {
+  final reads = <String>[];
+  final lateCertificates = Completer<NodeCertificates>();
+
+  @override
+  Future<NodeCertificates> nodeCertificates(String node) async {
+    reads.add(node);
+    if (reads.length == 1) {
+      return NodeCertificates.fromRows([
+        {'filename': 'pve-ssl.pem', 'notafter': 1800000000},
+      ]);
+    }
+    return lateCertificates.future;
   }
 }
 
@@ -4325,6 +4343,65 @@ void main() {
         (node.name, CephInventoryKind.pools),
         (node.name, CephInventoryKind.osds),
       ]);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+
+  testWidgets(
+    'Node certificates are explicit, dated and discarded on scope loss',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _NodeCertificatesGateway();
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.single;
+      expect(controller.nodeCertificatesScope('different-node'), isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.reads, isEmpty);
+      await tester.tap(find.byKey(const Key('open-node-certificates')));
+      await tester.pumpAndSettle();
+      expect(find.text('Node certificate'), findsOneWidget);
+      expect(find.text('Expires: 2027-01-15 08:00:00 UTC'), findsOneWidget);
+      expect(
+        find.text('Stored certificates, not the live TLS connection.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Reload node certificates'));
+      await tester.pump();
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      gateway.lateCertificates.complete(
+        NodeCertificates.fromRows([
+          {'filename': 'pveproxy-ssl.pem', 'notafter': 1900000000},
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Node certificate'), findsNothing);
+      expect(find.text('Custom proxy certificate'), findsNothing);
+      expect(
+        find.textContaining('This node is no longer current.'),
+        findsOneWidget,
+      );
+      expect(gateway.reads, [node.name, node.name]);
       expect(gateway.submissions + gateway.backupSubmissions, 0);
       expect(tester.takeException(), isNull);
       controller.setForeground(false);
