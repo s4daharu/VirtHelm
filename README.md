@@ -1,5 +1,9 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.134 adds [read-only task audit correlation](docs/176-implementation-task-audit-correlation.md). See when a recent Proxmox task matches an operation tracked in this session, and compare outcomes, actor and UTC timestamps.
+
+The [ProxMobo feature comparison](docs/177-plan-proxmobo-feature-parity.md) prioritizes guest IP addresses, read-only PBS, and Android app lock/widgets, with console and terminal work subject to security review.
+
 VirtHelm 0.1.133 shows [maintenance](docs/175-implementation-node-maintenance-review.md) and [SDN](docs/172-implementation-sdn-inventory.md) evidence as each read finishes. Maintenance timestamps are shown in UTC.
 
 VirtHelm 0.1.132 adds a [read-only node maintenance review](docs/175-implementation-node-maintenance-review.md) for cluster quorum, visible workloads and HA request flags.

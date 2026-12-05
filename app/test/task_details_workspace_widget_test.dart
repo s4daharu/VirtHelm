@@ -213,4 +213,85 @@ void main() {
       expect(find.textContaining('Available log line'), findsNothing);
     },
   );
+
+  testWidgets(
+    'narrow task details show exact UTC evidence and remove replaced history',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _controller();
+      const upid = 'UPID:pve-lab:A:B:C:qmstart:101:fixture@pve:';
+      controller.tasks.add(
+        TrackedTask(
+          upid: upid,
+          node: 'pve-lab',
+          title: 'Start VM',
+          startedAt: DateTime.parse('2026-12-05T18:00:00+05:30'),
+          outcome: OperationOutcome.unknown,
+        ),
+      );
+      controller.serverTasks = [
+        RecentServerTask(
+          upid: upid,
+          node: 'pve-lab',
+          operation: 'qmstart',
+          status: 'stopped',
+          exitStatus: 'OK',
+          actor: 'fixture@pve!very-long-token-id-for-narrow-layout',
+          startedAt: DateTime.utc(2026, 12, 5, 12, 30, 1),
+        ),
+      ];
+      controller.serverTaskMessage = 'Server task history is incomplete.';
+      await tester.pumpWidget(_workspace(controller, upid, scale: 2));
+      controller.replies.single.complete(
+        const TaskInspection(
+          statusError: 'Status read denied.',
+          logError: 'Log read denied.',
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scroll = find.descendant(
+        of: find.byKey(const Key('task-detail-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      final evidence = find.text('Task evidence');
+      await tester.scrollUntilVisible(
+        evidence.hitTestable(),
+        180,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Task evidence'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tracked in this session: unknown'), findsOneWidget);
+      expect(
+        find.text('Session recorded: 2026-12-05 12:30:00 UTC'),
+        findsOneWidget,
+      );
+      expect(find.text('Recent server history: succeeded'), findsOneWidget);
+      expect(
+        find.text('Server start: 2026-12-05 12:30:01 UTC'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('very-long-token-id'), findsOneWidget);
+      expect(find.text('Server task history is incomplete.'), findsOneWidget);
+      expect(controller.reads.length, 1);
+
+      controller.serverTasks = const [];
+      controller.notifyListeners();
+      await tester.pump();
+      expect(find.textContaining('very-long-token-id'), findsNothing);
+      expect(find.text('Recent server history: succeeded'), findsNothing);
+      expect(find.text('Tracked in this session: unknown'), findsOneWidget);
+
+      controller.active = null;
+      controller.notifyListeners();
+      await tester.pump();
+      expect(find.byKey(const Key('task-audit-evidence')), findsNothing);
+      expect(find.text('Connection changed.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

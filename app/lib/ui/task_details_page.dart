@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import '../core/models.dart';
+import '../core/task_audit.dart';
 import 'components.dart';
 import 'theme.dart';
 
@@ -177,6 +178,11 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   ) {
     final theme = Theme.of(context);
     final status = detail.status;
+    final controller = widget.controller;
+    final evidence = TaskAuditIndex(
+      controller.tasks,
+      controller.serverTasks,
+    ).evidenceFor(widget.node, widget.upid);
     final label = status == null
         ? 'Unavailable'
         : !status.isDone
@@ -228,6 +234,12 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                     tone: MessageTone.warning,
                   ),
                 ],
+                if (evidence.session != null || evidence.history != null)
+                  _TaskAuditCard(
+                    session: evidence.session,
+                    history: evidence.history,
+                    historyWarning: controller.serverTaskMessage,
+                  ),
                 ExpansionTile(
                   key: const Key('task-technical-id'),
                   tilePadding: EdgeInsets.zero,
@@ -317,6 +329,57 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _TaskAuditCard extends StatelessWidget {
+  const _TaskAuditCard({
+    required this.session,
+    required this.history,
+    required this.historyWarning,
+  });
+
+  final TrackedTask? session;
+  final RecentServerTask? history;
+  final String? historyWarning;
+
+  String _utc(DateTime value) {
+    final utc = value.toUtc();
+    final date = utc.toIso8601String().split('.').first.replaceFirst('T', ' ');
+    return '$date UTC';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final local = session;
+    final server = history;
+    return ExpansionTile(
+      key: const Key('task-audit-evidence'),
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(bottom: 12),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      leading: const Icon(Icons.fact_check_outlined),
+      title: const Text('Task evidence'),
+      children: [
+        if (local != null) ...[
+          Text('Tracked in this session: ${local.outcome.name}'),
+          Text('Session recorded: ${_utc(local.startedAt)}'),
+        ],
+        if (server != null) ...[
+          if (local != null) const SizedBox(height: 8),
+          Text('Recent server history: ${server.stateLabel}'),
+          Text('Actor: ${server.actor ?? 'Not reported'}'),
+          if (server.startedAt case final time?)
+            Text('Server start: ${_utc(time)}'),
+          if (server.endedAt case final time?)
+            Text('Server end: ${_utc(time)}'),
+          if (historyWarning case final warning?) ...[
+            const SizedBox(height: 6),
+            Text(warning, style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ],
       ],
     );
   }

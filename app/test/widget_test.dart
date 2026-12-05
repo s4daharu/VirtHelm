@@ -1853,6 +1853,15 @@ void main() {
       name: 'A',
       endpoint: 'https://a.example',
     );
+    controller.tasks.add(
+      TrackedTask(
+        node: 'pve1',
+        upid: 'UPID:pve1:1:2:3:qmstart:101:user@pve:',
+        title: 'Started from VirtHelm',
+        startedAt: DateTime.utc(2026, 12, 5),
+        outcome: OperationOutcome.unknown,
+      ),
+    );
     controller.serverTasks = const [
       RecentServerTask(
         node: 'pve1',
@@ -1868,11 +1877,36 @@ void main() {
     );
     await tester.tap(find.text('Tasks'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Start VM • 101'));
+    expect(controller.requestedStarts, isEmpty);
+    final badge = find.text('Tracked in this session');
+    await tester.scrollUntilVisible(
+      badge.hitTestable(),
+      220,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('task-history-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(badge.hitTestable(), findsOneWidget);
+    await tester.tap(badge);
+
     await tester.pumpAndSettle();
     expect(find.byType(TaskDetailsPage), findsOneWidget);
-    expect(find.textContaining('Read-only log entry'), findsOneWidget);
     expect(find.text('Succeeded'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('Read-only log entry'),
+      220,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('task-detail-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(find.textContaining('Read-only log entry'), findsOneWidget);
     controller.active = const ConnectionProfile(
       id: 'b',
       name: 'B',

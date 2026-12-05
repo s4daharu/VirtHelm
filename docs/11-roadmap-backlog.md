@@ -1,5 +1,7 @@
 # Delivery Roadmap and Engineering Backlog
 
+For current ordering, use the [implementation roadmap](32-delivery-epics-sequencing.md) and [ProxMobo feature comparison](177-plan-proxmobo-feature-parity.md).
+
 No timelines are guaranteed until the team sizes stories, gains a PVE test lab and confirms auth/TLS approach. “Done” means tests and documented evidence, not code compiled once.
 
 ## Milestone 0 — Foundations

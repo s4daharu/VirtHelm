@@ -10,6 +10,7 @@ import '../core/incident_center.dart';
 import '../core/models.dart';
 import '../core/offline_inventory.dart';
 import '../core/offline_overview.dart';
+import '../core/task_audit.dart';
 import '../core/task_history_filter.dart';
 import 'backup_schedules_page.dart';
 import 'cached_guests_panel.dart';
@@ -2243,6 +2244,7 @@ class _TasksTabState extends State<_TasksTab> {
     final controller = widget.controller;
     final sessionTasks = controller.tasks;
     final serverTasks = controller.serverTasks;
+    final audit = TaskAuditIndex(sessionTasks, serverTasks);
     if (!identical(_indexedSource, serverTasks)) {
       _indexedSource = serverTasks;
       _taskHistory = TaskHistoryIndex(serverTasks);
@@ -2520,6 +2522,10 @@ class _TasksTabState extends State<_TasksTab> {
                     child: _ServerTaskCard(
                       task: visible[index],
                       controller: controller,
+                      matchesSession: audit.hasMatch(
+                        visible[index].node,
+                        visible[index].upid,
+                      ),
                     ),
                   ),
                 ),
@@ -2687,9 +2693,14 @@ class _SessionTaskCard extends StatelessWidget {
 }
 
 class _ServerTaskCard extends StatelessWidget {
-  const _ServerTaskCard({required this.task, required this.controller});
+  const _ServerTaskCard({
+    required this.task,
+    required this.controller,
+    required this.matchesSession,
+  });
   final RecentServerTask task;
   final AppController controller;
+  final bool matchesSession;
 
   IconData get _stateIcon => switch (task.stateLabel) {
     'running' => Icons.sync_rounded,
@@ -2738,6 +2749,10 @@ class _ServerTaskCard extends StatelessWidget {
                       '${started == null ? 'time unavailable' : formatAge(started)}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    if (matchesSession) ...[
+                      const SizedBox(height: 3),
+                      const Text('Tracked in this session'),
+                    ],
                     if (task.exitStatus != null) ...[
                       const SizedBox(height: 3),
                       Text(
