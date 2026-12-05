@@ -14,6 +14,7 @@ import '../core/task_history_filter.dart';
 import 'backup_schedules_page.dart';
 import 'cached_guests_panel.dart';
 import 'cached_resource_details.dart';
+import 'cluster_status_page.dart';
 import 'components.dart';
 import 'connect_page.dart';
 import 'connections_page.dart';
@@ -592,6 +593,27 @@ class _OverviewTab extends StatelessWidget {
             _OverviewIncidentSummary(
               controller: controller,
               onTap: onOpenIncidents,
+            ),
+          ],
+          if (controller.clusterStatusSession case final session?) ...[
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              key: const Key('open-cluster-status'),
+              onPressed: () {
+                if (controller.clusterStatusSession != session) return;
+                unawaited(
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ClusterStatusPage(
+                        controller: controller,
+                        session: session,
+                      ),
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.hub_outlined),
+              label: const Text('Cluster status'),
             ),
           ],
           if (controller.backupScheduleSession case final session?) ...[

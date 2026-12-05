@@ -8,6 +8,7 @@ import 'app_preferences.dart';
 import 'backup_destination.dart';
 import 'backup_schedule.dart';
 import 'background_checks.dart';
+import 'cluster_status.dart';
 import 'connection_audit.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
@@ -23,13 +24,15 @@ import 'offline_overview.dart';
 import 'profile_repository.dart';
 import 'pve_api.dart';
 
-typedef ConnectionAuditSession = ({
+typedef ReadConnectionSession = ({
   String profileId,
   int generation,
   int networkEpoch,
   int authEpoch,
   Object configuration,
 });
+
+typedef ConnectionAuditSession = ReadConnectionSession;
 
 typedef SnapshotAncestryScope = ({
   String profileId,
@@ -587,12 +590,11 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  ConnectionAuditSession? get connectionAuditSession {
+  ReadConnectionSession? get _validatedReadSession {
     final profileId = active?.id;
     final configuration = _offlineCacheScope;
     if (_disposed ||
         !_gatewayValidated ||
-        _gateway is! PathPermissionGateway ||
         _requiresRecovery ||
         deviceNetworkState == DeviceNetworkState.unavailable ||
         _authRejectedGeneration == _generation ||
@@ -608,6 +610,32 @@ class AppController extends ChangeNotifier {
       authEpoch: _offlineAuthEpoch,
       configuration: configuration,
     );
+  }
+
+  ConnectionAuditSession? get connectionAuditSession =>
+      _gateway is PathPermissionGateway ? _validatedReadSession : null;
+
+  ReadConnectionSession? get clusterStatusSession =>
+      _gateway is ClusterStatusGateway ? _validatedReadSession : null;
+
+  Future<ClusterStatusObservation?> inspectClusterStatus(
+    ReadConnectionSession session,
+  ) async {
+    final gateway = _gateway;
+    if (gateway is! ClusterStatusGateway || clusterStatusSession != session) {
+      return null;
+    }
+    try {
+      final result = await (gateway as ClusterStatusGateway).clusterStatus();
+      return clusterStatusSession == session ? result : null;
+    } on PveFailure catch (error) {
+      if (clusterStatusSession != session) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        return null;
+      }
+      rethrow;
+    }
   }
 
   ConnectionAuditTargets connectionAuditTargets(

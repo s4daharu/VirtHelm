@@ -5,7 +5,12 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
 import 'backup_schedule.dart';
+import 'cluster_status.dart';
 import 'models.dart';
+
+abstract class ClusterStatusGateway {
+  Future<ClusterStatusObservation> clusterStatus();
+}
 
 abstract class BackupScheduleGateway {
   Future<BackupScheduleInventory> backupSchedules();
@@ -117,6 +122,7 @@ typedef GatewayFactory =
 class DioPveGateway
     implements
         PveGateway,
+        ClusterStatusGateway,
         BackupScheduleGateway,
         GuestPermissionGateway,
         GuestBackupGateway,
@@ -358,6 +364,15 @@ class DioPveGateway
         transportFailure: transportFailure,
       );
     }
+  }
+
+  @override
+  Future<ClusterStatusObservation> clusterStatus() async {
+    final response = await _request('/cluster/status');
+    if (response is! List) {
+      throw const PveFailure('Proxmox returned invalid cluster status.');
+    }
+    return ClusterStatusObservation.fromRows(response);
   }
 
   @override

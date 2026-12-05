@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/app_preferences.dart';
+import 'package:virthelm/core/cluster_status.dart';
 import 'package:virthelm/core/connection_audit.dart';
 import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/guest_backup_overview.dart';
@@ -128,6 +129,18 @@ class _ReadAccessGateway extends _BackupScanGateway {
     final respond = audit;
     if (respond != null) return respond(path);
     return const GuestPermissionSnapshot(privileges: {'Sys.Audit'});
+  }
+}
+
+class _ClusterObservationGateway extends _BackupScanGateway
+    implements ClusterStatusGateway {
+  int reads = 0;
+  late FutureOr<ClusterStatusObservation> Function() statusReader;
+
+  @override
+  Future<ClusterStatusObservation> clusterStatus() async {
+    reads++;
+    return statusReader();
   }
 }
 
@@ -3723,6 +3736,89 @@ void main() {
       expect(find.text('Datastore.Audit'), findsNothing);
       expect(find.textContaining('Reopen Read access'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+
+  testWidgets(
+    'Home cluster observation is explicit and a late reply cannot reopen it',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final observation = ClusterStatusObservation.fromRows([
+        {'type': 'cluster', 'id': 'cluster', 'quorate': 0, 'nodes': 2},
+        {
+          'type': 'node',
+          'id': 'node/pve1',
+          'name': 'pve1',
+          'online': 1,
+          'local': 1,
+        },
+        {'type': 'node', 'id': 'node/pve2', 'name': 'pve2', 'online': 0},
+      ]);
+      final late = Completer<ClusterStatusObservation>();
+      final gateway = _ClusterObservationGateway();
+      gateway.statusReader = () =>
+          gateway.reads == 1 ? observation : late.future;
+      final controller = await _backupScanController(gateway);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (context, _) => ShellPage(controller: controller),
+          ),
+        ),
+      );
+      expect(gateway.reads, 0);
+      final open = find.byKey(const Key('open-cluster-status'));
+      await tester.scrollUntilVisible(
+        open.hitTestable(),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('home-overview-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(gateway.reads, 1);
+      final list = find.byKey(const Key('cluster-status-list'));
+      final scrollable = find.descendant(
+        of: list,
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Server reports no quorum').hitTestable(),
+        120,
+        scrollable: scrollable,
+      );
+      expect(find.text('Readable node entries: 2'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Reported offline').hitTestable(),
+        120,
+        scrollable: scrollable,
+      );
+      expect(find.text('pve2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byTooltip('Reload cluster status'));
+      await tester.pump();
+      expect(gateway.reads, 2);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      late.complete(observation);
+      await tester.pumpAndSettle();
+      expect(find.text('Server reports no quorum'), findsNothing);
+      expect(find.textContaining('Reopen Cluster status'), findsOneWidget);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
       controller.setForeground(false);
     },
   );

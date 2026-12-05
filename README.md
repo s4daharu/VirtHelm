@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.125 adds [read-only token access checks](docs/168-implementation-connection-audit-access.md) for the active connection. Audit grants are reported for an exact cluster, node, or storage path.
+VirtHelm 0.1.126 adds [read-only cluster status](docs/169-implementation-cluster-status.md) showing Proxmox’s reported quorum and node membership without using it to authorize operations.
 
 VirtHelm 0.1.114 adds [read-only cached Guest and Node details](docs/157-implementation-offline-resource-details.md) for opted-in connections. Open last-observed identities and workload context without live requests or new cached data.
 
