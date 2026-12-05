@@ -363,6 +363,78 @@ void main() {
     expect(find.byKey(const ValueKey('offline-guest-lxc-202')), findsOneWidget);
   });
 
+  testWidgets('cached guest details expire without exposing a live route', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final prefs = await SharedPreferences.getInstance();
+    final controller = AppController(
+      repository: ProfileRepository(prefs, _Vault()),
+    );
+    addTearDown(controller.dispose);
+    controller.active = profile;
+    controller.offlineInventoryEnabled = true;
+    controller.cachedInventory = OfflineInventorySnapshot.fromInventory(
+      liveInventory(
+        DateTime.now().toUtc().subtract(
+          const Duration(hours: 23, minutes: 59, seconds: 55),
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: ShellPage(controller: controller),
+      ),
+    );
+    final nav = find.byType(NavigationBar);
+    final bounds = tester.getRect(nav);
+    await tester.tapAt(
+      Offset(bounds.left + bounds.width * .3, bounds.top + 24),
+    );
+    await tester.pumpAndSettle();
+    final list = find.byKey(const Key('cached-guests-list'));
+    final row = find.byKey(const ValueKey('offline-guest-qemu-101'));
+    final scroll = find
+        .descendant(of: list, matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(row, 140, scrollable: scroll);
+    await tester.pumpAndSettle();
+    await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    final details = find.byKey(const Key('cached-resource-details'));
+    expect(details, findsOneWidget);
+    expect(find.textContaining('QEMU • VMID 101'), findsOneWidget);
+    expect(find.byKey(const Key('guest-primary-action')), findsNothing);
+    final detailScroll = find.descendant(
+      of: details,
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Node: node-a'),
+      130,
+      scrollable: detailScroll,
+    );
+    expect(find.text('Node: node-a'), findsOneWidget);
+    expect(find.byTooltip('Refresh'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.text('Cached details unavailable'), findsOneWidget);
+    expect(details, findsNothing);
+    expect(find.textContaining('QEMU • VMID 101'), findsNothing);
+  });
+
   testWidgets(
     'cached type and search filters stay usable at 320dp / 200% text',
     (tester) async {

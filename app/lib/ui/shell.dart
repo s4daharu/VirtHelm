@@ -12,6 +12,7 @@ import '../core/offline_inventory.dart';
 import '../core/offline_overview.dart';
 import '../core/task_history_filter.dart';
 import 'cached_guests_panel.dart';
+import 'cached_resource_details.dart';
 import 'components.dart';
 import 'connect_page.dart';
 import 'connections_page.dart';
@@ -440,6 +441,15 @@ class _OverviewTab extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final profileId = controller.active?.id;
     final generation = controller.connectionGeneration;
+    final cachedScope = cachedInventory == null || profileId == null
+        ? null
+        : CachedDetailsScope(
+            controller: controller,
+            profileId: profileId,
+            generation: generation,
+            snapshot: cachedInventory,
+          );
+
     final workloads = inv == null
         ? null
         : summarizeHomeGuests(
@@ -648,6 +658,9 @@ class _OverviewTab extends StatelessWidget {
               NodeInventoryTile.cached(
                 key: ValueKey('offline-node-${node.name}'),
                 node: node,
+                onTap: cachedScope?.isCurrent == true
+                    ? () => cachedScope!.openNode(context, node)
+                    : null,
               ),
               const SizedBox(height: 8),
             ],
@@ -765,7 +778,12 @@ class _OverviewTab extends StatelessWidget {
             ]
           else if (cachedWorkloads != null)
             for (final guest in cachedWorkloads.rows) ...[
-              CachedGuestTile(guest: guest),
+              CachedGuestTile(
+                guest: guest,
+                onTap: cachedScope?.isCurrent == true
+                    ? () => cachedScope!.openGuest(context, guest)
+                    : null,
+              ),
               const SizedBox(height: 8),
             ],
           if (totalPreviewCandidates == 0)
@@ -826,13 +844,13 @@ class _HomeObservationCard extends StatelessWidget {
       (_, final cache?, _) => (
         'CACHED INVENTORY',
         'Last observed ${formatAge(cache.fetchedAt)}. Names and statuses only. '
-            'Details and actions require a fresh live connection.',
+            'Live metrics and actions require a fresh connection.',
         Icons.history_rounded,
       ),
       (_, _, final counts?) => (
         'CACHED COUNTS',
         'Last-known counts only, observed ${formatAge(counts.fetchedAt)}. '
-            'Details and actions require a fresh live connection.',
+            'Live metrics and actions require a fresh connection.',
         Icons.history_rounded,
       ),
       _ => (
@@ -1777,9 +1795,20 @@ class _GuestsTabState extends State<_GuestsTab> {
       _guestIndex = null;
       final id = controller.active?.id;
       final generation = controller.connectionGeneration;
+      final scope = id == null
+          ? null
+          : CachedDetailsScope(
+              controller: controller,
+              profileId: id,
+              generation: generation,
+              snapshot: cachedInventory,
+            );
       return CachedGuestsPanel(
         key: ValueKey((controller, id, generation)),
         snapshot: cachedInventory,
+        onOpenGuest: scope?.isCurrent == true
+            ? (guest) => scope!.openGuest(context, guest)
+            : null,
         onRefresh: () async {
           if (mounted &&
               widget.controller == controller &&

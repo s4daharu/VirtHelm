@@ -34,10 +34,12 @@ class CachedGuestsPanel extends StatefulWidget {
     super.key,
     required this.snapshot,
     required this.onRefresh,
+    this.onOpenGuest,
   });
 
   final OfflineInventorySnapshot snapshot;
   final Future<void> Function() onRefresh;
+  final ValueChanged<OfflineInventoryGuest>? onOpenGuest;
 
   @override
   State<CachedGuestsPanel> createState() => _CachedGuestsPanelState();
@@ -125,7 +127,7 @@ class _CachedGuestsPanelState extends State<CachedGuestsPanel> {
                     icon: Icons.history_rounded,
                     text:
                         'Last observed ${formatAge(widget.snapshot.fetchedAt)}. '
-                        'Details, metrics and actions require a fresh connection.',
+                        'Metrics, configuration and actions require a fresh connection.',
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -203,7 +205,12 @@ class _CachedGuestsPanelState extends State<CachedGuestsPanel> {
                 itemCount: visible.length,
                 itemBuilder: (context, index) => Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: CachedGuestTile(guest: visible[index].guest),
+                  child: CachedGuestTile(
+                    guest: visible[index].guest,
+                    onTap: widget.onOpenGuest == null
+                        ? null
+                        : () => widget.onOpenGuest!(visible[index].guest),
+                  ),
                 ),
               ),
             ),
@@ -214,9 +221,10 @@ class _CachedGuestsPanelState extends State<CachedGuestsPanel> {
 }
 
 class CachedGuestTile extends StatelessWidget {
-  const CachedGuestTile({super.key, required this.guest});
+  const CachedGuestTile({super.key, required this.guest, this.onTap});
 
   final OfflineInventoryGuest guest;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -224,6 +232,8 @@ class CachedGuestTile extends StatelessWidget {
     child: ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
       title: Text(guest.name),
+      onTap: onTap,
+      trailing: onTap == null ? null : const Icon(Icons.chevron_right_rounded),
       subtitle: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -235,7 +245,7 @@ class CachedGuestTile extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           StatusChip(status: guest.status, lastObserved: true),
-          const Text('Details and actions require a fresh live connection.'),
+          const Text('Live actions unavailable.'),
         ],
       ),
     ),

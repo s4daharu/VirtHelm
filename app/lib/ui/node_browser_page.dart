@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/offline_inventory.dart';
+import 'cached_resource_details.dart';
 import 'components.dart';
 import 'inventory_browser_page.dart';
 import 'node_page.dart';
@@ -11,7 +12,11 @@ import 'theme.dart';
 bool nodeInventoryLastObserved(AppController controller) =>
     !controller.isInventoryFresh || controller.refreshing;
 
-typedef _NodeRow = ({Node? node, OfflineInventoryNode? cached});
+typedef _NodeRow = ({
+  Node? node,
+  OfflineInventoryNode? cached,
+  OfflineInventorySnapshot? snapshot,
+});
 
 class NodeBrowserPage extends StatelessWidget {
   const NodeBrowserPage({
@@ -44,9 +49,11 @@ class NodeBrowserPage extends StatelessWidget {
       return (
         rows: [
           if (inventory != null)
-            for (final node in inventory.nodes) (node: node, cached: null)
+            for (final node in inventory.nodes)
+              (node: node, cached: null, snapshot: null)
           else if (cached != null)
-            for (final node in cached.nodes) (node: null, cached: node),
+            for (final node in cached.nodes)
+              (node: null, cached: node, snapshot: cached),
         ],
         evidence: nodeInventoryLastObserved(controller)
             ? MessageCard(
@@ -56,7 +63,7 @@ class NodeBrowserPage extends StatelessWidget {
                     : 'Last observed nodes',
                 tone: MessageTone.warning,
                 text: cached != null
-                    ? 'Cached names and statuses are for reference. Metrics and node details are unavailable.'
+                    ? 'Open a saved node summary. Live metrics and actions are unavailable.'
                     : 'Statuses and metrics do not confirm current node health.',
               )
             : null,
@@ -70,7 +77,23 @@ class NodeBrowserPage extends StatelessWidget {
     },
     rowBuilder: (context, row, isCurrent) {
       final node = row.node;
-      if (node == null) return NodeInventoryTile.cached(node: row.cached!);
+      if (node == null) {
+        final scope = CachedDetailsScope(
+          controller: controller,
+          profileId: profileId,
+          generation: generation,
+          snapshot: row.snapshot!,
+        );
+        final cached = row.cached!;
+        return NodeInventoryTile.cached(
+          node: cached,
+          onTap: !scope.isCurrent
+              ? null
+              : () {
+                  if (isCurrent()) scope.openNode(context, cached);
+                },
+        );
+      }
       return NodeInventoryTile(
         node: node,
         lastObserved: nodeInventoryLastObserved(controller),
@@ -105,13 +128,15 @@ class NodeInventoryTile extends StatelessWidget {
        cached = false,
        metrics = showMetrics ? node : null;
 
-  NodeInventoryTile.cached({super.key, required OfflineInventoryNode node})
-    : name = node.name,
-      status = node.status,
-      lastObserved = true,
-      cached = true,
-      metrics = null,
-      onTap = null;
+  NodeInventoryTile.cached({
+    super.key,
+    required OfflineInventoryNode node,
+    this.onTap,
+  }) : name = node.name,
+       status = node.status,
+       lastObserved = true,
+       cached = true,
+       metrics = null;
 
   final String name;
   final String status;

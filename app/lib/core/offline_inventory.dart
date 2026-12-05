@@ -99,7 +99,7 @@ class OfflineInventoryGuest {
 }
 
 /// Explicitly opted-in stale inventory cache. This is never converted into a
-/// live [Inventory] and must never authorize mutations or detail reads.
+/// live [Inventory] and must never authorize mutations or live detail requests.
 class OfflineInventorySnapshot {
   const OfflineInventorySnapshot({
     required this.fetchedAt,

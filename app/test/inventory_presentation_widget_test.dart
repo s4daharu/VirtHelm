@@ -8,6 +8,7 @@ import 'package:virthelm/core/offline_inventory.dart';
 import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/guest_page.dart';
+import 'package:virthelm/ui/cached_resource_details.dart';
 import 'package:virthelm/ui/node_browser_page.dart';
 import 'package:virthelm/ui/node_page.dart';
 import 'package:virthelm/ui/shell.dart';
@@ -487,6 +488,7 @@ void main() {
     (tester) async {
       final controller = await _controller(DateTime.now);
       controller.inventory = null;
+      controller.offlineInventoryEnabled = true;
       controller.cachedInventory = OfflineInventorySnapshot(
         fetchedAt: DateTime.now(),
         nodes: const [
@@ -512,7 +514,7 @@ void main() {
       await tester.pumpAndSettle();
       final cached = find.widgetWithText(NodeInventoryTile, 'cached-lab-beta');
       final widget = tester.widget<NodeInventoryTile>(cached);
-      expect(widget.onTap, isNull);
+      expect(widget.onTap, isNotNull);
       expect(widget.metrics, isNull);
       expect(widget.lastObserved, isTrue);
       expect(find.text('1 OF 2 VISIBLE'), findsOneWidget);
@@ -521,12 +523,19 @@ void main() {
       await tester.tap(cached);
       await tester.pumpAndSettle();
       expect(find.byType(NodePage), findsNothing);
+      expect(find.byType(CachedResourceDetails), findsOneWidget);
+      expect(find.text('Guests in this saved snapshot'), findsOneWidget);
+      expect(find.textContaining('VMs: 0'), findsOneWidget);
+      expect(find.byTooltip('Refresh'), findsNothing);
       controller.active = const ConnectionProfile(
         id: 'other',
         name: 'Different lab',
         endpoint: 'https://other.example',
       );
       controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Cached details unavailable'), findsOneWidget);
+      await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Nodes view expired'), findsOneWidget);
       expect(find.textContaining('cached-lab-'), findsNothing);

@@ -30,7 +30,7 @@ required = [
   'app/lib/ui/background_checks_page.dart','app/lib/ui/settings_page.dart',
   'app/lib/ui/guest_page.dart','app/lib/ui/node_page.dart','app/lib/ui/storage_page.dart',
   'app/lib/ui/inventory_browser_page.dart','app/lib/ui/node_browser_page.dart',
-  'app/lib/ui/cached_guests_panel.dart',
+  'app/lib/ui/cached_guests_panel.dart','app/lib/ui/cached_resource_details.dart',
   'app/lib/ui/storage_browser_page.dart',
   'app/lib/ui/alert_rules_page.dart','app/lib/ui/incident_center_tab.dart',
   'app/lib/ui/task_details_page.dart','app/lib/ui/template_clone_page.dart',
@@ -306,8 +306,14 @@ assert "Key('offline-inventory-banner')" in files['app/lib/ui/cached_guests_pane
 assert 'class CachedGuestTile' in files['app/lib/ui/cached_guests_panel.dart']
 assert 'NodeInventoryTile.cached' in files['app/lib/ui/shell.dart']
 assert 'NodeInventoryTile.cached' in files['app/lib/ui/node_browser_page.dart']
-assert 'onTap = null' in files['app/lib/ui/node_browser_page.dart']
-assert 'Details and actions require a fresh live connection.' in files['app/lib/ui/cached_guests_panel.dart']
+assert 'scope.openNode(context, cached)' in files['app/lib/ui/node_browser_page.dart']
+cached_details = files['app/lib/ui/cached_resource_details.dart']
+assert 'identical(controller.cachedInventory, snapshot)' in cached_details
+assert 'controller.inventory == null' in cached_details
+assert 'controller.offlineInventoryEnabled' in cached_details
+for forbidden in ('controller.refresh(', 'PveGateway', 'GuestPage(', 'NodePage('):
+    assert forbidden not in cached_details
+assert 'Live actions unavailable.' in files['app/lib/ui/cached_guests_panel.dart']
 assert 'mayHaveExecuted' in files['app/lib/core/pve_api.dart']
 assert 'setThemePreference' in files['app/lib/core/app_controller.dart']
 assert 'AppThemePreference.amoled' in files['app/lib/main.dart']
