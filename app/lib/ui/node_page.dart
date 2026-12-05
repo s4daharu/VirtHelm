@@ -13,6 +13,7 @@ import 'node_disks_page.dart';
 import 'node_interfaces_page.dart';
 import 'node_maintenance_page.dart';
 import 'node_services_page.dart';
+import 'node_versions_page.dart';
 import 'theme.dart';
 import 'zfs_pool_page.dart';
 
@@ -444,6 +445,27 @@ class _NodePageState extends State<NodePage> {
               Navigator.of(context).push<void>(
                 MaterialPageRoute<void>(
                   builder: (_) => NodeServicesPage(
+                    controller: widget.controller,
+                    scope: scope,
+                  ),
+                ),
+              );
+            },
+          ),
+      if (node != null)
+        if (widget.controller.nodeVersionsScope(node.name) case final scope?)
+          OutlinedButton.icon(
+            key: const Key('open-node-versions'),
+            icon: const Icon(Icons.inventory_2_outlined),
+            label: const Text('Package versions'),
+            onPressed: () {
+              if (!_currentSession ||
+                  widget.controller.nodeVersionsScope(node.name) != scope) {
+                return;
+              }
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => NodeVersionsPage(
                     controller: widget.controller,
                     scope: scope,
                   ),

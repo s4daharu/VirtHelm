@@ -19,6 +19,7 @@ import 'package:virthelm/core/node_certificates.dart';
 import 'package:virthelm/core/node_disks.dart';
 import 'package:virthelm/core/node_interfaces.dart';
 import 'package:virthelm/core/node_services.dart';
+import 'package:virthelm/core/node_versions.dart';
 import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
@@ -215,6 +216,29 @@ class _CephInventoryGateway extends _BackupScanGateway
     return CephInventory.readOsds([
       {'id': 6, 'type': 'osd', 'status': 'down', 'in': 1},
     ]);
+  }
+}
+
+class _NodeVersionsGateway extends _BackupScanGateway
+    implements NodeVersionsGateway {
+  final reads = <String>[];
+  final lateVersions = Completer<NodeVersions>();
+
+  @override
+  Future<NodeVersions> nodeVersions(String node) async {
+    reads.add(node);
+    if (reads.length == 1) {
+      return NodeVersions.fromRows([
+        {
+          'Package': 'pve-manager',
+          'CurrentState': 'Installed',
+          'OldVersion': '8.4.22',
+          'Version': '9.2.26',
+          'ManagerVersion': 'pve-manager/8.4.21/fixture',
+        },
+      ]);
+    }
+    return lateVersions.future;
   }
 }
 
@@ -4378,6 +4402,74 @@ void main() {
         (node.name, CephInventoryKind.pools),
         (node.name, CephInventoryKind.osds),
       ]);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+
+  testWidgets(
+    'Node package versions distinguish running and installed components',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _NodeVersionsGateway();
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.single;
+      expect(controller.nodeVersionsScope('different-node'), isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.reads, isEmpty);
+      await tester.tap(find.byKey(const Key('open-node-versions')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Running manager: pve-manager/8.4.21/fixture'),
+        findsOneWidget,
+      );
+      await tester.scrollUntilVisible(
+        find.text('pve-manager'),
+        120,
+        scrollable: find.byType(Scrollable),
+      );
+      expect(find.text('Installed: 8.4.22'), findsOneWidget);
+      expect(find.textContaining('9.2.26'), findsNothing);
+      await tester.tap(find.byTooltip('Reload package versions'));
+      await tester.pump();
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      gateway.lateVersions.complete(
+        NodeVersions.fromRows([
+          {
+            'Package': 'late-package',
+            'CurrentState': 'Installed',
+            'OldVersion': '1.0',
+          },
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('pve-manager'), findsNothing);
+      expect(find.text('late-package'), findsNothing);
+      expect(
+        find.textContaining('This node is no longer current.'),
+        findsOneWidget,
+      );
+      expect(gateway.reads, [node.name, node.name]);
       expect(gateway.submissions + gateway.backupSubmissions, 0);
       expect(tester.takeException(), isNull);
       controller.setForeground(false);

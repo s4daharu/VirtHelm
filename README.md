@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.145 adds [read-only node network interfaces](docs/188-implementation-node-interfaces.md), keeping pending configuration separate from reported interface activity.
+VirtHelm 0.1.146 adds [read-only node package versions](docs/189-implementation-node-versions.md), with installed package versions separate from the running kernel and manager.
 
 VirtHelm 0.1.138 adds [Android screen capture protection and a device unlock test](docs/181-implementation-local-security-foundation.md). Automatic app lock is not enabled.
 

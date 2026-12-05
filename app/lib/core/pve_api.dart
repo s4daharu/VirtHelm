@@ -16,6 +16,7 @@ import 'node_certificates.dart';
 import 'node_disks.dart';
 import 'node_interfaces.dart';
 import 'node_services.dart';
+import 'node_versions.dart';
 import 'sdn_inventory.dart';
 import 'zfs_pools.dart';
 
@@ -40,6 +41,10 @@ abstract class NodeDisksGateway {
 
 abstract class NodeInterfacesGateway {
   Future<NodeInterfaces> nodeInterfaces(String node);
+}
+
+abstract class NodeVersionsGateway {
+  Future<NodeVersions> nodeVersions(String node);
 }
 
 abstract class NodeServicesGateway {
@@ -189,6 +194,7 @@ class DioPveGateway
         NodeCertificatesGateway,
         NodeDisksGateway,
         NodeInterfacesGateway,
+        NodeVersionsGateway,
         SdnInventoryGateway,
         ZfsPoolGateway,
         BackupScheduleGateway,
@@ -505,6 +511,20 @@ class DioPveGateway
         return NodeInterfaces.fromRows(rows, changes: changes);
       },
     );
+  }
+
+  @override
+  Future<NodeVersions> nodeVersions(String node) async {
+    if (!NodeVersions.isNodeName(node)) {
+      throw const PveFailure('Invalid node name for package inventory.');
+    }
+    final response = await _request(
+      '/nodes/${Uri.encodeComponent(node)}/apt/versions',
+    );
+    if (response is! List) {
+      throw const PveFailure('Proxmox returned an invalid package list.');
+    }
+    return NodeVersions.fromRows(response);
   }
 
   @override
