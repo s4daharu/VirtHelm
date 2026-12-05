@@ -7,17 +7,19 @@ import '../core/models.dart';
 import '../core/sdn_inventory.dart';
 import 'components.dart';
 
-typedef _SdnResult = ({SdnRunningList? rows, String? message});
+typedef _SdnResult = ({SdnInventoryList? rows, String? message});
 
 class SdnInventoryPage extends StatefulWidget {
   const SdnInventoryPage({
     super.key,
     required this.controller,
     required this.session,
+    this.mode = SdnViewMode.running,
   });
 
   final AppController controller;
   final ReadConnectionSession session;
+  final SdnViewMode mode;
 
   @override
   State<SdnInventoryPage> createState() => _SdnInventoryPageState();
@@ -27,6 +29,8 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
   List<_SdnResult>? _results;
   bool _loading = false;
   bool _expired = false;
+
+  bool get _pending => widget.mode == SdnViewMode.pending;
 
   bool get _current =>
       !_expired && widget.controller.sdnInventorySession == widget.session;
@@ -55,9 +59,10 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
 
   Future<_SdnResult> _readKind(SdnListKind kind) async {
     try {
-      final rows = await widget.controller.inspectSdnRunningList(
+      final rows = await widget.controller.inspectSdnInventoryList(
         widget.session,
         kind,
+        mode: widget.mode,
       );
       return (
         rows: rows,
@@ -94,10 +99,10 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
     final results = _current ? _results : null;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('SDN inventory'),
+        title: Text(_pending ? 'Pending SDN' : 'SDN inventory'),
         actions: [
           IconButton(
-            tooltip: 'Reload SDN inventory',
+            tooltip: _pending ? 'Reload pending SDN' : 'Reload SDN inventory',
             onPressed: _current && !_loading ? () => unawaited(_read()) : null,
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -107,7 +112,7 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
         child: RefreshIndicator(
           onRefresh: _read,
           child: CustomScrollView(
-            key: const Key('sdn-inventory-list'),
+            key: Key(_pending ? 'sdn-pending-list' : 'sdn-inventory-list'),
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverPadding(
@@ -116,14 +121,38 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const SectionHeading(
-                        title: 'Applied configuration',
+                      SectionHeading(
+                        title: _pending
+                            ? 'Unapplied changes'
+                            : 'Applied configuration',
                         trailing: 'READ ONLY',
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Proxmox reports zones and virtual networks separately. Pending edits and network reachability are not checked.',
+                      Text(
+                        _pending
+                            ? 'Proxmox reports these changes as not applied. Nothing can be applied or discarded here.'
+                            : 'This is the applied configuration reported by Proxmox, not a network reachability check.',
                       ),
+                      if (!_pending && _current)
+                        OutlinedButton.icon(
+                          key: const Key('open-sdn-pending'),
+                          icon: const Icon(Icons.fact_check_outlined),
+                          label: const Text('Review pending changes'),
+                          onPressed: () {
+                            if (!_current) return;
+                            unawaited(
+                              Navigator.of(context).push<void>(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => SdnInventoryPage(
+                                    controller: widget.controller,
+                                    session: widget.session,
+                                    mode: SdnViewMode.pending,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       const SizedBox(height: 8),
                       const Text(
                         'Your token may only see part of the inventory.',
@@ -167,9 +196,13 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
                 MessageCard(text: message)
               else if (rows?.entries.isEmpty == true)
                 MessageCard(
-                  text: zoneList
-                      ? 'No readable zones returned.'
-                      : 'No readable virtual networks returned.',
+                  text: _pending
+                      ? (zoneList
+                            ? 'No readable pending zone changes returned.'
+                            : 'No readable pending virtual network changes returned.')
+                      : (zoneList
+                            ? 'No readable zones returned.'
+                            : 'No readable virtual networks returned.'),
                 ),
               if (rows?.partial == true)
                 const Text(
@@ -197,7 +230,17 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       Text(
-                        zoneList
+                        _pending
+                            ? switch (entry.change) {
+                                SdnPendingChange.added => 'Pending addition',
+                                SdnPendingChange.edited => 'Pending edit',
+                                SdnPendingChange.removed =>
+                                  zoneList
+                                      ? 'Pending removal'
+                                      : 'Pending removal or move out of view',
+                                null => 'Change not reported',
+                              }
+                            : zoneList
                             ? 'Type: ${entry.zoneType?.toUpperCase() ?? 'Not reported'}'
                             : 'Reported zone: ${entry.zone}',
                       ),

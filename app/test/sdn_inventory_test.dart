@@ -6,7 +6,7 @@ import 'package:virthelm/core/sdn_inventory.dart';
 
 void main() {
   test('SDN projects only running row identifiers and known zone types', () {
-    final zones = SdnRunningList.fromRows(SdnListKind.zones, [
+    final zones = SdnInventoryList.fromRows(SdnListKind.zones, [
       {
         'zone': 'z-one',
         'type': 'vlan',
@@ -18,7 +18,7 @@ void main() {
     expect(zones.entries.map((entry) => entry.name), ['z-one', 'z-two']);
     expect(zones.entries.first.zoneType, 'vlan');
     expect(zones.entries.last.zoneType, isNull);
-    final vnets = SdnRunningList.fromRows(SdnListKind.vnets, [
+    final vnets = SdnInventoryList.fromRows(SdnListKind.vnets, [
       {'vnet': 'testnet', 'zone': 'other', 'type': 'vnet', 'alias': 'omit'},
     ]);
     expect(vnets.entries.single.zone, 'other');
@@ -26,19 +26,19 @@ void main() {
   });
 
   test('SDN caps results and removes malformed or ambiguous entries', () {
-    final rows = SdnRunningList.fromRows(SdnListKind.vnets, [
+    final rows = SdnInventoryList.fromRows(SdnListKind.vnets, [
       {'vnet': 'dupe', 'zone': 'z', 'type': 'vnet'},
       {'vnet': 'dupe', 'zone': 'other', 'type': 'vnet'},
       {'vnet': 'bad/path', 'zone': 'z', 'type': 'vnet'},
       {'vnet': 'wrong', 'zone': 'z', 'type': 'vlan'},
       {'vnet': 'nozone', 'type': 'vnet'},
       ...List.generate(
-        SdnRunningList.maxRows,
+        SdnInventoryList.maxRows,
         (i) => {'vnet': 'v$i', 'zone': 'z', 'type': 'vnet'},
       ),
     ]);
     expect(rows.partial, isTrue);
-    expect(rows.entries.length, SdnRunningList.maxRows - 5);
+    expect(rows.entries.length, SdnInventoryList.maxRows - 5);
     expect(rows.entries.any((entry) => !entry.name.startsWith('v')), isFalse);
   });
 
@@ -88,11 +88,11 @@ void main() {
     );
     addTearDown(gateway.close);
     expect(
-      (await gateway.sdnRunningList(SdnListKind.vnets)).entries.single.name,
+      (await gateway.sdnInventoryList(SdnListKind.vnets)).entries.single.name,
       'alpha',
     );
     await expectLater(
-      gateway.sdnRunningList(SdnListKind.zones),
+      gateway.sdnInventoryList(SdnListKind.zones),
       throwsA(isA<PveFailure>().having((error) => error.status, 'status', 403)),
     );
     expect(requests.map((r) => r.uri.path), [
@@ -104,5 +104,72 @@ void main() {
       expect(request.uri.queryParameters, {'running': '1'});
       expect(request.followRedirects, isFalse);
     }
+  });
+  test('Pending SDN identifies only server-reported changes', () {
+    final rows = SdnInventoryList.fromRows(SdnListKind.vnets, [
+      {
+        'vnet': 'newnet',
+        'type': 'vnet',
+        'state': 'new',
+        'pending': {'zone': 'not displayed'},
+      },
+      {'vnet': 'editnet', 'type': 'vnet', 'state': 'changed', 'zone': 'lab'},
+      {'vnet': 'delnet', 'type': 'vnet', 'state': 'deleted', 'zone': 'lab'},
+      {'vnet': 'stable', 'type': 'vnet', 'zone': 'lab'},
+      {'vnet': 'unknown', 'type': 'vnet', 'state': 'unexpected'},
+      {'vnet': 'dupe', 'type': 'vnet', 'state': 'new'},
+      {'vnet': 'dupe', 'type': 'vnet'},
+    ], mode: SdnViewMode.pending);
+    expect(rows.entries.map((e) => e.name), ['delnet', 'editnet', 'newnet']);
+    expect(rows.entries.map((e) => e.change), [
+      SdnPendingChange.removed,
+      SdnPendingChange.edited,
+      SdnPendingChange.added,
+    ]);
+    expect(
+      rows.entries.every((e) => e.zone == null && e.zoneType == null),
+      isTrue,
+    );
+    expect(rows.partial, isTrue);
+  });
+
+  test('Pending SDN uses only the explicit pending query', () async {
+    final dio = Dio();
+    final requests = <RequestOptions>[];
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) {
+          requests.add(request);
+          handler.resolve(
+            Response<dynamic>(
+              requestOptions: request,
+              statusCode: 200,
+              data: {
+                'data': [
+                  {'vnet': 'newnet', 'type': 'vnet', 'state': 'new'},
+                ],
+              },
+            ),
+          );
+        },
+      ),
+    );
+    final gateway = DioPveGateway(
+      const ConnectionProfile(
+        id: 'lab',
+        name: 'Lab',
+        endpoint: 'https://cluster.example:8006',
+      ),
+      const ApiCredentials(tokenId: 'audit@pve!app', secret: 'synthetic'),
+      http: dio,
+    );
+    addTearDown(gateway.close);
+    final rows = await gateway.sdnInventoryList(
+      SdnListKind.vnets,
+      mode: SdnViewMode.pending,
+    );
+    expect(rows.entries.single.change, SdnPendingChange.added);
+    expect(requests.single.method, 'GET');
+    expect(requests.single.uri.queryParameters, {'pending': '1'});
   });
 }

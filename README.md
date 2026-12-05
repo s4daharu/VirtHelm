@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.129 adds [read-only SDN inventory](docs/172-implementation-sdn-inventory.md) for the applied zones and virtual networks visible to the active token.
+VirtHelm 0.1.130 adds a [read-only review of pending SDN changes](docs/173-implementation-sdn-pending.md), separate from applied inventory.
 
 VirtHelm 0.1.114 adds [read-only cached Guest and Node details](docs/157-implementation-offline-resource-details.md) for opted-in connections. Open last-observed identities and workload context without live requests or new cached data.
 

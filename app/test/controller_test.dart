@@ -174,11 +174,16 @@ class _CephObservationGateway extends _ClusterObservationGateway
 class _SdnObservationGateway extends _ClusterObservationGateway
     implements SdnInventoryGateway {
   final sdnReads = <SdnListKind>[];
-  late FutureOr<SdnRunningList> Function(SdnListKind) sdnReader;
+  final sdnModes = <SdnViewMode>[];
+  late FutureOr<SdnInventoryList> Function(SdnListKind) sdnReader;
 
   @override
-  Future<SdnRunningList> sdnRunningList(SdnListKind kind) async {
+  Future<SdnInventoryList> sdnInventoryList(
+    SdnListKind kind, {
+    SdnViewMode mode = SdnViewMode.running,
+  }) async {
     sdnReads.add(kind);
+    sdnModes.add(mode);
     return sdnReader(kind);
   }
 }
@@ -4010,13 +4015,13 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final zones = SdnRunningList.fromRows(SdnListKind.zones, [
+      final zones = SdnInventoryList.fromRows(SdnListKind.zones, [
         {'zone': 'testzone', 'type': 'vlan'},
       ]);
-      final vnets = SdnRunningList.fromRows(SdnListKind.vnets, [
+      final vnets = SdnInventoryList.fromRows(SdnListKind.vnets, [
         {'vnet': 'testnet', 'zone': 'testzone', 'type': 'vnet'},
       ]);
-      final pending = Completer<SdnRunningList>();
+      final pending = Completer<SdnInventoryList>();
       final gateway = _SdnObservationGateway()
         ..statusReader = () => ClusterStatusObservation.fromRows([]);
       gateway.sdnReader = (kind) {
@@ -4077,6 +4082,79 @@ void main() {
       controller.setForeground(false);
     },
   );
+
+  testWidgets('Pending SDN stays separate and gives removals a scoped label', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final zones = SdnInventoryList.fromRows(SdnListKind.zones, [
+      {'zone': 'livezone', 'type': 'vlan'},
+    ]);
+    final pending = SdnInventoryList.fromRows(SdnListKind.vnets, [
+      {'vnet': 'removednet', 'type': 'vnet', 'state': 'deleted'},
+    ], mode: SdnViewMode.pending);
+    final gateway = _SdnObservationGateway()
+      ..statusReader = () => ClusterStatusObservation.fromRows([]);
+    gateway.sdnReader = (kind) => gateway.sdnModes.last == SdnViewMode.running
+        ? zones
+        : kind == SdnListKind.vnets
+        ? pending
+        : SdnInventoryList.fromRows(kind, [], mode: SdnViewMode.pending);
+    final controller = await _backupScanController(gateway);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: AnimatedBuilder(
+          animation: controller,
+          builder: (context, _) => ShellPage(controller: controller),
+        ),
+      ),
+    );
+    final cluster = find.byKey(const Key('open-cluster-status'));
+    await tester.scrollUntilVisible(
+      cluster.hitTestable(),
+      120,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('home-overview-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(cluster);
+    await tester.pumpAndSettle();
+    expect(gateway.sdnReads, isEmpty);
+    await tester.tap(find.byKey(const Key('open-sdn-inventory')));
+    await tester.pumpAndSettle();
+    expect(gateway.sdnModes, [SdnViewMode.running, SdnViewMode.running]);
+    await tester.tap(find.byKey(const Key('open-sdn-pending')));
+    await tester.pumpAndSettle();
+    expect(gateway.sdnModes, [
+      SdnViewMode.running,
+      SdnViewMode.running,
+      SdnViewMode.pending,
+      SdnViewMode.pending,
+    ]);
+    final pendingScroll = find.descendant(
+      of: find.byKey(const Key('sdn-pending-list')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Pending removal or move out of view').hitTestable(),
+      120,
+      scrollable: pendingScroll,
+    );
+    expect(find.text('livezone'), findsNothing);
+    expect(tester.takeException(), isNull);
+    expect(gateway.submissions + gateway.backupSubmissions, 0);
+    controller.setForeground(false);
+  });
 
   test('cache never appears for TLS or authentication errors', () async {
     final prefs = await SharedPreferences.getInstance();

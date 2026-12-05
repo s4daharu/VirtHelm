@@ -12,7 +12,10 @@ import 'models.dart';
 import 'sdn_inventory.dart';
 
 abstract class SdnInventoryGateway {
-  Future<SdnRunningList> sdnRunningList(SdnListKind kind);
+  Future<SdnInventoryList> sdnInventoryList(
+    SdnListKind kind, {
+    SdnViewMode mode = SdnViewMode.running,
+  });
 }
 
 abstract class CephStatusGateway {
@@ -385,19 +388,19 @@ class DioPveGateway
   }
 
   @override
-  Future<SdnRunningList> sdnRunningList(SdnListKind kind) async {
+  Future<SdnInventoryList> sdnInventoryList(
+    SdnListKind kind, {
+    SdnViewMode mode = SdnViewMode.running,
+  }) async {
     final path = switch (kind) {
       SdnListKind.zones => '/cluster/sdn/zones',
       SdnListKind.vnets => '/cluster/sdn/vnets',
     };
-    final response = await _request(
-      path,
-      queryParameters: const {'running': 1},
-    );
+    final response = await _request(path, queryParameters: {mode.name: 1});
     if (response is! List) {
       throw const PveFailure('Proxmox returned an invalid SDN list.');
     }
-    return SdnRunningList.fromRows(kind, response);
+    return SdnInventoryList.fromRows(kind, response, mode: mode);
   }
 
   @override

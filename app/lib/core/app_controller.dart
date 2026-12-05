@@ -690,17 +690,19 @@ class AppController extends ChangeNotifier {
   ReadConnectionSession? get sdnInventorySession =>
       _gateway is SdnInventoryGateway ? _validatedReadSession : null;
 
-  Future<SdnRunningList?> inspectSdnRunningList(
+  Future<SdnInventoryList?> inspectSdnInventoryList(
     ReadConnectionSession session,
-    SdnListKind kind,
-  ) async {
+    SdnListKind kind, {
+    SdnViewMode mode = SdnViewMode.running,
+  }) async {
     final gateway = _gateway;
     if (gateway is! SdnInventoryGateway || sdnInventorySession != session) {
       return null;
     }
     try {
-      final result = await (gateway as SdnInventoryGateway).sdnRunningList(
+      final result = await (gateway as SdnInventoryGateway).sdnInventoryList(
         kind,
+        mode: mode,
       );
       return sdnInventorySession == session ? result : null;
     } on PveFailure catch (error) {
