@@ -165,23 +165,29 @@ class _ShellPageState extends State<ShellPage> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          if (controller.refreshing)
-            const Padding(
-              padding: EdgeInsets.all(16),
+          if (controller.validatingConnection || controller.refreshing)
+            Padding(
+              padding: const EdgeInsets.all(16),
               child: SizedBox(
                 width: 18,
                 height: 18,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  semanticsLabel: 'Refreshing inventory',
+                  semanticsLabel: controller.validatingConnection
+                      ? 'Checking connection'
+                      : 'Refreshing inventory',
                 ),
               ),
             )
           else
             IconButton(
-              onPressed: () => unawaited(controller.refresh()),
+              onPressed: controller.canRefreshManually
+                  ? () => unawaited(controller.refreshManually())
+                  : null,
               icon: const Icon(Icons.refresh_rounded),
-              tooltip: 'Refresh inventory',
+              tooltip: controller.canRetryConnection
+                  ? 'Retry connection'
+                  : 'Refresh inventory',
             ),
           IconButton(
             key: const Key('open-connection-switcher'),
@@ -482,7 +488,7 @@ class _OverviewTab extends StatelessWidget {
         cached?.onlineNodes ??
         0;
     return RefreshIndicator(
-      onRefresh: controller.refresh,
+      onRefresh: controller.refreshManually,
       child: ListView(
         key: const Key('home-overview-list'),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -511,9 +517,19 @@ class _OverviewTab extends StatelessWidget {
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        controller.message!,
-                        style: TextStyle(color: scheme.onErrorContainer),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            controller.message!,
+                            style: TextStyle(color: scheme.onErrorContainer),
+                          ),
+                          if (controller.canRetryConnection)
+                            TextButton(
+                              onPressed: controller.refreshManually,
+                              child: const Text('Retry connection'),
+                            ),
+                        ],
                       ),
                     ),
                   ],
@@ -1863,7 +1879,7 @@ class _GuestsTabState extends State<_GuestsTab> {
         ? 'workload'
         : 'workloads';
     return RefreshIndicator(
-      onRefresh: widget.controller.refresh,
+      onRefresh: widget.controller.refreshManually,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
@@ -2000,7 +2016,9 @@ class _GuestsTabState extends State<_GuestsTab> {
                 title: 'Not connected',
                 body: 'Refresh or verify the connection to browse workloads.',
                 action: FilledButton.tonalIcon(
-                  onPressed: widget.controller.refresh,
+                  onPressed: widget.controller.canRefreshManually
+                      ? widget.controller.refreshManually
+                      : null,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Refresh'),
                 ),
@@ -2224,7 +2242,7 @@ class _TasksTabState extends State<_TasksTab> {
         controller.serverTaskMessage == null &&
         !_hasActiveFilters;
     return RefreshIndicator(
-      onRefresh: controller.refresh,
+      onRefresh: controller.refreshManually,
       child: CustomScrollView(
         key: const Key('task-history-scroll'),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -2239,7 +2257,9 @@ class _TasksTabState extends State<_TasksTab> {
                 body:
                     'Pull to refresh. Task visibility depends on Proxmox permissions.',
                 action: FilledButton.tonalIcon(
-                  onPressed: controller.refresh,
+                  onPressed: controller.canRefreshManually
+                      ? controller.refreshManually
+                      : null,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Refresh'),
                 ),

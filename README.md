@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.116 [removes expired offline snapshots from local storage](docs/159-implementation-offline-cache-retention.md) at startup, on resume, and at a visible cache deadline. The two offline settings remain independent.
+VirtHelm 0.1.117 [makes manual refresh recover from a cold-start network timeout](docs/160-implementation-cold-connection-retry.md) without fetching inventory until the connection is validated.
 
 VirtHelm 0.1.114 adds [read-only cached Guest and Node details](docs/157-implementation-offline-resource-details.md) for opted-in connections. Open last-observed identities and workload context without live requests or new cached data.
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
@@ -10,6 +11,7 @@ import 'package:virthelm/core/guest_saved_view.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/ui/shell.dart';
 
 class _Vault implements CredentialVault {
   final Map<String, ApiCredentials> values = {};
@@ -243,6 +245,7 @@ class _Gateway
   String status = 'running';
   String serverVersion = '9.2';
   PveFailure? versionFailure;
+  Completer<String>? versionGate;
   PveFailure? inventoryFailure;
   List<dynamic>? inventoryResources;
   Completer<Inventory>? inventoryGate;
@@ -289,6 +292,8 @@ class _Gateway
   @override
   Future<String> version() async {
     if (versionFailure != null) throw versionFailure!;
+    final gate = versionGate;
+    if (gate != null) return gate.future;
     return serverVersion;
   }
 
@@ -3041,6 +3046,136 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Home retries a cold timeout once and waits for an authenticated read',
+    (tester) async {
+      final prefs = await SharedPreferences.getInstance();
+      final repo = ProfileRepository(prefs, _Vault());
+      final first = AppController(
+        repository: repo,
+        gatewayFactory: (_, _) => _Gateway(),
+      );
+      await first.connect(
+        name: 'Retry lab',
+        address: 'https://pve.example',
+        tokenId: 'me@pve!app',
+        secret: 'synthetic',
+      );
+      await first.setOfflineOverviewEnabled(true);
+      final profile = first.active!;
+      first.dispose();
+
+      final version = Completer<String>();
+      final retry = _Gateway()..versionGate = version;
+      final offline = _Gateway()
+        ..versionFailure = const PveFailure(
+          'Connection timed out.',
+          transportFailure: PveTransportFailure.connectTimeout,
+        );
+      var opens = 0;
+      final controller = AppController(
+        repository: repo,
+        gatewayFactory: (_, _) => ++opens == 1 ? offline : retry,
+      );
+      addTearDown(controller.dispose);
+      controller.setDeviceNetworkState(DeviceNetworkState.available);
+      await controller.initialize();
+      final before = controller.connectionGeneration;
+      expect(controller.cachedOverview?.totalGuests, 1);
+      expect(controller.isInventoryWriteSafe, isFalse);
+      expect(offline.inventoryCalls, 0);
+      await controller.refresh();
+      expect(opens, 1);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (context, _) => ShellPage(controller: controller),
+          ),
+        ),
+      );
+      expect(
+        find.widgetWithText(TextButton, 'Retry connection'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Retry connection'));
+      await tester.pump();
+      expect(controller.connectionGeneration, before + 1);
+      expect(controller.validatingConnection, isTrue);
+      await controller.refreshManually();
+      await controller.refresh();
+      expect(opens, 2);
+      expect(retry.inventoryCalls, 0);
+      expect(controller.isInventoryWriteSafe, isFalse);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is CircularProgressIndicator &&
+              widget.semanticsLabel == 'Checking connection',
+        ),
+        findsOneWidget,
+      );
+
+      version.complete('9.2.0');
+      await tester.pumpAndSettle();
+      expect(controller.active?.id, profile.id);
+      expect(controller.active?.lastServerVersion, '9.2.0');
+      expect(controller.cachedOverview, isNull);
+      expect(controller.isInventoryWriteSafe, isTrue);
+      expect(retry.inventoryCalls, 1);
+      expect(offline.submissions + retry.submissions, 0);
+      expect(find.byTooltip('Refresh inventory'), findsOneWidget);
+      controller.setForeground(false);
+    },
+  );
+
+  test('a late version response cannot reopen a previous connection', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final repo = ProfileRepository(prefs, _Vault());
+    const first = ConnectionProfile(
+      id: 'first',
+      name: 'First',
+      endpoint: 'https://first.example:8006',
+    );
+    const second = ConnectionProfile(
+      id: 'second',
+      name: 'Second',
+      endpoint: 'https://second.example:8006',
+    );
+    const credentials = ApiCredentials(
+      tokenId: 'me@pve!app',
+      secret: 'synthetic',
+    );
+    await repo.save(first, credentials);
+    await repo.save(second, credentials);
+
+    final delayed = Completer<String>();
+    final original = _Gateway()..versionGate = delayed;
+    final current = _Gateway();
+    final controller = AppController(
+      repository: repo,
+      gatewayFactory: (profile, _) =>
+          profile.id == first.id ? original : current,
+    );
+    addTearDown(controller.dispose);
+
+    final obsolete = controller.activate(first);
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.validatingConnection, isTrue);
+    await controller.activate(second);
+    final snapshot = controller.inventory;
+    expect(snapshot, isNotNull);
+    delayed.complete('9.2.0');
+    await obsolete;
+    expect(controller.active?.id, second.id);
+    expect(repo.activeId, second.id);
+    expect(controller.inventory, same(snapshot));
+    expect(controller.canRefreshManually, isTrue);
+    expect(original.inventoryCalls, 0);
+    expect(current.inventoryCalls, 1);
+  });
+
   test('cache never appears for TLS or authentication errors', () async {
     final prefs = await SharedPreferences.getInstance();
     final vault = _Vault();
@@ -3068,6 +3203,10 @@ void main() {
     );
     await tls.initialize();
     expect(tls.cachedOverview, isNull);
+    final tlsGeneration = tls.connectionGeneration;
+    expect(tls.canRefreshManually, isFalse);
+    await tls.refreshManually();
+    expect(tls.connectionGeneration, tlsGeneration);
     expect(repo.readOfflineOverview(id), isNotNull);
     tls.dispose();
 
@@ -3082,6 +3221,10 @@ void main() {
     addTearDown(revoked.dispose);
     await revoked.initialize();
     expect(revoked.cachedOverview, isNull);
+    final revokedGeneration = revoked.connectionGeneration;
+    expect(revoked.canRefreshManually, isFalse);
+    await revoked.refreshManually();
+    expect(revoked.connectionGeneration, revokedGeneration);
     expect(repo.readOfflineOverview(id), isNull);
   });
 

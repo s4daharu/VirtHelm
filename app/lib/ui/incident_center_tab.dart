@@ -350,7 +350,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     ].join(' • ');
 
     return RefreshIndicator(
-      onRefresh: controller.refresh,
+      onRefresh: controller.refreshManually,
       child: ListView(
         key: const Key('incident-inbox-list'),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -723,7 +723,9 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                   'No retained incidents are visible, but one or more live '
                   'sources are unavailable or incomplete.',
               action: FilledButton.tonalIcon(
-                onPressed: controller.refresh,
+                onPressed: controller.canRefreshManually
+                    ? controller.refreshManually
+                    : null,
                 icon: const Icon(Icons.refresh_rounded),
                 label: const Text('Refresh'),
               ),

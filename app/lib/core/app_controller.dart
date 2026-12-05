@@ -460,6 +460,21 @@ class AppController extends ChangeNotifier {
   DeviceNetworkState deviceNetworkState = DeviceNetworkState.unknown;
 
   PveGateway? _gateway;
+  bool _gatewayValidated = false;
+  bool _coldTransportRetry = false;
+
+  bool get validatingConnection => _gateway != null && !_gatewayValidated;
+  bool get canRetryConnection =>
+      !_disposed &&
+      active != null &&
+      deviceNetworkState != DeviceNetworkState.unavailable &&
+      _gateway == null &&
+      _coldTransportRetry;
+  bool get canRefreshManually =>
+      !_disposed &&
+      deviceNetworkState != DeviceNetworkState.unavailable &&
+      (_gatewayValidated || canRetryConnection);
+
   int _generation = 0;
   int _networkEpoch = 0;
   int _inventoryRevision = 0;
@@ -2032,6 +2047,8 @@ class AppController extends ChangeNotifier {
     _refreshFuture = null;
     _gateway?.close();
     _gateway = null;
+    _gatewayValidated = false;
+    _coldTransportRetry = false;
     active = profile;
     offlineOverviewEnabled = repository.offlineOverviewEnabled(profile.id);
     offlineInventoryEnabled = repository.offlineInventoryEnabled(profile.id);
@@ -2101,8 +2118,11 @@ class AppController extends ChangeNotifier {
           'Saved token unavailable. Remove and add this connection again.',
         );
       }
-      _gateway = _factory(profile, credentials);
-      final serverVersion = knownServerVersion ?? await _gateway!.version();
+      final gateway = _factory(profile, credentials);
+      _gateway = gateway;
+      _notify();
+      if (generation != _generation || _disposed) return;
+      final serverVersion = knownServerVersion ?? await gateway.version();
       if (generation != _generation || _disposed) return;
       final observedProfile = profile.withServerVersion(serverVersion);
       active = observedProfile;
@@ -2119,6 +2139,7 @@ class AppController extends ChangeNotifier {
       }
       await repository.setActive(profile.id);
       if (generation != _generation || _disposed) return;
+      _gatewayValidated = true;
       _notify();
       await refresh();
       if (generation == _generation && _foreground) {
@@ -2129,10 +2150,13 @@ class AppController extends ChangeNotifier {
       if (generation == _generation) {
         _gateway?.close();
         _gateway = null;
+        _gatewayValidated = false;
+        _coldTransportRetry =
+            e is PveFailure && e.status == null && e.transportFailure != null;
         inventory = null;
         final canUseOffline =
             deviceNetworkState == DeviceNetworkState.unavailable ||
-            (e is PveFailure && e.transportFailure != null);
+            _coldTransportRetry;
         cachedOverview = canUseOffline
             ? repository.readOfflineOverview(profile.id)
             : null;
@@ -2149,8 +2173,18 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// A deliberate refresh can reopen a connection whose version read timed out.
+  /// Background/internal refresh never starts a new connection.
+  Future<void> refreshManually() {
+    final profile = active;
+    if (profile != null && canRetryConnection) return activate(profile);
+    return refresh();
+  }
+
   Future<void> refresh() {
-    if (_disposed || deviceNetworkState == DeviceNetworkState.unavailable) {
+    if (_disposed ||
+        !_gatewayValidated ||
+        deviceNetworkState == DeviceNetworkState.unavailable) {
       return Future<void>.value();
     }
     final current = _refreshFuture;
@@ -4582,6 +4616,8 @@ class AppController extends ChangeNotifier {
       _refreshFuture = null;
       _gateway?.close();
       _gateway = null;
+      _gatewayValidated = false;
+      _coldTransportRetry = false;
       active = null;
       _favoriteGuests = const {};
       guestSavedViews = [];
