@@ -4511,6 +4511,130 @@ void main() {
   });
 
   testWidgets(
+    'node workloads filter local placement and reject obsolete rows',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const vm = {
+        'type': 'qemu',
+        'node': 'pve1',
+        'vmid': 101,
+        'name': 'Primary VM',
+        'status': 'running',
+      };
+      final gateway = _BackupScanGateway()
+        ..inventoryResources = [
+          {'type': 'node', 'node': 'pve1', 'status': 'online'},
+          {'type': 'node', 'node': 'pve2', 'status': 'online'},
+          vm,
+          {
+            'type': 'lxc',
+            'node': 'pve1',
+            'vmid': 102,
+            'name': 'Primary Container',
+            'status': 'stopped',
+          },
+          {
+            'type': 'qemu',
+            'node': 'pve1',
+            'vmid': 103,
+            'name': 'Template Only',
+            'status': 'stopped',
+            'template': 1,
+          },
+          {
+            'type': 'qemu',
+            'node': 'pve2',
+            'vmid': 104,
+            'name': 'Other Node VM',
+            'status': 'running',
+          },
+        ];
+      final controller = await _backupScanController(gateway);
+      final before = gateway.inventoryCalls;
+      final node = controller.inventory!.nodes.firstWhere(
+        (n) => n.name == 'pve1',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final entry = find.byKey(const Key('open-node-workloads'));
+      await tester.scrollUntilVisible(
+        entry.hitTestable(),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('node-overview-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(find.text('2 visible workloads'), findsOneWidget);
+      expect(find.text('Primary VM'), findsOneWidget);
+      expect(find.text('Primary Container'), findsOneWidget);
+      expect(find.text('Template Only'), findsNothing);
+      expect(find.text('Other Node VM'), findsNothing);
+      expect(gateway.inventoryCalls, before);
+
+      await tester.tap(find.text('Containers'));
+      await tester.pumpAndSettle();
+      expect(find.text('Primary VM'), findsNothing);
+      expect(find.text('Primary Container'), findsOneWidget);
+      await tester.tap(find.text('All'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('node-workloads-search')),
+        '101',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Primary Container'), findsNothing);
+      final row = find.ancestor(
+        of: find.text('Primary VM'),
+        matching: find.byType(ListTile),
+      );
+      final staleTap = tester.widget<ListTile>(row).onTap!;
+
+      gateway.inventoryResources = [
+        for (final resource in gateway.inventoryResources!)
+          if (identical(resource, vm)) {...vm, 'node': 'pve2'} else resource,
+      ];
+      await controller.refresh();
+      staleTap();
+      await tester.pumpAndSettle();
+      expect(find.text('Node workloads'), findsOneWidget);
+      expect(find.text('Primary VM'), findsNothing);
+      expect(find.text('No workloads match your filters.'), findsOneWidget);
+      expect(gateway.inventoryCalls, before + 1);
+
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Current node inventory is unavailable'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('node-workloads-search')), findsNothing);
+      expect(gateway.submissions, 0);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+
+  testWidgets(
     'guest volumes read only the supported type on the selected node',
     (tester) async {
       tester.view.physicalSize = const Size(320, 850);

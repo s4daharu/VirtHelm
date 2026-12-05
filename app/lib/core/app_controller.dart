@@ -2131,6 +2131,26 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Inventory? nodeWorkloadInventory({
+    required String profileId,
+    required int generation,
+    required String node,
+  }) {
+    final observation = inventory;
+    if (!_foreground ||
+        refreshing ||
+        active?.id != profileId ||
+        _generation != generation ||
+        !isInventoryFresh ||
+        inventoryWarning != null ||
+        observation == null ||
+        observation.nodes.where((row) => row.name == node).take(2).length !=
+            1) {
+      return null;
+    }
+    return observation;
+  }
+
   StorageContentScope? storageContentScope(
     String node,
     String id, {

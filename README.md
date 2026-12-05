@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.153 adds [workload browsing from a node](docs/196-implementation-node-workloads.md), without another Proxmox request.
+
 VirtHelm 0.1.152 adds a separate [200-guest Android performance benchmark](docs/195-implementation-guest-benchmark.md) that needs no Proxmox server or credentials.
 
 VirtHelm 0.1.151 adds [read-only guest volumes](docs/194-implementation-storage-guest-volumes.md) for the selected storage, with reported sizes kept separate from used space.

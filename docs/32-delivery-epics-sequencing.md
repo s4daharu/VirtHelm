@@ -35,13 +35,13 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.152 scope review
+## Open acceptance after the 0.1.153 scope review
 
 Status here refers to the app source, not to a production certification.
 
 | Area | Status | What remains |
 | --- | --- | --- |
-| Session-scoped guest/cluster/storage browsing, graph inspection and guest notes | Implemented in source | Physical large-text/TalkBack, real 8.4/9.2 field and restricted-ACL evidence, and device performance using the [200-guest benchmark](195-implementation-guest-benchmark.md). |
+| Session-scoped guest/cluster/storage browsing, [node workloads](196-implementation-node-workloads.md), graph inspection and guest notes | Implemented in source | Physical large-text/TalkBack, real 8.4/9.2 field and restricted-ACL evidence, and device performance using the [200-guest benchmark](195-implementation-guest-benchmark.md). |
 | Provisioning, snapshots, migration and backups | Partial | Bounded reviewed flows exist; restore execution, broader destination/migration coverage, RAM-state rollback and destructive live validation remain gated. |
 | Infrastructure visibility | Partial | Read-only Ceph pool/OSD summaries, node services, reported certificate dates, disk inventory, node interfaces and installed package versions are implemented under [Node → Inspect](190-implementation-node-inspect-workspace.md); live field and ACL acceptance remains open. Repair, placement, maintenance execution, HA/SDN edits and host controls are not enabled. |
 | PBS and cross-site | Partial / not started | Session-only PBS preview exists. Saved trusted PBS profiles and live ACL checks remain open. PDM and unified view are not started. |

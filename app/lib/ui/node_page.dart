@@ -14,6 +14,7 @@ import 'node_interfaces_page.dart';
 import 'node_maintenance_page.dart';
 import 'node_services_page.dart';
 import 'node_versions_page.dart';
+import 'node_workloads_page.dart';
 import 'theme.dart';
 import 'zfs_pool_page.dart';
 
@@ -464,6 +465,40 @@ class _NodePageState extends State<NodePage> {
           subtitle: Text(formatUptime(node?.uptime)),
         ),
       ),
+      if (node != null &&
+          widget.controller.nodeWorkloadInventory(
+                profileId: widget.profileId,
+                generation: widget.generation,
+                node: node.name,
+              ) !=
+              null) ...[
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          key: const Key('open-node-workloads'),
+          icon: const Icon(Icons.view_list_outlined),
+          label: const Text('Browse workloads'),
+          onPressed: () {
+            if (widget.controller.nodeWorkloadInventory(
+                  profileId: widget.profileId,
+                  generation: widget.generation,
+                  node: node.name,
+                ) ==
+                null) {
+              return;
+            }
+            Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) => NodeWorkloadsPage(
+                  controller: widget.controller,
+                  profileId: widget.profileId,
+                  generation: widget.generation,
+                  node: node.name,
+                ),
+              ),
+            );
+          },
+        ),
+      ],
       if (node != null) ...[
         const SizedBox(height: 12),
         Builder(
