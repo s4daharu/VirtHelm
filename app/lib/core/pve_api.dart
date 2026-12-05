@@ -18,7 +18,7 @@ import 'node_interfaces.dart';
 import 'node_services.dart';
 import 'node_versions.dart';
 import 'sdn_inventory.dart';
-import 'storage_media.dart';
+import 'storage_content.dart';
 import 'zfs_pools.dart';
 
 abstract class ZfsPoolGateway {
@@ -44,8 +44,11 @@ abstract class NodeInterfacesGateway {
   Future<NodeInterfaces> nodeInterfaces(String node);
 }
 
-abstract class StorageMediaGateway {
-  Future<StorageMedia> storageMedia(StoragePool storage, StorageMediaKind kind);
+abstract class StorageContentGateway {
+  Future<StorageContent> storageContent(
+    StoragePool storage,
+    StorageContentKind kind,
+  );
 }
 
 abstract class NodeVersionsGateway {
@@ -200,7 +203,7 @@ class DioPveGateway
         NodeDisksGateway,
         NodeInterfacesGateway,
         NodeVersionsGateway,
-        StorageMediaGateway,
+        StorageContentGateway,
         SdnInventoryGateway,
         ZfsPoolGateway,
         BackupScheduleGateway,
@@ -520,22 +523,24 @@ class DioPveGateway
   }
 
   @override
-  Future<StorageMedia> storageMedia(
+  Future<StorageContent> storageContent(
     StoragePool storage,
-    StorageMediaKind kind,
+    StorageContentKind kind,
   ) async {
-    if (!StorageMedia.validLocation(storage.node, storage.id) ||
+    if (!StorageContent.validLocation(storage.node, storage.id) ||
         !storage.contentTypes.contains(kind.content)) {
-      throw const PveFailure('Invalid storage or media type.');
+      throw const PveFailure('Invalid storage or content type.');
     }
     final response = await _request(
       '/nodes/${_segment(storage.node)}/storage/${_segment(storage.id)}/content',
       queryParameters: {'content': kind.content},
     );
     if (response is! List) {
-      throw const PveFailure('Proxmox returned an invalid media list.');
+      throw const PveFailure(
+        'Proxmox returned an invalid storage content list.',
+      );
     }
-    return StorageMedia.fromRows(response, storage: storage.id, kind: kind);
+    return StorageContent.fromRows(response, storage: storage.id, kind: kind);
   }
 
   @override

@@ -4,36 +4,41 @@ import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import '../core/models.dart';
-import '../core/storage_media.dart';
+import '../core/storage_content.dart';
 import 'components.dart';
 
-class StorageMediaPage extends StatefulWidget {
-  const StorageMediaPage({
+class StorageContentPage extends StatefulWidget {
+  const StorageContentPage({
     super.key,
     required this.controller,
     required this.scope,
+    this.installer = true,
   });
 
   final AppController controller;
-  final StorageMediaScope scope;
+  final StorageContentScope scope;
+  final bool installer;
 
   @override
-  State<StorageMediaPage> createState() => _StorageMediaPageState();
+  State<StorageContentPage> createState() => _StorageContentPageState();
 }
 
-class _StorageMediaPageState extends State<StorageMediaPage> {
-  StorageMediaKind? _selection;
-  StorageMedia? _media;
+class _StorageContentPageState extends State<StorageContentPage> {
+  StorageContentKind? _selection;
+  StorageContent? _media;
   String? _error;
   bool _loading = false;
   bool _expired = false;
-  final _pending = <StorageMediaKind>{};
+  final _pending = <StorageContentKind>{};
+
+  String get _title => widget.installer ? 'Installer media' : 'Guest volumes';
 
   bool get _current =>
       !_expired &&
-      widget.controller.storageMediaScope(
+      widget.controller.storageContentScope(
             widget.scope.storage.node,
             widget.scope.storage.id,
+            installer: widget.installer,
           ) ==
           widget.scope;
 
@@ -63,24 +68,24 @@ class _StorageMediaPageState extends State<StorageMediaPage> {
     });
   }
 
-  Future<void> _read(StorageMediaKind kind) async {
+  Future<void> _read(StorageContentKind kind) async {
     if (!_current || !_pending.add(kind)) return;
     setState(() {
       _selection = kind;
       _loading = true;
       _clearResult();
     });
-    StorageMedia? media;
+    StorageContent? media;
     String? error;
     try {
-      media = await widget.controller.inspectStorageMedia(widget.scope, kind);
+      media = await widget.controller.inspectStorageContent(widget.scope, kind);
       if (media == null) error = 'No current result.';
     } on PveFailure catch (failure) {
       error = failure.status == 403
           ? 'Permission denied for this storage.'
-          : 'Could not read media from this storage.';
+          : 'Could not read this storage content.';
     } catch (_) {
-      error = 'Could not read media from this storage.';
+      error = 'Could not read this storage content.';
     }
     if (!mounted || !_current) return;
     setState(() {
@@ -97,18 +102,14 @@ class _StorageMediaPageState extends State<StorageMediaPage> {
     final selection = _selection;
     final current = _current;
     final media = current ? _media : null;
-    final count = media?.files.length ?? 0;
+    final count = media?.entries.length ?? 0;
     final partial = media?.partial ?? false;
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'Installer media',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
-            tooltip: 'Reload installer media',
+            tooltip: 'Reload ${_title.toLowerCase()}',
             onPressed: current && !_loading && selection != null
                 ? () => unawaited(_read(selection))
                 : null,
@@ -126,9 +127,9 @@ class _StorageMediaPageState extends State<StorageMediaPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (!current)
-                      const MessageCard(
+                      MessageCard(
                         text:
-                            'This storage is no longer current. Reopen Installer media from its overview.',
+                            'This storage is no longer current. Reopen $_title from its overview.',
                       )
                     else ...[
                       Text(
@@ -140,10 +141,11 @@ class _StorageMediaPageState extends State<StorageMediaPage> {
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          for (final kind in StorageMediaKind.values)
-                            if (widget.scope.storage.contentTypes.contains(
-                              kind.content,
-                            ))
+                          for (final kind in StorageContentKind.values)
+                            if (kind.installer == widget.installer &&
+                                widget.scope.storage.contentTypes.contains(
+                                  kind.content,
+                                ))
                               ChoiceChip(
                                 label: Text(kind.label),
                                 selected: selection == kind,
@@ -159,8 +161,8 @@ class _StorageMediaPageState extends State<StorageMediaPage> {
                       ),
                       const SizedBox(height: 12),
                       if (_loading)
-                        const LinearProgressIndicator(
-                          semanticsLabel: 'Reading installer media',
+                        LinearProgressIndicator(
+                          semanticsLabel: 'Reading ${_title.toLowerCase()}',
                         )
                       else if (_error case final message?)
                         MessageCard(text: message)
@@ -169,8 +171,12 @@ class _StorageMediaPageState extends State<StorageMediaPage> {
                           MessageCard(
                             text: partial
                                 ? 'No readable entries.'
-                                : 'No media of this type returned.',
+                                : widget.installer
+                                ? 'No media of this type returned.'
+                                : 'No visible volumes of this type returned.',
                           ),
+                        if (!widget.installer && count > 0)
+                          const Text('Reported sizes are not used space.'),
                         if (partial)
                           const Text(
                             'Partial list: some entries were invalid, ambiguous or beyond the display limit.',
@@ -187,7 +193,7 @@ class _StorageMediaPageState extends State<StorageMediaPage> {
                 sliver: SliverList.builder(
                   itemCount: count,
                   itemBuilder: (context, index) {
-                    final file = media!.files[index];
+                    final file = media!.entries[index];
                     return Card(
                       child: Padding(
                         padding: const EdgeInsets.all(16),
@@ -199,7 +205,7 @@ class _StorageMediaPageState extends State<StorageMediaPage> {
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                             Text(
-                              'Size: ${file.sizeBytes == null ? 'Not reported' : formatBytes(file.sizeBytes)}',
+                              '${widget.installer ? 'Size' : 'Reported size'}: ${file.sizeBytes == null ? 'Not reported' : formatBytes(file.sizeBytes)}',
                             ),
                           ],
                         ),

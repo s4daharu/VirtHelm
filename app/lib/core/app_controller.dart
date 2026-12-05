@@ -34,7 +34,7 @@ import 'offline_overview.dart';
 import 'profile_repository.dart';
 import 'pve_api.dart';
 import 'sdn_inventory.dart';
-import 'storage_media.dart';
+import 'storage_content.dart';
 import 'zfs_pools.dart';
 
 typedef ReadConnectionSession = ({
@@ -54,7 +54,10 @@ typedef NodeObservationScope = ({
   int foregroundEpoch,
 });
 
-typedef StorageMediaScope = ({NodeObservationScope node, StoragePool storage});
+typedef StorageContentScope = ({
+  NodeObservationScope node,
+  StoragePool storage,
+});
 
 typedef GuestNetworkScope = ({
   ReadConnectionSession session,
@@ -2128,12 +2131,16 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  StorageMediaScope? storageMediaScope(String node, String id) {
+  StorageContentScope? storageContentScope(
+    String node,
+    String id, {
+    bool installer = true,
+  }) {
     final scope = _nodeObservationScope(
       node,
       supported:
-          _gateway is StorageMediaGateway &&
-          StorageMedia.validLocation(node, id),
+          _gateway is StorageContentGateway &&
+          StorageContent.validLocation(node, id),
     );
     if (scope == null ||
         storageMessage != null ||
@@ -2149,25 +2156,32 @@ class AppController extends ChangeNotifier {
     final storage = matches.single;
     if (storage.enabled != true ||
         storage.active != true ||
-        !StorageMediaKind.values.any(
-          (kind) => storage.contentTypes.contains(kind.content),
+        !StorageContentKind.values.any(
+          (kind) =>
+              kind.installer == installer &&
+              storage.contentTypes.contains(kind.content),
         )) {
       return null;
     }
     return (node: scope, storage: storage);
   }
 
-  Future<StorageMedia?> inspectStorageMedia(
-    StorageMediaScope scope,
-    StorageMediaKind kind,
+  Future<StorageContent?> inspectStorageContent(
+    StorageContentScope scope,
+    StorageContentKind kind,
   ) async {
     bool current() =>
-        storageMediaScope(scope.storage.node, scope.storage.id) == scope;
+        storageContentScope(
+          scope.storage.node,
+          scope.storage.id,
+          installer: kind.installer,
+        ) ==
+        scope;
     if (!current() || !scope.storage.contentTypes.contains(kind.content)) {
       return null;
     }
     try {
-      final result = await (_gateway as StorageMediaGateway).storageMedia(
+      final result = await (_gateway as StorageContentGateway).storageContent(
         scope.storage,
         kind,
       );

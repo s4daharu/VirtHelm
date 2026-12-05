@@ -6,7 +6,7 @@ import 'components.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'storage_history_review_card.dart';
-import 'storage_media_page.dart';
+import 'storage_content_page.dart';
 import 'theme.dart';
 
 class StoragePage extends StatefulWidget {
@@ -191,33 +191,46 @@ class _StoragePageState extends State<StoragePage> {
           ),
         ),
         if (storage != null)
-          if (widget.controller.storageMediaScope(storage.node, storage.id)
-              case final scope?) ...[
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              key: const Key('open-storage-media'),
-              icon: const Icon(Icons.folder_open_outlined),
-              label: const Text('Installer media'),
-              onPressed: () {
-                if (!_currentSession ||
-                    widget.controller.storageMediaScope(
-                          storage.node,
-                          storage.id,
-                        ) !=
-                        scope) {
-                  return;
-                }
-                Navigator.of(context).push<void>(
-                  MaterialPageRoute<void>(
-                    builder: (_) => StorageMediaPage(
-                      controller: widget.controller,
-                      scope: scope,
+          for (final installer in [true, false])
+            if (widget.controller.storageContentScope(
+                  storage.node,
+                  storage.id,
+                  installer: installer,
+                )
+                case final scope?) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                key: Key(
+                  installer ? 'open-storage-media' : 'open-storage-volumes',
+                ),
+                icon: Icon(
+                  installer
+                      ? Icons.folder_open_outlined
+                      : Icons.storage_outlined,
+                ),
+                label: Text(installer ? 'Installer media' : 'Guest volumes'),
+                onPressed: () {
+                  if (!_currentSession ||
+                      widget.controller.storageContentScope(
+                            storage.node,
+                            storage.id,
+                            installer: installer,
+                          ) !=
+                          scope) {
+                    return;
+                  }
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => StorageContentPage(
+                        controller: widget.controller,
+                        scope: scope,
+                        installer: installer,
+                      ),
                     ),
-                  ),
-                );
-              },
-            ),
-          ],
+                  );
+                },
+              ),
+            ],
       ],
     );
   }

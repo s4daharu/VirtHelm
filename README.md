@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.151 adds [read-only guest volumes](docs/194-implementation-storage-guest-volumes.md) for the selected storage, with reported sizes kept separate from used space.
+
 VirtHelm 0.1.150 lets you [copy one reported guest IP address](docs/193-implementation-copy-guest-ip.md), without copying its prefix or guest details.
 
 VirtHelm 0.1.149 [plots history by elapsed time](docs/192-implementation-elapsed-history.md), so missing guest, node, and storage readings no longer look like a continuous trend.
