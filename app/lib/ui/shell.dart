@@ -1615,6 +1615,35 @@ class _GuestsTabState extends State<_GuestsTab> {
     super.dispose();
   }
 
+  List<Widget> _appliedRefinements(GuestListIndex index) {
+    InputChip chip(String id, String label, VoidCallback remove) => InputChip(
+      key: ValueKey('guest-applied-$id'),
+      label: Text(label),
+      deleteButtonTooltipMessage: 'Remove $id refinement',
+      onDeleted: () => _manualChange(remove),
+    );
+    String named(String label, String value, List<String> visible) =>
+        '$label: $value${visible.contains(value) ? '' : ' (not visible)'}';
+    return [
+      if (filter != 'all')
+        chip('status', _guestStatusLabels[filter]!, () => filter = 'all'),
+      if (kind != GuestKindFilter.all)
+        chip(
+          'type',
+          kind == GuestKindFilter.qemu ? 'Type: VMs' : 'Type: Containers',
+          () => kind = GuestKindFilter.all,
+        ),
+      if (nodeFilter case final node?)
+        chip('node', named('Node', node, index.nodes), () => nodeFilter = null),
+      if (tagFilter case final tag?)
+        chip('tag', named('Tag', tag, index.tags), () => tagFilter = null),
+      if (poolFilter case final pool?)
+        chip('pool', named('Pool', pool, index.pools), () => poolFilter = null),
+      if (sort != GuestSort.favorites)
+        chip('sort', 'Sort: ${sort.label}', () => sort = GuestSort.favorites),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final inv = widget.controller.inventory;
@@ -1666,6 +1695,21 @@ class _GuestsTabState extends State<_GuestsTab> {
       pool: poolFilter,
       sort: sort,
     );
+    final refinements = _appliedRefinements(index);
+    final templates = filter == 'templates';
+    final includesTemplates =
+        !templates && guests.any((guest) => guest.isTemplate);
+    final noun = templates
+        ? guests.length == 1
+              ? 'template'
+              : 'templates'
+        : includesTemplates
+        ? guests.length == 1
+              ? 'guest entry'
+              : 'guest entries'
+        : guests.length == 1
+        ? 'workload'
+        : 'workloads';
     return RefreshIndicator(
       onRefresh: widget.controller.refresh,
       child: CustomScrollView(
@@ -1753,23 +1797,24 @@ class _GuestsTabState extends State<_GuestsTab> {
                     runSpacing: 8,
                     children: [
                       Text(
-                        filter == 'templates'
-                            ? '${guests.length} templates'
-                            : '${guests.length} workloads',
+                        '${guests.length} $noun',
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       Text(
                         inv == null
                             ? 'No live data'
-                            : widget.controller.isInventoryFresh
-                            ? 'Live'
-                            : 'Last observed',
+                            : controller.refreshing
+                            ? 'Refreshing'
+                            : !controller.isInventoryFresh
+                            ? 'Last observed'
+                            : controller.inventoryWarning != null
+                            ? 'Partial snapshot'
+                            : 'Live',
                         style: TextStyle(
                           fontSize: 12,
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
-                      if (filter != 'all') Text(_guestStatusLabels[filter]!),
                       if (selectedView != null)
                         Text('View: ${selectedView.name}'),
                       if (_hasActiveFilters)
@@ -1781,6 +1826,16 @@ class _GuestsTabState extends State<_GuestsTab> {
                     ],
                   ),
                 ),
+                if (refinements.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
+                    child: Wrap(
+                      key: const Key('guest-applied-refinements'),
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: refinements,
+                    ),
+                  ),
                 const SizedBox(height: 12),
               ],
             ),
@@ -1804,9 +1859,12 @@ class _GuestsTabState extends State<_GuestsTab> {
               hasScrollBody: false,
               child: EmptyState(
                 icon: Icons.search_off_rounded,
-                title: 'No workloads found',
-                body:
-                    'Try a different search or filter, or check token permissions.',
+                title: _hasActiveFilters
+                    ? 'No matching guests'
+                    : 'No visible guests',
+                body: _hasActiveFilters
+                    ? 'Remove a filter above or try another search.'
+                    : 'This snapshot has no guest entries visible to the token.',
               ),
             )
           else

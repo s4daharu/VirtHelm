@@ -156,6 +156,7 @@
     ],
     "full_premium_scope_complete": false,
     "current_flutter_tests_defined": 508,
+    "mobile_live_guest_filters_followup": "docs/147-implementation-mobile-live-guest-filters.md",
     "mobile_cached_guests_followup": "docs/146-implementation-mobile-cached-guests.md",
     "mobile_connection_switcher_followup": "docs/145-implementation-mobile-connection-switcher.md",
     "mobile_home_status_followup": "docs/144-implementation-mobile-home-status.md",

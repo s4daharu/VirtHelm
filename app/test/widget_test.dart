@@ -2373,7 +2373,7 @@ void main() {
         find.byKey(const Key('guest-filter-status-templates')),
       );
       await _tapAndSettle(tester, find.byKey(const Key('guest-filter-apply')));
-      expect(find.text('1 templates'), findsOneWidget);
+      expect(find.text('1 template'), findsOneWidget);
 
       await tester.tap(find.text('Ubuntu template'));
       await tester.pumpAndSettle();
@@ -3208,22 +3208,24 @@ void main() {
     addTearDown(controller.dispose);
     controller.active = profile;
 
-    Inventory inventory({bool rename = false}) => Inventory.fromResources([
-      for (var i = 0; i < 4; i++)
-        {'type': 'node', 'node': 'pve$i', 'status': 'online'},
-      for (var i = 0; i < 200; i++)
-        {
-          'type': i.isEven ? 'qemu' : 'lxc',
-          'node': 'pve${i % 4}',
-          'vmid': 200 + i,
-          'name': rename && i == 137
-              ? 'Renamed workload'
-              : 'Workload-${i.toString().padLeft(3, '0')}',
-          'status': 'running',
-          'tags': 'team-${i.toString().padLeft(3, '0')}',
-          'pool': 'pool-${i % 16}',
-        },
-    ]);
+    Inventory inventory({bool rename = false, bool dropTag = false}) =>
+        Inventory.fromResources([
+          for (var i = 0; i < 4; i++)
+            {'type': 'node', 'node': 'pve$i', 'status': 'online'},
+          for (var i = 0; i < 200; i++)
+            {
+              'type': i.isEven ? 'qemu' : 'lxc',
+              'node': 'pve${i % 4}',
+              'vmid': 200 + i,
+              'name': rename && i == 137
+                  ? 'Renamed workload'
+                  : 'Workload-${i.toString().padLeft(3, '0')}',
+              'status': 'running',
+              if (!(dropTag && i == 137))
+                'tags': 'team-${i.toString().padLeft(3, '0')}',
+              'pool': 'pool-${i % 16}',
+            },
+        ]);
     controller.inventory = inventory();
 
     await tester.pumpWidget(
@@ -3272,7 +3274,7 @@ void main() {
     await tester.pumpAndSettle();
     await _tapAndSettle(tester, find.text('team-137'));
     await _tapAndSettle(tester, apply);
-    expect(find.text('1 workloads'), findsOneWidget);
+    expect(find.text('1 workload'), findsOneWidget);
     // Refresh invalidates matched rows without clearing the selected filter.
     final updated = inventory(rename: true);
     controller.inventory = updated;
@@ -3289,6 +3291,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(resized.hitTestable(), findsOneWidget);
     expect(find.text('Workload-137'), findsNothing);
+
+    controller.inventory = inventory(rename: true, dropTag: true);
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    final missingTag = find.text('Tag: team-137 (not visible)');
+    await tester.scrollUntilVisible(missingTag, -150, scrollable: guestScroll);
+    await tester.pumpAndSettle();
+    expect(missingTag.hitTestable(), findsOneWidget);
+    expect(find.text('0 workloads'), findsOneWidget);
+    controller.inventory = updated;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
 
     // A favorite changes the existing snapshot's default order.
     await controller.setGuestFavorite(
@@ -3375,7 +3389,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('guest-filter-apply')));
     await tester.tap(find.byKey(const Key('guest-filter-apply')));
     await tester.pumpAndSettle();
-    expect(find.text('1 workloads'), findsOneWidget);
+    expect(find.text('1 workload'), findsOneWidget);
     expect(find.text('Beta'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('guest-filter-button')));
@@ -3426,7 +3440,7 @@ void main() {
     expect(find.byKey(const Key('guest-filter-apply')), findsNothing);
     expect(find.textContaining('Connection changed'), findsOneWidget);
     await _tapAndSettle(tester, find.byKey(const Key('guest-filter-cancel')));
-    expect(find.text('1 workloads'), findsOneWidget);
+    expect(find.text('1 workload'), findsOneWidget);
     expect(find.text('New profile workload'), findsOneWidget);
     expect(find.text('Filters'), findsOneWidget);
     expect(find.text('Stopped'), findsNothing);
@@ -3511,7 +3525,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('guest-filter-apply')));
     await tester.tap(find.byKey(const Key('guest-filter-apply')));
     await tester.pumpAndSettle();
-    expect(find.text('1 workloads'), findsOneWidget);
+    expect(find.text('1 workload'), findsOneWidget);
 
     final viewsButton = find.byKey(const Key('guest-views-button'));
     await _tapAndSettle(tester, viewsButton);
@@ -3533,7 +3547,7 @@ void main() {
 
     await _tapAndSettle(tester, viewsButton);
     await _tapAndSettle(tester, find.text('PVE2 stopped'));
-    expect(find.text('1 workloads'), findsOneWidget);
+    expect(find.text('1 workload'), findsOneWidget);
     expect(find.widgetWithText(ListTile, 'Beta'), findsOneWidget);
     expect(find.text('Filters (6)'), findsOneWidget);
     expect(find.text('Stopped'), findsOneWidget);
@@ -3554,6 +3568,17 @@ void main() {
     await _tapAndSettle(tester, find.byKey(const Key('guest-filter-cancel')));
     expect(find.text('View: PVE2 stopped'), findsOneWidget);
     expect(find.text('Filters (6)'), findsOneWidget);
+
+    final removeNode = find.byTooltip('Remove node refinement');
+    await _tapAndSettle(tester, removeNode);
+    expect(find.byKey(const ValueKey('guest-applied-node')), findsNothing);
+    expect(find.text('View: PVE2 stopped'), findsNothing);
+    expect(find.text('Filters (5)'), findsOneWidget);
+    expect(repo.readGuestViews(profile.id).single.node, 'pve2');
+    expect(find.text('Tag: dev'), findsOneWidget);
+    await _tapAndSettle(tester, viewsButton);
+    await _tapAndSettle(tester, find.text('PVE2 stopped'));
+    expect(find.text('Node: pve2'), findsOneWidget);
 
     await _tapAndSettle(tester, viewsButton);
     final view = tester.widget<ListTile>(

@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.104 shows [applied Guest filters](docs/147-implementation-mobile-live-guest-filters.md) on the list. Clear one filter without losing the others, and see when a selected node, tag or pool is absent from the loaded snapshot.
+
 VirtHelm 0.1.103 improves [cached Guests browsing](docs/146-implementation-mobile-cached-guests.md): filter cached VMs, containers and templates without changing the live Guests search.
 
 VirtHelm 0.1.102 improves the [connection switcher](docs/145-implementation-mobile-connection-switcher.md): find saved connections by name or address and see exact endpoints and TLS status before switching.
