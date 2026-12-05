@@ -1813,13 +1813,7 @@ void main() {
     expect(find.text('Step 3 of 3 • Verify').hitTestable(), findsOneWidget);
     expect(find.text('Verify connection'), findsOneWidget);
     expect(find.text('https://pve.local:8006'), findsOneWidget);
-    expect(find.byKey(const Key('connection-save')), findsOneWidget);
-    expect(
-      tester
-          .widget<FilledButton>(find.byKey(const Key('connection-save')))
-          .onPressed,
-      isNull,
-    );
+    expect(find.byKey(const Key('connection-save')), findsNothing);
 
     await _tapVisible(tester, find.byKey(const Key('connection-test')));
     await tester.pumpAndSettle();
@@ -1867,6 +1861,8 @@ void main() {
       await tester.tap(find.text('Connect without verification'));
       await tester.pumpAndSettle();
       expect(controller.checks, 1);
+      expect(find.text('Server responded'), findsOneWidget);
+      expect(find.text('Connection verified'), findsNothing);
       expect(
         find.textContaining('TLS identity verification was disabled'),
         findsOneWidget,
@@ -2032,6 +2028,8 @@ void main() {
     await _tapVisible(tester, find.byKey(const Key('connection-save')));
     await tester.pump();
     await controller.started.future;
+    expect(find.text('Saving…'), findsOneWidget);
+    expect(find.text('Testing…'), findsNothing);
 
     await tester.binding.handlePopRoute();
     await tester.pump();
@@ -2040,6 +2038,94 @@ void main() {
     controller.gate.complete();
     await tester.pumpAndSettle();
     expect(find.byType(ConnectPage), findsNothing);
+  });
+
+  testWidgets('connection actions stay in reach at 320dp and 200% text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 660);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    SharedPreferences.setMockInitialValues({});
+    final controller = _RecordingController(
+      ProfileRepository(await SharedPreferences.getInstance(), _EmptyVault()),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: ConnectPage(controller: controller),
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const Key('connection-name')),
+      'Test lab',
+    );
+    await tester.enterText(
+      find.byKey(const Key('connection-url')),
+      'https://example.invalid',
+    );
+    await _tapAndSettle(tester, find.byKey(const Key('connection-next')));
+    await tester.enterText(
+      find.byKey(const Key('connection-token-id')),
+      'me@pve!test',
+    );
+    await tester.enterText(
+      find.byKey(const Key('connection-token-secret')),
+      'fixture-secret',
+    );
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+    await tester.pumpAndSettle();
+    final next = find.byKey(const Key('connection-next'));
+    expect(next.hitTestable(), findsOneWidget);
+    expect(tester.getBottomLeft(next).dy, lessThanOrEqualTo(420));
+    await tester.tap(next);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    final test = find.byKey(const Key('connection-test'));
+    final save = find.byKey(const Key('connection-save'));
+    expect(test.hitTestable(), findsOneWidget);
+    expect(save, findsNothing);
+    for (final failure in [
+      (401, 'Token authentication failed'),
+      (403, 'Inventory permission blocked'),
+    ]) {
+      controller.checkResult = ConnectionCheckResult(
+        serverVersion: '9.2.0',
+        inventoryAccessible: false,
+        certificateVerificationEnabled: true,
+        inventoryStatus: failure.$1,
+      );
+      await tester.tap(test);
+      await tester.pumpAndSettle();
+      expect(find.text(failure.$2), findsOneWidget);
+      expect(save, findsNothing);
+      expect(controller.connections, isEmpty);
+    }
+    controller.checkResult = const ConnectionCheckResult(
+      serverVersion: '9.2.0',
+      inventoryAccessible: true,
+      certificateVerificationEnabled: true,
+      nodeCount: 1,
+    );
+    await tester.tap(test);
+    await tester.pumpAndSettle();
+    expect(save.hitTestable(), findsOneWidget);
+    await tester.tap(find.byKey(const Key('connection-back')));
+    await tester.pumpAndSettle();
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(save, findsNothing);
+    expect(test.hitTestable(), findsOneWidget);
+    expect(controller.checks, 3);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('connection-check exceptions are never displayed verbatim', (
@@ -2058,7 +2144,10 @@ void main() {
     await _tapVisible(tester, find.byKey(const Key('connection-test')));
     await tester.pumpAndSettle();
     expect(find.textContaining('sensitive-test-marker'), findsNothing);
-    expect(find.textContaining('Could not save or open'), findsOneWidget);
+    expect(
+      find.textContaining('Could not test this connection'),
+      findsOneWidget,
+    );
   });
 
   testWidgets(

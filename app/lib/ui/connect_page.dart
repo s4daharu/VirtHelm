@@ -14,6 +14,8 @@ class ConnectPage extends StatefulWidget {
   State<ConnectPage> createState() => _ConnectPageState();
 }
 
+enum _ConnectionOperation { testing, saving }
+
 class _ConnectPageState extends State<ConnectPage> {
   final serverForm = GlobalKey<FormState>();
   final credentialForm = GlobalKey<FormState>();
@@ -24,7 +26,9 @@ class _ConnectPageState extends State<ConnectPage> {
 
   int step = 0;
   String? error;
-  bool busy = false;
+  _ConnectionOperation? operation;
+  bool saveFailed = false;
+  bool get busy => operation != null;
   bool showSecret = false;
   bool allowInvalidCertificates = false;
   ConnectionCheckResult? checkResult;
@@ -78,11 +82,14 @@ class _ConnectPageState extends State<ConnectPage> {
     return secret.isEmpty ? 'Enter the secret or clear the token ID' : null;
   }
 
-  String _errorMessage(Object caught) => caught is PveFailure
+  String _errorMessage(Object caught, {required bool saving}) =>
+      caught is PveFailure
       ? caught.message
       : caught is FormatException
       ? caught.message
-      : 'Could not save or open this connection. Check local secure storage and try again.';
+      : saving
+      ? 'Could not save or open this connection. Check local secure storage and try again.'
+      : 'Could not test this connection. Check the server settings and try again.';
 
   void _invalidateCheck([String? _]) {
     if (checkResult == null && error == null) return;
@@ -109,6 +116,7 @@ class _ConnectPageState extends State<ConnectPage> {
       FocusScope.of(context).unfocus();
       setState(() {
         step = 2;
+        showSecret = false;
         error = null;
         checkResult = null;
       });
@@ -131,16 +139,15 @@ class _ConnectPageState extends State<ConnectPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: const Text('Disable certificate verification?'),
-        content: SingleChildScrollView(
-          child: Text(
-            'Server: $address\n\n'
-            'The server identity will not be verified. An attacker could '
-            'steal your API token, read data, or change commands, even on a '
-            'local network. HTTPS encryption alone does not prevent this.\n\n'
-            'This exception is saved for this connection, including future '
-            'sessions. Prefer a trusted certificate and VPN.',
-          ),
+        content: Text(
+          'Server: $address\n\n'
+          'The server identity will not be verified. An attacker could '
+          'steal your API token, read data, or change commands, even on a '
+          'local network. HTTPS encryption alone does not prevent this.\n\n'
+          'This exception is saved for this connection, including future '
+          'sessions. Prefer a trusted certificate and VPN.',
         ),
         actions: [
           TextButton(
@@ -161,7 +168,8 @@ class _ConnectPageState extends State<ConnectPage> {
     if (busy || step != 2) return;
     if (!await _confirmInsecureAttempt() || !mounted) return;
     setState(() {
-      busy = true;
+      operation = _ConnectionOperation.testing;
+      saveFailed = false;
       error = null;
       checkResult = null;
     });
@@ -177,9 +185,9 @@ class _ConnectPageState extends State<ConnectPage> {
       if (!mounted) return;
       setState(() => checkResult = result);
     } catch (caught) {
-      if (mounted) setState(() => error = _errorMessage(caught));
+      if (mounted) setState(() => error = _errorMessage(caught, saving: false));
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) setState(() => operation = null);
     }
   }
 
@@ -187,7 +195,8 @@ class _ConnectPageState extends State<ConnectPage> {
     if (busy || checkResult?.inventoryAccessible != true) return;
     if (!await _confirmInsecureAttempt() || !mounted) return;
     setState(() {
-      busy = true;
+      operation = _ConnectionOperation.saving;
+      saveFailed = false;
       error = null;
     });
     try {
@@ -212,8 +221,9 @@ class _ConnectPageState extends State<ConnectPage> {
       }
       if (!mounted) return;
       tokenSecret.clear();
+      setState(() => checkResult = null);
       if (Navigator.of(context).canPop()) {
-        setState(() => busy = false);
+        setState(() => operation = null);
         await WidgetsBinding.instance.endOfFrame;
         if (mounted && Navigator.of(context).canPop()) {
           Navigator.of(context).pop();
@@ -222,12 +232,13 @@ class _ConnectPageState extends State<ConnectPage> {
     } catch (caught) {
       if (mounted) {
         setState(() {
-          error = _errorMessage(caught);
+          error = _errorMessage(caught, saving: true);
           checkResult = null;
+          saveFailed = true;
         });
       }
     } finally {
-      if (mounted && busy) setState(() => busy = false);
+      if (mounted && busy) setState(() => operation = null);
     }
   }
 
@@ -391,39 +402,54 @@ class _ConnectPageState extends State<ConnectPage> {
           title: 'Credential handling',
           text:
               'VirtHelm never displays the stored token after saving it. '
-              'Testing this step performs read-only PVE version and inventory requests.',
+              'The next step uses read-only version and inventory requests.',
         ),
       ],
     ),
   );
 
-  Widget _verificationResult(BuildContext context) {
-    final result = checkResult;
-    if (result == null) return const SizedBox.shrink();
-    final tls = result.certificateVerificationEnabled
-        ? 'Certificate and hostname verification passed.'
-        : 'TLS identity verification was disabled for this check.';
-    if (result.inventoryAccessible) {
-      return MessageCard(
-        title: 'Connection verified',
-        tone: MessageTone.success,
-        icon: Icons.verified_outlined,
-        text:
-            'PVE ${result.serverVersion} responded. $tls '
-            'Inventory access confirmed: ${result.nodeCount} node(s), '
-            '${result.guestCount} workload(s).',
-      );
-    }
-    return MessageCard(
-      title: result.permissionLimited
-          ? 'Server reached, inventory permission blocked'
-          : 'Inventory could not be verified',
-      tone: MessageTone.warning,
-      icon: Icons.warning_amber_rounded,
-      text:
-          'PVE ${result.serverVersion} responded. $tls '
-          '${result.inventoryMessage ?? 'The API token could not read cluster inventory.'} '
-          'Saving remains disabled until the inventory check succeeds.',
+  Widget _verificationResult(ConnectionCheckResult result) {
+    final verified = result.certificateVerificationEnabled;
+    final access = result.inventoryAccessible;
+    final title = access
+        ? verified
+              ? 'Connection verified'
+              : 'Server responded'
+        : switch (result.inventoryStatus) {
+            401 => 'Token authentication failed',
+            403 => 'Inventory permission blocked',
+            _ => 'Inventory access not confirmed',
+          };
+    final inventory = access
+        ? 'Inventory access confirmed: ${result.nodeCount} '
+              '${result.nodeCount == 1 ? 'node' : 'nodes'}, ${result.guestCount} '
+              '${result.guestCount == 1 ? 'workload' : 'workloads'}.'
+        : result.inventoryMessage ??
+              'The API token could not read cluster inventory.';
+    return Semantics(
+      liveRegion: true,
+      child: MessageCard(
+        key: const Key('connection-verification-result'),
+        title: title,
+        tone: access && verified ? MessageTone.success : MessageTone.warning,
+        icon: access && verified
+            ? Icons.verified_outlined
+            : Icons.warning_amber_rounded,
+        text: [
+          'PVE ${result.serverVersion}',
+          verified
+              ? 'Certificate and hostname verification passed.'
+              : 'TLS identity verification was disabled for this check.',
+          inventory,
+          if (!access)
+            switch (result.inventoryStatus) {
+              401 => 'Go back to review the token ID and secret.',
+              403 =>
+                'Check the token’s inventory permissions in Proxmox, then test again.',
+              _ => 'Saving is unavailable until inventory access is confirmed.',
+            },
+        ].join('\n\n'),
+      ),
     );
   }
 
@@ -441,9 +467,37 @@ class _ConnectPageState extends State<ConnectPage> {
           ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
-        const Text(
-          'Review the exact origin and TLS policy, then run a read-only check before saving.',
+        Text(
+          checkResult?.inventoryAccessible == true
+              ? 'Review the result and server details before saving.'
+              : 'Review the server before running a read-only test.',
         ),
+        if (error case final message?) ...[
+          const SizedBox(height: 12),
+          Semantics(
+            liveRegion: true,
+            child: MessageCard(
+              title: saveFailed
+                  ? 'Could not save connection'
+                  : 'Connection test failed',
+              text: message,
+              tone: MessageTone.error,
+            ),
+          ),
+        ],
+        if (checkResult case final result?) ...[
+          const SizedBox(height: 12),
+          _verificationResult(result),
+          if (result.inventoryAccessible)
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton(
+                key: const Key('connection-retest'),
+                onPressed: busy ? null : _runCheck,
+                child: const Text('Test again'),
+              ),
+            ),
+        ],
         const SizedBox(height: 18),
         Card(
           child: Padding(
@@ -481,46 +535,6 @@ class _ConnectPageState extends State<ConnectPage> {
             ),
           ),
         ),
-        if (error != null) ...[
-          const SizedBox(height: 12),
-          MessageCard(
-            title: 'Connection check failed',
-            text: error!,
-            tone: MessageTone.error,
-          ),
-        ],
-        if (checkResult != null) ...[
-          const SizedBox(height: 12),
-          _verificationResult(context),
-        ],
-        const SizedBox(height: 16),
-        OutlinedButton.icon(
-          key: const Key('connection-test'),
-          onPressed: busy ? null : _runCheck,
-          icon: busy
-              ? const SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.fact_check_outlined),
-          label: Text(
-            busy
-                ? 'Checking…'
-                : checkResult == null
-                ? 'Test connection'
-                : 'Test again',
-          ),
-        ),
-        const SizedBox(height: 10),
-        FilledButton.icon(
-          key: const Key('connection-save'),
-          onPressed: busy || checkResult?.inventoryAccessible != true
-              ? null
-              : submit,
-          icon: const Icon(Icons.save_outlined),
-          label: Text(editing ? 'Save changes' : 'Save connection'),
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-        ),
         const SizedBox(height: 10),
         Text(
           editing
@@ -536,6 +550,79 @@ class _ConnectPageState extends State<ConnectPage> {
     );
   }
 
+  Widget _footer(BuildContext context) {
+    final showSave =
+        operation == _ConnectionOperation.saving ||
+        checkResult?.inventoryAccessible == true;
+    final primary = FilledButton(
+      key: Key(
+        step < 2
+            ? 'connection-next'
+            : showSave
+            ? 'connection-save'
+            : 'connection-test',
+      ),
+      onPressed: busy
+          ? null
+          : step < 2
+          ? _next
+          : showSave
+          ? submit
+          : _runCheck,
+      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+      child: Text(switch (operation) {
+        _ConnectionOperation.testing => 'Testing…',
+        _ConnectionOperation.saving => 'Saving…',
+        null when step < 2 => 'Continue',
+        null when showSave => editing ? 'Save changes' : 'Save connection',
+        null when checkResult != null => 'Test again',
+        null => 'Test connection',
+      }, textAlign: TextAlign.center),
+    );
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 540),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (busy) ...[
+                    const LinearProgressIndicator(
+                      minHeight: 3,
+                      semanticsLabel: 'Connection request in progress',
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                  Row(
+                    key: const Key('connection-action-footer'),
+                    children: [
+                      if (step > 0) ...[
+                        TextButton(
+                          key: const Key('connection-back'),
+                          onPressed: busy ? null : _back,
+                          child: const Text('Back'),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(child: primary),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasProfile = widget.controller.profiles.isNotEmpty;
@@ -547,79 +634,58 @@ class _ConnectPageState extends State<ConnectPage> {
             : hasProfile
             ? AppBar(title: const Text('Add Proxmox connection'))
             : null,
-        body: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 540),
-              child: SingleChildScrollView(
-                key: ValueKey('connection-step-$step'),
-                padding: const EdgeInsets.fromLTRB(24, 24, 24, 36),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (!editing && !hasProfile && step == 0) ...[
-                      const WorkspaceIntro(
-                        icon: Icons.hub_rounded,
-                        eyebrow: 'VIRTHELM',
-                        title: 'Connect to Proxmox VE',
-                        description:
-                            'Add a server with a least-privilege API token. '
-                            'VirtHelm verifies access before saving.',
-                      ),
-                      const SizedBox(height: 24),
-                    ],
-                    _progress(context),
-                    const SizedBox(height: 24),
-                    if (step == 0)
-                      _serverStep(context)
-                    else if (step == 1)
-                      _credentialStep(context)
-                    else
-                      _verifyStep(context),
-                    if (step < 2) ...[
-                      const SizedBox(height: 24),
-                      Row(
+        body: Column(
+          children: [
+            Expanded(
+              child: SafeArea(
+                bottom: false,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 540),
+                    child: SingleChildScrollView(
+                      key: ValueKey('connection-step-$step'),
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(24, 24, 24, 36),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          if (step > 0) ...[
-                            Expanded(
-                              child: OutlinedButton(
-                                key: const Key('connection-back'),
-                                onPressed: busy ? null : _back,
-                                child: const Text('Back'),
-                              ),
+                          if (!editing && !hasProfile && step == 0) ...[
+                            const WorkspaceIntro(
+                              icon: Icons.hub_rounded,
+                              eyebrow: 'VIRTHELM',
+                              title: 'Connect to Proxmox VE',
+                              description:
+                                  'Add a server with a least-privilege API token. '
+                                  'VirtHelm verifies access before saving.',
                             ),
-                            const SizedBox(width: 12),
+                            const SizedBox(height: 24),
                           ],
-                          Expanded(
-                            child: FilledButton(
-                              key: const Key('connection-next'),
-                              onPressed: busy ? null : _next,
-                              child: const Text('Continue'),
+                          _progress(context),
+                          const SizedBox(height: 24),
+                          if (step == 0)
+                            _serverStep(context)
+                          else if (step == 1)
+                            _credentialStep(context)
+                          else
+                            _verifyStep(context),
+                          if (!hasProfile && !editing) ...[
+                            const SizedBox(height: 24),
+                            Text(
+                              'VirtHelm is an independent, unofficial Proxmox VE client.',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodySmall,
                             ),
-                          ),
+                          ],
                         ],
                       ),
-                    ] else ...[
-                      const SizedBox(height: 10),
-                      OutlinedButton(
-                        key: const Key('connection-back'),
-                        onPressed: busy ? null : _back,
-                        child: const Text('Back'),
-                      ),
-                    ],
-                    if (!hasProfile && !editing) ...[
-                      const SizedBox(height: 24),
-                      Text(
-                        'VirtHelm is an independent, unofficial Proxmox VE client.',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ],
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
+            _footer(context),
+          ],
         ),
       ),
     );
