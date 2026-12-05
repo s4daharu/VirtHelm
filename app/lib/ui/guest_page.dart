@@ -2313,7 +2313,7 @@ class _GuestPageState extends State<GuestPage> {
               ? MessageTone.warning
               : MessageTone.neutral,
         ),
-        if (guest != null && guest.kind == 'qemu' && !guest.isTemplate) ...[
+        if (guest != null && !guest.isTemplate) ...[
           const SizedBox(height: 10),
           _guestNetworkEntry(guest),
         ],
@@ -2403,6 +2403,8 @@ class _GuestPageState extends State<GuestPage> {
     final supported = supportsGuestNetworkVersion(
       controller.active?.lastServerVersion,
     );
+    final isLxc = guest.kind == 'lxc';
+    final ready = current() != null;
     return Card(
       child: ListTile(
         key: const Key('open-guest-network'),
@@ -2412,11 +2414,15 @@ class _GuestPageState extends State<GuestPage> {
           !supported
               ? 'Preview: PVE 8.4 or 9.2'
               : !guest.isRunning
-              ? 'Start the VM to read addresses'
+              ? (isLxc ? 'Container must be running' : 'VM must be running')
+              : !ready
+              ? 'Current guest inventory required'
+              : isLxc
+              ? 'Read from Proxmox container interfaces'
               : 'Read from the QEMU guest agent',
         ),
         trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: current() == null
+        onTap: !ready
             ? null
             : () {
                 final scope = current();

@@ -27,9 +27,10 @@ Deliver feature flags continuously; use alpha/beta stages and promote individual
 ## ProxMobo feature comparison and next slices
 The [Android comparison and acceptance plan](177-plan-proxmobo-feature-parity.md)
 maps current coverage and orders the next gaps. [On-demand QEMU guest IP
-readings](178-implementation-qemu-guest-network.md) now have a bounded preview;
-LXC parity and isolated read-only PBS come next, then Android app lock/widgets
-and a gated guest console. Chart, note and Ceph refinements can proceed independently.
+readings](178-implementation-qemu-guest-network.md) and [LXC runtime IP
+readings](179-implementation-lxc-guest-network.md) now have bounded previews.
+Isolated read-only PBS comes next, then Android app lock/widgets and a gated
+guest console. Chart, note and Ceph refinements can proceed independently.
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 

@@ -1533,7 +1533,7 @@ class AppController extends ChangeNotifier {
         snapshot == null ||
         inventoryWarning != null ||
         snapshot.malformedGuestRecords != 0 ||
-        guest.kind != 'qemu' ||
+        (guest.kind != 'qemu' && guest.kind != 'lxc') ||
         guest.isTemplate ||
         !supportsGuestNetworkVersion(active?.lastServerVersion) ||
         _gateway is! GuestNetworkGateway) {
@@ -1546,6 +1546,7 @@ class AppController extends ChangeNotifier {
     if (matches.length != 1) return null;
     final exact = matches.single;
     if (!isGuestNetworkTarget(exact) ||
+        exact.kind != guest.kind ||
         exact.node != guest.node ||
         exact.name != guest.name) {
       return null;

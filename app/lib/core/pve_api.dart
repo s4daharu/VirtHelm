@@ -328,7 +328,8 @@ class DioPveGateway
     String path, {
     bool mutation = false,
     bool deleteMutation = false,
-    bool guestNetworkRead = false,
+    bool retryRead = true,
+    bool classifyGuestAgent = false,
     Map<String, dynamic>? queryParameters,
     Map<String, dynamic>? mutationData,
   }) async {
@@ -337,7 +338,7 @@ class DioPveGateway
         path,
         mutation: mutation,
         deleteMutation: deleteMutation,
-        retryRead: !guestNetworkRead,
+        retryRead: retryRead,
         queryParameters: queryParameters,
         mutationData: mutationData,
       );
@@ -354,7 +355,7 @@ class DioPveGateway
     } on DioException catch (e) {
       final response = e.response;
       final code = response?.statusCode;
-      if (guestNetworkRead && code == 500) {
+      if (classifyGuestAgent && code == 500) {
         final body = response?.data;
         const confirmedAgentErrors = {
           'QEMU guest agent is not running',
@@ -1063,14 +1064,26 @@ class DioPveGateway
   @override
   Future<GuestNetworkInventory> guestNetworkAddresses(Guest guest) async {
     if (!isGuestNetworkTarget(guest)) {
-      throw const PveFailure('Guest IP lookup requires a running QEMU VM.');
+      throw const PveFailure(
+        'Guest IP lookup requires a running VM or container.',
+      );
     }
+    final isLxc = guest.kind == 'lxc';
+    final path = isLxc ? 'interfaces' : 'agent/network-get-interfaces';
     final raw = await _request(
-      '${_guestPath(guest)}/agent/network-get-interfaces',
-      guestNetworkRead: true,
+      '${_guestPath(guest)}/$path',
+      retryRead: false,
+      classifyGuestAgent: !isLxc,
     );
+    if (isLxc && raw == null) {
+      throw const PveFailure(
+        'Proxmox could not observe this container’s interfaces.',
+      );
+    }
     try {
-      return GuestNetworkInventory.fromApi(raw);
+      return isLxc
+          ? GuestNetworkInventory.fromLxcApi(raw)
+          : GuestNetworkInventory.fromApi(raw);
     } on FormatException {
       throw const PveFailure('Unexpected guest network response.');
     }

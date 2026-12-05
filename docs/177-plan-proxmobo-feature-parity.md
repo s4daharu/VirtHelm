@@ -20,8 +20,9 @@ it does not change release gates or mark any of these proposals implemented.
 
 ## Prioritize the useful Android gaps
 
-The [QEMU guest IP preview](178-implementation-qemu-guest-network.md) implements
-the first slice in source. LXC and the live acceptance matrix remain open.
+The [QEMU](178-implementation-qemu-guest-network.md) and [LXC](179-implementation-lxc-guest-network.md)
+guest IP previews implement the first slice in source. Live acceptance is
+still open; read-only PBS is next.
 
 | Order | Candidate and roadmap owner | First acceptance slice |
 |---|---|---|
@@ -33,13 +34,10 @@ the first slice in source. LXC and the live acceptance matrix remain open.
 
 ### Defer or adapt
 
-- **LXC addresses:** ProxMobo [documents a node-shell approach](https://proxmobo.app/docs/tutorial-basics/ip-addresses).
-  Do not replicate it. Proxmox has an [upstream LXC interfaces read API](https://lore.proxmox.com/pve-devel/20240902122536.517811-1-f.gruenbichler%40proxmox.com/t/).
-  Plan it as a separate follow-up to QEMU after validating its shipped 8.4/9.2
-  contract and restricted ACL behavior. Leave unsupported runtime addresses
-  unavailable instead of using a shell.
-  If configured addresses are surfaced later, label them as configuration,
-  not live addresses.
+- **Do not add a shell fallback for LXC:** ProxMobo [documents a node-shell approach](https://proxmobo.app/docs/tutorial-basics/ip-addresses).
+  VirtHelm instead uses [the reviewed read-only API](179-implementation-lxc-guest-network.md).
+  Leave unsupported runtime addresses unavailable. If configured addresses
+  are surfaced later, label them as configuration, not live addresses.
 - **Node CPU/disk temperatures:** investigate a documented telemetry source
   with stable sensor identifiers and explicit missing/unsupported states before
   promising it. Do not add host-shell or SSH collection as a shortcut.

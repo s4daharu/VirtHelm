@@ -30,6 +30,8 @@ class _GuestNetworkPageState extends State<GuestNetworkPage> {
   bool _connectionChanged = false;
   int _request = 0;
 
+  bool get _isLxc => widget.initialScope.guest.kind == 'lxc';
+
   GuestNetworkScope? get _scope {
     final initial = widget.initialScope;
     return widget.controller.guestNetworkScope(
@@ -105,11 +107,15 @@ class _GuestNetworkPageState extends State<GuestNetworkPage> {
           GuestNetworkAgentUnavailable() =>
             'Proxmox reported that the QEMU guest agent is not available.',
           PveFailure(status: 403) =>
-            'This token cannot read guest-agent addresses.',
+            _isLxc
+                ? 'This token cannot read container addresses.'
+                : 'This token cannot read guest-agent addresses.',
           PveFailure(status: 404) =>
-            'Proxmox did not find this VM or its guest-agent network API.',
+            _isLxc
+                ? 'Proxmox did not find this container or its interface API.'
+                : 'Proxmox did not find this VM or its guest-agent network API.',
           PveFailure(status: 405 || 501) =>
-            'This server does not expose the reviewed guest-agent read.',
+            'This server does not expose the reviewed guest network read.',
           _ => error.message,
         };
       });
@@ -156,12 +162,14 @@ class _GuestNetworkPageState extends State<GuestNetworkPage> {
             const MessageCard(
               title: 'Guest or inventory unavailable',
               text:
-                  'Return to a running VM on a current connection and try again.',
+                  'Return to a running guest on a current connection and try again.',
               tone: MessageTone.warning,
             )
           else ...[
             Text(guest.name, style: Theme.of(context).textTheme.titleLarge),
-            Text('VM ${guest.vmid} · ${guest.node}'),
+            Text(
+              '${_isLxc ? 'Container' : 'VM'} ${guest.vmid} · ${guest.node}',
+            ),
             const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerLeft,
@@ -176,13 +184,19 @@ class _GuestNetworkPageState extends State<GuestNetworkPage> {
             if (loading)
               Semantics(
                 liveRegion: true,
-                child: const MessageCard(text: 'Reading QEMU guest agent…'),
+                child: MessageCard(
+                  text: _isLxc
+                      ? 'Reading container interfaces…'
+                      : 'Reading QEMU guest agent…',
+                ),
               )
             else if (error != null)
               MessageCard(text: error, tone: MessageTone.warning)
             else if (visible != null) ...[
               const SectionHeading(title: 'Reported IP addresses'),
-              Text('QEMU guest agent · $observed UTC'),
+              Text(
+                '${_isLxc ? 'Proxmox container interfaces' : 'QEMU guest agent'} · $observed UTC',
+              ),
               if (visible.inventory.truncated ||
                   visible.inventory.malformedRecords > 0)
                 const MessageCard(

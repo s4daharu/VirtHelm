@@ -34,8 +34,8 @@ The view requires a validated foreground connection, clean fresh inventory,
 one exact running QEMU VM on its original online node, and a unique cluster
 VMID. Inventory replacement, guest moves/removal, backgrounding, auth loss or
 connection changes clear evidence and discard late replies. Addresses and raw
-agent responses are never persisted or sent to notifications. Direct LXC
-runtime addresses remain a separate least-privilege API follow-up.
+agent responses are never persisted or sent to notifications. See the
+[separate read-only LXC API follow-up](179-implementation-lxc-guest-network.md).
 
 Synthetic tests cover the fixed GET path, TLS redirect configuration, mixed
 IPv4/IPv6 and invalid records, data caps, error handling, stale and migrated

@@ -10,7 +10,7 @@ bool supportsGuestNetworkVersion(String? version) =>
     version != null && _reviewedVersion.hasMatch(version);
 
 bool isGuestNetworkTarget(Guest guest) =>
-    guest.kind == 'qemu' &&
+    (guest.kind == 'qemu' || guest.kind == 'lxc') &&
     guest.isRunning &&
     !guest.isTemplate &&
     guest.vmid >= 100 &&
@@ -48,8 +48,16 @@ class GuestNetworkInventory {
   final int malformedRecords;
   final bool truncated;
 
-  factory GuestNetworkInventory.fromApi(Object? raw) {
-    final rows = raw is Map ? raw['result'] : null;
+  factory GuestNetworkInventory.fromApi(Object? raw) =>
+      _fromRows(raw is Map ? raw['result'] : null, requiredAddressList: false);
+
+  factory GuestNetworkInventory.fromLxcApi(Object? raw) =>
+      _fromRows(raw, requiredAddressList: true);
+
+  static GuestNetworkInventory _fromRows(
+    Object? rows, {
+    required bool requiredAddressList,
+  }) {
     if (rows is! List) {
       throw const FormatException('Unexpected guest network response.');
     }
@@ -69,7 +77,7 @@ class GuestNetworkInventory {
         continue;
       }
       final entries = row['ip-addresses'];
-      if (!row.containsKey('ip-addresses')) continue;
+      if (!requiredAddressList && !row.containsKey('ip-addresses')) continue;
       if (entries is! List) {
         malformed++;
         continue;
@@ -87,8 +95,11 @@ class GuestNetworkInventory {
             ? InternetAddress.tryParse(value)
             : null;
         final ipv6 = parsed?.type == InternetAddressType.IPv6;
+        final expectedFamily = requiredAddressList
+            ? (ipv6 ? 'inet6' : 'inet')
+            : (ipv6 ? 'ipv6' : 'ipv4');
         if (parsed == null ||
-            family != (ipv6 ? 'ipv6' : 'ipv4') ||
+            family != expectedFamily ||
             prefix is! int ||
             prefix < 0 ||
             prefix > (ipv6 ? 128 : 32)) {

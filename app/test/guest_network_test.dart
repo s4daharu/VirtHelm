@@ -183,32 +183,144 @@ void main() {
     },
   );
 
+  test('invalid, stopped and template targets do not reach Dio', () async {
+    final calls = <RequestOptions>[];
+    final api = gateway(requests: calls);
+    for (final (kind, status, node, isTemplate) in [
+      ('unknown', 'running', 'pve-lab', false),
+      ('lxc', 'stopped', 'pve-lab', false),
+      ('qemu', 'stopped', 'pve-lab', false),
+      ('qemu', 'running', '../pve-lab', false),
+      ('qemu', 'running', 'pve-lab', true),
+    ]) {
+      await expectLater(
+        api.guestNetworkAddresses(
+          Guest(
+            node: node,
+            vmid: 101,
+            kind: kind,
+            name: 'Fixture',
+            status: status,
+            isTemplate: isTemplate,
+          ),
+        ),
+        throwsA(isA<PveFailure>()),
+      );
+    }
+    expect(calls, isEmpty);
+  });
+
   test(
-    'invalid, stopped, container and template targets do not reach Dio',
+    'LXC expects a direct list and does not invent addresses from legacy strings',
+    () {
+      expect(
+        () => GuestNetworkInventory.fromLxcApi({'result': []}),
+        throwsFormatException,
+      );
+      expect(GuestNetworkInventory.fromLxcApi([]).addresses, isEmpty);
+      final report = GuestNetworkInventory.fromLxcApi([
+        {'name': 'eth0', 'inet': '192.0.2.240/24', 'hardware-address': '00'},
+        {
+          'name': 'eth1',
+          'ip-addresses': [ip('2001:db8::42', 64, family: 'inet6')],
+        },
+      ]);
+      expect(report.addresses.single.address, '2001:db8::42');
+      expect(report.addresses.single.interface, 'eth1');
+      expect(report.malformedRecords, 1);
+    },
+  );
+
+  test(
+    'LXC uses only the container interfaces GET, never the QEMU agent route',
     () async {
+      const container = Guest(
+        node: 'pve-lab',
+        vmid: 102,
+        kind: 'lxc',
+        name: 'Fixture CT',
+        status: 'running',
+      );
       final calls = <RequestOptions>[];
-      final api = gateway(requests: calls);
-      for (final (kind, status, node, isTemplate) in [
-        ('lxc', 'running', 'pve-lab', false),
-        ('qemu', 'stopped', 'pve-lab', false),
-        ('qemu', 'running', '../pve-lab', false),
-        ('qemu', 'running', 'pve-lab', true),
-      ]) {
+      final api = gateway(
+        requests: calls,
+        body: {
+          'data': [
+            {
+              'name': 'eth0',
+              'ip-addresses': [ip('192.0.2.42', 24, family: 'inet')],
+            },
+          ],
+        },
+      );
+      expect(
+        (await api.guestNetworkAddresses(container)).addresses.single.address,
+        '192.0.2.42',
+      );
+      expect(
+        calls.single.uri.toString(),
+        'https://lab.invalid:8006/api2/json/nodes/pve-lab/lxc/102/interfaces',
+      );
+      expect(calls.single.method, 'GET');
+      expect(calls.single.followRedirects, isFalse);
+      expect(calls.single.data, isNull);
+    },
+  );
+
+  test(
+    'LXC access denial or unrelated 500 never turns into an agent error or retry',
+    () async {
+      const container = Guest(
+        node: 'pve-lab',
+        vmid: 102,
+        kind: 'lxc',
+        name: 'Fixture CT',
+        status: 'running',
+      );
+      for (final status in [403, 500]) {
+        final calls = <RequestOptions>[];
+        final api = gateway(
+          requests: calls,
+          status: status,
+          reason: 'QEMU guest agent is not running',
+        );
         await expectLater(
-          api.guestNetworkAddresses(
-            Guest(
-              node: node,
-              vmid: 101,
-              kind: kind,
-              name: 'Fixture',
-              status: status,
-              isTemplate: isTemplate,
+          api.guestNetworkAddresses(container),
+          throwsA(
+            allOf(
+              isA<PveFailure>().having((e) => e.status, 'status', status),
+              isNot(isA<GuestNetworkAgentUnavailable>()),
             ),
           ),
-          throwsA(isA<PveFailure>()),
         );
+        expect(calls.length, 1);
       }
-      expect(calls, isEmpty);
+    },
+  );
+
+  test(
+    'a null LXC observation does not claim the container has no addresses',
+    () async {
+      const container = Guest(
+        node: 'pve-lab',
+        vmid: 102,
+        kind: 'lxc',
+        name: 'Fixture CT',
+        status: 'running',
+      );
+      final calls = <RequestOptions>[];
+      final api = gateway(requests: calls, body: {'data': null});
+      await expectLater(
+        api.guestNetworkAddresses(container),
+        throwsA(
+          isA<PveFailure>().having(
+            (e) => e.message,
+            'message',
+            contains('could not observe'),
+          ),
+        ),
+      );
+      expect(calls.length, 1);
     },
   );
 }
