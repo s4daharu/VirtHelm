@@ -15,7 +15,7 @@ manifest_open = re.search(r'<manifest\b[^>]*>', text, re.S)
 if manifest_open is None:
     raise SystemExit('Manifest root missing; refusing unsecured runner.')
 for permission in ('android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE',
-                   'android.permission.POST_NOTIFICATIONS'):
+                   'android.permission.POST_NOTIFICATIONS', 'android.permission.USE_BIOMETRIC'):
     if permission not in text:
         declaration = f'\n    <uses-permission android:name="{permission}"/>'
         text = text[:manifest_open.end()] + declaration + text[manifest_open.end():]
@@ -84,6 +84,11 @@ worker_template = root / 'scripts/android/BackgroundIncidentWorker.kt'
 if worker_template.is_file():
     worker = activity.parent / 'BackgroundIncidentWorker.kt'
     worker.write_text(worker_template.read_text(encoding='utf-8'), encoding='utf-8')
+
+local_security_template = root / 'scripts/android/LocalSecurityBridge.kt'
+if not local_security_template.is_file():
+    raise SystemExit('Local security bridge template missing.')
+shutil.copy2(local_security_template, activity.parent / 'LocalSecurityBridge.kt')
 
 # Keep launcher branding outside the ignored Android runner, then install it
 # deterministically after every Flutter runner generation.

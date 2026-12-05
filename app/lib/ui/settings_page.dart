@@ -7,6 +7,7 @@ import '../core/app_info.dart';
 import '../core/app_preferences.dart';
 import '../core/foreground_notifications.dart';
 import 'connections_page.dart';
+import 'local_security_card.dart';
 
 enum _SettingsSection {
   appearance('Appearance & accessibility', Icons.palette_outlined),
@@ -438,7 +439,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 _offline(context),
               ],
               _SettingsSection.notifications => _notifications(context),
-              _SettingsSection.privacy => [_privacy],
+              _SettingsSection.privacy => [const LocalSecurityCard(), _privacy],
               _SettingsSection.about => [_about(context)],
             },
           ),

@@ -23,7 +23,9 @@ it does not change release gates or mark any of these proposals implemented.
 The [QEMU](178-implementation-qemu-guest-network.md) and [LXC](179-implementation-lxc-guest-network.md)
 guest IP previews implement the first slice in source. The [read-only PBS
 browser](180-implementation-pbs-browser-preview.md) now has a session-only
-preview. Live acceptance and saved profiles remain open.
+preview. Live acceptance and saved profiles remain open. The [app-lock
+foundation](181-implementation-local-security-foundation.md) adds screen
+protection and a device unlock diagnostic; it does not gate foreground access.
 
 | Order | Candidate and roadmap owner | First acceptance slice |
 |---|---|---|

@@ -6,6 +6,8 @@
 - Optional non-sensitive local cache stores authorized infrastructure metadata; storage encryption policy and auto-backup scope must be documented and tested. Let user delete profile/cache easily.
 - Logs exclude server URL/IP, guest names, usernames, tasks and secrets by default. User chooses explicit redacted diagnostics export. Session tickets and VNC tickets must never be shared.
 
+Optional [screen capture protection and device unlock test](181-implementation-local-security-foundation.md) use Android OS controls. VirtHelm does not collect biometric data or the device lock credential. The test does not turn on automatic app lock.
+
 ## Permissions
 Only request Android permissions necessary for network access and optional biometrics. No SMS, contacts, storage-wide, phone call or location permission. Avoid hidden background processing. Background notifications, if ever added, require separate privacy and Android platform review.
 

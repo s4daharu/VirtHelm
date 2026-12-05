@@ -18,6 +18,13 @@ assert 'android.permission.INTERNET' in manifest_text
 assert 'android.permission.ACCESS_NETWORK_STATE' in manifest_text
 assert 'android.permission.POST_NOTIFICATIONS' in manifest_text
 activity = (root / 'app/android/app/src/main/kotlin/com/s4daharu/virthelm/MainActivity.kt').read_text()
+assert 'android.permission.USE_BIOMETRIC' in manifest_text
+assert activity.index('LocalSecurityBridge.restoreScreenProtection(this)') < activity.index('super.onCreate(savedInstanceState)')
+assert 'it.register(flutterEngine.dartExecutor.binaryMessenger)' in activity
+assert 'localSecurity?.close()' in activity
+local_security = root / 'scripts/android/LocalSecurityBridge.kt'
+generated_security = root / 'app/android/app/src/main/kotlin/com/s4daharu/virthelm/LocalSecurityBridge.kt'
+assert local_security.read_bytes() == generated_security.read_bytes()
 assert 'registerDefaultNetworkCallback' in activity
 assert 'unregisterNetworkCallback' in activity
 assert 'com.s4daharu.virthelm/device_network' in activity

@@ -48,6 +48,7 @@ class DeliveryTests(unittest.TestCase):
         template.parent.mkdir(parents=True)
         shutil.copy2(ROOT / 'scripts/android/MainActivity.kt', template)
         shutil.copy2(ROOT / 'scripts/android/BackgroundIncidentWorker.kt', template.parent)
+        shutil.copy2(ROOT / 'scripts/android/LocalSecurityBridge.kt', template.parent)
         launcher = self.root / 'scripts/android/launcher'
         shutil.copytree(ROOT / 'scripts/android/launcher', launcher)
         gradle = self.root / 'app/android/app/build.gradle.kts'
@@ -76,6 +77,11 @@ android {
         self.assertIn('android.useAndroidX=true', properties)
         self.assertIn('ACCESS_NETWORK_STATE', manifest.read_text())
         self.assertIn('POST_NOTIFICATIONS', manifest.read_text())
+        self.assertIn('USE_BIOMETRIC', manifest.read_text())
+        self.assertEqual(
+            (activity.parent / 'LocalSecurityBridge.kt').read_bytes(),
+            (template.parent / 'LocalSecurityBridge.kt').read_bytes(),
+        )
         self.assertIn('registerDefaultNetworkCallback', activity.read_text())
         self.assertIn('incident_notifications', activity.read_text())
         self.assertIn('NotificationChannel', activity.read_text())

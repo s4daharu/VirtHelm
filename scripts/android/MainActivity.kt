@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
@@ -21,6 +22,13 @@ import io.flutter.plugin.common.MethodChannel
 // registration lives in BackgroundIncidentWorker.kt; neither path is proof
 // that Proxmox is continuously reachable.
 class MainActivity : FlutterActivity() {
+    private var localSecurity: LocalSecurityBridge? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        LocalSecurityBridge.restoreScreenProtection(this)
+        super.onCreate(savedInstanceState)
+    }
+
     private var networkEvents: NetworkEvents? = null
     private var notificationPermissionResult: MethodChannel.Result? = null
     private var incidentNavigationChannel: MethodChannel? = null
@@ -30,6 +38,10 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        localSecurity?.close()
+        localSecurity = LocalSecurityBridge(this).also {
+            it.register(flutterEngine.dartExecutor.binaryMessenger)
+        }
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val observer = NetworkEvents(manager)
         networkEvents = observer
@@ -296,6 +308,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        localSecurity?.close()
+        localSecurity = null
         networkEvents?.onCancel(null)
         networkEvents = null
         notificationPermissionResult?.success(false)

@@ -4,7 +4,7 @@ Only Android **mobile phones** are targeted; no tablet/web/iOS/macOS/Windows/Lin
 ## Android experience backlog
 - App icon and adaptive monochrome themed icon, branded launch screen, curated splash/lock screen.
 - Material 3 dynamic color option and brand palette, dark/light/AMOLED dark mode, high-contrast mode.
-- Biometric app unlock with Keystore binding and device credential fallback; short auto-lock timeout after background.
+- [Local security foundation](181-implementation-local-security-foundation.md): opt-in secure-window protection and a Keystore-bound device unlock test. Automatic foreground locking, recovery and device acceptance remain gated.
 - Android home screen widgets: non-secret stale-aware site health and guest status; tap opens app then unlock. Mutations disabled from widgets by default.
 - Notifications for opted-in task completion/failed tasks and alert rules; Android 13+ runtime permission, channels, lock screen privacy.
 - Quick access shortcuts and search deep links **only** to view pages; always validate profile ID and require unlock, no privileged actions from external intents.

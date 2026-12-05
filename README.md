@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.138 adds [Android screen capture protection and a device unlock test](docs/181-implementation-local-security-foundation.md). Automatic app lock is not enabled.
+
 VirtHelm 0.1.137 adds a [read-only PBS browser preview](docs/180-implementation-pbs-browser-preview.md) with a separate, session-only connection and scoped datastore, namespace, group and snapshot browsing.
 
 VirtHelm 0.1.136 adds [read-only LXC guest IP addresses](docs/179-implementation-lxc-guest-network.md) through the Proxmox container API, without requiring an agent or host shell.
