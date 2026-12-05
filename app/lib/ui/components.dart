@@ -429,7 +429,7 @@ class SparklineCard extends StatelessWidget {
             return SafeArea(
               child: ListTile(
                 title: const Text('History no longer available'),
-                subtitle: const Text('The guest or connection changed.'),
+                subtitle: const Text('The resource or connection changed.'),
                 trailing: IconButton(
                   tooltip: 'Close data table',
                   onPressed: () => Navigator.of(sheetContext).pop(),
@@ -443,48 +443,60 @@ class SparklineCard extends StatelessWidget {
     );
   }
 
-  Widget _dataTable(BuildContext sheetContext, List<DateTime> sampleTimes) =>
-      SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(sheetContext).height * 0.72,
-          child: Column(
-            children: [
-              ListTile(
-                title: Text(
-                  '$title data',
-                  style: Theme.of(sheetContext).textTheme.titleLarge,
-                ),
-                subtitle: Text(
-                  '${values.length} samples • $axisLabel'
-                  '${timeframeLabel == null ? '' : ' • $timeframeLabel'}',
-                ),
-                trailing: IconButton(
-                  tooltip: 'Close data table',
-                  onPressed: () => Navigator.of(sheetContext).pop(),
-                  icon: const Icon(Icons.close_rounded),
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: ListView.separated(
-                  key: ValueKey('sparkline-data-$title'),
-                  itemCount: values.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (_, index) => Semantics(
-                    label:
-                        '${_timestampLabel(sampleTimes[index])}, '
-                        '${formatPercent(values[index])}',
-                    child: ListTile(
-                      title: Text(formatPercent(values[index])),
-                      subtitle: Text(_timestampLabel(sampleTimes[index])),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+  Widget _dataTable(
+    BuildContext sheetContext,
+    List<DateTime> sampleTimes,
+  ) => SafeArea(
+    child: SizedBox(
+      height: MediaQuery.sizeOf(sheetContext).height * 0.72,
+      child: Column(
+        children: [
+          Align(
+            alignment: Alignment.centerRight,
+            child: IconButton(
+              tooltip: 'Close data table',
+              onPressed: () => Navigator.of(sheetContext).pop(),
+              icon: const Icon(Icons.close_rounded),
+            ),
           ),
-        ),
-      );
+          Expanded(
+            child: ListView.separated(
+              key: ValueKey('sparkline-data-$title'),
+              itemCount: values.length + 1,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  final theme = Theme.of(context);
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SectionHeading(title: '$title data'),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${values.length} samples • $axisLabel'
+                          '${timeframeLabel == null ? '' : ' • $timeframeLabel'}',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                final sample = index - 1;
+                return MergeSemantics(
+                  child: ListTile(
+                    title: Text(formatPercent(values[sample])),
+                    subtitle: Text(_timestampLabel(sampleTimes[sample])),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {

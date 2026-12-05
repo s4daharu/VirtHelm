@@ -292,6 +292,7 @@ class _StorageMetricController extends AppController {
     : super(repository: repository);
 
   final List<StorageMetricTimeframe> requestedTimeframes = [];
+  StorageMetricSeries? sampleOverride;
 
   @override
   Future<StorageMetricSeries?> inspectStorageMetrics({
@@ -301,21 +302,22 @@ class _StorageMetricController extends AppController {
     required StorageMetricTimeframe timeframe,
   }) async {
     requestedTimeframes.add(timeframe);
-    return StorageMetricSeries(
-      points: [
-        StorageMetricPoint(
-          timestamp: DateTime.utc(2026, 11, 6, 12),
-          usedBytes: 512,
-          totalBytes: 1024,
-        ),
-        StorageMetricPoint(
-          timestamp: DateTime.utc(2026, 11, 6, 13),
-          usedBytes: 768,
-          totalBytes: 1024,
-        ),
-      ],
-      malformedRecords: 1,
-    );
+    return sampleOverride ??
+        StorageMetricSeries(
+          points: [
+            StorageMetricPoint(
+              timestamp: DateTime.utc(2026, 11, 6, 12),
+              usedBytes: 512,
+              totalBytes: 1024,
+            ),
+            StorageMetricPoint(
+              timestamp: DateTime.utc(2026, 11, 6, 13),
+              usedBytes: 768,
+              totalBytes: 1024,
+            ),
+          ],
+          malformedRecords: 1,
+        );
   }
 }
 
@@ -689,6 +691,142 @@ void main() {
     expect(find.textContaining('Latest 75.0%'), findsNothing);
     expect(find.text('local'), findsNothing);
   });
+
+  testWidgets(
+    'storage history separates partial readings and expires its table',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final controller =
+          _StorageMetricController(
+              ProfileRepository(
+                await SharedPreferences.getInstance(),
+                _EmptyVault(),
+              ),
+            )
+            ..sampleOverride = StorageMetricSeries(
+              points: [
+                StorageMetricPoint(
+                  timestamp: DateTime.utc(2026, 11, 6, 12),
+                  usedBytes: 0,
+                  totalBytes: 1024,
+                ),
+                StorageMetricPoint(
+                  timestamp: DateTime.utc(2026, 11, 6, 13),
+                  usedBytes: 512,
+                ),
+                StorageMetricPoint(
+                  timestamp: DateTime.utc(2026, 11, 6, 14),
+                  usedBytes: 2048,
+                  totalBytes: 1024,
+                ),
+              ],
+              malformedRecords: 1,
+            );
+      addTearDown(controller.dispose);
+      controller.active = const ConnectionProfile(
+        id: 'a',
+        name: 'A',
+        endpoint: 'https://a.example',
+      );
+      controller.inventory = Inventory.fromResources([
+        {'type': 'node', 'node': 'pve1', 'status': 'online'},
+      ]);
+      const storage = StoragePool(
+        node: 'pve1',
+        id: 'local',
+        type: 'dir',
+        active: true,
+        used: 0,
+        total: 1024,
+      );
+      controller.storages = const [storage];
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: StoragePage(
+            controller: controller,
+            storage: storage,
+            profileId: 'a',
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('storage-section-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('storage-section-1')));
+      await tester.pumpAndSettle();
+      expect(controller.requestedTimeframes, isEmpty);
+      final scroll = find.descendant(
+        of: find.byKey(const Key('storage-capacity-list')),
+        matching: find.byType(Scrollable),
+      );
+      final load = find.text('Load history');
+      await tester.scrollUntilVisible(load, 130, scrollable: scroll);
+      await tester.pumpAndSettle();
+      await tester.tap(load);
+      await tester.pumpAndSettle();
+      final coverage = find.byKey(const Key('storage-history-coverage'));
+      await tester.scrollUntilVisible(coverage, 130, scrollable: scroll);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('1 of 3 retained samples plotted'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('2 without a usable capacity ratio'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('1 malformed ignored'), findsOneWidget);
+
+      final table = find.byKey(const ValueKey('sparkline-table-Storage usage'));
+      await tester.scrollUntilVisible(table, 140, scrollable: scroll);
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(tester.element(table), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(table);
+      await tester.pumpAndSettle();
+      final rows = find.byKey(const ValueKey('sparkline-data-Storage usage'));
+      expect(rows, findsOneWidget);
+      final tableScroll = find.descendant(
+        of: rows,
+        matching: find.byType(Scrollable),
+      );
+      final zero = find.descendant(of: rows, matching: find.text('0.0%'));
+      await tester.scrollUntilVisible(zero, 150, scrollable: tableScroll);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Close data table').hitTestable(), findsOneWidget);
+      expect(
+        find.descendant(of: rows, matching: find.text('0.0%')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: rows, matching: find.text('100.0%')),
+        findsNothing,
+      );
+
+      controller.storages = const [];
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(rows, findsNothing);
+      expect(find.text('History no longer available'), findsOneWidget);
+      controller.storages = const [storage];
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(rows, findsNothing);
+      expect(find.text('History no longer available'), findsOneWidget);
+      expect(controller.requestedTimeframes, [StorageMetricTimeframe.hour]);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('guest performance history is explicit and session redacted', (
     tester,

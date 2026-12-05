@@ -30,6 +30,7 @@ class _StoragePageState extends State<StoragePage> {
   bool loadingMetrics = false;
   StorageMetricTimeframe metricTimeframe = StorageMetricTimeframe.hour;
   StorageMetricSeries? metricSeries;
+  DateTime? _historyLoadedAt;
   String? metricError;
 
   bool get _currentSession =>
@@ -57,6 +58,7 @@ class _StoragePageState extends State<StoragePage> {
     setState(() {
       loadingMetrics = true;
       metricSeries = null;
+      _historyLoadedAt = null;
       metricError = null;
     });
     try {
@@ -69,6 +71,7 @@ class _StoragePageState extends State<StoragePage> {
       if (!mounted || !_currentSession || currentStorage() == null) return;
       setState(() {
         metricSeries = result;
+        _historyLoadedAt = result == null ? null : DateTime.now();
         if (result == null) {
           metricError =
               'Storage capacity data is no longer current. Refresh and reopen this storage.';
@@ -78,12 +81,14 @@ class _StoragePageState extends State<StoragePage> {
       if (!mounted || !_currentSession) return;
       setState(() {
         metricSeries = null;
+        _historyLoadedAt = null;
         metricError = error.message;
       });
     } catch (_) {
       if (!mounted || !_currentSession) return;
       setState(() {
         metricSeries = null;
+        _historyLoadedAt = null;
         metricError = 'Could not load storage capacity history.';
       });
     } finally {
@@ -98,6 +103,7 @@ class _StoragePageState extends State<StoragePage> {
     setState(() {
       metricTimeframe = value;
       metricSeries = null;
+      _historyLoadedAt = null;
       metricError = null;
     });
   }
@@ -229,14 +235,19 @@ class _StoragePageState extends State<StoragePage> {
         ],
       );
     }
-    final usablePoints = (metricSeries?.points ?? const <StorageMetricPoint>[])
-        .where(
-          (point) =>
-              point.usageFraction != null &&
-              point.usedBytes != null &&
-              point.totalBytes != null,
-        )
+    final series = metricSeries;
+    final points = series?.points ?? const <StorageMetricPoint>[];
+    final usablePoints = points
+        .where((point) => point.usageFraction != null)
         .toList(growable: false);
+    final partialPoints = points.length - usablePoints.length;
+    final tableScope = (
+      changes: widget.controller,
+      isCurrent: () =>
+          mounted &&
+          currentStorage() != null &&
+          identical(metricSeries, series),
+    );
     final usageHistory = usablePoints
         .map((point) => point.usageFraction!)
         .toList(growable: false);
@@ -259,7 +270,7 @@ class _StoragePageState extends State<StoragePage> {
     return _tabList(
       key: const Key('storage-capacity-list'),
       children: [
-        Text('Capacity history', style: Theme.of(context).textTheme.titleLarge),
+        const SectionHeading(title: 'Capacity history'),
         const SizedBox(height: 6),
         Text(
           '${storage.id} on ${storage.node}\n'
@@ -293,7 +304,11 @@ class _StoragePageState extends State<StoragePage> {
                   )
                 : const Icon(Icons.show_chart_rounded),
             label: Text(
-              metricSeries == null ? 'Load history' : 'Refresh history',
+              loadingMetrics
+                  ? 'Loading history…'
+                  : series == null
+                  ? 'Load history'
+                  : 'Refresh history',
             ),
           ),
         ),
@@ -312,13 +327,28 @@ class _StoragePageState extends State<StoragePage> {
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         ],
-        if (metricSeries != null) ...[
+        if (series != null) ...[
           const SizedBox(height: 10),
-          Text(
-            '${metricSeries!.points.length} usable samples'
-            '${metricSeries!.malformedRecords > 0 ? ' • ${metricSeries!.malformedRecords} malformed ignored' : ''}'
-            '${metricSeries!.truncated ? ' • response truncated locally' : ''}',
-            style: Theme.of(context).textTheme.bodySmall,
+          MessageCard(
+            key: const Key('storage-history-coverage'),
+            title: '${metricTimeframe.label} history',
+            text: [
+              '${usablePoints.length} of ${points.length} retained samples plotted',
+              if (partialPoints > 0)
+                '$partialPoints without a usable capacity ratio',
+              if (series.malformedRecords > 0)
+                '${series.malformedRecords} malformed ignored',
+              if (series.truncated) 'Response truncated locally',
+              if (_historyLoadedAt != null)
+                'Loaded ${formatAge(_historyLoadedAt!)}',
+            ].join('\n'),
+            icon: Icons.query_stats_outlined,
+            tone:
+                partialPoints > 0 ||
+                    series.malformedRecords > 0 ||
+                    series.truncated
+                ? MessageTone.warning
+                : MessageTone.neutral,
           ),
           const SizedBox(height: 8),
           SparklineCard(
@@ -330,10 +360,11 @@ class _StoragePageState extends State<StoragePage> {
             secondaryText: storageRange,
             axisLabel: 'Storage usage (%)',
             timeframeLabel: metricTimeframe.label,
+            tableScope: tableScope,
           ),
           const SizedBox(height: 8),
           StorageHistoryReviewCard(
-            series: metricSeries!,
+            series: series,
             timeframe: metricTimeframe,
             now: DateTime.now(),
             currentStorage: storage,
