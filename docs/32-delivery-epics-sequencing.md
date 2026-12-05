@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.146 scope review
+## Open acceptance after the 0.1.147 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -43,7 +43,7 @@ Status here refers to the app source, not to a production certification.
 | --- | --- | --- |
 | Session-scoped guest/cluster/storage browsing, graph inspection and guest notes | Implemented in source | Physical large-text/TalkBack, real 8.4/9.2 field and restricted-ACL evidence, and device performance. |
 | Provisioning, snapshots, migration and backups | Partial | Bounded reviewed flows exist; restore execution, broader destination/migration coverage, RAM-state rollback and destructive live validation remain gated. |
-| Infrastructure visibility | Partial | Read-only Ceph pool/OSD summaries, node services, reported certificate dates, disk inventory, node interfaces and installed package versions are implemented; live field and ACL acceptance remains open. Repair, placement, maintenance execution, HA/SDN edits and host controls are not enabled. |
+| Infrastructure visibility | Partial | Read-only Ceph pool/OSD summaries, node services, reported certificate dates, disk inventory, node interfaces and installed package versions are implemented under [Node → Inspect](190-implementation-node-inspect-workspace.md); live field and ACL acceptance remains open. Repair, placement, maintenance execution, HA/SDN edits and host controls are not enabled. |
 | PBS and cross-site | Partial / not started | Session-only PBS preview exists. Saved trusted PBS profiles and live ACL checks remain open. PDM and unified view are not started. |
 | Console, ticket/MFA and Android app lock/widgets | Gated / proposed | Separate security, credential lifecycle and physical accessibility evidence before console or lock; widgets require explicit data freshness and exposure design. |
 | Release promotion | Blocked on acceptance | Signed prereleases are not stable certification. Apply the live dual-version, Android accessibility, fault and independent review gates in [33](33-test-acceptance-release-gates.md). |

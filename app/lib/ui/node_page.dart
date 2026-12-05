@@ -431,179 +431,6 @@ class _NodePageState extends State<NodePage> {
           ),
         ),
       ),
-      if (node != null)
-        if (widget.controller.nodeServicesScope(node.name) case final scope?)
-          OutlinedButton.icon(
-            key: const Key('open-node-services'),
-            icon: const Icon(Icons.monitor_heart_outlined),
-            label: const Text('Services'),
-            onPressed: () {
-              if (!_currentSession ||
-                  widget.controller.nodeServicesScope(node.name) != scope) {
-                return;
-              }
-              Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => NodeServicesPage(
-                    controller: widget.controller,
-                    scope: scope,
-                  ),
-                ),
-              );
-            },
-          ),
-      if (node != null)
-        if (widget.controller.nodeVersionsScope(node.name) case final scope?)
-          OutlinedButton.icon(
-            key: const Key('open-node-versions'),
-            icon: const Icon(Icons.inventory_2_outlined),
-            label: const Text('Package versions'),
-            onPressed: () {
-              if (!_currentSession ||
-                  widget.controller.nodeVersionsScope(node.name) != scope) {
-                return;
-              }
-              Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => NodeVersionsPage(
-                    controller: widget.controller,
-                    scope: scope,
-                  ),
-                ),
-              );
-            },
-          ),
-      if (node != null)
-        if (widget.controller.nodeCertificatesScope(node.name)
-            case final scope?)
-          OutlinedButton.icon(
-            key: const Key('open-node-certificates'),
-            icon: const Icon(Icons.verified_user_outlined),
-            label: const Text('Certificates'),
-            onPressed: () {
-              if (!_currentSession ||
-                  widget.controller.nodeCertificatesScope(node.name) != scope) {
-                return;
-              }
-              Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => NodeCertificatesPage(
-                    controller: widget.controller,
-                    scope: scope,
-                  ),
-                ),
-              );
-            },
-          ),
-      if (node != null)
-        if (widget.controller.nodeInterfacesScope(node.name) case final scope?)
-          OutlinedButton.icon(
-            key: const Key('open-node-interfaces'),
-            icon: const Icon(Icons.lan_outlined),
-            label: const Text('Network interfaces'),
-            onPressed: () {
-              if (!_currentSession ||
-                  widget.controller.nodeInterfacesScope(node.name) != scope) {
-                return;
-              }
-              Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => NodeInterfacesPage(
-                    controller: widget.controller,
-                    scope: scope,
-                  ),
-                ),
-              );
-            },
-          ),
-      if (node != null)
-        if (widget.controller.cephInventoryScope(node.name) case final scope?)
-          OutlinedButton.icon(
-            key: const Key('open-ceph-inventory'),
-            icon: const Icon(Icons.storage_outlined),
-            label: const Text('Ceph details'),
-            onPressed: () {
-              if (!_currentSession ||
-                  widget.controller.cephInventoryScope(node.name) != scope) {
-                return;
-              }
-              Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => CephInventoryPage(
-                    controller: widget.controller,
-                    scope: scope,
-                  ),
-                ),
-              );
-            },
-          ),
-      if (node != null)
-        if (widget.controller.nodeDisksScope(node.name) case final scope?)
-          OutlinedButton.icon(
-            key: const Key('open-node-disks'),
-            icon: const Icon(Icons.storage_outlined),
-            label: const Text('Disks'),
-            onPressed: () {
-              if (!_currentSession ||
-                  widget.controller.nodeDisksScope(node.name) != scope) {
-                return;
-              }
-              Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => NodeDisksPage(
-                    controller: widget.controller,
-                    scope: scope,
-                  ),
-                ),
-              );
-            },
-          ),
-      if (node != null)
-        if (widget.controller.zfsPoolSession(node.name) case final session?)
-          OutlinedButton.icon(
-            key: const Key('open-zfs-pools'),
-            icon: const Icon(Icons.storage_outlined),
-            label: const Text('ZFS pools'),
-            onPressed: () {
-              if (!_currentSession ||
-                  widget.controller.zfsPoolSession(node.name) != session) {
-                return;
-              }
-              Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => ZfsPoolPage(
-                    controller: widget.controller,
-                    session: session,
-                    node: node.name,
-                  ),
-                ),
-              );
-            },
-          ),
-      if (node != null)
-        if (widget.controller.maintenanceReviewSession(node.name)
-            case final session?)
-          OutlinedButton.icon(
-            key: const Key('open-node-maintenance-review'),
-            icon: const Icon(Icons.fact_check_outlined),
-            label: const Text('Maintenance review'),
-            onPressed: () {
-              if (!_currentSession ||
-                  widget.controller.maintenanceReviewSession(node.name) !=
-                      session) {
-                return;
-              }
-              Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => NodeMaintenancePage(
-                    controller: widget.controller,
-                    session: session,
-                    node: node.name,
-                  ),
-                ),
-              );
-            },
-          ),
       const SizedBox(height: 22),
       Text(
         widget.controller.utilizationLabel(hasTarget: node != null),
@@ -637,8 +464,168 @@ class _NodePageState extends State<NodePage> {
           subtitle: Text(formatUptime(node?.uptime)),
         ),
       ),
+      if (node != null) ...[
+        const SizedBox(height: 12),
+        Builder(
+          builder: (tabContext) => OutlinedButton.icon(
+            key: const Key('node-inspect-shortcut'),
+            icon: const Icon(Icons.find_in_page_outlined),
+            label: const Text('Inspect node'),
+            onPressed: () {
+              if (!_currentSession || currentNode() == null) return;
+              DefaultTabController.of(tabContext).animateTo(2);
+            },
+          ),
+        ),
+      ],
     ],
   );
+
+  Widget? _inspectionTile<S extends Object>({
+    required String id,
+    required String title,
+    required IconData icon,
+    required S? Function() readScope,
+    required Widget Function(S scope) page,
+  }) {
+    final scope = readScope();
+    if (scope == null) return null;
+    return ListTile(
+      key: ValueKey(id),
+      leading: Icon(icon),
+      title: Text(title),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () {
+        if (!_currentSession || readScope() != scope) return;
+        Navigator.of(
+          context,
+        ).push<void>(MaterialPageRoute<void>(builder: (_) => page(scope)));
+      },
+    );
+  }
+
+  List<Widget> _inspectionSection(String title, List<Widget?> tools) {
+    final visible = tools.whereType<Widget>().toList();
+    if (visible.isEmpty) return const [];
+    return [
+      SectionHeading(title: title),
+      const SizedBox(height: 4),
+      Card(
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            for (final (index, tool) in visible.indexed) ...[
+              if (index > 0) const Divider(height: 1),
+              tool,
+            ],
+          ],
+        ),
+      ),
+      const SizedBox(height: 14),
+    ];
+  }
+
+  Widget _inspectTab(Node? node) {
+    final controller = widget.controller;
+    final name = node?.name;
+    final sections = name == null
+        ? const <Widget>[]
+        : [
+            ..._inspectionSection('System', [
+              _inspectionTile(
+                id: 'open-node-services',
+                title: 'Services',
+                icon: Icons.monitor_heart_outlined,
+                readScope: () => controller.nodeServicesScope(name),
+                page: (scope) =>
+                    NodeServicesPage(controller: controller, scope: scope),
+              ),
+              _inspectionTile(
+                id: 'open-node-versions',
+                title: 'Package versions',
+                icon: Icons.inventory_2_outlined,
+                readScope: () => controller.nodeVersionsScope(name),
+                page: (scope) =>
+                    NodeVersionsPage(controller: controller, scope: scope),
+              ),
+              _inspectionTile(
+                id: 'open-node-certificates',
+                title: 'Certificates',
+                icon: Icons.verified_user_outlined,
+                readScope: () => controller.nodeCertificatesScope(name),
+                page: (scope) =>
+                    NodeCertificatesPage(controller: controller, scope: scope),
+              ),
+              _inspectionTile(
+                id: 'open-node-maintenance-review',
+                title: 'Maintenance review',
+                icon: Icons.fact_check_outlined,
+                readScope: () => controller.maintenanceReviewSession(name),
+                page: (session) => NodeMaintenancePage(
+                  controller: controller,
+                  session: session,
+                  node: name,
+                ),
+              ),
+            ]),
+            ..._inspectionSection('Storage', [
+              _inspectionTile(
+                id: 'open-node-disks',
+                title: 'Disks',
+                icon: Icons.storage_outlined,
+                readScope: () => controller.nodeDisksScope(name),
+                page: (scope) =>
+                    NodeDisksPage(controller: controller, scope: scope),
+              ),
+              _inspectionTile(
+                id: 'open-zfs-pools',
+                title: 'ZFS pools',
+                icon: Icons.layers_outlined,
+                readScope: () => controller.zfsPoolSession(name),
+                page: (session) => ZfsPoolPage(
+                  controller: controller,
+                  session: session,
+                  node: name,
+                ),
+              ),
+              _inspectionTile(
+                id: 'open-ceph-inventory',
+                title: 'Ceph details',
+                icon: Icons.hub_outlined,
+                readScope: () => controller.cephInventoryScope(name),
+                page: (scope) =>
+                    CephInventoryPage(controller: controller, scope: scope),
+              ),
+            ]),
+            ..._inspectionSection('Network', [
+              _inspectionTile(
+                id: 'open-node-interfaces',
+                title: 'Network interfaces',
+                icon: Icons.lan_outlined,
+                readScope: () => controller.nodeInterfacesScope(name),
+                page: (scope) =>
+                    NodeInterfacesPage(controller: controller, scope: scope),
+              ),
+            ]),
+          ];
+    return _tabList(
+      key: const Key('node-inspect-list'),
+      children: sections.isNotEmpty
+          ? sections
+          : [
+              MessageCard(
+                text: name == null
+                    ? 'This node is no longer in the current inventory.'
+                    : !controller.isInventoryFresh ||
+                          controller.refreshing ||
+                          controller.inventoryWarning != null ||
+                          node?.status != 'online'
+                    ? 'Node tools need a current, online node. Refresh inventory to check again.'
+                    : 'Node tools are unavailable on this connection.',
+              ),
+            ],
+    );
+  }
 
   Widget _metricsTab(Node? node) {
     if (node == null) {
@@ -788,9 +775,14 @@ class _NodePageState extends State<NodePage> {
         sections: const [
           (Key('node-overview-tab'), 'Overview'),
           (Key('node-metrics-tab'), 'Metrics'),
+          (Key('node-inspect-tab'), 'Inspect'),
         ],
         refresh: widget.controller.refresh,
-        pages: [_overviewTab(node, scheme), _metricsTab(node)],
+        pages: [
+          _overviewTab(node, scheme),
+          _metricsTab(node),
+          _inspectTab(node),
+        ],
       );
     },
   );

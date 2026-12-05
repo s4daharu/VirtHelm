@@ -1000,6 +1000,27 @@ Future<GuestRestorePlanPreflight?> _auditRestorePlan(
   ),
 );
 
+Future<void> _selectNodeInspector(WidgetTester tester, String key) async {
+  final menu = find.byKey(const Key('node-section-menu'));
+  if (menu.evaluate().isNotEmpty) {
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('node-section-2')));
+  } else {
+    await tester.tap(find.byKey(const Key('node-inspect-tab')));
+  }
+  await tester.pumpAndSettle();
+  final list = find.byKey(const Key('node-inspect-list'));
+  final target = find.byKey(Key(key));
+  await tester.scrollUntilVisible(
+    target.hitTestable(),
+    120,
+    scrollable: find.descendant(of: list, matching: find.byType(Scrollable)),
+  );
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -4361,8 +4382,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('open-ceph-inventory')));
-      await tester.pumpAndSettle();
+      await _selectNodeInspector(tester, 'open-ceph-inventory');
       expect(gateway.reads, isEmpty);
       await tester.tap(find.text('Pools'));
       await tester.pump();
@@ -4408,6 +4428,61 @@ void main() {
     },
   );
 
+  testWidgets('Inspect shortcut preserves Overview and does not start reads', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 790);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final gateway = _NodeServicesGateway();
+    final controller = await _backupScanController(gateway);
+    final node = controller.inventory!.nodes.single;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: NodePage(
+          controller: controller,
+          node: node,
+          profileId: controller.active!.id,
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('open-node-services')), findsNothing);
+    expect(find.text('CPU'), findsOneWidget);
+    final overviewScroll = find.descendant(
+      of: find.byKey(const Key('node-overview-list')),
+      matching: find.byType(Scrollable),
+    );
+    final shortcut = find.byKey(const Key('node-inspect-shortcut'));
+    await tester.scrollUntilVisible(
+      shortcut.hitTestable(),
+      120,
+      scrollable: overviewScroll,
+    );
+    await tester.tap(shortcut);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('node-inspect-list')), findsOneWidget);
+    expect(find.text('System'), findsOneWidget);
+    expect(find.byKey(const Key('open-node-services')), findsOneWidget);
+    expect(find.byKey(const Key('open-node-disks')), findsNothing);
+    expect(gateway.serviceReads, isEmpty);
+    controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('open-node-services')), findsNothing);
+    expect(find.textContaining('Node tools'), findsOneWidget);
+    expect(gateway.serviceReads, isEmpty);
+    expect(tester.takeException(), isNull);
+    controller.setForeground(false);
+  });
+
   testWidgets(
     'Node package versions distinguish running and installed components',
     (tester) async {
@@ -4437,8 +4512,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(gateway.reads, isEmpty);
-      await tester.tap(find.byKey(const Key('open-node-versions')));
-      await tester.pumpAndSettle();
+      await _selectNodeInspector(tester, 'open-node-versions');
       expect(
         find.text('Running manager: pve-manager/8.4.21/fixture'),
         findsOneWidget,
@@ -4505,8 +4579,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(gateway.reads, isEmpty);
-      await tester.tap(find.byKey(const Key('open-node-interfaces')));
-      await tester.pumpAndSettle();
+      await _selectNodeInspector(tester, 'open-node-interfaces');
       expect(
         find.textContaining('Pending configuration reported.'),
         findsOneWidget,
@@ -4570,8 +4643,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(gateway.reads, isEmpty);
-    await tester.tap(find.byKey(const Key('open-node-disks')));
-    await tester.pumpAndSettle();
+    await _selectNodeInspector(tester, 'open-node-disks');
     expect(find.text('sdb'), findsOneWidget);
     expect(find.text('Reported use: LVM'), findsOneWidget);
     expect(
@@ -4628,8 +4700,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(gateway.reads, isEmpty);
-      await tester.tap(find.byKey(const Key('open-node-certificates')));
-      await tester.pumpAndSettle();
+      await _selectNodeInspector(tester, 'open-node-certificates');
       expect(find.text('Node certificate'), findsOneWidget);
       expect(find.text('Expires: 2027-01-15 08:00:00 UTC'), findsOneWidget);
       expect(
@@ -4687,8 +4758,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(gateway.serviceReads, isEmpty);
-    await tester.tap(find.byKey(const Key('open-node-services')));
-    await tester.pumpAndSettle();
+    await _selectNodeInspector(tester, 'open-node-services');
     expect(find.text('pveproxy'), findsOneWidget);
     expect(find.text('pvestatd'), findsOneWidget);
     expect(find.text('Failed'), findsOneWidget);
@@ -4753,8 +4823,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(gateway.zfsReads, isEmpty);
-      await tester.tap(find.byKey(const Key('open-zfs-pools')));
-      await tester.pumpAndSettle();
+      await _selectNodeInspector(tester, 'open-zfs-pools');
       expect(gateway.zfsReads, [node.name]);
       expect(find.text('Reported health: DEGRADED'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -4848,10 +4917,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(gateway.reads + gateway.haReads, 0);
-      final open = find.byKey(const Key('open-node-maintenance-review'));
-      await tester.ensureVisible(open);
-      await tester.tap(open);
-      await tester.pumpAndSettle();
+      await _selectNodeInspector(tester, 'open-node-maintenance-review');
       expect(gateway.reads, 1);
       expect(gateway.haReads, 1);
       expect(find.text('Maintenance'), findsOneWidget);
