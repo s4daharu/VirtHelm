@@ -21,6 +21,8 @@ import 'package:virthelm/ui/storage_page.dart';
 import 'package:virthelm/ui/task_details_page.dart';
 import 'package:virthelm/ui/theme.dart';
 
+import 'support/recovery_navigation.dart';
+
 class _EmptyVault implements CredentialVault {
   @override
   Future<void> store(String id, ApiCredentials credentials) async {}
@@ -997,6 +999,7 @@ void main() {
         matching: find.byType(Scrollable),
       );
 
+      await selectRecoverySection(tester, 'evidence');
       await tester.scrollUntilVisible(
         find.byKey(const Key('guest-backup-validation-confidence')),
         260,
@@ -1023,9 +1026,10 @@ void main() {
       expect(find.text('Backup task • succeeded'), findsOneWidget);
       expect(find.textContaining('202'), findsNothing);
 
+      await selectRecoverySection(tester, 'backups');
       await tester.scrollUntilVisible(
         find.byKey(const Key('guest-load-backup-archives')),
-        -260,
+        120,
         scrollable: recoveryScroll,
       );
       await tester.pumpAndSettle();
@@ -1082,6 +1086,7 @@ void main() {
         find.textContaining('No restore request has been submitted'),
         findsOneWidget,
       );
+      await selectRecoverySection(tester, 'evidence');
       await tester.scrollUntilVisible(
         find.byKey(const Key('guest-backup-validation-confidence')),
         220,
@@ -1096,9 +1101,20 @@ void main() {
       );
       expect(find.textContaining('never authorizes restore'), findsOneWidget);
 
+      await selectRecoverySection(tester, 'backups');
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('guest-restore-plan-preflight')),
+        180,
+        scrollable: recoveryScroll,
+      );
+      expect(find.text('Preflight complete'), findsOneWidget);
+      expect(controller.requestedBackupStorages, ['backup']);
+      expect(controller.requestedRestoreVmids, [901]);
+
+      await selectRecoverySection(tester, 'snapshots');
       await tester.scrollUntilVisible(
         find.byKey(const Key('guest-load-snapshots')),
-        -260,
+        120,
         scrollable: recoveryScroll,
       );
       await tester.pumpAndSettle();

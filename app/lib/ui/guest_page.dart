@@ -11,6 +11,17 @@ import 'snapshot_action_dialog.dart';
 import 'template_clone_page.dart';
 import 'theme.dart';
 
+enum _RecoverySection {
+  snapshots('Snapshots', Icons.restore_page_outlined),
+  backups('Backups', Icons.backup_outlined),
+  evidence('Backup evidence', Icons.fact_check_outlined);
+
+  const _RecoverySection(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
 class GuestPage extends StatefulWidget {
   const GuestPage({
     super.key,
@@ -29,6 +40,7 @@ class GuestPage extends StatefulWidget {
 }
 
 class _GuestPageState extends State<GuestPage> {
+  _RecoverySection _recoverySection = _RecoverySection.snapshots;
   bool submitting = false;
   bool loadingMetrics = false;
   GuestMetricTimeframe metricTimeframe = GuestMetricTimeframe.hour;
@@ -2937,23 +2949,211 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   Widget _recoveryTab(Guest? guest) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+          child: Material(
+            color: theme.colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(16),
+            child: PopupMenuButton<_RecoverySection>(
+              key: const Key('guest-recovery-sections'),
+              tooltip: 'Choose recovery section',
+              initialValue: _recoverySection,
+              onSelected: (section) {
+                if (!_currentSession || section == _recoverySection) return;
+                setState(() => _recoverySection = section);
+              },
+              itemBuilder: (context) => [
+                for (final section in _RecoverySection.values)
+                  CheckedPopupMenuItem(
+                    key: ValueKey('guest-recovery-${section.name}'),
+                    value: section,
+                    checked: _recoverySection == section,
+                    child: Text(section.label),
+                  ),
+              ],
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: kMinInteractiveDimension,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(_recoverySection.icon, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _recoverySection.label,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.expand_more_rounded),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: KeyedSubtree(
+            key: ValueKey(_recoverySection),
+            child: _tabList(
+              key: const Key('guest-recovery-list'),
+              children: switch (_recoverySection) {
+                _RecoverySection.snapshots => _recoverySnapshots(guest),
+                _RecoverySection.backups => _recoveryBackups(guest),
+                _RecoverySection.evidence => _recoveryEvidence(guest),
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _recoverySnapshots(Guest? guest) {
     final visibleSnapshots = guest == null ? null : snapshotInventory;
     final snapshots = visibleSnapshots?.snapshots ?? const <GuestSnapshot>[];
     final recoveryPoints = snapshots.where((item) => !item.isCurrent).length;
-    final backupTasks = _backupTasks(guest);
-    final backupStorages = _backupStorageIds(guest);
-    final effectiveBackupArchiveStorage =
-        selectedBackupArchiveStorage != null &&
-            backupStorages.contains(selectedBackupArchiveStorage)
-        ? selectedBackupArchiveStorage
-        : backupStorages.length == 1
-        ? backupStorages.single
-        : null;
-    final visibleBackupArchives =
+    final scheme = Theme.of(context).colorScheme;
+    final snapshotCreateAllowed =
         guest != null &&
-            backupArchiveInventory?.storage == effectiveBackupArchiveStorage
-        ? backupArchiveInventory
+        !guest.isTemplate &&
+        (guest.isRunning || guest.isStopped) &&
+        widget.controller.isInventoryWriteSafe &&
+        !widget.controller.refreshing &&
+        !widget.controller.isGuestActionBlocked(guest) &&
+        !loadingSnapshots &&
+        !submitting;
+    return [
+      Text('Guest snapshots', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 6),
+      Text(
+        'Snapshots are guest recovery points, not backups. Load them to '
+        'review the available rollback and deletion options.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      const SizedBox(height: 10),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.tonalIcon(
+              key: const Key('guest-load-snapshots'),
+              onPressed: guest == null || loadingSnapshots
+                  ? null
+                  : loadSnapshots,
+              icon: loadingSnapshots
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.restore_rounded),
+              label: Text(
+                snapshotInventory == null
+                    ? 'Load snapshots'
+                    : 'Refresh snapshots',
+              ),
+            ),
+            FilledButton.icon(
+              key: const Key('guest-create-snapshot'),
+              onPressed: snapshotCreateAllowed
+                  ? () => _openSnapshotCreate(guest)
+                  : null,
+              icon: const Icon(Icons.add_a_photo_outlined),
+              label: const Text('Create snapshot'),
+            ),
+          ],
+        ),
+      ),
+      if (guest != null && snapshotError != null) ...[
+        const SizedBox(height: 10),
+        Text(snapshotError!, style: TextStyle(color: scheme.error)),
+      ],
+      if (visibleSnapshots != null && guest != null) ...[
+        const SizedBox(height: 10),
+        Text(
+          '$recoveryPoints snapshot${recoveryPoints == 1 ? '' : 's'}'
+          '${visibleSnapshots.malformedRecords > 0 ? ' • ${visibleSnapshots.malformedRecords} malformed ignored' : ''}'
+          '${visibleSnapshots.truncated ? ' • response truncated locally' : ''}'
+          '${snapshotsLoadedAt != null ? ' • loaded ${formatAge(snapshotsLoadedAt!)}' : ''}',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        if (snapshots.isEmpty)
+          const Card(
+            child: ListTile(
+              leading: Icon(Icons.restore_page_outlined),
+              title: Text('No snapshots reported'),
+              subtitle: Text(
+                'Proxmox did not return any snapshot entries for this guest.',
+              ),
+            ),
+          ),
+        for (final snapshot in snapshots)
+          Card(
+            child: ListTile(
+              key: Key('guest-snapshot-${snapshot.name}'),
+              onTap: snapshot.isCurrent
+                  ? null
+                  : () => _openSnapshotActions(guest, snapshot),
+              leading: Icon(
+                snapshot.isCurrent
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.restore_page_rounded,
+              ),
+              title: Text(snapshot.isCurrent ? 'Current state' : snapshot.name),
+              subtitle: Text(
+                snapshot.isCurrent
+                    ? _snapshotSubtitle(snapshot)
+                    : '${_snapshotSubtitle(snapshot)}\n'
+                          'Tap for rollback or delete',
+              ),
+              trailing: snapshot.isCurrent
+                  ? null
+                  : const Icon(Icons.chevron_right_rounded),
+            ),
+          ),
+      ],
+    ];
+  }
+
+  String? _effectiveBackupArchiveStorage(List<String> storages) {
+    final selected = selectedBackupArchiveStorage;
+    return storages.contains(selected)
+        ? selected
+        : storages.length == 1
+        ? storages.single
         : null;
+  }
+
+  GuestBackupArchiveInventory? _visibleBackupArchives(
+    Guest? guest,
+    String? storage,
+  ) => guest != null && backupArchiveInventory?.storage == storage
+      ? backupArchiveInventory
+      : null;
+
+  List<Widget> _recoveryBackups(Guest? guest) {
+    final backupStorages = _backupStorageIds(guest);
+    final effectiveBackupArchiveStorage = _effectiveBackupArchiveStorage(
+      backupStorages,
+    );
+    final visibleBackupArchives = _visibleBackupArchives(
+      guest,
+      effectiveBackupArchiveStorage,
+    );
     final backupArchives =
         visibleBackupArchives?.archives ?? const <GuestBackupArchive>[];
     final restoreTargetStorages = _restoreTargetStorageIds(guest);
@@ -2966,20 +3166,7 @@ class _GuestPageState extends State<GuestPage> {
             restoreTargetStorages.contains(restorePlan!.targetStorage)
         ? restorePlan
         : null;
-    final backupValidation = GuestBackupValidationAssessment.evaluate(
-      archives: visibleBackupArchives,
-      backupTasks: backupTasks,
-    );
     final scheme = Theme.of(context).colorScheme;
-    final snapshotCreateAllowed =
-        guest != null &&
-        !guest.isTemplate &&
-        (guest.isRunning || guest.isStopped) &&
-        widget.controller.isInventoryWriteSafe &&
-        !widget.controller.refreshing &&
-        !widget.controller.isGuestActionBlocked(guest) &&
-        !loadingSnapshots &&
-        !submitting;
     final backupAllowed =
         guest != null &&
         !guest.isTemplate &&
@@ -2989,405 +3176,326 @@ class _GuestPageState extends State<GuestPage> {
         !widget.controller.refreshing &&
         !widget.controller.isGuestActionBlocked(guest) &&
         !submitting;
-    return _tabList(
-      key: const Key('guest-recovery-list'),
-      children: [
-        Text(
-          'Snapshots and backups',
-          style: Theme.of(context).textTheme.titleLarge,
+    final theme = Theme.of(context);
+    return [
+      const SectionHeading(title: 'One-off backup'),
+      const SizedBox(height: 6),
+      Text(
+        'Review a backup to storage on this node. Starting a backup '
+        'does not verify the resulting archive.',
+        style: theme.textTheme.bodySmall,
+      ),
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.tonalIcon(
+          key: const Key('guest-start-backup'),
+          onPressed: backupAllowed ? () => _openBackup(guest) : null,
+          icon: const Icon(Icons.backup_outlined),
+          label: const Text('Review backup'),
         ),
-        const SizedBox(height: 6),
-        Text(
-          'Snapshots are not backups. Load existing recovery points, or review '
-          'a one-off backup to storage on this node. Archive checks and '
-          'restore planning below do not verify or restore a backup.',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const SizedBox(height: 10),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.tonalIcon(
-                key: const Key('guest-load-snapshots'),
-                onPressed: guest == null || loadingSnapshots
+      ),
+      const SizedBox(height: 22),
+      Text('Backup archives', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 6),
+      Text(
+        'Read-only storage content for this exact VMID and QEMU/LXC type. '
+        'A visible archive is stronger evidence than task history alone, but '
+        'VirtHelm does not inspect archive contents, verify integrity, or test restore.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      const SizedBox(height: 10),
+      if (backupStorages.isEmpty)
+        const Card(
+          child: ListTile(
+            leading: Icon(Icons.inventory_2_outlined),
+            title: Text('No backup storage available'),
+            subtitle: Text(
+              'No enabled, active storage advertising backup content is visible '
+              'on this guest node.',
+            ),
+          ),
+        )
+      else
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SizedBox(
+              width: 280,
+              child: DropdownButton<String>(
+                key: const Key('guest-backup-archive-storage'),
+                value: effectiveBackupArchiveStorage,
+                hint: const Text('Choose backup storage'),
+                isExpanded: true,
+                items: [
+                  for (final storage in backupStorages)
+                    DropdownMenuItem(value: storage, child: Text(storage)),
+                ],
+                onChanged: loadingBackupArchives
                     ? null
-                    : loadSnapshots,
-                icon: loadingSnapshots
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.restore_rounded),
-                label: Text(
-                  snapshotInventory == null
-                      ? 'Load snapshots'
-                      : 'Refresh snapshots',
-                ),
-              ),
-              FilledButton.icon(
-                key: const Key('guest-create-snapshot'),
-                onPressed: snapshotCreateAllowed
-                    ? () => _openSnapshotCreate(guest)
-                    : null,
-                icon: const Icon(Icons.add_a_photo_outlined),
-                label: const Text('Create snapshot'),
-              ),
-              FilledButton.tonalIcon(
-                key: const Key('guest-start-backup'),
-                onPressed: backupAllowed ? () => _openBackup(guest) : null,
-                icon: const Icon(Icons.backup_outlined),
-                label: const Text('Review backup'),
-              ),
-            ],
-          ),
-        ),
-        if (guest != null && snapshotError != null) ...[
-          const SizedBox(height: 10),
-          Text(snapshotError!, style: TextStyle(color: scheme.error)),
-        ],
-        if (visibleSnapshots != null && guest != null) ...[
-          const SizedBox(height: 10),
-          Text(
-            '$recoveryPoints snapshot${recoveryPoints == 1 ? '' : 's'}'
-            '${visibleSnapshots.malformedRecords > 0 ? ' • ${visibleSnapshots.malformedRecords} malformed ignored' : ''}'
-            '${visibleSnapshots.truncated ? ' • response truncated locally' : ''}'
-            '${snapshotsLoadedAt != null ? ' • loaded ${formatAge(snapshotsLoadedAt!)}' : ''}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 8),
-          if (snapshots.isEmpty)
-            const Card(
-              child: ListTile(
-                leading: Icon(Icons.restore_page_outlined),
-                title: Text('No snapshots reported'),
-                subtitle: Text(
-                  'Proxmox did not return any snapshot entries for this guest.',
-                ),
+                    : (value) {
+                        setState(() {
+                          selectedBackupArchiveStorage = value;
+                          backupArchiveInventory = null;
+                          backupArchivesLoadedAt = null;
+                          backupArchiveError = null;
+                          _clearRestorePlan();
+                        });
+                      },
               ),
             ),
-          for (final snapshot in snapshots)
-            Card(
-              child: ListTile(
-                key: Key('guest-snapshot-${snapshot.name}'),
-                onTap: snapshot.isCurrent
-                    ? null
-                    : () => _openSnapshotActions(guest, snapshot),
-                leading: Icon(
-                  snapshot.isCurrent
-                      ? Icons.radio_button_checked_rounded
-                      : Icons.restore_page_rounded,
-                ),
-                title: Text(
-                  snapshot.isCurrent ? 'Current state' : snapshot.name,
-                ),
-                subtitle: Text(
-                  snapshot.isCurrent
-                      ? _snapshotSubtitle(snapshot)
-                      : '${_snapshotSubtitle(snapshot)}\n'
-                            'Tap for rollback or delete',
-                ),
-                trailing: snapshot.isCurrent
-                    ? null
-                    : const Icon(Icons.chevron_right_rounded),
+            FilledButton.tonalIcon(
+              key: const Key('guest-load-backup-archives'),
+              onPressed:
+                  guest == null ||
+                      effectiveBackupArchiveStorage == null ||
+                      loadingBackupArchives
+                  ? null
+                  : loadBackupArchives,
+              icon: loadingBackupArchives
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.inventory_2_outlined),
+              label: Text(
+                visibleBackupArchives == null
+                    ? 'Load archives'
+                    : 'Refresh archives',
               ),
             ),
-        ],
-        const SizedBox(height: 22),
-        Text('Backup archives', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 6),
+          ],
+        ),
+      if (guest != null && backupArchiveError != null) ...[
+        const SizedBox(height: 10),
+        Text(backupArchiveError!, style: TextStyle(color: scheme.error)),
+      ],
+      if (visibleBackupArchives != null) ...[
+        const SizedBox(height: 10),
         Text(
-          'Read-only storage content for this exact VMID and QEMU/LXC type. '
-          'A visible archive is stronger evidence than task history alone, but '
-          'VirtHelm does not inspect archive contents, verify integrity, or test restore.',
+          '${backupArchives.length} archive${backupArchives.length == 1 ? '' : 's'}'
+          ' on ${visibleBackupArchives.storage}'
+          '${visibleBackupArchives.ignoredRecords > 0 ? ' • ${visibleBackupArchives.ignoredRecords} unusable row(s) ignored' : ''}'
+          '${visibleBackupArchives.truncated ? ' • response truncated locally' : ''}'
+          '${backupArchivesLoadedAt != null ? ' • loaded ${formatAge(backupArchivesLoadedAt!)}' : ''}',
           style: Theme.of(context).textTheme.bodySmall,
         ),
-        const SizedBox(height: 10),
-        if (backupStorages.isEmpty)
+        const SizedBox(height: 8),
+        if (backupArchives.isEmpty)
           const Card(
             child: ListTile(
               leading: Icon(Icons.inventory_2_outlined),
-              title: Text('No backup storage available'),
+              title: Text('No backup archive reported'),
               subtitle: Text(
-                'No enabled, active storage advertising backup content is visible '
-                'on this guest node.',
+                'PVE did not report backup content matching this guest on the selected storage.',
               ),
             ),
-          )
-        else
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 280,
-                child: DropdownButton<String>(
-                  key: const Key('guest-backup-archive-storage'),
-                  value: effectiveBackupArchiveStorage,
-                  hint: const Text('Choose backup storage'),
-                  isExpanded: true,
-                  items: [
-                    for (final storage in backupStorages)
-                      DropdownMenuItem(value: storage, child: Text(storage)),
-                  ],
-                  onChanged: loadingBackupArchives
-                      ? null
-                      : (value) {
-                          setState(() {
-                            selectedBackupArchiveStorage = value;
-                            backupArchiveInventory = null;
-                            backupArchivesLoadedAt = null;
-                            backupArchiveError = null;
-                            _clearRestorePlan();
-                          });
-                        },
-                ),
-              ),
-              FilledButton.tonalIcon(
-                key: const Key('guest-load-backup-archives'),
-                onPressed:
-                    guest == null ||
-                        effectiveBackupArchiveStorage == null ||
-                        loadingBackupArchives
-                    ? null
-                    : loadBackupArchives,
-                icon: loadingBackupArchives
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.inventory_2_outlined),
-                label: Text(
-                  visibleBackupArchives == null
-                      ? 'Load archives'
-                      : 'Refresh archives',
-                ),
-              ),
-            ],
           ),
-        if (guest != null && backupArchiveError != null) ...[
-          const SizedBox(height: 10),
-          Text(backupArchiveError!, style: TextStyle(color: scheme.error)),
-        ],
-        if (visibleBackupArchives != null) ...[
-          const SizedBox(height: 10),
-          Text(
-            '${backupArchives.length} archive${backupArchives.length == 1 ? '' : 's'}'
-            ' on ${visibleBackupArchives.storage}'
-            '${visibleBackupArchives.ignoredRecords > 0 ? ' • ${visibleBackupArchives.ignoredRecords} unusable row(s) ignored' : ''}'
-            '${visibleBackupArchives.truncated ? ' • response truncated locally' : ''}'
-            '${backupArchivesLoadedAt != null ? ' • loaded ${formatAge(backupArchivesLoadedAt!)}' : ''}',
-            style: Theme.of(context).textTheme.bodySmall,
+        for (final (index, archive) in backupArchives.indexed) ...[
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    index == 0
+                        ? 'Latest • ${archive.displayName}'
+                        : archive.displayName,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(_backupArchiveSubtitle(archive)),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    key: ValueKey<String>('guest-plan-restore-$index'),
+                    onPressed:
+                        restoreTargetStorages.isEmpty ||
+                            loadingBackupArchives ||
+                            loadingRestorePlan ||
+                            submitting
+                        ? null
+                        : () => _openRestorePlan(guest!, archive),
+                    icon: const Icon(Icons.rule_folder_outlined),
+                    label: const Text('Plan restore'),
+                  ),
+                  if (restoreTargetStorages.isEmpty)
+                    const Text('No compatible target storage on this node.'),
+                ],
+              ),
+            ),
           ),
-          const SizedBox(height: 8),
-          if (backupArchives.isEmpty)
-            const Card(
-              child: ListTile(
-                leading: Icon(Icons.inventory_2_outlined),
-                title: Text('No backup archive reported'),
-                subtitle: Text(
-                  'PVE did not report backup content matching this guest on the selected storage.',
+          if (identical(_restoreArchive, archive)) ...[
+            if (loadingRestorePlan)
+              ListTile(
+                leading: const Icon(Icons.rule_folder_outlined),
+                title: Semantics(
+                  liveRegion: true,
+                  child: const Text('Checking restore target…'),
                 ),
               ),
-            ),
-          for (final (index, archive) in backupArchives.indexed) ...[
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      index == 0
-                          ? 'Latest • ${archive.displayName}'
-                          : archive.displayName,
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(_backupArchiveSubtitle(archive)),
-                    const SizedBox(height: 6),
-                    OutlinedButton.icon(
-                      key: ValueKey<String>('guest-plan-restore-$index'),
-                      onPressed:
-                          restoreTargetStorages.isEmpty ||
-                              loadingBackupArchives ||
-                              loadingRestorePlan ||
-                              submitting
-                          ? null
-                          : () => _openRestorePlan(guest!, archive),
-                      icon: const Icon(Icons.rule_folder_outlined),
-                      label: const Text('Plan restore'),
-                    ),
-                    if (restoreTargetStorages.isEmpty)
-                      const Text('No compatible target storage on this node.'),
-                  ],
+            if (restorePlanError case final error?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(error, style: TextStyle(color: scheme.error)),
                 ),
               ),
-            ),
-            if (identical(_restoreArchive, archive)) ...[
-              if (loadingRestorePlan)
-                ListTile(
-                  leading: const Icon(Icons.rule_folder_outlined),
-                  title: Semantics(
-                    liveRegion: true,
-                    child: const Text('Checking restore target…'),
-                  ),
-                ),
-              if (restorePlanError case final error?)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(error, style: TextStyle(color: scheme.error)),
-                  ),
-                ),
-              if (visibleRestorePlan case final plan?) _restoreResultCard(plan),
-            ],
+            if (visibleRestorePlan case final plan?) _restoreResultCard(plan),
           ],
-          const SizedBox(height: 6),
-          Text(
-            'Archive visibility is not a checksum, PBS verification result, '
-            'restore test, or recoverability guarantee.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
         ],
-        const SizedBox(height: 22),
-        Card(
-          key: const Key('guest-backup-validation-confidence'),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.fact_check_outlined),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Backup validation confidence',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            backupValidation.headline,
-                            key: const Key('guest-backup-validation-headline'),
-                            style: Theme.of(context).textTheme.labelLarge,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  backupValidation.confidence ==
-                          BackupValidationConfidence.partial
-                      ? 'VirtHelm has partial operational evidence because a matching archive is visible. '
-                            'Confidence cannot become verified from PVE archive visibility or task history alone.'
-                      : backupValidation.confidence ==
-                            BackupValidationConfidence.insufficient
-                      ? 'The selected storage was checked, but no matching archive is visible. '
-                            'Recent task success cannot upgrade this result.'
-                      : 'Archive visibility has not been loaded for the selected storage, so backup validation is not assessed.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const Divider(height: 24),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  leading: const Icon(Icons.inventory_2_outlined),
-                  title: const Text('Archive visibility and identity'),
-                  subtitle: Text(
-                    _backupValidationArchiveText(backupValidation),
-                  ),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  leading: const Icon(Icons.task_alt_outlined),
-                  title: const Text('Recent backup task evidence'),
-                  subtitle: Text(_backupValidationTaskText(backupValidation)),
-                ),
-                const ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  leading: Icon(Icons.verified_outlined),
-                  title: Text('Integrity verification'),
-                  subtitle: Text(
-                    'Unavailable in this PVE-only workflow. No PBS verification result or checksum validation is consumed.',
-                  ),
-                ),
-                const ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  leading: Icon(Icons.settings_backup_restore_outlined),
-                  title: Text('Restore test'),
-                  subtitle: Text(
-                    'Unavailable. VirtHelm has not performed or recorded a tested restore for this archive.',
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'This card is evidence classification only. It is not a recoverability guarantee and never authorizes restore.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 22),
-        Text(
-          'Recent backup tasks',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
         const SizedBox(height: 6),
         Text(
-          'Recent Proxmox vzdump task outcomes for this VMID only. A successful '
-          'task does not by itself prove a matching archive is still visible, '
-          'verified, or restorable; load archive visibility separately.',
+          'Archive visibility is not a checksum, PBS verification result, '
+          'restore test, or recoverability guarantee.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
-        if (widget.controller.serverTaskMessage != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            'Recent task history is incomplete: '
-            '${widget.controller.serverTaskMessage}',
-            style: TextStyle(color: scheme.error),
-          ),
-        ],
-        const SizedBox(height: 8),
-        if (backupTasks.isEmpty)
-          const Card(
-            child: ListTile(
-              leading: Icon(Icons.backup_outlined),
-              title: Text('No recent backup task visible'),
-              subtitle: Text(
-                'The current recent-task window does not contain a vzdump task '
-                'for this guest.',
-              ),
-            ),
-          ),
-        for (final task in backupTasks)
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.backup_outlined),
-              title: Text('Backup task • ${task.stateLabel}'),
-              subtitle: Text(_backupTaskSubtitle(task)),
-            ),
-          ),
       ],
+    ];
+  }
+
+  List<Widget> _recoveryEvidence(Guest? guest) {
+    final backupTasks = _backupTasks(guest);
+    final visibleBackupArchives = _visibleBackupArchives(
+      guest,
+      _effectiveBackupArchiveStorage(_backupStorageIds(guest)),
     );
+    final backupValidation = GuestBackupValidationAssessment.evaluate(
+      archives: visibleBackupArchives,
+      backupTasks: backupTasks,
+    );
+    final scheme = Theme.of(context).colorScheme;
+    return [
+      Card(
+        key: const Key('guest-backup-validation-confidence'),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.fact_check_outlined),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Backup validation confidence',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          backupValidation.headline,
+                          key: const Key('guest-backup-validation-headline'),
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                backupValidation.confidence ==
+                        BackupValidationConfidence.partial
+                    ? 'VirtHelm has partial operational evidence because a matching archive is visible. '
+                          'Confidence cannot become verified from PVE archive visibility or task history alone.'
+                    : backupValidation.confidence ==
+                          BackupValidationConfidence.insufficient
+                    ? 'The selected storage was checked, but no matching archive is visible. '
+                          'Recent task success cannot upgrade this result.'
+                    : 'Archive visibility has not been loaded for the selected storage, so backup validation is not assessed.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const Divider(height: 24),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: const Icon(Icons.inventory_2_outlined),
+                title: const Text('Archive visibility and identity'),
+                subtitle: Text(_backupValidationArchiveText(backupValidation)),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: const Icon(Icons.task_alt_outlined),
+                title: const Text('Recent backup task evidence'),
+                subtitle: Text(_backupValidationTaskText(backupValidation)),
+              ),
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: Icon(Icons.verified_outlined),
+                title: Text('Integrity verification'),
+                subtitle: Text(
+                  'Unavailable in this PVE-only workflow. No PBS verification result or checksum validation is consumed.',
+                ),
+              ),
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: Icon(Icons.settings_backup_restore_outlined),
+                title: Text('Restore test'),
+                subtitle: Text(
+                  'Unavailable. VirtHelm has not performed or recorded a tested restore for this archive.',
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'This card is evidence classification only. It is not a recoverability guarantee and never authorizes restore.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 22),
+      Text(
+        'Recent backup tasks',
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+      const SizedBox(height: 6),
+      Text(
+        'Recent Proxmox vzdump task outcomes for this VMID only. A successful '
+        'task does not by itself prove a matching archive is still visible, '
+        'verified, or restorable; load archive visibility separately.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      if (widget.controller.serverTaskMessage != null) ...[
+        const SizedBox(height: 8),
+        Text(
+          'Recent task history is incomplete: '
+          '${widget.controller.serverTaskMessage}',
+          style: TextStyle(color: scheme.error),
+        ),
+      ],
+      const SizedBox(height: 8),
+      if (backupTasks.isEmpty)
+        const Card(
+          child: ListTile(
+            leading: Icon(Icons.backup_outlined),
+            title: Text('No recent backup task visible'),
+            subtitle: Text(
+              'The current recent-task window does not contain a vzdump task '
+              'for this guest.',
+            ),
+          ),
+        ),
+      for (final task in backupTasks)
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.backup_outlined),
+            title: Text('Backup task • ${task.stateLabel}'),
+            subtitle: Text(_backupTaskSubtitle(task)),
+          ),
+        ),
+    ];
   }
 
   Widget _actionFooter({

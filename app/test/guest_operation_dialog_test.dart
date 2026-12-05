@@ -9,6 +9,8 @@ import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/snapshot_action_dialog.dart';
 
+import 'support/recovery_navigation.dart';
+
 class _Vault implements CredentialVault {
   @override
   Future<void> store(String id, ApiCredentials credentials) async {}
@@ -236,6 +238,10 @@ Future<void> _openDialog(WidgetTester tester, String operation) async {
       await tester.tap(find.byKey(const ValueKey('guest-section-5')));
     }
     await tester.pumpAndSettle();
+    await selectRecoverySection(
+      tester,
+      operation == 'snapshot' ? 'snapshots' : 'backups',
+    );
     final scrollable = find.descendant(
       of: find.byKey(const Key('guest-recovery-list')),
       matching: find.byType(Scrollable),
@@ -271,6 +277,51 @@ Future<void> _openDialog(WidgetTester tester, String operation) async {
 }
 
 void main() {
+  testWidgets('recovery sections stay reachable at 320dp and 200% text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _openGuest(tester, largeText: true);
+    await tester.tap(find.byKey(const Key('guest-sections-menu')));
+    await tester.pumpAndSettle();
+    final recovery = find.byKey(const ValueKey('guest-section-5'));
+    await tester.ensureVisible(recovery);
+    await tester.pumpAndSettle();
+    await tester.tap(recovery);
+    await tester.pumpAndSettle();
+
+    final picker = find.byKey(const Key('guest-recovery-sections'));
+    expect(tester.getSize(picker).height, greaterThanOrEqualTo(48));
+    expect(find.text('Guest snapshots'), findsOneWidget);
+    await selectRecoverySection(tester, 'evidence');
+    expect(find.text('Not assessed'), findsOneWidget);
+    expect(find.byKey(const Key('guest-create-snapshot')), findsNothing);
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    final evidence = find.byKey(const ValueKey('guest-recovery-evidence'));
+    expect(
+      tester.widget<CheckedPopupMenuItem<dynamic>>(evidence).checked,
+      isTrue,
+    );
+    await tester.tap(find.byKey(const ValueKey('guest-recovery-backups')));
+    await tester.pumpAndSettle();
+    expect(find.text('One-off backup'), findsOneWidget);
+    final list = find.byKey(const Key('guest-recovery-list'));
+    final scroll = find.descendant(of: list, matching: find.byType(Scrollable));
+    final load = find.byKey(const Key('guest-load-backup-archives'));
+    await tester.scrollUntilVisible(load, 140, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(picker.hitTestable(), findsOneWidget);
+    expect(load.hitTestable(), findsOneWidget);
+    expect(controller.restoreRequests, isEmpty);
+    expect(controller.backups, isEmpty);
+    expect(controller.snapshotMutations, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('backup shows the target and keeps actions usable at 200% text', (
     tester,
   ) async {
@@ -826,11 +877,17 @@ void main() {
     await tester.tap(load);
     await tester.pumpAndSettle();
     final snapshot = find.byKey(const Key('guest-snapshot-before-upgrade'));
-    await tester.scrollUntilVisible(snapshot, 120, scrollable: scroll);
-    await tester.ensureVisible(snapshot);
-    await tester.pumpAndSettle();
-    await tester.tap(snapshot);
-    await tester.pumpAndSettle();
+    Future<void> openSnapshotActions() async {
+      await tester.scrollUntilVisible(snapshot, 120, scrollable: scroll);
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(tester.element(snapshot), alignment: .5);
+      await tester.pumpAndSettle();
+      expect(snapshot.hitTestable(), findsOneWidget);
+      await tester.tap(snapshot);
+      await tester.pumpAndSettle();
+    }
+
+    await openSnapshotActions();
     expect(tester.takeException(), isNull);
     final remove = find.byKey(const Key('guest-snapshot-delete-action'));
     await tester.ensureVisible(remove);
@@ -848,10 +905,7 @@ void main() {
     expect(remove, findsNothing);
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(snapshot);
-    await tester.pumpAndSettle();
-    await tester.tap(snapshot);
-    await tester.pumpAndSettle();
+    await openSnapshotActions();
 
     final rollback = find.byKey(const Key('guest-snapshot-rollback-action'));
     await Scrollable.ensureVisible(tester.element(rollback), alignment: 0.5);
