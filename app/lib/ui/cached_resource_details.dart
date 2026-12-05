@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
@@ -22,19 +20,12 @@ class CachedDetailsScope {
   final int generation;
   final OfflineInventorySnapshot snapshot;
 
-  DateTime get expiresAt =>
-      snapshot.fetchedAt.add(OfflineInventorySnapshot.maxAge);
-
-  bool get isCurrent {
-    final now = DateTime.now();
-    return controller.offlineInventoryEnabled &&
-        controller.active?.id == profileId &&
-        controller.connectionGeneration == generation &&
-        controller.inventory == null &&
-        identical(controller.cachedInventory, snapshot) &&
-        !now.isBefore(snapshot.fetchedAt) &&
-        now.isBefore(expiresAt);
-  }
+  bool get isCurrent =>
+      controller.offlineInventoryEnabled &&
+      controller.active?.id == profileId &&
+      controller.connectionGeneration == generation &&
+      controller.inventory == null &&
+      identical(controller.cachedInventory, snapshot);
 
   void openGuest(BuildContext context, OfflineInventoryGuest guest) {
     if (!isCurrent || !snapshot.guests.contains(guest)) return;
@@ -72,25 +63,7 @@ class CachedResourceDetails extends StatefulWidget {
 }
 
 class _CachedResourceDetailsState extends State<CachedResourceDetails> {
-  Timer? _expiry;
   bool _expired = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final remaining = widget.scope.expiresAt.difference(DateTime.now());
-    if (remaining > Duration.zero) {
-      _expiry = Timer(remaining, () {
-        if (mounted) setState(() => _expired = true);
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _expiry?.cancel();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(

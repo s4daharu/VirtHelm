@@ -7,6 +7,7 @@ import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/offline_inventory.dart';
+import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/cached_guests_panel.dart';
 import 'package:virthelm/ui/shell.dart';
@@ -259,6 +260,100 @@ void main() {
 
       expect(controller.offlineInventoryEnabled, isFalse);
       expect(repo.readOfflineInventory(profile.id), isNull);
+    },
+  );
+
+  testWidgets(
+    'open Home stops showing identities and then counts at their deadlines',
+    (tester) async {
+      var now = DateTime.utc(2026, 12, 5, 9);
+      final controller = AppController(
+        repository: ProfileRepository(
+          await SharedPreferences.getInstance(),
+          _Vault(),
+        ),
+        inventoryClock: () => now,
+      );
+      addTearDown(controller.dispose);
+      controller.active = profile;
+      controller.offlineInventoryEnabled = true;
+      controller.offlineOverviewEnabled = true;
+      controller.deviceNetworkState = DeviceNetworkState.unavailable;
+      controller.cachedInventory = OfflineInventorySnapshot.fromInventory(
+        liveInventory(
+          now.subtract(
+            OfflineInventorySnapshot.maxAge - const Duration(seconds: 4),
+          ),
+        ),
+      );
+      controller.cachedOverview = OfflineOverview.fromInventory(
+        liveInventory(
+          now.subtract(OfflineOverview.maxAge - const Duration(seconds: 8)),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (context, _) => ShellPage(controller: controller),
+          ),
+        ),
+      );
+      expect(find.text('CACHED INVENTORY'), findsOneWidget);
+      expect(find.text('CACHED COUNTS'), findsNothing);
+
+      now = now.add(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 4));
+      expect(controller.cachedInventory, isNull);
+      expect(find.text('CACHED INVENTORY'), findsNothing);
+      expect(find.text('CACHED COUNTS'), findsOneWidget);
+      expect(find.text('private-vm'), findsNothing);
+
+      now = now.add(const Duration(seconds: 4));
+      await tester.pump(const Duration(seconds: 4));
+      expect(controller.cachedOverview, isNull);
+      expect(find.text('CACHED COUNTS'), findsNothing);
+      expect(find.text('No live inventory'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'replaced caches survive old deadlines and resume hides expired data',
+    (tester) async {
+      var now = DateTime.utc(2026, 12, 5, 9);
+      final controller = AppController(
+        repository: ProfileRepository(
+          await SharedPreferences.getInstance(),
+          _Vault(),
+        ),
+        inventoryClock: () => now,
+      );
+      addTearDown(controller.dispose);
+      controller.active = profile;
+      controller.deviceNetworkState = DeviceNetworkState.unavailable;
+      controller.cachedInventory = OfflineInventorySnapshot.fromInventory(
+        liveInventory(
+          now.subtract(
+            OfflineInventorySnapshot.maxAge - const Duration(seconds: 2),
+          ),
+        ),
+      );
+      final fresh = OfflineInventorySnapshot.fromInventory(liveInventory(now));
+      controller.cachedInventory = fresh;
+      now = now.add(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 3));
+      expect(controller.cachedInventory, same(fresh));
+      controller.setForeground(false);
+      now = now.add(const Duration(hours: 25));
+      expect(controller.cachedInventory, isNull);
+      controller.setForeground(true);
+      expect(controller.cachedInventory, isNull);
+      controller.cachedOverview = OfflineOverview.fromInventory(
+        liveInventory(now.add(const Duration(minutes: 1))),
+      );
+      expect(controller.cachedOverview, isNull);
+      now = now.add(const Duration(minutes: 2));
+      expect(controller.cachedOverview, isNull);
     },
   );
 

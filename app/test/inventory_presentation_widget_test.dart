@@ -486,11 +486,12 @@ void main() {
   testWidgets(
     'cached node browser is read-only and redacts on profile change',
     (tester) async {
-      final controller = await _controller(DateTime.now);
+      final now = DateTime.now();
+      final controller = await _controller(() => now);
       controller.inventory = null;
       controller.offlineInventoryEnabled = true;
       controller.cachedInventory = OfflineInventorySnapshot(
-        fetchedAt: DateTime.now(),
+        fetchedAt: now,
         nodes: const [
           OfflineInventoryNode(name: 'cached-lab-alpha', status: 'online'),
           OfflineInventoryNode(name: 'cached-lab-beta', status: 'offline'),

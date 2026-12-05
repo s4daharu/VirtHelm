@@ -55,10 +55,96 @@ class AppController extends ChangeNotifier {
   ConnectionProfile? active;
   Inventory? inventory;
   // Display-only, last-known aggregate counts. Never a mutation snapshot.
-  OfflineOverview? cachedOverview;
+  OfflineOverview? _cachedOverview;
+  OfflineInventorySnapshot? _cachedInventory;
   bool offlineOverviewEnabled = false;
-  OfflineInventorySnapshot? cachedInventory;
   bool offlineInventoryEnabled = false;
+
+  bool _validOfflineObservation(DateTime fetchedAt, Duration maxAge) {
+    final age = _inventoryClock().difference(fetchedAt);
+    return !_disposed && !age.isNegative && age < maxAge;
+  }
+
+  OfflineOverview? get cachedOverview {
+    final cached = _cachedOverview;
+    return cached != null &&
+            _validOfflineObservation(cached.fetchedAt, OfflineOverview.maxAge)
+        ? cached
+        : null;
+  }
+
+  set cachedOverview(OfflineOverview? value) {
+    _cachedOverview = value;
+    _scheduleOfflineCacheExpiry();
+  }
+
+  OfflineInventorySnapshot? get cachedInventory {
+    final cached = _cachedInventory;
+    return cached != null &&
+            _validOfflineObservation(
+              cached.fetchedAt,
+              OfflineInventorySnapshot.maxAge,
+            )
+        ? cached
+        : null;
+  }
+
+  set cachedInventory(OfflineInventorySnapshot? value) {
+    _cachedInventory = value;
+    _scheduleOfflineCacheExpiry();
+  }
+
+  @override
+  void addListener(VoidCallback listener) {
+    final alreadyObserved = hasListeners;
+    super.addListener(listener);
+    if (!alreadyObserved) _scheduleOfflineCacheExpiry();
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) {
+      _offlineCacheExpiryTimer?.cancel();
+      _offlineCacheExpiryTimer = null;
+    }
+  }
+
+  void _scheduleOfflineCacheExpiry() {
+    _offlineCacheExpiryTimer?.cancel();
+    _offlineCacheExpiryTimer = null;
+    _cachedOverview = cachedOverview;
+    _cachedInventory = cachedInventory;
+    if (!_foreground || _disposed || !hasListeners) return;
+    final overview = _cachedOverview;
+    final detail = _cachedInventory;
+    final deadlines = [
+      if (overview != null) overview.fetchedAt.add(OfflineOverview.maxAge),
+      if (detail != null) detail.fetchedAt.add(OfflineInventorySnapshot.maxAge),
+    ]..sort();
+    if (deadlines.isEmpty) return;
+    final deadline = deadlines.first;
+    final remaining = deadline.difference(_inventoryClock());
+    _offlineCacheExpiryTimer = Timer(remaining, () {
+      if (_disposed) return;
+      // Never prolong an observed lifetime if the wall clock moved backwards.
+      if (overview != null &&
+          identical(_cachedOverview, overview) &&
+          !overview.fetchedAt.add(OfflineOverview.maxAge).isAfter(deadline)) {
+        _cachedOverview = null;
+      }
+      if (detail != null &&
+          identical(_cachedInventory, detail) &&
+          !detail.fetchedAt
+              .add(OfflineInventorySnapshot.maxAge)
+              .isAfter(deadline)) {
+        _cachedInventory = null;
+      }
+      _scheduleOfflineCacheExpiry();
+      _notify();
+    });
+  }
+
   final List<TrackedTask> tasks = [];
   List<StoragePool> storages = [];
   List<RecentServerTask> serverTasks = [];
@@ -379,6 +465,7 @@ class AppController extends ChangeNotifier {
   Timer? _pollTimer;
   Timer? _autoRefreshTimer;
   Timer? _inventoryExpiryTimer;
+  Timer? _offlineCacheExpiryTimer;
   int? _pollingGeneration;
   bool _foreground = true;
   bool _disposed = false;
@@ -4229,6 +4316,7 @@ class AppController extends ChangeNotifier {
     if (visible) {
       if (resumed) {
         _scheduleInventoryExpiry();
+        _scheduleOfflineCacheExpiry();
         _notify();
       }
       if (resumed && deviceNetworkState != DeviceNetworkState.unavailable) {
@@ -4244,6 +4332,7 @@ class AppController extends ChangeNotifier {
       _pollTimer?.cancel();
       _autoRefreshTimer?.cancel();
       _inventoryExpiryTimer?.cancel();
+      _offlineCacheExpiryTimer?.cancel();
     }
   }
 
@@ -4554,6 +4643,7 @@ class AppController extends ChangeNotifier {
     _pollTimer?.cancel();
     _autoRefreshTimer?.cancel();
     _inventoryExpiryTimer?.cancel();
+    _offlineCacheExpiryTimer?.cancel();
     _refreshFuture = null;
     _gateway?.close();
     super.dispose();

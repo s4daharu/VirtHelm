@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.115 [enforces offline cache expiry while the app is open](docs/158-implementation-offline-cache-expiry.md). Expired identities and counts disappear without refreshing, including after resuming the app.
+
 VirtHelm 0.1.114 adds [read-only cached Guest and Node details](docs/157-implementation-offline-resource-details.md) for opted-in connections. Open last-observed identities and workload context without live requests or new cached data.
 
 VirtHelm 0.1.113 clarifies [Storage history coverage](docs/156-implementation-mobile-storage-history.md). See which samples could be plotted, and keep open data tables scoped to the current storage and connection.
