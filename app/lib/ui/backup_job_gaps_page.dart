@@ -1,0 +1,218 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../core/app_controller.dart';
+import '../core/backup_schedule.dart';
+import '../core/models.dart';
+import 'components.dart';
+
+class BackupJobGapsPage extends StatefulWidget {
+  const BackupJobGapsPage({
+    super.key,
+    required this.controller,
+    required this.session,
+  });
+
+  final AppController controller;
+  final BackupScheduleSession session;
+
+  @override
+  State<BackupJobGapsPage> createState() => _BackupJobGapsPageState();
+}
+
+class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
+  BackupJobGapReport? _report;
+  String _query = '';
+  String? _error;
+  bool _loading = false;
+  bool _invalidated = false;
+
+  bool get _current =>
+      !_invalidated &&
+      widget.controller.backupScheduleSession == widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_checkSession);
+    unawaited(_read());
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_checkSession);
+    super.dispose();
+  }
+
+  void _checkSession() {
+    if (_current || _invalidated || !mounted) return;
+    setState(() {
+      _invalidated = true;
+      _report = null;
+      _query = '';
+      _error = null;
+      _loading = false;
+    });
+  }
+
+  Future<void> _read() async {
+    if (!_current || _loading) return;
+    setState(() {
+      _loading = true;
+      _report = null;
+      _query = '';
+      _error = null;
+    });
+    BackupJobGapReport? result;
+    String? error;
+    try {
+      result = await widget.controller.inspectBackupJobGaps(widget.session);
+    } on PveFailure catch (failure) {
+      error = switch (failure.status) {
+        403 => 'This token cannot read backup job membership.',
+        404 => 'This Proxmox server did not return the job membership report.',
+        _ => 'Could not read backup job membership from Proxmox.',
+      };
+    } catch (_) {
+      error = 'Could not read backup job membership from Proxmox.';
+    }
+    if (!mounted || !_current) return;
+    setState(() {
+      _report = result;
+      _error =
+          error ?? (result == null ? 'No current report is available.' : null);
+      _loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _current;
+    final report = current ? _report : null;
+    final visible =
+        report?.guests
+            .where((guest) => guest.vmid.toString().contains(_query))
+            .toList() ??
+        const <BackupJobGapGuest>[];
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Job gaps'),
+        actions: [
+          IconButton(
+            tooltip: 'Reload job gaps',
+            onPressed: current && !_loading ? () => unawaited(_read()) : null,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _read,
+          child: CustomScrollView(
+            key: const Key('backup-job-gap-list'),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SectionHeading(
+                        title: 'Guests outside jobs',
+                        trailing: 'READ ONLY',
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Disabled jobs count. Only guests your token can audit are shown. '
+                        'Archive status and job success are not checked.',
+                      ),
+                      const SizedBox(height: 12),
+                      if (!current)
+                        const MessageCard(
+                          text:
+                              'The connection changed. Reopen this report from Backup schedules.',
+                        )
+                      else if (_loading)
+                        const LinearProgressIndicator(
+                          semanticsLabel: 'Reading backup job membership',
+                        )
+                      else if (_error != null)
+                        MessageCard(text: _error!)
+                      else if (report != null) ...[
+                        if (report.truncated)
+                          const MessageCard(
+                            text:
+                                'Only the first ${BackupJobGapReport.maxGuests} rows returned by Proxmox were checked.',
+                          ),
+                        if (report.skipped > 0)
+                          MessageCard(
+                            text:
+                                '${report.skipped} duplicate or unreadable guest entries were omitted.',
+                          ),
+                        if (report.guests.isEmpty)
+                          MessageCard(
+                            text: report.truncated || report.skipped > 0
+                                ? 'No readable guests in this response.'
+                                : 'No visible guests were reported outside configured jobs.',
+                          )
+                        else ...[
+                          TextField(
+                            key: const Key('filter-backup-gap-vmid'),
+                            keyboardType: TextInputType.number,
+                            maxLength: 9,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
+                            onChanged: (value) =>
+                                setState(() => _query = value),
+                            decoration: const InputDecoration(
+                              labelText: 'Filter by VMID',
+                              prefixIcon: Icon(Icons.search_rounded),
+                              counterText: '',
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'Showing ${visible.length} of ${report.guests.length} reported guests',
+                          ),
+                          if (visible.isEmpty)
+                            const MessageCard(
+                              text:
+                                  'No reported guests match this VMID filter.',
+                            ),
+                        ],
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              if (visible.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  sliver: SliverList.builder(
+                    itemCount: visible.length,
+                    itemBuilder: (context, index) {
+                      final guest = visible[index];
+                      return Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            '${guest.kind == 'qemu' ? 'VM' : 'Container'} ${guest.vmid}',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

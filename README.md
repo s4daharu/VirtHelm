@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.121 adds a [newest-visible backup comparison](docs/164-implementation-guest-backup-storage-comparison.md) across eligible storage on the guest’s current node. Missing or incomplete sources stay visible.
+VirtHelm 0.1.122 adds a [configured backup job gaps report](docs/165-implementation-backup-job-gaps.md) for guests Proxmox reports outside job definitions. It is separate from archive visibility and does not check backup success.
 
 VirtHelm 0.1.114 adds [read-only cached Guest and Node details](docs/157-implementation-offline-resource-details.md) for opted-in connections. Open last-observed identities and workload context without live requests or new cached data.
 

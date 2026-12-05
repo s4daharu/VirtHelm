@@ -573,6 +573,10 @@ class AppController extends ChangeNotifier {
     (gateway) => gateway.backupScheduleCoverage(job),
   );
 
+  Future<BackupJobGapReport?> inspectBackupJobGaps(
+    BackupScheduleSession session,
+  ) => _readBackupSchedule(session, (gateway) => gateway.backupJobGaps());
+
   Future<T?> _readBackupSchedule<T>(
     BackupScheduleSession session,
     Future<T> Function(BackupScheduleGateway gateway) fetch,

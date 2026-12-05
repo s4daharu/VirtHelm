@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/backup_schedule.dart';
 import '../core/models.dart';
+import 'backup_job_gaps_page.dart';
 import 'backup_schedule_coverage_page.dart';
 import 'components.dart';
 
@@ -119,6 +120,27 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                       const Text(
                         'Schedules don’t prove guest coverage, backup success, or a tested restore.',
                       ),
+                      if (current) ...[
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          key: const Key('open-backup-job-gaps'),
+                          onPressed: () {
+                            if (!_current) return;
+                            unawaited(
+                              Navigator.of(context).push<void>(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => BackupJobGapsPage(
+                                    controller: widget.controller,
+                                    session: widget.session,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.rule_outlined),
+                          label: const Text('Guests outside jobs'),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       if (!current)
                         const MessageCard(

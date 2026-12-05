@@ -64,10 +64,11 @@ class _Vault implements CredentialVault {
 }
 
 class _UiGateway implements PveGateway, BackupScheduleGateway {
-  _UiGateway(this.schedules, {this.coverage});
+  _UiGateway(this.schedules, {this.coverage, this.gaps});
 
   final FutureOr<(int, Object?)> Function() schedules;
   final FutureOr<BackupScheduleCoverage> Function(BackupSchedule job)? coverage;
+  final FutureOr<BackupJobGapReport> Function()? gaps;
 
   @override
   Future<String> version() async => '9.2.0';
@@ -103,6 +104,9 @@ class _UiGateway implements PveGateway, BackupScheduleGateway {
   Future<BackupScheduleCoverage> backupScheduleCoverage(
     BackupSchedule job,
   ) async => coverage!(job);
+
+  @override
+  Future<BackupJobGapReport> backupJobGaps() async => gaps!();
 
   @override
   void close() {}
@@ -313,9 +317,67 @@ void main() {
     },
   );
 
+  test('job gaps are exact QEMU/LXC IDs with bounded unambiguous rows', () {
+    final report = BackupJobGapReport.fromRows([
+      {'vmid': 403, 'type': 'lxc', 'name': 'not retained'},
+      {'vmid': 105, 'type': 'qemu'},
+      {'vmid': 200, 'type': 'lxc'},
+      {'vmid': 200, 'type': 'qemu'},
+      {'vmid': 200, 'type': 'lxc'},
+      {'vmid': 'invalid', 'type': 'qemu'},
+      {'vmid': 401, 'type': 'template'},
+      ...List.generate(550, (n) => {'vmid': 1000 + n, 'type': 'lxc'}),
+    ]);
+    expect(report.guests.take(3).map((guest) => guest.vmid), [105, 403, 1000]);
+    expect(report.skipped, 5);
+    expect(report.truncated, isTrue);
+    expect(report.guests.length, BackupJobGapReport.maxGuests - 5);
+  });
+
+  test(
+    'job gaps use a parameter-free GET and preserve denial separately',
+    () async {
+      final requests = <RequestOptions>[];
+      var status = 200;
+      Object? payload = [
+        {'vmid': 301, 'type': 'qemu'},
+      ];
+      final gateway = DioPveGateway(
+        _profile,
+        _credentials,
+        http: _dio((request) {
+          requests.add(request);
+          return (status, payload);
+        }),
+      );
+      addTearDown(gateway.close);
+      expect((await gateway.backupJobGaps()).guests.single.vmid, 301);
+      payload = {};
+      await expectLater(gateway.backupJobGaps(), throwsA(isA<PveFailure>()));
+      status = 403;
+      await expectLater(
+        gateway.backupJobGaps(),
+        throwsA(
+          isA<PveFailure>().having((failure) => failure.status, 'status', 403),
+        ),
+      );
+      expect(requests.length, 3);
+      for (final request in requests) {
+        expect(request.method, 'GET');
+        expect(
+          request.uri.path,
+          '/api2/json/cluster/backup-info/not-backed-up',
+        );
+        expect(request.uri.query, isEmpty);
+        expect(request.followRedirects, isFalse);
+      }
+    },
+  );
+
   Future<AppController> openController(
     FutureOr<(int, Object?)> Function() schedules, {
     FutureOr<BackupScheduleCoverage> Function(BackupSchedule job)? coverage,
+    FutureOr<BackupJobGapReport> Function()? gaps,
   }) async {
     final repo = ProfileRepository(
       await SharedPreferences.getInstance(),
@@ -324,7 +386,8 @@ void main() {
     await repo.save(_profile, _credentials);
     final controller = AppController(
       repository: repo,
-      gatewayFactory: (_, _) => _UiGateway(schedules, coverage: coverage),
+      gatewayFactory: (_, _) =>
+          _UiGateway(schedules, coverage: coverage, gaps: gaps),
     );
     addTearDown(controller.dispose);
     await controller.initialize();
@@ -368,6 +431,26 @@ void main() {
     await tester.tap(launcher);
   }
 
+  Future<void> scrollReport(
+    WidgetTester tester,
+    String listKey,
+    Finder target, {
+    double delta = 140,
+  }) async {
+    await tester.scrollUntilVisible(
+      target.hitTestable(),
+      delta,
+      scrollable: find.descendant(
+        of: find.byKey(Key(listKey)),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      ),
+    );
+  }
+
   testWidgets(
     'Home opens schedules on demand and redacts them after network loss',
     (tester) async {
@@ -385,6 +468,11 @@ void main() {
       await tapLauncher(tester);
       await tester.pumpAndSettle();
       expect(calls, 1);
+      await scrollReport(
+        tester,
+        'backup-schedule-list',
+        find.text('nightly-job'),
+      );
       expect(find.text('nightly-job'), findsOneWidget);
       expect(find.text('Schedule: mon..fri 01:30'), findsOneWidget);
       expect(find.text('Retention override: 2 last · 7 daily'), findsOneWidget);
@@ -486,6 +574,76 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('VM 101'), findsNothing);
       expect(find.textContaining('Reopen the job'), findsOneWidget);
+      controller.setForeground(false);
+    },
+  );
+  testWidgets(
+    'job gaps load on demand, filter by VMID, and redact after reconnect',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      var reads = 0;
+      final late = Completer<BackupJobGapReport>();
+      final initial = BackupJobGapReport.fromRows([
+        {'vmid': 301, 'type': 'qemu', 'name': 'must not be displayed'},
+        {'vmid': 120, 'type': 'lxc'},
+      ]);
+      final controller = await openController(
+        () => (200, [_job]),
+        gaps: () {
+          reads++;
+          if (reads == 1) throw const PveFailure('Denied.', status: 403);
+          return reads == 2 ? initial : late.future;
+        },
+      );
+      await tester.pumpWidget(shell(controller));
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      expect(reads, 0);
+      await tester.tap(find.byKey(const Key('open-backup-job-gaps')));
+      await tester.pumpAndSettle();
+      expect(reads, 1);
+      expect(
+        find.text('This token cannot read backup job membership.'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('No visible guests were reported'),
+        findsNothing,
+      );
+      await tester.tap(find.byTooltip('Reload job gaps'));
+      await tester.pumpAndSettle();
+      expect(reads, 2);
+      expect(find.textContaining('Disabled jobs count'), findsOneWidget);
+      await scrollReport(
+        tester,
+        'backup-job-gap-list',
+        find.text('Container 120'),
+      );
+      expect(find.text('Container 120'), findsOneWidget);
+      expect(find.text('VM 301'), findsOneWidget);
+      expect(find.text('must not be displayed'), findsNothing);
+      final filter = find.byKey(const Key('filter-backup-gap-vmid'));
+      await scrollReport(tester, 'backup-job-gap-list', filter, delta: -120);
+      await tester.enterText(filter, '301');
+      await tester.pumpAndSettle();
+      expect(find.text('Showing 1 of 2 reported guests'), findsOneWidget);
+      await scrollReport(tester, 'backup-job-gap-list', find.text('VM 301'));
+      expect(find.text('VM 301'), findsOneWidget);
+      expect(find.text('Container 120'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byTooltip('Reload job gaps'));
+      await tester.pump();
+      expect(reads, 3);
+      await controller.activate(_profile);
+      late.complete(initial);
+      await tester.pumpAndSettle();
+      expect(find.text('VM 301'), findsNothing);
+      expect(find.textContaining('Reopen this report'), findsOneWidget);
       controller.setForeground(false);
     },
   );

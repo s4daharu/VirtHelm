@@ -325,3 +325,53 @@ final class BackupScheduleCoverage {
     );
   }
 }
+
+final class BackupJobGapGuest {
+  const BackupJobGapGuest._(this.vmid, this.kind);
+
+  final int vmid;
+  final String kind;
+}
+
+/// Configured job membership only. This does not inspect backup archives.
+final class BackupJobGapReport {
+  const BackupJobGapReport._({
+    required this.guests,
+    required this.skipped,
+    required this.truncated,
+  });
+
+  static const maxGuests = 500;
+  final List<BackupJobGapGuest> guests;
+  final int skipped;
+  final bool truncated;
+
+  factory BackupJobGapReport.fromRows(List<Object?> raw) {
+    final guests = <int, BackupJobGapGuest>{};
+    final duplicates = <int>{};
+    var skipped = 0;
+    for (final value in raw.take(maxGuests)) {
+      final vmid = value is Map ? BackupSchedule._natural(value['vmid']) : null;
+      final kind = value is Map ? value['type'] : null;
+      if (vmid == null ||
+          vmid < 100 ||
+          vmid >= 1000000000 ||
+          (kind != 'qemu' && kind != 'lxc') ||
+          duplicates.contains(vmid)) {
+        skipped++;
+      } else if (guests.remove(vmid) != null) {
+        skipped += 2;
+        duplicates.add(vmid);
+      } else {
+        guests[vmid] = BackupJobGapGuest._(vmid, kind as String);
+      }
+    }
+    return BackupJobGapReport._(
+      guests: List.unmodifiable(
+        guests.values.toList()..sort((a, b) => a.vmid.compareTo(b.vmid)),
+      ),
+      skipped: skipped,
+      truncated: raw.length > maxGuests,
+    );
+  }
+}
