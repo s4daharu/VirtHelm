@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.144 adds [read-only node disk inventory](docs/187-implementation-node-disks.md), without SMART probes or disk changes.
+VirtHelm 0.1.145 adds [read-only node network interfaces](docs/188-implementation-node-interfaces.md), keeping pending configuration separate from reported interface activity.
 
 VirtHelm 0.1.138 adds [Android screen capture protection and a device unlock test](docs/181-implementation-local-security-foundation.md). Automatic app lock is not enabled.
 

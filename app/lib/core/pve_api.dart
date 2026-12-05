@@ -14,6 +14,7 @@ import 'ha_status.dart';
 import 'models.dart';
 import 'node_certificates.dart';
 import 'node_disks.dart';
+import 'node_interfaces.dart';
 import 'node_services.dart';
 import 'sdn_inventory.dart';
 import 'zfs_pools.dart';
@@ -35,6 +36,10 @@ abstract class NodeCertificatesGateway {
 
 abstract class NodeDisksGateway {
   Future<NodeDisks> nodeDisks(String node);
+}
+
+abstract class NodeInterfacesGateway {
+  Future<NodeInterfaces> nodeInterfaces(String node);
 }
 
 abstract class NodeServicesGateway {
@@ -183,6 +188,7 @@ class DioPveGateway
         NodeServicesGateway,
         NodeCertificatesGateway,
         NodeDisksGateway,
+        NodeInterfacesGateway,
         SdnInventoryGateway,
         ZfsPoolGateway,
         BackupScheduleGateway,
@@ -362,6 +368,7 @@ class DioPveGateway
     bool retryRead = true,
     bool classifyGuestAgent = false,
     Map<String, dynamic>? queryParameters,
+    Object? Function(Map<Object?, Object?> envelope)? projectEnvelope,
     Map<String, dynamic>? mutationData,
   }) async {
     try {
@@ -382,7 +389,7 @@ class DioPveGateway
           mayHaveExecuted: mutation,
         );
       }
-      return raw['data'];
+      return projectEnvelope == null ? raw['data'] : projectEnvelope(raw);
     } on DioException catch (e) {
       final response = e.response;
       final code = response?.statusCode;
@@ -476,6 +483,28 @@ class DioPveGateway
       throw const PveFailure('Proxmox returned an invalid SDN list.');
     }
     return SdnInventoryList.fromRows(kind, response, mode: mode);
+  }
+
+  @override
+  Future<NodeInterfaces> nodeInterfaces(String node) async {
+    if (!NodeInterfaces.isNodeName(node)) {
+      throw const PveFailure('Invalid node name for network inventory.');
+    }
+    return await _request(
+      '/nodes/${Uri.encodeComponent(node)}/network',
+      projectEnvelope: (envelope) {
+        final rows = envelope['data'];
+        if (rows is! List) {
+          throw const PveFailure('Proxmox returned an invalid network list.');
+        }
+        final changes = switch (envelope['changes']) {
+          null || '' => NodeNetworkChanges.notReported,
+          String() => NodeNetworkChanges.pending,
+          _ => NodeNetworkChanges.unknown,
+        };
+        return NodeInterfaces.fromRows(rows, changes: changes);
+      },
+    );
   }
 
   @override

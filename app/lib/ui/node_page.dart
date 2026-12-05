@@ -10,6 +10,7 @@ import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'node_certificates_page.dart';
 import 'node_disks_page.dart';
+import 'node_interfaces_page.dart';
 import 'node_maintenance_page.dart';
 import 'node_services_page.dart';
 import 'theme.dart';
@@ -465,6 +466,27 @@ class _NodePageState extends State<NodePage> {
               Navigator.of(context).push<void>(
                 MaterialPageRoute<void>(
                   builder: (_) => NodeCertificatesPage(
+                    controller: widget.controller,
+                    scope: scope,
+                  ),
+                ),
+              );
+            },
+          ),
+      if (node != null)
+        if (widget.controller.nodeInterfacesScope(node.name) case final scope?)
+          OutlinedButton.icon(
+            key: const Key('open-node-interfaces'),
+            icon: const Icon(Icons.lan_outlined),
+            label: const Text('Network interfaces'),
+            onPressed: () {
+              if (!_currentSession ||
+                  widget.controller.nodeInterfacesScope(node.name) != scope) {
+                return;
+              }
+              Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => NodeInterfacesPage(
                     controller: widget.controller,
                     scope: scope,
                   ),
