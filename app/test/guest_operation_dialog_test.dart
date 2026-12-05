@@ -462,7 +462,30 @@ void main() {
       find.descendant(of: notice, matching: find.text(pending)),
       findsOneWidget,
     );
-    expect(find.text(partial), findsOneWidget);
+    final partialDetail = find.textContaining(partial);
+    final overviewScroll = find.descendant(
+      of: find.byKey(const Key('guest-overview-list')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      partialDetail,
+      120,
+      scrollable: overviewScroll,
+    );
+    await tester.pumpAndSettle();
+    expect(partialDetail, findsOneWidget);
+    expect(
+      tester.getRect(overviewScroll).overlaps(tester.getRect(partialDetail)),
+      isTrue,
+    );
+    expect(tester.widget<Text>(partialDetail).maxLines, isNull);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('guest-overview-observation')),
+        matching: partialDetail,
+      ),
+      findsOneWidget,
+    );
     expect(tester.widget<PopupMenuButton<GuestAction>>(more).enabled, isFalse);
     expect(tester.takeException(), isNull);
   });

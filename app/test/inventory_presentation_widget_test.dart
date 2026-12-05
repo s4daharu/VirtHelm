@@ -853,6 +853,181 @@ void main() {
     });
   }
 
+  testWidgets('guest overview keeps observation separate from actions', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final controller = await _controller(() => now);
+    const primary = Key('guest-primary-action');
+    final overview = find.byKey(const Key('guest-overview-list'));
+    final status = find.byType(StatusChip);
+    final action = find.byKey(primary);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: virthelmTheme(Brightness.light),
+        home: GuestPage(
+          controller: controller,
+          guest: _guest,
+          profileId: 'lab',
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    expect(find.text('Live inventory'), findsOneWidget);
+    expect(find.text('Live utilization'), findsOneWidget);
+    expect(tester.widget<FilledButton>(action).onPressed, isNotNull);
+
+    controller.refreshing = true;
+    controller.notifyListeners();
+    await tester.pump();
+    expect(find.text('Refreshing inventory'), findsOneWidget);
+    expect(find.textContaining('previous readings'), findsOneWidget);
+    expect(find.text('Last observed utilization'), findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pump();
+      expect(
+        find.bySemanticsLabel('Last observed status: running'),
+        findsOneWidget,
+      );
+    } finally {
+      semantics.dispose();
+    }
+    expect(tester.widget<FilledButton>(action).onPressed, isNull);
+
+    controller.refreshing = false;
+    const warning = 'One guest record is incomplete.';
+    controller.inventory = Inventory(
+      nodes: const [_node],
+      guests: const [_guest],
+      fetchedAt: now,
+      malformedGuestRecords: 1,
+    );
+    controller.inventoryWarning = warning;
+    controller.notifyListeners();
+    await tester.pump();
+    expect(find.text('Partial live inventory'), findsOneWidget);
+    expect(find.text('Reported utilization'), findsOneWidget);
+    expect(find.text(warning), findsOneWidget);
+    expect(tester.widget<FilledButton>(action).onPressed, isNull);
+
+    controller.inventory = Inventory(
+      nodes: const [_node],
+      guests: const [],
+      fetchedAt: now,
+      malformedGuestRecords: 1,
+    );
+    controller.notifyListeners();
+    await tester.pump();
+    expect(find.text('Partial live inventory'), findsOneWidget);
+    expect(
+      find.textContaining('not visible on its original node'),
+      findsOneWidget,
+    );
+    expect(find.text(warning), findsNothing);
+    expect(find.textContaining(warning), findsOneWidget);
+    expect(tester.widget<StatusChip>(status).status, 'unavailable');
+    expect(
+      find.descendant(of: overview, matching: find.text('CPU')),
+      findsNothing,
+    );
+    expect(tester.widget<FilledButton>(action).onPressed, isNull);
+
+    controller.inventory = null;
+    controller.inventoryWarning = null;
+    controller.notifyListeners();
+    await tester.pump();
+    expect(find.text('No inventory loaded'), findsOneWidget);
+    expect(find.text('Live utilization'), findsNothing);
+    expect(find.text('Last observed utilization'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'guest overview preserves long identity and organization at 200%',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final now = DateTime.now();
+      final controller = await _controller(() => now);
+      const guest = Guest(
+        node: 'north-datacenter-compute-node-01',
+        vmid: 101,
+        kind: 'qemu',
+        name: 'Long workload name for the overview layout',
+        status: 'running',
+        mem: 1024,
+        maxMem: 2048,
+        pool: 'storage-services-for-the-north-datacenter',
+        tags: ['nightly-backup-window', 'production-workloads'],
+      );
+      controller.inventory = Inventory(
+        nodes: const [_node],
+        guests: const [guest],
+        fetchedAt: now,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: virthelmTheme(Brightness.dark, highContrast: true),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: GuestPage(
+            controller: controller,
+            guest: guest,
+            profileId: 'lab',
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      final identity = find.byKey(const Key('guest-overview-identity'));
+      final name = find.descendant(
+        of: identity,
+        matching: find.text(guest.name),
+      );
+      expect(
+        find.descendant(
+          of: identity,
+          matching: find.byIcon(Icons.computer_rounded),
+        ),
+        findsNothing,
+      );
+      final node = find.textContaining('Node: ${guest.node}');
+      for (final text in [name, node]) {
+        expect(tester.widget<Text>(text).maxLines, isNull);
+        expect(tester.widget<Text>(text).overflow, isNull);
+      }
+      final scroll = find.descendant(
+        of: find.byKey(const Key('guest-overview-list')),
+        matching: find.byType(Scrollable),
+      );
+      for (final label in [
+        'Live inventory',
+        'Disk usage',
+        guest.pool!,
+        guest.tags.join(', '),
+      ]) {
+        final text = find.text(label);
+        await tester.scrollUntilVisible(text, 140, scrollable: scroll);
+        await tester.pumpAndSettle();
+        expect(text.hitTestable(), findsOneWidget);
+        expect(tester.widget<Text>(text).maxLines, isNull);
+        expect(tester.widget<Text>(text).overflow, isNull);
+        expect(tester.takeException(), isNull);
+      }
+      expect(find.byTooltip('Guest sections').hitTestable(), findsOneWidget);
+      expect(
+        find.byKey(const Key('guest-primary-action')).hitTestable(),
+        findsOneWidget,
+      );
+    },
+  );
+
   testWidgets('guest and node metrics distinguish stale data from no network', (
     tester,
   ) async {

@@ -81,7 +81,7 @@ class ResourceIdentity extends StatelessWidget {
     required this.status,
   });
 
-  final IconData icon;
+  final IconData? icon;
   final String title;
   final String subtitle;
   final Widget status;
@@ -93,17 +93,23 @@ class ResourceIdentity extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.primaryContainer,
-            borderRadius: BorderRadius.circular(16),
+        if (icon case final identityIcon?) ...[
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.primaryContainer,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Icon(
+                identityIcon,
+                color: colors.onPrimaryContainer,
+                size: 24,
+              ),
+            ),
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Icon(icon, color: colors.onPrimaryContainer, size: 24),
-          ),
-        ),
-        const SizedBox(width: 12),
+          const SizedBox(width: 12),
+        ],
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

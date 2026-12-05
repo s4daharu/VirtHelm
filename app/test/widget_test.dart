@@ -2378,7 +2378,13 @@ void main() {
 
       await tester.tap(find.text('Ubuntu template'));
       await tester.pumpAndSettle();
-      expect(find.text('Template'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('guest-overview-identity')),
+          matching: find.textContaining('VMID 900 • Template'),
+        ),
+        findsOneWidget,
+      );
       expect(
         find.text('Templates can be cloned, not powered on.'),
         findsOneWidget,

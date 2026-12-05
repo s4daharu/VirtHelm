@@ -2153,157 +2153,154 @@ class _GuestPageState extends State<GuestPage> {
         ),
       );
 
-  Widget _inventoryStatus(Guest? guest) => StatusChip(
-    status: guest?.status ?? 'unavailable',
-    lastObserved: guest != null && !widget.controller.isInventoryFresh,
-  );
-
-  Widget _identityCard(
-    Guest? guest,
-    ColorScheme scheme, {
-    required bool showPartialInventory,
-  }) => Card(
+  Widget _identityCard(Guest? guest, {required bool lastObserved}) => Card(
+    key: const Key('guest-overview-identity'),
     child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ResourceIdentity(
-            icon: widget.guest.kind == 'qemu'
+      padding: const EdgeInsets.all(16),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final nameScale = MediaQuery.textScalerOf(context).scale(24) / 24;
+          final compact = constraints.maxWidth < 160 * nameScale;
+          return ResourceIdentity(
+            icon: compact
+                ? null
+                : widget.guest.kind == 'qemu'
                 ? Icons.computer_rounded
                 : Icons.view_in_ar_rounded,
             title: guest?.name ?? widget.guest.name,
             subtitle:
-                '${widget.guest.kind.toUpperCase()} • VMID ${widget.guest.vmid}',
-            status: _inventoryStatus(guest),
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _InfoPill(
-                icon: Icons.dns_outlined,
-                label: 'Node: ${widget.guest.node}',
-              ),
-              if (guest?.isTemplate == true)
-                const _InfoPill(
-                  icon: Icons.copy_all_outlined,
-                  label: 'Template',
-                ),
-              if (guest?.pool != null)
-                _InfoPill(
-                  icon: Icons.folder_outlined,
-                  label: 'Pool: ${guest!.pool}',
-                ),
-              if (guest != null && guest.tags.isNotEmpty)
-                _InfoPill(
-                  icon: Icons.sell_outlined,
-                  label: 'Tags: ${guest.tags.join(', ')}',
-                ),
-            ],
-          ),
-          if (widget.controller.inventory != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              '${widget.controller.isInventoryFresh ? 'Last refreshed' : 'Last observed'} '
-              '${formatAge(widget.controller.inventory!.fetchedAt)}',
-              style: Theme.of(context).textTheme.bodySmall,
+                '${widget.guest.kind.toUpperCase()} • VMID ${widget.guest.vmid}'
+                '${guest?.isTemplate == true ? ' • Template' : ''}'
+                '\nNode: ${widget.guest.node}',
+            status: StatusChip(
+              status: guest?.status ?? 'unavailable',
+              lastObserved: guest != null && lastObserved,
             ),
-          ],
-          if (showPartialInventory) ...[
-            const SizedBox(height: 10),
-            Text(
-              _inventoryWriteWarning,
-              style: TextStyle(
-                color: scheme.error,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-          if (guest == null) ...[
-            const SizedBox(height: 8),
-            const Text(
-              'The guest is not present at its previous node. It may have moved.',
-            ),
-          ],
-        ],
+          );
+        },
       ),
     ),
   );
 
-  Widget _overviewTab(
-    Guest? guest,
-    ColorScheme scheme, {
-    required bool showPartialInventory,
-  }) => _tabList(
-    key: const Key('guest-overview-list'),
-    children: [
-      _identityCard(guest, scheme, showPartialInventory: showPartialInventory),
-      const SizedBox(height: 22),
-      Text(
-        widget.controller.utilizationLabel(hasTarget: guest != null),
-        style: Theme.of(context).textTheme.titleLarge,
-      ),
-      const SizedBox(height: 12),
-      MetricBar(
-        label: 'CPU',
-        value: formatPercent(guest?.cpu),
-        fraction: guest?.cpu,
-        icon: Icons.memory_rounded,
-      ),
-      const SizedBox(height: 8),
-      MetricBar(
-        label: 'Memory',
-        value: '${formatBytes(guest?.mem)} / ${formatBytes(guest?.maxMem)}',
-        fraction:
-            guest != null &&
-                guest.maxMem != null &&
-                guest.maxMem! > 0 &&
-                guest.mem != null
-            ? guest.mem! / guest.maxMem!
-            : null,
-        icon: Icons.storage_rounded,
-      ),
-      const SizedBox(height: 8),
-      Card(
-        child: ListTile(
-          title: const Text('Disk usage'),
-          subtitle: Text(
-            '${formatBytes(guest?.disk)} / ${formatBytes(guest?.maxDisk)}',
+  Widget _overviewTab(Guest? guest, {required String? guardReason}) {
+    final controller = widget.controller;
+    final inventory = controller.inventory;
+    final refreshing = controller.refreshing;
+    final current = controller.isInventoryFresh && !refreshing;
+    final partial = (inventory?.malformedGuestRecords ?? 0) > 0;
+    final observation = refreshing
+        ? 'Refreshing inventory'
+        : inventory == null
+        ? 'No inventory loaded'
+        : !current
+        ? 'Last observed inventory'
+        : partial
+        ? 'Partial live inventory'
+        : 'Live inventory';
+    final detail = [
+      if (inventory != null)
+        '${current ? 'Updated' : 'Observed'} ${formatAge(inventory.fetchedAt)}.',
+      if (partial && !current) 'The displayed inventory is partial.',
+      if (guest == null)
+        'Utilization is unavailable because this guest is not visible on its original node.'
+      else if (!current)
+        'These are previous readings.',
+      if (partial && current && guardReason != _inventoryWriteWarning)
+        _inventoryWriteWarning,
+    ].join(' ');
+    return _tabList(
+      key: const Key('guest-overview-list'),
+      children: [
+        _identityCard(guest, lastObserved: !current),
+        const SizedBox(height: 8),
+        MessageCard(
+          key: const Key('guest-overview-observation'),
+          title: observation,
+          text: detail,
+          icon: refreshing
+              ? Icons.sync_rounded
+              : current
+              ? Icons.monitor_heart_outlined
+              : Icons.history_rounded,
+          tone: partial || (!current && !refreshing)
+              ? MessageTone.warning
+              : MessageTone.neutral,
+        ),
+        if (guest != null) ...[
+          const SizedBox(height: 20),
+          SectionHeading(
+            title: !current
+                ? 'Last observed utilization'
+                : partial
+                ? 'Reported utilization'
+                : 'Live utilization',
           ),
-          leading: const Icon(Icons.disc_full_outlined),
-        ),
-      ),
-      const SizedBox(height: 8),
-      Card(
-        child: ListTile(
-          title: const Text('Uptime'),
-          subtitle: Text(formatUptime(guest?.uptime)),
-          leading: const Icon(Icons.schedule_rounded),
-        ),
-      ),
-      const SizedBox(height: 22),
-      Text(
-        guest?.isTemplate == true
-            ? 'This is a template discovered from the current cluster inventory. '
-                  'Power actions are disabled; the reviewed clone wizard is available below. Separate QEMU/LXC creation wizards are available from Guests.'
-            : 'Power actions are available below. Each operation is checked '
-                  'against fresh server state and tracked as a task.',
-        style: TextStyle(color: scheme.onSurfaceVariant),
-      ),
-      const SizedBox(height: 14),
-      Text(
-        'Read-only reviewed configuration fields are available in the '
-        'Configuration tab. Guarded snapshot creation, stopped-only non-RAM '
-        'rollback, snapshot deletion and backup submission are available in '
-        'Recovery; migration and stopped-guest deletion are available below. '
-        'Console, RAM-state rollback, restore execution and configuration '
-        'editing remain gated.',
-        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-      ),
-    ],
-  );
+          const SizedBox(height: 10),
+          MetricBar(
+            label: 'CPU',
+            value: formatPercent(guest.cpu),
+            fraction: guest.cpu,
+            icon: Icons.memory_rounded,
+          ),
+          const SizedBox(height: 8),
+          MetricBar(
+            label: 'Memory',
+            value: '${formatBytes(guest.mem)} / ${formatBytes(guest.maxMem)}',
+            fraction:
+                guest.maxMem != null && guest.maxMem! > 0 && guest.mem != null
+                ? guest.mem! / guest.maxMem!
+                : null,
+            icon: Icons.storage_rounded,
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  title: const Text('Disk usage'),
+                  subtitle: Text(
+                    '${formatBytes(guest.disk)} / ${formatBytes(guest.maxDisk)}',
+                  ),
+                  leading: const Icon(Icons.disc_full_outlined),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  title: const Text('Uptime'),
+                  subtitle: Text(formatUptime(guest.uptime)),
+                  leading: const Icon(Icons.schedule_rounded),
+                ),
+              ],
+            ),
+          ),
+          if (guest.pool != null || guest.tags.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            const SectionHeading(title: 'Organization'),
+            const SizedBox(height: 10),
+            Card(
+              child: Column(
+                children: [
+                  if (guest.pool != null)
+                    ListTile(
+                      leading: const Icon(Icons.folder_outlined),
+                      title: const Text('Pool'),
+                      subtitle: Text(guest.pool!),
+                    ),
+                  if (guest.pool != null && guest.tags.isNotEmpty)
+                    const Divider(height: 1, indent: 16, endIndent: 16),
+                  if (guest.tags.isNotEmpty)
+                    ListTile(
+                      leading: const Icon(Icons.sell_outlined),
+                      title: const Text('Tags'),
+                      subtitle: Text(guest.tags.join(', ')),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
 
   Widget _metricsTab() {
     final points = metricSeries?.points ?? const <GuestMetricPoint>[];
@@ -3607,10 +3604,6 @@ class _GuestPageState extends State<GuestPage> {
           !submitting &&
           !operationBlocked;
       final guardReason = _writeBlockReason(guest, operationBlocked);
-      final showPartialInventory =
-          widget.controller.isInventoryFresh &&
-          !widget.controller.isInventoryWriteSafe &&
-          guardReason != _inventoryWriteWarning;
       return DefaultTabController(
         length: 6,
         child: Scaffold(
@@ -3639,11 +3632,7 @@ class _GuestPageState extends State<GuestPage> {
           ),
           body: TabBarView(
             children: [
-              _overviewTab(
-                guest,
-                scheme,
-                showPartialInventory: showPartialInventory,
-              ),
+              _overviewTab(guest, guardReason: guardReason),
               _accessTab(guest),
               _configurationTab(guest),
               _metricsTab(),
@@ -3697,44 +3686,4 @@ class _GuestSectionMenu extends StatelessWidget {
       ),
     );
   }
-}
-
-class _InfoPill extends StatelessWidget {
-  const _InfoPill({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(50),
-      border: Border.all(
-        color: Theme.of(
-          context,
-        ).colorScheme.outlineVariant.withValues(alpha: 0.45),
-      ),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          icon,
-          size: 14,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12),
-          ),
-        ),
-      ],
-    ),
-  );
 }

@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.106 separates [Guest overview readings](docs/149-implementation-mobile-guest-overview.md) from action availability. Guest identity, the age and coverage of readings, and long pool and tag names are easier to scan.
+
 VirtHelm 0.1.105 improves [Saved guest views](docs/148-implementation-mobile-saved-guest-views.md): review the filters in a view before applying it, and explicitly confirm a replacement or removal.
 
 VirtHelm 0.1.104 shows [applied Guest filters](docs/147-implementation-mobile-live-guest-filters.md) on the list. Clear one filter without losing the others, and see when a selected node, tag or pool is absent from the loaded snapshot.
