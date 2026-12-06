@@ -150,6 +150,68 @@ void main() {
   );
 
   test(
+    'snapshot size is optional, bounded and discarded for duplicate rows',
+    () async {
+      Map<String, Object?> row(int time, Object? size) => {
+        'ns': 'tenant/books',
+        'backup-type': 'ct',
+        'backup-id': '101',
+        'backup-time': time,
+        'size': size,
+      };
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/snapshots' => _response([
+            row(110, 1073741824),
+            row(109, 0),
+            row(108, null),
+            {...row(107, null)}..remove('size'),
+            row(106, -1),
+            row(105, '1024'),
+            row(104, 1.5),
+            row(103, 9007199254740992),
+            row(102, 4096),
+            row(102, 4096),
+            row(101, 9007199254740991),
+            {...row(99, 765), 'backup-id': 'not-selected'},
+          ]),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await browser.open();
+      final snapshots = await browser.snapshots('vault', 'tenant/books', (
+        type: 'ct',
+        id: '101',
+        count: null,
+      ));
+      expect(snapshots.items.map((row) => row.reportedSizeBytes), [
+        1073741824,
+        0,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        9007199254740991,
+      ]);
+      expect(snapshots.malformed, 2);
+      expect(adapter.requests.map((request) => request.method), [
+        'GET',
+        'GET',
+        'GET',
+      ]);
+    },
+  );
+
+  test(
     'uses an unauthenticated version probe and four exact GET paths',
     () async {
       final adapter = _Adapter(

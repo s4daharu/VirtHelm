@@ -49,6 +49,7 @@ class _Browser implements PbsBrowserGateway {
               time: DateTime.utc(2026, 12, 5, 12),
               protected: true,
               verification: PbsVerification.passed,
+              reportedSizeBytes: 2 * 1024 * 1024 * 1024,
             ),
           ],
         );
@@ -137,7 +138,10 @@ void main() {
     final snapshot = find.text('2026-12-05 12:00:00 UTC');
     await _bring(tester, snapshot, 'pbs-snapshots');
     expect(snapshot.hitTestable(), findsOneWidget);
-    expect(find.text('Verification: passed\nProtected'), findsOneWidget);
+    expect(
+      find.text('Verification: passed\nProtected\nReported size: 2.0 GiB'),
+      findsOneWidget,
+    );
     expect(find.textContaining('not a restore test'), findsOneWidget);
     expect(browser.calls, [
       'open',
@@ -350,6 +354,7 @@ void main() {
                 time: DateTime.utc(2026, 12, 5),
                 protected: true,
                 verification: PbsVerification.failed,
+                reportedSizeBytes: 4096,
               ),
             ],
           ),
@@ -361,6 +366,7 @@ void main() {
       expect(find.text('ct/101'), findsOneWidget);
       expect(find.text('2026-12-05 00:00:00 UTC'), findsNothing);
       expect(find.textContaining('Verification: failed'), findsNothing);
+      expect(find.textContaining('Reported size:'), findsNothing);
       expect(find.textContaining('PBS did not return'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(tester.takeException(), isNull);

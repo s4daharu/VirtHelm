@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.181 scope review
+## Open acceptance after the 0.1.182 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -45,7 +45,7 @@ Status here refers to the app source, not to a production certification.
 | Guest power | Partial | Individual guarded actions with [socket-free AC-04/05/06 checks](213-validation-guest-power-acceptance.md) and [local per-target review](197-implementation-guest-power-review.md), with [blockers first](223-fix-guest-power-review-findings.md); live authorization and batch execution and reconciliation remain gated (AC-07). |
 | Provisioning, snapshots, migration and backups | Partial | Bounded reviewed flows exist; restore execution, broader destination/migration coverage, RAM-state rollback and destructive live validation remain gated. |
 | Infrastructure visibility | Partial | Read-only Ceph pool/OSD summaries, node services, reported certificate dates, disk inventory, node interfaces, reported node and datacenter firewall options, installed package versions, and node clock readings are implemented under [Node → Inspect](190-implementation-node-inspect-workspace.md). Guest firewall options are in Guest → Configuration; live field and ACL acceptance remains open. Repair, placement, maintenance execution, HA/SDN edits and host controls are not enabled. |
-| PBS and cross-site | Partial / not started | Session-only PBS preview exists; [Back cancels pending reads](205-fix-pbs-pending-navigation.md) and [loaded results can be filtered locally](211-implementation-pbs-local-filter.md), with [parent filters retained on Back](221-implementation-pbs-parent-browse-position.md). [Verification reports](215-implementation-pbs-verification-report.md) are display-only, not evidence of a tested restore. Saved trusted PBS profiles and live ACL checks remain open. [Synthetic PVE/PBS isolation](206-validation-cross-service-isolation.md) covers part of AC-14. PDM and unified view are not started. |
+| PBS and cross-site | Partial / not started | Session-only PBS preview exists; [Back cancels pending reads](205-fix-pbs-pending-navigation.md) and [loaded results can be filtered locally](211-implementation-pbs-local-filter.md), with [parent filters retained on Back](221-implementation-pbs-parent-browse-position.md). [Verification reports](215-implementation-pbs-verification-report.md) and [snapshot sizes](225-implementation-pbs-snapshot-size.md) are display-only, not evidence of a tested restore. Saved trusted PBS profiles and live ACL checks remain open. [Synthetic PVE/PBS isolation](206-validation-cross-service-isolation.md) covers part of AC-14. PDM and unified view are not started. |
 | Console, ticket/MFA and Android app lock/widgets | Gated / proposed | Separate security, credential lifecycle and physical accessibility evidence before console or lock; widgets require explicit data freshness and exposure design. |
 | Release promotion | Blocked on acceptance | Signed prereleases are not stable certification. Apply the live dual-version, Android accessibility, fault and independent review gates in [33](33-test-acceptance-release-gates.md). |
 

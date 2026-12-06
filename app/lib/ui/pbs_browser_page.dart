@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/models.dart' show formatBytes;
 import '../core/pbs_browser.dart';
 import 'components.dart';
 
@@ -298,6 +299,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       PbsVerification.unrecognized => 'Verification: unrecognized result',
     },
     if (snapshot.protected == true) 'Protected',
+    if (snapshot.reportedSizeBytes case final size?)
+      'Reported size: ${formatBytes(size)}',
   ].join('\n');
 
   String _nsLabel(String value) => value.isEmpty ? 'Root namespace' : value;

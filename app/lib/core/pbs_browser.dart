@@ -131,7 +131,13 @@ typedef PbsSnapshot = ({
   DateTime time,
   bool? protected,
   PbsVerification verification,
+  int? reportedSizeBytes,
 });
+
+const _maxExactSnapshotBytes = 9007199254740991;
+
+int? _snapshotSizeBytes(Object? raw) =>
+    raw is int && raw >= 0 && raw <= _maxExactSnapshotBytes ? raw : null;
 
 final _invalidTaskText = RegExp(r'[\s\x00-\x1f\x7f]');
 
@@ -278,6 +284,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
           time: timestamp,
           protected: protected is bool ? protected : null,
           verification: _snapshotVerification(row['verification']),
+          reportedSizeBytes: _snapshotSizeBytes(row['size']),
         );
       },
       (snapshot) => snapshot.time,
@@ -291,6 +298,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
                 time: snapshot.time,
                 protected: null,
                 verification: PbsVerification.unrecognized,
+                reportedSizeBytes: null,
               )
             else
               snapshot,
