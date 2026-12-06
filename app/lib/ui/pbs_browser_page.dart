@@ -49,6 +49,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   final _address = TextEditingController();
   final _token = TextEditingController();
   final _secret = TextEditingController();
+  final _filter = TextEditingController();
   final _form = GlobalKey<FormState>();
 
   PbsBrowserGateway? _gateway;
@@ -79,6 +80,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _address.dispose();
     _token.dispose();
     _secret.dispose();
+    _filter.dispose();
     super.dispose();
   }
 
@@ -96,6 +98,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     if (clearAddress) _address.clear();
     _token.clear();
     _secret.clear();
+    _filter.clear();
     if (!mounted) return;
     setState(() {
       _gateway = null;
@@ -249,6 +252,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     PbsGroup? group,
   }) {
     if (_busy || _gateway == null || _version == null) return;
+    FocusScope.of(context).unfocus();
+    _filter.clear();
     setState(() {
       _level = level;
       if (store != null) _store = store;
@@ -266,6 +271,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       gateway.cancelPendingRead();
     }
     final previous = _PbsLevel.values[_level.index - 1];
+    FocusScope.of(context).unfocus();
+    _filter.clear();
     setState(() {
       _busy = false;
       _level = previous;
@@ -361,73 +368,112 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     ),
   );
 
-  Widget _browserPane() => ListView(
-    key: ValueKey('pbs-${_level.name}'),
-    padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
-    children: [
-      Text('PBS $_version · $_server'),
-      if (_store case final store?) Text('Datastore: $store'),
-      if (_namespace case final namespace?)
-        Text('Namespace: ${_nsLabel(namespace)}'),
-      if (_group case final group?) Text('Group: ${group.type}/${group.id}'),
-      const SizedBox(height: 10),
-      Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        children: [
-          if (_level != _PbsLevel.stores)
-            OutlinedButton.icon(
-              key: const Key('pbs-up'),
-              onPressed: _up,
-              icon: const Icon(Icons.arrow_upward_rounded),
-              label: const Text('Up one level'),
+  Widget _browserPane() {
+    final query = _filter.text.trim().toLowerCase();
+    final matches = query.isEmpty
+        ? _rows
+        : _rows
+              .where((row) => row.title.toLowerCase().contains(query))
+              .toList(growable: false);
+    return ListView(
+      key: ValueKey('pbs-${_level.name}'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+      children: [
+        Text('PBS $_version · $_server'),
+        if (_store case final store?) Text('Datastore: $store'),
+        if (_namespace case final namespace?)
+          Text('Namespace: ${_nsLabel(namespace)}'),
+        if (_group case final group?) Text('Group: ${group.type}/${group.id}'),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            if (_level != _PbsLevel.stores)
+              OutlinedButton.icon(
+                key: const Key('pbs-up'),
+                onPressed: _up,
+                icon: const Icon(Icons.arrow_upward_rounded),
+                label: const Text('Up one level'),
+              ),
+            TextButton.icon(
+              key: const Key('pbs-reload'),
+              onPressed: _busy ? null : _load,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Reload'),
             ),
-          TextButton.icon(
-            key: const Key('pbs-reload'),
-            onPressed: _busy ? null : _load,
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('Reload'),
-          ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SectionHeading(title: _level.label),
+        const SizedBox(height: 8),
+        if (_busy)
+          const LinearProgressIndicator(semanticsLabel: 'Reading from PBS')
+        else if (_error case final message?)
+          MessageCard(text: message, tone: MessageTone.warning)
+        else ...[
+          if (_partial)
+            const MessageCard(
+              text:
+                  'Some response rows were omitted or exceed this preview’s limit.',
+              tone: MessageTone.warning,
+            ),
+          if (_rows.length > 1 || query.isNotEmpty) ...[
+            TextField(
+              key: const Key('pbs-filter'),
+              controller: _filter,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              maxLength: 128,
+              textInputAction: TextInputAction.search,
+              onChanged: (_) => setState(() => _visible = 40),
+              decoration: InputDecoration(
+                labelText: 'Filter loaded results',
+                prefixIcon: const Icon(Icons.search_rounded),
+                counterText: '',
+                suffixIcon: _filter.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear filter',
+                        onPressed: () => setState(() {
+                          _filter.clear();
+                          _visible = 40;
+                        }),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (_rows.isEmpty)
+            MessageCard(
+              text: 'No ${_level.label.toLowerCase()} visible to this token.',
+            )
+          else if (matches.isEmpty)
+            const MessageCard(text: 'No matches in the loaded results.'),
+          for (final row in matches.take(_visible))
+            Card(
+              child: ListTile(
+                leading: Icon(_level.icon),
+                title: Text(row.title),
+                subtitle: row.subtitle == null ? null : Text(row.subtitle!),
+                trailing: row.open == null
+                    ? null
+                    : const Icon(Icons.chevron_right_rounded),
+                onTap: row.open,
+              ),
+            ),
+          if (matches.length > _visible)
+            OutlinedButton(
+              onPressed: () => setState(() => _visible += 40),
+              child: const Text('Show more'),
+            ),
         ],
-      ),
-      const SizedBox(height: 10),
-      SectionHeading(title: _level.label),
-      const SizedBox(height: 8),
-      if (_busy)
-        const LinearProgressIndicator(semanticsLabel: 'Reading from PBS')
-      else if (_error case final message?)
-        MessageCard(text: message, tone: MessageTone.warning)
-      else ...[
-        if (_partial)
-          const MessageCard(
-            text:
-                'Some response rows were omitted or exceed this preview’s limit.',
-            tone: MessageTone.warning,
-          ),
-        if (_rows.isEmpty)
-          MessageCard(
-            text: 'No ${_level.label.toLowerCase()} visible to this token.',
-          ),
-        for (final row in _rows.take(_visible))
-          Card(
-            child: ListTile(
-              leading: Icon(_level.icon),
-              title: Text(row.title),
-              subtitle: row.subtitle == null ? null : Text(row.subtitle!),
-              trailing: row.open == null
-                  ? null
-                  : const Icon(Icons.chevron_right_rounded),
-              onTap: row.open,
-            ),
-          ),
-        if (_rows.length > _visible)
-          OutlinedButton(
-            onPressed: () => setState(() => _visible += 40),
-            child: const Text('Show more'),
-          ),
       ],
-    ],
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) => PopScope<void>(

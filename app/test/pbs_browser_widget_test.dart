@@ -12,20 +12,21 @@ class _Browser implements PbsBrowserGateway {
   final calls = <String>[];
   Completer<_Session>? pendingOpen;
   Completer<PbsRows<PbsSnapshot>>? pendingSnapshots;
+  PbsRows<String> stores = const PbsRows(items: ['lab-vault']);
+  PbsRows<String> namespaceRows = const PbsRows(items: ['tenant/books']);
   int cancellations = 0;
   bool closed = false;
 
   @override
   Future<_Session> open() async {
     calls.add('open');
-    return pendingOpen?.future ??
-        (version: '4.2.11', stores: const PbsRows(items: ['lab-vault']));
+    return pendingOpen?.future ?? (version: '4.2.11', stores: stores);
   }
 
   @override
   Future<PbsRows<String>> namespaces(String store) async {
     calls.add('namespace/$store');
-    return const PbsRows(items: ['tenant/books']);
+    return namespaceRows;
   }
 
   @override
@@ -146,6 +147,96 @@ void main() {
     expect(browser.closed, isTrue);
     expect(find.text('lab-vault'), findsNothing);
     expect(find.byKey(const Key('pbs-address')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('filters past the visible page without reading PBS again', (
+    tester,
+  ) async {
+    final browser = _Browser()
+      ..stores = PbsRows(
+        items: [for (var i = 0; i < 61; i++) 'store-$i', 'lab-vault'],
+        truncated: true,
+      )
+      ..namespaceRows = const PbsRows(items: ['tenant/books', 'tenant/images']);
+    await _mount(tester, browser);
+    await _fill(tester);
+    await tester.pumpAndSettle();
+
+    final filter = find.byKey(const Key('pbs-filter'));
+    await _bring(tester, filter, 'pbs-stores');
+    expect(find.text('lab-vault'), findsNothing);
+    await tester.enterText(filter, '  LAB-VAULT  ');
+    await tester.pumpAndSettle();
+    final vault = find.text('lab-vault');
+    await _bring(tester, vault, 'pbs-stores');
+    expect(vault.hitTestable(), findsOneWidget);
+    expect(find.text('Show more'), findsNothing);
+    expect(browser.calls, ['open']);
+
+    await tester.tap(vault);
+    await tester.pumpAndSettle();
+    expect(browser.calls, ['open', 'namespace/lab-vault']);
+    await _bring(tester, filter, 'pbs-namespaces');
+    expect(tester.widget<TextField>(filter).controller!.text, isEmpty);
+    await tester.enterText(filter, 'synthetic-miss');
+    await tester.pumpAndSettle();
+    final noMatches = find.text('No matches in the loaded results.');
+    await _bring(tester, noMatches, 'pbs-namespaces');
+    expect(noMatches.hitTestable(), findsOneWidget);
+    expect(find.textContaining('visible to this token'), findsNothing);
+    await tester.tap(find.byTooltip('Clear filter'));
+    await tester.pumpAndSettle();
+    expect(find.text('tenant/books'), findsOneWidget);
+
+    await tester.enterText(filter, 'session-only');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pumpAndSettle();
+    expect(browser.closed, isTrue);
+    expect(find.text('session-only'), findsNothing);
+    expect(filter, findsNothing);
+    expect(tester.takeException(), isNull);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
+  testWidgets('partial warning survives a filter miss and same-level reload', (
+    tester,
+  ) async {
+    final browser = _Browser()
+      ..stores = const PbsRows(
+        items: ['lab-vault', 'other-vault'],
+        malformed: 1,
+      );
+    await _mount(tester, browser);
+    await _fill(tester);
+    await tester.pumpAndSettle();
+    final filter = find.byKey(const Key('pbs-filter'));
+    await _bring(tester, filter, 'pbs-stores');
+    await tester.enterText(filter, 'future');
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Some response rows were omitted'),
+      findsOneWidget,
+    );
+    expect(find.text('No matches in the loaded results.'), findsOneWidget);
+    expect(browser.calls, ['open']);
+
+    browser.stores = const PbsRows(items: ['future-vault']);
+    final reload = find.byKey(const Key('pbs-reload'));
+    await tester.scrollUntilVisible(
+      reload.hitTestable(),
+      -160,
+      scrollable: _scroll('pbs-stores'),
+    );
+    await tester.tap(reload);
+    await tester.pumpAndSettle();
+    expect(browser.calls, ['open', 'open']);
+    expect(tester.widget<TextField>(filter).controller!.text, 'future');
+    expect(find.text('future-vault'), findsOneWidget);
+    expect(
+      find.textContaining('Some response rows were omitted'),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
   });
 
