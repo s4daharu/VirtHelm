@@ -1878,6 +1878,54 @@ void main() {
   );
 
   test(
+    'node history ignores late data and 401s after network recovery',
+    () async {
+      for (final stale401 in [false, true]) {
+        final (controller, gateway) = await _auditController();
+        final profileId = controller.active!.id;
+        final generation = controller.connectionGeneration;
+        final node = controller.inventory!.nodes.first;
+        ReadConnectionSession? scope() => controller.nodeHistorySession(
+          profileId: profileId,
+          generation: generation,
+          node: node.name,
+        );
+        Future<NodeMetricSeries?> load() => controller.inspectNodeMetrics(
+          profileId: profileId,
+          generation: generation,
+          node: node,
+          timeframe: NodeMetricTimeframe.day,
+        );
+        final before = scope();
+        expect(before, isNotNull);
+        final pending = Completer<NodeMetricSeries>();
+        gateway.nodeMetricGate = pending;
+        final old = load();
+        expect(gateway.nodeMetricCalls, 1);
+        controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+        expect(scope(), isNull);
+        controller.setDeviceNetworkState(DeviceNetworkState.available);
+        await controller.refresh();
+        expect(scope(), isNotNull);
+        expect(scope(), isNot(before));
+        if (stale401) {
+          pending.completeError(
+            const PveFailure('Old token rejection', status: 401),
+          );
+        } else {
+          pending.complete(gateway.nodeMetricResult);
+        }
+        expect(await old, isNull);
+        expect(controller.isInventoryWriteSafe, isTrue);
+        gateway.nodeMetricGate = null;
+        expect(await load(), same(gateway.nodeMetricResult));
+        expect(gateway.nodeMetricCalls, 2);
+        expect(gateway.submissions, 0);
+      }
+    },
+  );
+
+  test(
     'storage capacity inspection is read-only and session isolated',
     () async {
       final prefs = await SharedPreferences.getInstance();

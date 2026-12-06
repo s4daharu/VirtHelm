@@ -49,6 +49,65 @@ class _NodePageState extends State<NodePage> {
   bool comparisonLoading = false;
   String? comparisonError;
 
+  ReadConnectionSession? _historySession;
+  int _historyEpoch = 0;
+
+  ReadConnectionSession? get _currentHistorySession =>
+      widget.controller.nodeHistorySession(
+        profileId: widget.profileId,
+        generation: widget.generation,
+        node: widget.node.name,
+      );
+
+  bool get _hasHistorySession =>
+      _historySession != null && _historySession == _currentHistorySession;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_checkHistoryScope);
+  }
+
+  @override
+  void didUpdateWidget(covariant NodePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_checkHistoryScope);
+      widget.controller.addListener(_checkHistoryScope);
+    }
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.profileId != widget.profileId ||
+        oldWidget.generation != widget.generation ||
+        oldWidget.node.name != widget.node.name) {
+      _clearHistory();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_checkHistoryScope);
+    super.dispose();
+  }
+
+  void _clearHistory() {
+    _historySession = null;
+    _historyEpoch++;
+    loadingMetrics = false;
+    metricSeries = null;
+    metricError = null;
+    comparisonLoading = false;
+    comparisonPeer = null;
+    comparisonSeries = null;
+    comparisonInventory = null;
+    comparisonError = null;
+  }
+
+  void _checkHistoryScope() {
+    if (_historySession != null && !_hasHistorySession) {
+      setState(_clearHistory);
+    }
+  }
+
   bool get _currentSession =>
       widget.controller.active?.id == widget.profileId &&
       widget.controller.connectionGeneration == widget.generation;
@@ -65,13 +124,17 @@ class _NodePageState extends State<NodePage> {
 
   Future<void> loadMetrics() async {
     final node = currentNode();
+    final session = _currentHistorySession;
     if (loadingMetrics ||
         comparisonLoading ||
-        !_currentSession ||
+        session == null ||
         node == null) {
       return;
     }
+    final epoch = _historyEpoch;
+    bool current() => mounted && _historyEpoch == epoch && _hasHistorySession;
     setState(() {
+      _historySession = session;
       loadingMetrics = true;
       metricError = null;
       comparisonSeries = null;
@@ -85,28 +148,28 @@ class _NodePageState extends State<NodePage> {
         node: node,
         timeframe: metricTimeframe,
       );
-      if (!mounted || !_currentSession || currentNode() == null) return;
+      if (!current()) return;
       setState(() {
         metricSeries = result;
         if (result == null) {
           metricError =
-              'Node performance data is no longer current. Refresh and reopen this node.';
+              'Node performance data is no longer current. Refresh and try again.';
         }
       });
     } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() {
         metricSeries = null;
         metricError = error.message;
       });
     } catch (_) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() {
         metricSeries = null;
         metricError = 'Could not load node performance history.';
       });
     } finally {
-      if (mounted && _currentSession) {
+      if (current()) {
         setState(() => loadingMetrics = false);
       }
     }
@@ -126,7 +189,7 @@ class _NodePageState extends State<NodePage> {
   }
 
   bool get _comparisonTrusted =>
-      _currentSession &&
+      _hasHistorySession &&
       widget.controller.isInventoryFresh &&
       widget.controller.inventoryWarning == null &&
       !widget.controller.refreshing &&
@@ -167,7 +230,8 @@ class _NodePageState extends State<NodePage> {
     final timeframe = metricTimeframe;
     final inventory = widget.controller.inventory;
     final peers = _comparisonPeers().where((node) => node.name == peerName);
-    if (loadingMetrics ||
+    if (!_hasHistorySession ||
+        loadingMetrics ||
         comparisonLoading ||
         primary == null ||
         peers.length != 1 ||
@@ -178,6 +242,8 @@ class _NodePageState extends State<NodePage> {
         )) {
       return;
     }
+    final epoch = _historyEpoch;
+    bool current() => mounted && _historyEpoch == epoch && _hasHistorySession;
     setState(() {
       comparisonLoading = true;
       comparisonSeries = null;
@@ -191,7 +257,7 @@ class _NodePageState extends State<NodePage> {
         node: peers.single,
         timeframe: timeframe,
       );
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       final stillEligible = _comparisonPeers().any(
         (node) => node.name == peerName,
       );
@@ -209,13 +275,13 @@ class _NodePageState extends State<NodePage> {
         }
       });
     } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() => comparisonError = error.message);
     } catch (_) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() => comparisonError = 'Could not load peer node history.');
     } finally {
-      if (mounted && _currentSession) {
+      if (current()) {
         setState(() => comparisonLoading = false);
       }
     }
@@ -691,11 +757,16 @@ class _NodePageState extends State<NodePage> {
         ],
       );
     }
-    final series = metricSeries;
+    final session = _currentHistorySession;
+    final series = _hasHistorySession ? metricSeries : null;
+    final epoch = _historyEpoch;
     final tableScope = (
       changes: widget.controller,
       isCurrent: () =>
-          mounted && currentNode() != null && identical(metricSeries, series),
+          mounted &&
+          _historyEpoch == epoch &&
+          _hasHistorySession &&
+          identical(metricSeries, series),
     );
     final points = series?.points ?? const <NodeMetricPoint>[];
     final cpuPoints = points
@@ -742,36 +813,38 @@ class _NodePageState extends State<NodePage> {
         Align(
           alignment: Alignment.centerLeft,
           child: FilledButton.tonalIcon(
-            onPressed: loadingMetrics || comparisonLoading ? null : loadMetrics,
+            onPressed: session == null || loadingMetrics || comparisonLoading
+                ? null
+                : loadMetrics,
             icon: loadingMetrics
                 ? const SizedBox.square(
                     dimension: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.show_chart_rounded),
-            label: Text(
-              metricSeries == null ? 'Load history' : 'Refresh history',
-            ),
+            label: Text(series == null ? 'Load history' : 'Refresh history'),
           ),
         ),
-        if (metricError != null) ...[
+        if (session == null)
+          const Text('Reconnect or refresh the overview to load history.'),
+        if (_hasHistorySession && metricError != null) ...[
           const SizedBox(height: 10),
           Text(
             metricError!,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         ],
-        if (metricSeries != null) ...[
+        if (series != null) ...[
           const SizedBox(height: 10),
           Text(
-            '${metricSeries!.points.length} usable samples'
-            '${metricSeries!.malformedRecords > 0 ? ' • ${metricSeries!.malformedRecords} malformed ignored' : ''}'
-            '${metricSeries!.truncated ? ' • response truncated locally' : ''}',
+            '${series.points.length} usable samples'
+            '${series.malformedRecords > 0 ? ' • ${series.malformedRecords} malformed ignored' : ''}'
+            '${series.truncated ? ' • response truncated locally' : ''}',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           if (_comparisonPeers().isNotEmpty || comparisonPeer != null) ...[
             const SizedBox(height: 8),
-            _comparisonCard(metricSeries!),
+            _comparisonCard(series),
           ],
           const SizedBox(height: 8),
           SparklineCard(

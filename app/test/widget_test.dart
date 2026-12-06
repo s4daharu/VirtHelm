@@ -336,6 +336,28 @@ class _NodeMetricController extends AppController {
 
   final List<NodeMetricTimeframe> requestedTimeframes = [];
 
+  final Object _testConfiguration = Object();
+
+  @override
+  ReadConnectionSession? nodeHistorySession({
+    required String profileId,
+    required int generation,
+    required String node,
+  }) {
+    if (active?.id != profileId ||
+        generation != connectionGeneration ||
+        inventory?.nodes.where((row) => row.name == node).length != 1) {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      generation: generation,
+      networkEpoch: 0,
+      authEpoch: 0,
+      configuration: _testConfiguration,
+    );
+  }
+
   @override
   Future<NodeMetricSeries?> inspectNodeMetrics({
     required String profileId,

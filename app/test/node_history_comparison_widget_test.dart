@@ -24,6 +24,38 @@ class _Controller extends AppController {
   final reads = <String>[];
   Completer<NodeMetricSeries?>? pending;
 
+  bool readAvailable = true;
+  int readEpoch = 0;
+
+  void changeReadAccess(bool available) {
+    readAvailable = available;
+    readEpoch++;
+    notifyListeners();
+  }
+
+  final Object _testConfiguration = Object();
+
+  @override
+  ReadConnectionSession? nodeHistorySession({
+    required String profileId,
+    required int generation,
+    required String node,
+  }) {
+    if (active?.id != profileId ||
+        generation != connectionGeneration ||
+        inventory?.nodes.where((row) => row.name == node).length != 1 ||
+        !readAvailable) {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      generation: generation,
+      networkEpoch: readEpoch,
+      authEpoch: 0,
+      configuration: _testConfiguration,
+    );
+  }
+
   NodeMetricSeries history(String name) => NodeMetricSeries(
     points: List.generate(
       7,
@@ -213,6 +245,43 @@ void main() {
     expect(find.text('Peer: pve2'), findsNothing);
   });
 
+  testWidgets('node chart and peer response expire on read loss', (
+    tester,
+  ) async {
+    final controller = await open(tester);
+    await selectPeer(tester);
+    final pending = Completer<NodeMetricSeries?>();
+    controller.pending = pending;
+    await tester.tap(find.byKey(const Key('load-node-comparison')));
+    await tester.pump();
+    expect(controller.reads, ['pve1', 'pve2']);
+    controller.changeReadAccess(false);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Reconnect or refresh the overview to load history.'),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('sparkline-table-CPU average')),
+      findsNothing,
+    );
+    expect(find.byKey(const Key('node-comparison-peer')), findsNothing);
+    controller.changeReadAccess(true);
+    await tester.pumpAndSettle();
+    expect(controller.reads, ['pve1', 'pve2']);
+    await tester.tap(find.text('Load history'));
+    await tester.pumpAndSettle();
+    pending.complete(controller.history('pve2'));
+    await tester.pumpAndSettle();
+    expect(controller.reads, ['pve1', 'pve2', 'pve1']);
+    expect(
+      find.byKey(const ValueKey('sparkline-table-CPU average')),
+      findsOneWidget,
+    );
+    expect(find.text('7 matched RRD samples'), findsNothing);
+    expect(find.text('Peer: pve2'), findsNothing);
+  });
+
   testWidgets(
     'node peer search fits large text and expires on inventory change',
     (tester) async {
@@ -252,7 +321,7 @@ void main() {
     },
   );
 
-  testWidgets('open node sample table redacts on connection change', (
+  testWidgets('open node sample table redacts when read access ends', (
     tester,
   ) async {
     final controller = await open(tester);
@@ -263,12 +332,7 @@ void main() {
     await tester.pumpAndSettle();
     final samples = find.byKey(const ValueKey('sparkline-data-CPU average'));
     expect(samples, findsOneWidget);
-    controller.active = const ConnectionProfile(
-      id: 'b',
-      name: 'B',
-      endpoint: 'https://b.example',
-    );
-    controller.notifyListeners();
+    controller.changeReadAccess(false);
     await tester.pumpAndSettle();
     expect(samples, findsNothing);
     expect(find.text('History no longer available'), findsOneWidget);

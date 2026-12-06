@@ -2332,35 +2332,44 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  ReadConnectionSession? nodeHistorySession({
+    required String profileId,
+    required int generation,
+    required String node,
+  }) {
+    final session = _validatedReadSession;
+    if (session == null ||
+        session.profileId != profileId ||
+        session.generation != generation ||
+        inventory?.nodes.where((item) => item.name == node).take(2).length !=
+            1) {
+      return null;
+    }
+    return session;
+  }
+
   Future<NodeMetricSeries?> inspectNodeMetrics({
     required String profileId,
     required int generation,
     required Node node,
     required NodeMetricTimeframe timeframe,
   }) async {
+    ReadConnectionSession? scope() => nodeHistorySession(
+      profileId: profileId,
+      generation: generation,
+      node: node.name,
+    );
+    final session = scope();
     final gateway = _gateway;
-    bool current() =>
-        !_disposed && generation == _generation && active?.id == profileId;
-    Node? currentNode() {
-      final matches = inventory?.nodes.where((item) => item.name == node.name);
-      if (matches == null || matches.length != 1) return null;
-      return matches.single;
-    }
-
-    if (!current() ||
-        gateway == null ||
-        deviceNetworkState == DeviceNetworkState.unavailable) {
-      return null;
-    }
-    final target = currentNode();
-    if (target == null) return null;
+    if (session == null || gateway == null) return null;
+    bool current() => identical(gateway, _gateway) && scope() == session;
 
     try {
-      final result = await gateway.nodeMetrics(target.name, timeframe);
-      if (!current() || currentNode() == null) return null;
-      return result;
+      final result = await gateway.nodeMetrics(node.name, timeframe);
+      return current() ? result : null;
     } on PveFailure catch (error) {
-      if (error.status == 401 && current()) {
+      if (!current()) return null;
+      if (error.status == 401) {
         await _recordAuthenticatedReadLoss(generation, error.message);
       }
       rethrow;
