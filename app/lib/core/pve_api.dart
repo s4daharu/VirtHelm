@@ -1084,20 +1084,29 @@ class DioPveGateway
     }
 
     const archiveLimit = 500;
-    final archives = <GuestBackupArchive>[];
+    final byVolume = <String, GuestBackupArchive>{};
+    final seen = <String>{};
     var ignored = 0;
     for (final row in raw.take(archiveLimit)) {
-      if (row is! Map) {
+      final volume = row is Map ? asText(row['volid'])?.trim() : null;
+      if (row is! Map ||
+          volume == null ||
+          volume.isEmpty ||
+          volume.length > 512) {
         ignored++;
         continue;
       }
+      // Claim the volume before parsing other fields so a malformed peer
+      // cannot make the retained archive appear uniquely identified.
+      if (!seen.add(volume)) {
+        ignored += byVolume.remove(volume) == null ? 1 : 2;
+        continue;
+      }
       try {
-        archives.add(
-          GuestBackupArchive.fromApi(
-            Map<String, dynamic>.from(row),
-            guest: guest,
-            storage: normalizedStorage,
-          ),
+        byVolume[volume] = GuestBackupArchive.fromApi(
+          Map<String, dynamic>.from(row),
+          guest: guest,
+          storage: normalizedStorage,
         );
       } on FormatException {
         ignored++;
@@ -1106,6 +1115,7 @@ class DioPveGateway
       }
     }
 
+    final archives = byVolume.values.toList();
     archives.sort((a, b) {
       final aTime = a.createdAt;
       final bTime = b.createdAt;

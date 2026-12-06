@@ -7207,6 +7207,28 @@ void main() {
     },
   );
 
+  test(
+    'restore planning cannot confirm an archive in a truncated read',
+    () async {
+      final (controller, gateway) = await _auditController();
+      final archive = gateway.backupArchiveResult.archives.single;
+      gateway.backupArchiveResult = GuestBackupArchiveInventory(
+        storage: archive.storage,
+        archives: [archive],
+        truncated: true,
+      );
+      final result = await _auditRestorePlan(controller, gateway);
+      expect(result?.sourceArchiveVisible, isFalse);
+      expect(result?.preflightComplete, isFalse);
+      expect(
+        result?.blockers,
+        contains(contains('truncated fresh archive response')),
+      );
+      expect(gateway.submissions, 0);
+      expect(gateway.backupSubmissions, 0);
+    },
+  );
+
   test('restore plan preflight blocks an occupied target VMID', () async {
     final prefs = await SharedPreferences.getInstance();
     late _Gateway gateway;

@@ -1585,7 +1585,10 @@ class AppController extends ChangeNotifier {
           item.kind == archive.kind &&
           item.vmid == archive.vmid,
     );
-    final sourceArchiveVisible = matchingArchives.length == 1;
+    final sourceArchiveVisible =
+        freshArchives.storage == archive.storage &&
+        !freshArchives.truncated &&
+        matchingArchives.take(2).length == 1;
 
     final storageRead = await authenticatedRead(
       () => gateway.storageOverview([normalized.targetNode]),
@@ -1673,8 +1676,8 @@ class AppController extends ChangeNotifier {
     if (!sourceArchiveVisible) {
       blockers.add(
         freshArchives.truncated
-            ? 'The selected archive could not be confirmed in the truncated fresh archive response.'
-            : 'The selected archive is no longer visible on the source backup storage.',
+            ? 'The selected archive could not be uniquely confirmed in the truncated fresh archive response.'
+            : 'The selected archive could not be uniquely confirmed on the source backup storage.',
       );
     }
     if (!storageRead.complete) {

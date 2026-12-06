@@ -140,6 +140,50 @@ void main() {
     expect(result.archives.last.protected, isTrue);
   });
 
+  test('backup archives omit every copy of an ambiguous volume', () async {
+    const guest = Guest(
+      node: 'pve1',
+      vmid: 101,
+      kind: 'qemu',
+      name: 'Web',
+      status: 'running',
+    );
+    const duplicate = 'backup-a:backup/vm/101/2026-11-11T10:00:00Z';
+    const malformedPeer = 'backup-a:backup/vm/101/2026-11-12T10:00:00Z';
+    const independent = 'backup-a:backup/vm/101/2026-11-10T10:00:00Z';
+    final dio = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            expect(options.method, 'GET');
+            expect(options.queryParameters, {'content': 'backup', 'vmid': 101});
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'data': [
+                    {'volid': duplicate, 'content': 'backup', 'size': 1},
+                    {'volid': duplicate, 'content': 'backup', 'size': 2},
+                    {'volid': malformedPeer, 'content': 'iso'},
+                    {'volid': ' $malformedPeer ', 'content': 'backup'},
+                    {'volid': independent, 'content': 'backup', 'size': 3},
+                  ],
+                },
+              ),
+            );
+          },
+        ),
+      );
+    final gateway = DioPveGateway(profile, credentials, http: dio);
+    addTearDown(gateway.close);
+    final result = await gateway.guestBackupArchives(guest, 'backup-a');
+    expect(result.archives.single.volid, independent);
+    expect(result.latest?.sizeBytes, 3);
+    expect(result.ignoredRecords, 4);
+    expect(result.truncated, isFalse);
+  });
+
   test('LXC PBS-style backup archive identity is accepted', () async {
     const guest = Guest(
       node: 'pve1',
