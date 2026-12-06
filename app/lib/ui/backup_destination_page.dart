@@ -34,7 +34,14 @@ class BackupDestinationPage extends StatelessWidget {
                   report != null &&
                       !controller.refreshing &&
                       job.storage != null
-                  ? () => unawaited(controller.refreshManually())
+                  ? () {
+                      if (controller.inspectBackupDestination(session, job) ==
+                              null ||
+                          controller.refreshing) {
+                        return;
+                      }
+                      unawaited(controller.refreshManually());
+                    }
                   : null,
               icon: const Icon(Icons.refresh_rounded),
             ),
@@ -53,7 +60,7 @@ class BackupDestinationPage extends StatelessWidget {
               if (report == null)
                 const MessageCard(
                   text:
-                      'The connection changed. Reopen this job from Backup schedules.',
+                      'Reopen this job from Backup schedules to see current details.',
                 )
               else ...[
                 Text(job.id, style: Theme.of(context).textTheme.titleMedium),

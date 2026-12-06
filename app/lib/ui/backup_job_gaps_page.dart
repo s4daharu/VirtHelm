@@ -134,7 +134,7 @@ class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
                       if (!current)
                         const MessageCard(
                           text:
-                              'The connection changed. Reopen this report from Backup schedules.',
+                              'Reopen this report from Backup schedules to see current details.',
                         )
                       else if (_loading)
                         const LinearProgressIndicator(

@@ -91,11 +91,8 @@ typedef GuestFirewallScope = GuestConfigObservation;
 typedef GuestSnapshotScope = GuestConfigObservation;
 
 typedef BackupScheduleSession = ({
-  String profileId,
-  int generation,
-  int networkEpoch,
-  int authEpoch,
-  Object configuration,
+  ReadConnectionSession connection,
+  int foregroundEpoch,
 });
 
 final class GuestBackupScanScope {
@@ -1068,26 +1065,13 @@ class AppController extends ChangeNotifier {
   }
 
   BackupScheduleSession? get backupScheduleSession {
-    final profileId = active?.id;
-    final configuration = _offlineCacheScope;
-    if (_disposed ||
-        !_gatewayValidated ||
-        _requiresRecovery ||
-        _gateway is! BackupScheduleGateway ||
-        deviceNetworkState == DeviceNetworkState.unavailable ||
-        message != null ||
-        profileId == null ||
-        configuration == null ||
-        !identical(configuration, repository.offlineCacheScope(profileId))) {
+    if (!_foreground || _gateway is! BackupScheduleGateway || message != null) {
       return null;
     }
-    return (
-      profileId: profileId,
-      generation: _generation,
-      networkEpoch: _networkEpoch,
-      authEpoch: _offlineAuthEpoch,
-      configuration: configuration,
-    );
+    final connection = _validatedReadSession;
+    return connection == null
+        ? null
+        : (connection: connection, foregroundEpoch: _foregroundEpoch);
   }
 
   Future<BackupScheduleInventory?> inspectBackupSchedules(
@@ -1120,7 +1104,10 @@ class AppController extends ChangeNotifier {
     } on PveFailure catch (failure) {
       if (backupScheduleSession != session) return null;
       if (failure.status == 401) {
-        await _recordAuthenticatedReadLoss(session.generation, failure.message);
+        await _recordAuthenticatedReadLoss(
+          session.connection.generation,
+          failure.message,
+        );
         return null;
       }
       rethrow;

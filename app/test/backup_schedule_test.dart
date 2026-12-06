@@ -526,6 +526,38 @@ void main() {
     },
   );
 
+  test('a late schedule denial cannot invalidate a resumed session', () async {
+    final late = Completer<(int, Object?)>();
+    var calls = 0;
+    final controller = await openController(() {
+      calls++;
+      return calls == 1 ? late.future : (200, [_job]);
+    });
+    final old = controller.backupScheduleSession!;
+    final pending = controller.inspectBackupSchedules(old);
+    expect(calls, 1);
+    controller.setForeground(false);
+    expect(controller.backupScheduleSession, isNull);
+    expect(await controller.inspectBackupSchedules(old), isNull);
+    controller.setForeground(true);
+    final resumed = controller.backupScheduleSession;
+    expect(resumed, isNotNull);
+    expect(resumed, isNot(old));
+    expect(calls, 1);
+
+    late.complete((401, null));
+    expect(await pending, isNull);
+    expect(controller.backupScheduleSession, resumed);
+    expect(await controller.inspectBackupSchedules(old), isNull);
+    expect(calls, 1);
+    expect(
+      (await controller.inspectBackupSchedules(resumed!))?.rows.single.id,
+      'nightly-job',
+    );
+    expect(calls, 2);
+    controller.setForeground(false);
+  });
+
   test(
     'an old storage reply cannot become a current destination observation',
     () async {
@@ -643,6 +675,55 @@ void main() {
       controller.setForeground(false);
     },
   );
+
+  testWidgets('loaded schedules stay hidden after resume until reopened', (
+    tester,
+  ) async {
+    var calls = 0;
+    final controller = await openController(() {
+      calls++;
+      return (200, [_job]);
+    });
+    await tester.pumpWidget(shell(controller));
+    await tapLauncher(tester);
+    await tester.pumpAndSettle();
+    await scrollReport(
+      tester,
+      'backup-schedule-list',
+      find.text('nightly-job'),
+    );
+    expect(find.text('nightly-job'), findsOneWidget);
+    final reload = tester
+        .widget<IconButton>(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is IconButton &&
+                widget.tooltip == 'Reload backup schedules',
+          ),
+        )
+        .onPressed!;
+    controller.setForeground(false);
+    await tester.pumpAndSettle();
+    expect(find.text('nightly-job'), findsNothing);
+    controller.setForeground(true);
+    await tester.pumpAndSettle();
+    reload();
+    await tester.pumpAndSettle();
+    expect(find.text('nightly-job'), findsNothing);
+    expect(calls, 1);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tapLauncher(tester);
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+    await scrollReport(
+      tester,
+      'backup-schedule-list',
+      find.text('nightly-job'),
+    );
+    expect(find.text('nightly-job'), findsOneWidget);
+    controller.setForeground(false);
+  });
 
   testWidgets(
     'schedule denial is not an empty list, and late results stay hidden',
@@ -839,6 +920,15 @@ void main() {
       expect(find.text('node-b'), findsNothing);
       expect(tester.takeException(), isNull);
 
+      final staleRefresh = tester
+          .widget<IconButton>(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is IconButton &&
+                  widget.tooltip == 'Refresh storage inventory',
+            ),
+          )
+          .onPressed!;
       await tester.tap(find.byTooltip('Refresh storage inventory'));
       await tester.pumpAndSettle();
       expect(reads, 2);
@@ -856,10 +946,19 @@ void main() {
       );
       expect(controller.storages.length, 2);
 
-      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      controller.setForeground(false);
       await tester.pumpAndSettle();
+      staleRefresh();
+      expect(reads, 2);
+      controller.setForeground(true);
+      await tester.pumpAndSettle();
+      final readsAfterResume = reads;
+      staleRefresh();
+      await tester.pumpAndSettle();
+      expect(reads, readsAfterResume);
       expect(find.text('nightly-job'), findsNothing);
       expect(find.textContaining('Reopen this job'), findsOneWidget);
+      expect(find.text('Storage active'), findsNothing);
       controller.setForeground(false);
     },
   );
