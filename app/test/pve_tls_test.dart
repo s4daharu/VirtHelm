@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/pve_api.dart';
@@ -143,4 +144,143 @@ void main() {
       expect(dio.options.followRedirects, isFalse);
     },
   );
+  test(
+    'strict TLS independently checks CA trust and the requested hostname',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'virthelm-trusted-tls-test-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+
+      await _openssl(directory, [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-days',
+        '1',
+        '-subj',
+        '/CN=VirtHelm local test CA',
+        '-addext',
+        'basicConstraints=critical,CA:TRUE',
+        '-addext',
+        'keyUsage=critical,keyCertSign',
+        '-keyout',
+        'ca.key',
+        '-out',
+        'ca.pem',
+      ]);
+      await _openssl(directory, [
+        'req',
+        '-new',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-subj',
+        '/CN=localhost',
+        '-keyout',
+        'server.key',
+        '-out',
+        'server.csr',
+      ]);
+      await File('${directory.path}/server.ext').writeAsString(
+        'basicConstraints=critical,CA:FALSE\n'
+        'keyUsage=critical,digitalSignature,keyEncipherment\n'
+        'extendedKeyUsage=serverAuth\n'
+        'subjectAltName=DNS:localhost\n',
+      );
+      await _openssl(directory, [
+        'x509',
+        '-req',
+        '-days',
+        '1',
+        '-in',
+        'server.csr',
+        '-CA',
+        'ca.pem',
+        '-CAkey',
+        'ca.key',
+        '-CAcreateserial',
+        '-extfile',
+        'server.ext',
+        '-out',
+        'server.pem',
+      ]);
+
+      final server = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        SecurityContext()
+          ..useCertificateChain('${directory.path}/server.pem')
+          ..usePrivateKey('${directory.path}/server.key'),
+      );
+      addTearDown(() => server.close(force: true));
+      final requests = <(String, String?)>[];
+      server.listen((request) {
+        requests.add((
+          request.uri.path,
+          request.headers.value(HttpHeaders.authorizationHeader),
+        ));
+        request.response.headers.contentType = ContentType.json;
+        request.response.write('{"data":{"version":"test"}}');
+        request.response.close();
+      });
+
+      const credentials = ApiCredentials(
+        tokenId: 'test@pve!test',
+        secret: 'test-only',
+      );
+      final trustedRoots = SecurityContext(withTrustedRoots: false)
+        ..setTrustedCertificates('${directory.path}/ca.pem');
+      final retryWaits = <Duration>[];
+
+      DioPveGateway gateway(String host, {SecurityContext? roots}) {
+        final dio = Dio();
+        if (roots != null) {
+          dio.httpClientAdapter = IOHttpClientAdapter(
+            createHttpClient: () => HttpClient(context: roots),
+          );
+        }
+        final gateway = DioPveGateway(
+          ConnectionProfile.create(
+            name: 'Strict',
+            address: 'https://$host:${server.port}',
+          ),
+          credentials,
+          http: dio,
+          retryWait: (wait) async => retryWaits.add(wait),
+        );
+        addTearDown(gateway.close);
+        return gateway;
+      }
+
+      final certificateFailure = throwsA(
+        isA<PveFailure>().having(
+          (error) => error.message,
+          'message',
+          contains('TLS certificate validation failed'),
+        ),
+      );
+      await expectLater(gateway('localhost').version(), certificateFailure);
+      await expectLater(
+        gateway('127.0.0.1', roots: trustedRoots).version(),
+        certificateFailure,
+      );
+      expect(requests, isEmpty);
+      expect(retryWaits, isEmpty);
+
+      expect(await gateway('localhost', roots: trustedRoots).version(), 'test');
+      expect(requests, [('/api2/json/version', credentials.header)]);
+    },
+  );
+}
+
+Future<void> _openssl(Directory directory, List<String> arguments) async {
+  final result = await Process.run(
+    'openssl',
+    arguments,
+    workingDirectory: directory.path,
+  );
+  expect(result.exitCode, 0, reason: 'OpenSSL fixture: ${result.stderr}');
 }

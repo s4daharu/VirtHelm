@@ -36,6 +36,11 @@ remain acceptance gates.
 For API-token profiles, AC-01 follows [TLS option](40-profile-tls-option.md). Future certificate-change enrollment and console policies remain separately gated.
 **AC-01** Connection refuses invalid TLS/hostname by default; an explicitly confirmed, saved, exact-origin per-profile exception requires persistent warnings. No global bypass or silent fallback is allowed. **AC-02** Token and ticket scoped by profile; switching under 500ms race cannot act on previous site. **AC-03** Correct QEMU/LXC guest identity, VMID, unit conversions and source timestamps. **AC-04** HTTP success with UPID never prematurely shown as task success. **AC-05** Unknown write (timeout/process death) is never auto-retried; user is directed to confirm server-side state. **AC-06** Power action when guest changed node/status triggers revalidation and explicit confirmation. **AC-07** Bulk preflight gives per-guest results and cannot submit unauthorized/unknown targets. **AC-08** Snapshot rollback/delete and backup restore require named target and data-loss warning; no false recoverability claims. **AC-09** Console only through tested ticket/MFA, WebSocket secure origin and reauthentication; token-only mode unavailable. **AC-10** Alert resolved requires valid fresh data, not failed poll. **AC-11** Android background check clearly describes inexact intervals and power constraints. **AC-12** No secret on disk backups, screenshots, log output, redirect URLs, exports or lock-screen alerts. **AC-13** R3/R4 controls behave safely when cluster is not quorate. **AC-14** PVE/PBS/PDM same identifier never mixes origin. **AC-15** 200 guest fixtures remain responsive on agreed midrange Android phone.
 
+The [strict TLS loopback suite](228-validation-strict-tls.md) covers
+AC-01's separate trust and hostname failures in desktop Flutter. Physical
+Android trust-store settings, certificate lifetime and security review remain
+open.
+
 The [synthetic inventory acceptance suite](201-validation-synthetic-inventory-acceptance.md) exercises the API-token part of AC-02 and identity, units and timestamps in AC-03 without a server. Ticket isolation and live contract/ACL gates remain open.
 
 The [socket-free cross-service suite](206-validation-cross-service-isolation.md) covers the PVE/PBS gateway portion of AC-14. It does not validate live co-hosted services or PDM.
