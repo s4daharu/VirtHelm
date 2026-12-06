@@ -142,6 +142,9 @@ class ForegroundThresholdAlertEngine {
     _pending.clear();
   }
 
+  /// A gap invalidates consecutive-sample evidence but not active incidents.
+  void interruptSamples() => _pending.clear();
+
   void reconcileRules(Iterable<ForegroundThresholdAlertRule> rules) {
     final enabledIds = <String>{
       for (final rule in rules)

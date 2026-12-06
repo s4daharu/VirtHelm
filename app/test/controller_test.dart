@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:virthelm/core/alert_rules.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/app_preferences.dart';
 import 'package:virthelm/core/ceph_inventory.dart';
@@ -1109,10 +1110,143 @@ Future<void> _selectNodeInspector(WidgetTester tester, String key) async {
   await tester.pumpAndSettle();
 }
 
+class _ForegroundAlertGateway extends _Gateway {
+  _ForegroundAlertGateway(this.clock);
+
+  final DateTime Function() clock;
+  double cpu = 0.95;
+  bool failInventory = false;
+  Completer<void>? storageStarted;
+  Completer<void>? releaseStorage;
+
+  @override
+  Future<Inventory> inventory() async {
+    if (failInventory) throw const PveFailure('Fixture inventory unavailable.');
+    return Inventory.fromResources([
+      {'type': 'node', 'node': 'pve1', 'cpu': cpu, 'status': 'online'},
+    ], fetchedAt: clock());
+  }
+
+  @override
+  Future<ReadCollection<StoragePool>> storageOverview(
+    List<String> nodes,
+  ) async {
+    final gate = releaseStorage;
+    if (gate != null) {
+      storageStarted?.complete();
+      await gate.future;
+    }
+    return ReadCollection(values: const []);
+  }
+}
+
+Future<(AppController, _ForegroundAlertGateway)> _alertFixture(
+  DateTime Function() clock, {
+  int consecutiveSamples = 1,
+}) async {
+  final prefs = await SharedPreferences.getInstance();
+  final repo = ProfileRepository(prefs, _Vault());
+  final profile = ConnectionProfile.create(
+    name: 'Lab',
+    address: 'https://pve.invalid',
+  );
+  await repo.save(
+    profile,
+    const ApiCredentials(tokenId: 'fixture@pve!app', secret: 'synthetic'),
+  );
+  await repo.saveThresholdAlertRule(
+    profile.id,
+    ForegroundThresholdAlertRule(
+      id: 'node-load',
+      metric: ForegroundThresholdMetric.nodeCpu,
+      node: 'pve1',
+      displayName: 'PVE node',
+      thresholdPercent: 80,
+      severity: ForegroundAlertSeverity.warning,
+      consecutiveSamples: consecutiveSamples,
+    ),
+  );
+  final gateway = _ForegroundAlertGateway(clock);
+  final controller = AppController(
+    repository: repo,
+    gatewayFactory: (_, _) => gateway,
+    inventoryClock: clock,
+  );
+  addTearDown(controller.dispose);
+  await controller.activate(profile);
+  return (controller, gateway);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  for (final background in [false, true]) {
+    final failure = background ? 'foreground changed' : 'sample expired';
+    test(
+      'foreground alert cannot clear after $failure during refresh',
+      () async {
+        var now = DateTime.utc(2026, 12, 6);
+        final (controller, gateway) = await _alertFixture(() => now);
+        Iterable<String> ruleKeys() => controller.incidents
+            .map((incident) => incident.key)
+            .where((key) => key.startsWith('rule:'));
+        expect(ruleKeys(), ['rule:node-load']);
+
+        gateway
+          ..cpu = 0.2
+          ..storageStarted = Completer<void>()
+          ..releaseStorage = Completer<void>();
+        now = now.add(const Duration(seconds: 10));
+        final delayed = controller.refresh();
+        await gateway.storageStarted!.future;
+        if (background) {
+          controller.setForeground(false);
+          controller.setForeground(true);
+        } else {
+          now = now.add(const Duration(minutes: 3));
+        }
+        gateway.releaseStorage!.complete();
+        await delayed;
+        expect(ruleKeys(), ['rule:node-load']);
+        expect(controller.earlierIncidentTriage, isEmpty);
+
+        gateway.releaseStorage = null;
+        now = now.add(const Duration(seconds: 10));
+        await controller.refresh();
+        expect(ruleKeys(), isEmpty);
+        expect(
+          controller.earlierIncidentTriage.single.incident.key,
+          'rule:node-load',
+        );
+      },
+    );
+  }
+
+  test('failed foreground inventory breaks threshold confirmation', () async {
+    var now = DateTime.utc(2026, 12, 6);
+    final (controller, gateway) = await _alertFixture(
+      () => now,
+      consecutiveSamples: 2,
+    );
+    bool hasRule() => controller.incidents.any(
+      (incident) => incident.key == 'rule:node-load',
+    );
+    expect(hasRule(), isFalse);
+
+    gateway.failInventory = true;
+    now = now.add(const Duration(seconds: 30));
+    await controller.refresh();
+    gateway.failInventory = false;
+    now = now.add(const Duration(seconds: 30));
+    await controller.refresh();
+    expect(hasRule(), isFalse);
+
+    now = now.add(const Duration(seconds: 30));
+    await controller.refresh();
+    expect(hasRule(), isTrue);
+  });
 
   for (final status in [400, 403, 503]) {
     test(

@@ -2912,6 +2912,7 @@ class AppController extends ChangeNotifier {
     if (_disposed || generation != _generation) return;
     final profileId = active?.id;
     _offlineAuthEpoch++;
+    _thresholdAlertEngine.interruptSamples();
     _authRejectedGeneration = generation;
     if (_gatewayValidated || serverTasks.isNotEmpty) {
       serverTaskMessage = _staleTaskHistory;
@@ -3434,6 +3435,9 @@ class AppController extends ChangeNotifier {
     final generation = _generation;
     final networkEpoch = _networkEpoch;
     final authEpoch = _offlineAuthEpoch;
+    final foregroundEpoch = _foregroundEpoch;
+    bool canUseForegroundEvidence() =>
+        _foreground && foregroundEpoch == _foregroundEpoch && isInventoryFresh;
     final profileId = active?.id;
     refreshing = true;
     _notify();
@@ -3468,13 +3472,17 @@ class AppController extends ChangeNotifier {
           _disposed) {
         return;
       }
-      _evaluateThresholdAlerts();
       // Do not turn a network-presence hint into authorization. A completed
       // clean authenticated read is the only way to restore live writes.
       if (message == null &&
           deviceNetworkState != DeviceNetworkState.unavailable) {
         _requiresRecovery = false;
         _authRejectedGeneration = null;
+      }
+      if (canUseForegroundEvidence()) {
+        _evaluateThresholdAlerts();
+      } else {
+        _thresholdAlertEngine.interruptSamples();
       }
       // Bind both writes to the same authenticated observation, including
       // when waiting for the counts write yields to a connection change.
@@ -3517,7 +3525,7 @@ class AppController extends ChangeNotifier {
           networkEpoch == _networkEpoch &&
           authEpoch == _offlineAuthEpoch &&
           !_disposed &&
-          deviceNetworkState != DeviceNetworkState.unavailable) {
+          canUseForegroundEvidence()) {
         // Only a complete authenticated snapshot can move missing signals
         // into the local earlier-observations timeline. Scheduled evidence is
         // correlated only to incidents that this same unlocked foreground
@@ -3539,7 +3547,7 @@ class AppController extends ChangeNotifier {
             networkEpoch != _networkEpoch ||
             authEpoch != _offlineAuthEpoch ||
             _disposed ||
-            deviceNetworkState == DeviceNetworkState.unavailable) {
+            !canUseForegroundEvidence()) {
           return;
         }
         final currentObserved = incidents;
@@ -3560,10 +3568,12 @@ class AppController extends ChangeNotifier {
       }
     } catch (e) {
       if (generation != _generation ||
+          networkEpoch != _networkEpoch ||
           authEpoch != _offlineAuthEpoch ||
           _disposed) {
         return;
       }
+      _thresholdAlertEngine.interruptSamples();
       message = e is PveFailure ? e.message : 'Unable to refresh inventory.';
       if (e is PveFailure && e.status == 401) {
         await _clearOfflineAfterAuth(generation);
@@ -5547,6 +5557,7 @@ class AppController extends ChangeNotifier {
     if (_disposed || next == deviceNetworkState) return;
     deviceNetworkState = next;
     if (next == DeviceNetworkState.unavailable) {
+      _thresholdAlertEngine.interruptSamples();
       _networkEpoch++;
       _requiresRecovery = true;
       if (_gatewayValidated || serverTasks.isNotEmpty) {
@@ -5602,7 +5613,10 @@ class AppController extends ChangeNotifier {
     if (_disposed) return;
     final changed = visible != _foreground;
     final resumed = visible && changed;
-    if (changed) _foregroundEpoch++;
+    if (changed) {
+      _foregroundEpoch++;
+      if (!visible) _thresholdAlertEngine.interruptSamples();
+    }
     _foreground = visible;
     if (visible) {
       if (resumed) {
