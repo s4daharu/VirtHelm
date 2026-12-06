@@ -2292,40 +2292,54 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Guest? _guestHistoryTarget(Guest guest) {
+    final matches = inventory?.guests
+        .where((item) => item.vmid == guest.vmid)
+        .take(2)
+        .toList();
+    if (matches == null || matches.length != 1) return null;
+    final row = matches.single;
+    return row.node == guest.node && row.kind == guest.kind ? row : null;
+  }
+
+  ReadConnectionSession? guestHistorySession({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    final session = _validatedReadSession;
+    if (session == null ||
+        session.profileId != profileId ||
+        session.generation != generation ||
+        _guestHistoryTarget(guest) == null) {
+      return null;
+    }
+    return session;
+  }
+
   Future<GuestMetricSeries?> inspectGuestMetrics({
     required String profileId,
     required int generation,
     required Guest guest,
     required GuestMetricTimeframe timeframe,
   }) async {
+    ReadConnectionSession? scope() => guestHistorySession(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+    );
+    final session = scope();
     final gateway = _gateway;
-    bool current() =>
-        !_disposed && generation == _generation && active?.id == profileId;
-    Guest? currentGuest() {
-      final matches = inventory?.guests.where(
-        (item) =>
-            item.node == guest.node &&
-            item.kind == guest.kind &&
-            item.vmid == guest.vmid,
-      );
-      if (matches == null || matches.length != 1) return null;
-      return matches.single;
-    }
+    final target = _guestHistoryTarget(guest);
+    if (session == null || gateway == null || target == null) return null;
 
-    if (!current() ||
-        gateway == null ||
-        deviceNetworkState == DeviceNetworkState.unavailable) {
-      return null;
-    }
-    final target = currentGuest();
-    if (target == null) return null;
-
+    bool current() => identical(gateway, _gateway) && scope() == session;
     try {
       final result = await gateway.guestMetrics(target, timeframe);
-      if (!current() || currentGuest() == null) return null;
-      return result;
+      return current() ? result : null;
     } on PveFailure catch (error) {
-      if (error.status == 401 && current()) {
+      if (!current()) return null;
+      if (error.status == 401) {
         await _recordAuthenticatedReadLoss(generation, error.message);
       }
       rethrow;

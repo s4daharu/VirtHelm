@@ -25,6 +25,42 @@ class _Controller extends AppController {
   final readNodes = <String>[];
   Completer<GuestMetricSeries?>? pending;
 
+  bool readAvailable = true;
+  int readEpoch = 0;
+
+  void changeReadAccess(bool available) {
+    readAvailable = available;
+    readEpoch++;
+    notifyListeners();
+  }
+
+  final Object _testConfiguration = Object();
+
+  @override
+  ReadConnectionSession? guestHistorySession({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    final matches = inventory?.guests.where((row) => row.vmid == guest.vmid);
+    if (active?.id != profileId ||
+        generation != connectionGeneration ||
+        matches == null ||
+        matches.length != 1 ||
+        matches.single.node != guest.node ||
+        matches.single.kind != guest.kind ||
+        !readAvailable) {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      generation: generation,
+      networkEpoch: readEpoch,
+      authEpoch: 0,
+      configuration: _testConfiguration,
+    );
+  }
+
   GuestMetricSeries history(int vmid) => GuestMetricSeries(
     points: List.generate(
       7,
@@ -235,6 +271,58 @@ void main() {
     expect(find.text('Guest unavailable'), findsOneWidget);
     expect(find.text('7 matched RRD samples'), findsNothing);
     expect(find.text('CPU 80.0% • memory 60.0%'), findsNothing);
+  });
+
+  testWidgets('guest charts and delayed remote history expire on read loss', (
+    tester,
+  ) async {
+    final controller = await open(tester, crossNode: true);
+    await selectPeer(tester, node: 'pve2');
+    final pending = Completer<GuestMetricSeries?>();
+    controller.pending = pending;
+    await tester.tap(find.byKey(const Key('load-guest-comparison')));
+    await tester.pump();
+    expect(controller.readNodes, ['pve1', 'pve2']);
+    controller.changeReadAccess(false);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Reconnect or refresh the overview to load history.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('guest-metrics-coverage')), findsNothing);
+    expect(find.byKey(const Key('guest-comparison-peer')), findsNothing);
+    controller.changeReadAccess(true);
+    await tester.pumpAndSettle();
+    expect(controller.reads, [101, 102]);
+    await tester.tap(find.text('Load history'));
+    await tester.pumpAndSettle();
+    pending.complete(controller.history(102));
+    await tester.pumpAndSettle();
+    expect(controller.reads, [101, 102, 101]);
+    expect(find.byKey(const Key('guest-metrics-coverage')), findsOneWidget);
+    expect(find.text('7 matched RRD samples'), findsNothing);
+    expect(find.text('CPU 80.0% • memory 60.0%'), findsNothing);
+  });
+
+  testWidgets('open guest sample table redacts when read access ends', (
+    tester,
+  ) async {
+    final controller = await open(tester);
+    final table = find.byKey(const ValueKey('sparkline-table-CPU average'));
+    await tester.ensureVisible(table);
+    await tester.pumpAndSettle();
+    await tester.tap(table);
+    await tester.pumpAndSettle();
+    final samples = find.byKey(const ValueKey('sparkline-data-CPU average'));
+    expect(samples, findsOneWidget);
+    controller.changeReadAccess(false);
+    await tester.pumpAndSettle();
+    expect(samples, findsNothing);
+    expect(find.text('History no longer available'), findsOneWidget);
+    controller.changeReadAccess(true);
+    await tester.pumpAndSettle();
+    expect(samples, findsNothing);
+    expect(controller.reads, [101]);
   });
 
   testWidgets('remote peer read is explicit and identifies both nodes', (

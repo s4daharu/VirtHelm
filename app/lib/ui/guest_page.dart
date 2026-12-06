@@ -75,6 +75,34 @@ class _GuestPageState extends State<GuestPage> {
   bool loadingMetrics = false;
   GuestMetricTimeframe metricTimeframe = GuestMetricTimeframe.hour;
   GuestMetricSeries? metricSeries;
+  ReadConnectionSession? _historySession;
+  int _historyEpoch = 0;
+
+  ReadConnectionSession? get _currentHistorySession =>
+      widget.controller.guestHistorySession(
+        profileId: widget.profileId,
+        generation: widget.generation,
+        guest: widget.guest,
+      );
+
+  bool get _hasHistorySession =>
+      _historySession != null && _historySession == _currentHistorySession;
+
+  void _clearHistory() {
+    _historySession = null;
+    _historyEpoch++;
+    loadingMetrics = false;
+    metricSeries = null;
+    _metricsLoadedAt = null;
+    metricError = null;
+    comparisonLoading = false;
+    comparisonPeer = null;
+    comparisonPeerNode = null;
+    comparisonSeries = null;
+    comparisonInventory = null;
+    comparisonError = null;
+  }
+
   DateTime? _metricsLoadedAt;
   String? metricError;
   int? comparisonPeer;
@@ -116,6 +144,14 @@ class _GuestPageState extends State<GuestPage> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_expireGuestReads);
       widget.controller.addListener(_expireGuestReads);
+    }
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.profileId != widget.profileId ||
+        oldWidget.generation != widget.generation ||
+        oldWidget.guest.vmid != widget.guest.vmid ||
+        oldWidget.guest.node != widget.guest.node ||
+        oldWidget.guest.kind != widget.guest.kind) {
+      _clearHistory();
     }
     _expireGuestReads();
   }
@@ -192,13 +228,17 @@ class _GuestPageState extends State<GuestPage> {
 
   Future<void> loadMetrics() async {
     final guest = currentGuest();
+    final session = _currentHistorySession;
     if (loadingMetrics ||
         comparisonLoading ||
-        !_currentSession ||
+        session == null ||
         guest == null) {
       return;
     }
+    final epoch = _historyEpoch;
+    bool current() => mounted && _historyEpoch == epoch && _hasHistorySession;
     setState(() {
+      _historySession = session;
       loadingMetrics = true;
       metricError = null;
       comparisonSeries = null;
@@ -212,31 +252,31 @@ class _GuestPageState extends State<GuestPage> {
         guest: guest,
         timeframe: metricTimeframe,
       );
-      if (!mounted || currentGuest() == null) return;
+      if (!current()) return;
       setState(() {
         metricSeries = result;
         _metricsLoadedAt = result == null ? null : DateTime.now();
         if (result == null) {
           metricError =
-              'Guest performance data is no longer current. Refresh and reopen this guest.';
+              'Guest performance data is no longer current. Refresh and try again.';
         }
       });
     } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() {
         metricSeries = null;
         _metricsLoadedAt = null;
         metricError = error.message;
       });
     } catch (_) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() {
         metricSeries = null;
         _metricsLoadedAt = null;
         metricError = 'Could not load guest performance history.';
       });
     } finally {
-      if (mounted && _currentSession) {
+      if (current()) {
         setState(() => loadingMetrics = false);
       }
     }
@@ -261,7 +301,7 @@ class _GuestPageState extends State<GuestPage> {
     final controller = widget.controller;
     final inventory = controller.inventory;
     final guest = currentGuest();
-    if (!_currentSession ||
+    if (!_hasHistorySession ||
         !controller.isInventoryFresh ||
         controller.inventoryWarning != null ||
         controller.refreshing ||
@@ -290,7 +330,8 @@ class _GuestPageState extends State<GuestPage> {
     final inventory = widget.controller.inventory;
     final timeframe = metricTimeframe;
     final peers = _comparisonPeers().where(_matchesComparisonPeer);
-    if (loadingMetrics ||
+    if (!_hasHistorySession ||
+        loadingMetrics ||
         comparisonLoading ||
         primary == null ||
         peers.length != 1 ||
@@ -301,6 +342,8 @@ class _GuestPageState extends State<GuestPage> {
         )) {
       return;
     }
+    final epoch = _historyEpoch;
+    bool current() => mounted && _historyEpoch == epoch && _hasHistorySession;
     setState(() {
       comparisonLoading = true;
       comparisonSeries = null;
@@ -314,7 +357,7 @@ class _GuestPageState extends State<GuestPage> {
         guest: peers.single,
         timeframe: timeframe,
       );
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       final stillEligible = _comparisonPeers().any(
         (guest) => guest.vmid == peerVmid && guest.node == peerNode,
       );
@@ -333,13 +376,13 @@ class _GuestPageState extends State<GuestPage> {
         }
       });
     } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() => comparisonError = error.message);
     } catch (_) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() => comparisonError = 'Could not load peer guest history.');
     } finally {
-      if (mounted && _currentSession) {
+      if (current()) {
         setState(() => comparisonLoading = false);
       }
     }
@@ -351,9 +394,11 @@ class _GuestPageState extends State<GuestPage> {
   Future<void> _chooseComparisonPeer(GuestMetricSeries primary) async {
     final inventory = widget.controller.inventory;
     final timeframe = metricTimeframe;
+    final epoch = _historyEpoch;
     bool canChoose() =>
         mounted &&
-        _currentSession &&
+        _hasHistorySession &&
+        _historyEpoch == epoch &&
         !loadingMetrics &&
         !comparisonLoading &&
         identical(widget.controller.inventory, inventory) &&
@@ -534,15 +579,17 @@ class _GuestPageState extends State<GuestPage> {
   void _expireGuestReads() {
     final configScope = _configuration.scope;
     final accessScope = _permissions.scope;
-    if (configScope == null && accessScope == null) return;
+    final clearHistory = _historySession != null && !_hasHistorySession;
+    if (!clearHistory && configScope == null && accessScope == null) return;
     final guest = currentGuest();
     final clearConfig =
         configScope != null && configScope != _currentConfigurationScope(guest);
     final clearPermissions =
         accessScope != null && accessScope != _currentPermissionsScope(guest);
-    if (!clearConfig && !clearPermissions) return;
+    if (!clearHistory && !clearConfig && !clearPermissions) return;
     if (clearConfig) _configurationSearch.clear();
     setState(() {
+      if (clearHistory) _clearHistory();
       if (clearConfig) _configuration.clear();
       if (clearPermissions) {
         _permissions.clear();
@@ -2563,11 +2610,16 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   Widget _metricsTab(Guest? guest) {
-    final series = guest == null ? null : metricSeries;
+    final session = _currentHistorySession;
+    final series = guest != null && _hasHistorySession ? metricSeries : null;
+    final epoch = _historyEpoch;
     final tableScope = (
       changes: widget.controller,
       isCurrent: () =>
-          mounted && currentGuest() != null && identical(metricSeries, series),
+          mounted &&
+          _historyEpoch == epoch &&
+          _hasHistorySession &&
+          identical(metricSeries, series),
     );
     final points = series?.points ?? const <GuestMetricPoint>[];
     final cpuPoints = points
@@ -2614,7 +2666,11 @@ class _GuestPageState extends State<GuestPage> {
         Align(
           alignment: Alignment.centerLeft,
           child: FilledButton.tonalIcon(
-            onPressed: guest == null || loadingMetrics || comparisonLoading
+            onPressed:
+                guest == null ||
+                    session == null ||
+                    loadingMetrics ||
+                    comparisonLoading
                 ? null
                 : loadMetrics,
             icon: loadingMetrics
@@ -2639,7 +2695,11 @@ class _GuestPageState extends State<GuestPage> {
             text: 'This guest is not visible in the current inventory.',
           ),
         ],
-        if (guest != null && metricError != null) ...[
+        if (guest != null && session == null) ...[
+          const SizedBox(height: 10),
+          const Text('Reconnect or refresh the overview to load history.'),
+        ],
+        if (guest != null && _hasHistorySession && metricError != null) ...[
           const SizedBox(height: 10),
           Text(
             metricError!,

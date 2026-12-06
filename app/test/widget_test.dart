@@ -82,6 +82,32 @@ class _GuestMetricController extends AppController {
   final List<GuestMetricTimeframe> requestedTimeframes = [];
   GuestMetricSeries? sampleOverride;
 
+  final Object _testConfiguration = Object();
+
+  @override
+  ReadConnectionSession? guestHistorySession({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    final matches = inventory?.guests.where((row) => row.vmid == guest.vmid);
+    if (active?.id != profileId ||
+        generation != connectionGeneration ||
+        matches == null ||
+        matches.length != 1 ||
+        matches.single.node != guest.node ||
+        matches.single.kind != guest.kind) {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      generation: generation,
+      networkEpoch: 0,
+      authEpoch: 0,
+      configuration: _testConfiguration,
+    );
+  }
+
   @override
   Future<GuestMetricSeries?> inspectGuestMetrics({
     required String profileId,

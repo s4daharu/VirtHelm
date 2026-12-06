@@ -1878,6 +1878,71 @@ void main() {
   );
 
   test(
+    'guest history ignores pre-recovery replies and ambiguous VMIDs',
+    () async {
+      for (final stale401 in [false, true]) {
+        final (controller, gateway) = await _auditController();
+        final profileId = controller.active!.id;
+        final generation = controller.connectionGeneration;
+        final guest = controller.inventory!.guests.first;
+        ReadConnectionSession? scope() => controller.guestHistorySession(
+          profileId: profileId,
+          generation: generation,
+          guest: guest,
+        );
+        Future<GuestMetricSeries?> load() => controller.inspectGuestMetrics(
+          profileId: profileId,
+          generation: generation,
+          guest: guest,
+          timeframe: GuestMetricTimeframe.day,
+        );
+        final before = scope();
+        expect(before, isNotNull);
+        final pending = Completer<GuestMetricSeries>();
+        gateway.guestMetricGate = pending;
+        final old = load();
+        expect(gateway.guestMetricCalls, 1);
+        controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+        expect(scope(), isNull);
+        controller.setDeviceNetworkState(DeviceNetworkState.available);
+        await controller.refresh();
+        expect(scope(), isNotNull);
+        expect(scope(), isNot(before));
+        if (stale401) {
+          pending.completeError(
+            const PveFailure('Old token rejection', status: 401),
+          );
+        } else {
+          pending.complete(gateway.guestMetricResult);
+        }
+        expect(await old, isNull);
+        expect(controller.isInventoryWriteSafe, isTrue);
+        gateway.guestMetricGate = null;
+        expect(await load(), same(gateway.guestMetricResult));
+        final inventory = controller.inventory!;
+        controller.inventory = Inventory(
+          nodes: inventory.nodes,
+          guests: [
+            ...inventory.guests,
+            Guest(
+              vmid: guest.vmid,
+              node: 'other',
+              kind: 'lxc',
+              name: 'Unknown',
+              status: 'running',
+            ),
+          ],
+          fetchedAt: inventory.fetchedAt,
+        );
+        expect(scope(), isNull);
+        expect(await load(), isNull);
+        expect(gateway.guestMetricCalls, 2);
+        expect(gateway.submissions, 0);
+      }
+    },
+  );
+
+  test(
     'node history ignores late data and 401s after network recovery',
     () async {
       for (final stale401 in [false, true]) {

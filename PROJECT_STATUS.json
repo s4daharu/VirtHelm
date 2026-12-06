@@ -155,7 +155,8 @@
       "GET-only smoke testing against one PVE 9.2.26 server exercised HTTP schemas and actual gateway parsers, including server-side free/occupied VMID checks. No mutations were attempted; 8.4, restricted ACL, backend variants, physical-device and production gates remain open."
     ],
     "full_premium_scope_complete": false,
-    "current_flutter_tests_defined": 712,
+    "current_flutter_tests_defined": 715,
+    "guest_history_read_session": "docs/243-fix-guest-history-read-session.md",
     "node_history_read_session": "docs/242-fix-node-history-read-session.md",
     "storage_history_read_session": "docs/241-fix-storage-history-read-session.md",
     "consistent_task_result_evidence": "docs/240-fix-conflicting-task-results.md",
