@@ -235,6 +235,48 @@ void main() {
     expect(engine.incidents, hasLength(1));
   });
 
+  test('a backward clock step restarts foreground confirmation', () {
+    const rule = ForegroundThresholdAlertRule(
+      id: 'node-clock-window',
+      metric: ForegroundThresholdMetric.nodeCpu,
+      node: 'pve1',
+      displayName: 'pve1',
+      thresholdPercent: 80,
+      severity: ForegroundAlertSeverity.warning,
+      consecutiveSamples: 2,
+      minimumDurationSeconds: 60,
+      hysteresisPercent: 5,
+    );
+    final engine = ForegroundThresholdAlertEngine();
+    final epoch = DateTime.utc(2026, 12, 6);
+    void read(int seconds, {double cpu = .90}) => engine.evaluate(
+      inventory: Inventory.fromResources([
+        {'type': 'node', 'node': 'pve1', 'status': 'online', 'cpu': cpu},
+      ], fetchedAt: epoch.add(_second * seconds)),
+      storages: const [],
+      rules: const [rule],
+      storageDataCurrent: true,
+    );
+
+    for (var time = 0; time <= 40; time++) {
+      read(time);
+    }
+    expect(engine.incidents, isEmpty);
+    read(10); // Clock moves backward while evidence is still pending.
+    read(10);
+    read(60); // Old window would have fired here.
+    expect(engine.incidents, isEmpty);
+    read(69);
+    expect(engine.incidents, isEmpty);
+    read(70);
+    expect(engine.incidents.single.observedAt, epoch.add(_second * 70));
+
+    read(69, cpu: .78);
+    expect(engine.incidents, hasLength(1));
+    read(71, cpu: .75);
+    expect(engine.incidents, isEmpty);
+  });
+
   test('a missing sample inside a duration window resets confirmation', () {
     const rule = ForegroundThresholdAlertRule(
       id: 'node-window-gap',

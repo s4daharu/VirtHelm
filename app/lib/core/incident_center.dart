@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'alert_rules.dart';
 import 'models.dart';
 
@@ -235,12 +237,11 @@ class ForegroundThresholdAlertEngine {
         continue;
       }
 
-      // Confirmation accumulates only from strictly newer foreground
-      // snapshots. A repeated `fetchedAt` (the same read evaluated twice) must
-      // not double-count a sample or stretch the wall-clock window.
+      // Equal timestamps add no evidence. A backward clock step must not
+      // combine pending samples from before and after the adjustment.
       final pending = _pending[rule.id];
       final _PendingThresholdConfirmation confirmation;
-      if (pending == null) {
+      if (pending == null || observedAtMs < pending.lastSampleMs) {
         confirmation = _PendingThresholdConfirmation(
           samples: 1,
           sinceMs: observedAtMs,
@@ -249,7 +250,7 @@ class ForegroundThresholdAlertEngine {
         _pending[rule.id] = confirmation;
       } else if (observedAtMs > pending.lastSampleMs) {
         confirmation = _PendingThresholdConfirmation(
-          samples: pending.samples + 1,
+          samples: math.min(pending.samples + 1, rule.consecutiveSamples),
           sinceMs: pending.sinceMs,
           lastSampleMs: observedAtMs,
         );
