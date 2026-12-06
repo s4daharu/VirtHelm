@@ -139,6 +139,12 @@ def _tool(tools, binary, *args):
     ).stdout
 
 
+def check_packaged_policy(apk, tools):
+    return check_application_policy(
+        _tool(tools, "aapt", "dump", "xmltree", apk, "AndroidManifest.xml"),
+    )
+
+
 def _file_stamp(path):
     info = path.stat()
     if not stat.S_ISREG(info.st_mode):
@@ -164,9 +170,7 @@ def verify(apk, manifest, *, apk_sha, manifest_sha, signer_sha, version, code, a
         raise ValueError("APK is missing the expected Flutter native libraries")
     check_signer(_tool(tools, "apksigner", "verify", "--verbose", "--print-certs", apk), signer_sha)
     check_package(_tool(tools, "aapt", "dump", "badging", apk), version, code)
-    policy = check_application_policy(
-        _tool(tools, "aapt", "dump", "xmltree", apk, "AndroidManifest.xml"),
-    )
+    policy = check_packaged_policy(apk, tools)
     if before != _file_stamp(apk):
         raise ValueError("APK changed during verification")
     return {

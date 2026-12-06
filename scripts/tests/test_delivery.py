@@ -191,22 +191,37 @@ android {
                 self.assertIn("          java-version: '17'\n", match.group(2))
                 self.assertIn("          problem-matcher: true\n", match.group(2))
 
-    def verify_apks(self, *, extra_abi=None, missing_library=False):
+    def verify_apks(self, *, extra_abi=None, missing_library=False, unsafe_abi=None):
         """Execute the real ABI check against ZIP fixtures and synthetic signers."""
         output = self.root / 'output.txt'
         build_tools = self.root / 'sdk/build-tools/36.0.0'
         build_tools.mkdir(parents=True, exist_ok=True)
         bin_dir = self.root / 'bin'
         bin_dir.mkdir(exist_ok=True)
+        for filename in ('verify_release_apk.py', 'apk_component_inventory.py'):
+            shutil.copy2(ROOT / 'scripts' / filename, self.root / 'scripts' / filename)
+        aapt = r"""
+test "$1" = dump && test "$2" = xmltree && test "$4" = AndroidManifest.xml || exit 2
+value=0x0
+case "$3" in *"$UNSAFE_ABI"*) if [ -n "$UNSAFE_ABI" ]; then value=0xffffffff; fi;; esac
+cat <<REPORT
+N: android=http://schemas.android.com/apk/res/android
+  E: manifest (line=2)
+    E: application (line=40)
+      A: android:allowBackup(0x01010280)=(type 0x12)$value
+      A: android:usesCleartextTraffic(0x010104ec)=(type 0x12)0x0
+REPORT
+"""
         for tool, body in [
             (bin_dir / 'keytool', 'printf "test-certificate"'),
+            (build_tools / 'aapt', aapt),
             (build_tools / 'apksigner',
              'printf "Signer #1 certificate SHA-256 digest: " '
              '&& printf "test-certificate" | sha256sum | cut -d" " -f1'),
         ]:
             tool.write_text(f'#!/bin/sh\n{body}\n')
             tool.chmod(0o700)
-        apks = self.root / 'build/app/outputs/flutter-apk'
+        apks = self.root / 'app/build/app/outputs/flutter-apk'
         apks.mkdir(parents=True, exist_ok=True)
         for abi in ('arm64-v8a', 'armeabi-v7a'):
             path = apks / f'app-{abi}-release.apk'
@@ -220,17 +235,18 @@ android {
         script = script.replace('${{ steps.metadata.outputs.version }}', '0.1.0')
         return subprocess.run(
             ['bash', '-eo', 'pipefail', '-c', script],
-            cwd=self.root, capture_output=True, text=True,
+            cwd=self.root / 'app', capture_output=True, text=True,
             env=dict(os.environ, PATH=f'{bin_dir}:{os.environ["PATH"]}',
                      ANDROID_HOME=str(self.root / 'sdk'), GITHUB_OUTPUT=str(output),
-                     RELEASE_KEY_ALIAS='synthetic', RELEASE_STORE_PASSWORD='synthetic'),
+                     RELEASE_KEY_ALIAS='synthetic', RELEASE_STORE_PASSWORD='synthetic',
+                     UNSAFE_ABI=unsafe_abi or ''),
         )
 
     def test_release_abi_check_accepts_exact_split_and_writes_checksums(self):
         result = self.verify_apks()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('VirtHelm-v0.1.0-arm64-v8a.apk', (self.root / 'output.txt').read_text())
-        self.assertTrue((self.root / 'build/app/outputs/flutter-apk/SHA256SUMS.txt').is_file())
+        self.assertTrue((self.root / 'app/build/app/outputs/flutter-apk/SHA256SUMS.txt').is_file())
 
     def test_release_abi_check_rejects_extra_abis_before_publication(self):
         for abi in ('armeabi-v7a', 'x86_64', 'unexpected'):
@@ -245,6 +261,18 @@ android {
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('missing required Flutter native libraries', result.stderr)
         self.assertFalse((self.root / 'output.txt').exists())
+
+    def test_release_policy_rejects_either_split_before_publication(self):
+        for abi in ('arm64-v8a', 'armeabi-v7a'):
+            with self.subTest(abi=abi):
+                result = self.verify_apks(unsafe_abi=abi)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'{abi}: compiled APK policy check failed', result.stderr)
+                self.assertIn('disable android:allowBackup', result.stderr)
+                self.assertFalse((self.root / 'output.txt').exists())
+                self.assertFalse(
+                    (self.root / 'app/build/app/outputs/flutter-apk/SHA256SUMS.txt').exists(),
+                )
 
     def test_workflows_never_store_apks_as_actions_artifacts(self):
         for path in (ROOT / '.github/workflows').iterdir():

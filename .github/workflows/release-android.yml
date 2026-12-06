@@ -226,6 +226,7 @@ jobs:
           BUILD_TOOLS_PATH="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           APKSIGNER="$BUILD_TOOLS_PATH/apksigner"
           test -x "$APKSIGNER"
+          test -x "$BUILD_TOOLS_PATH/aapt"
 
           expected_digest="$(keytool -exportcert -keystore android/keystore/release.jks -alias "$RELEASE_KEY_ALIAS" -storepass:env RELEASE_STORE_PASSWORD | sha256sum | awk '{print $1}')"
           for apk in "$ARM64" "$ARMV7"; do
@@ -236,11 +237,17 @@ jobs:
             test "$signer_digest" = "$expected_digest"
           done
 
-          python3 - "$ARM64" "$ARMV7" <<'PY'
+          python3 - "$BUILD_TOOLS_PATH" "$ARM64" "$ARMV7" <<'PY'
+          from pathlib import Path
+          import subprocess
           import sys
           from zipfile import ZipFile
 
-          for path, expected in zip(sys.argv[1:], ('arm64-v8a', 'armeabi-v7a'), strict=True):
+          sys.path.insert(0, str(Path("../scripts").resolve()))
+          from verify_release_apk import check_packaged_policy
+
+          build_tools = Path(sys.argv[1])
+          for path, expected in zip(sys.argv[2:], ('arm64-v8a', 'armeabi-v7a'), strict=True):
               with ZipFile(path) as apk:
                   libraries = {
                       entry.filename for entry in apk.infolist()
@@ -252,6 +259,10 @@ jobs:
               required = {f'lib/{expected}/lib{lib}.so' for lib in ('app', 'flutter')}
               if not required.issubset(libraries):
                   raise SystemExit(f'{path}: missing required Flutter native libraries')
+              try:
+                  check_packaged_policy(Path(path), build_tools)
+              except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                  raise SystemExit(f'{expected}: compiled APK policy check failed: {exc}')
           PY
 
           VERSION="${{ steps.metadata.outputs.version }}"
