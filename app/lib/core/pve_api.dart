@@ -14,6 +14,7 @@ import 'ha_status.dart';
 import 'models.dart';
 import 'node_certificates.dart';
 import 'node_disks.dart';
+import 'node_firewall.dart';
 import 'node_interfaces.dart';
 import 'node_services.dart';
 import 'node_versions.dart';
@@ -49,6 +50,10 @@ abstract class StorageContentGateway {
     StoragePool storage,
     StorageContentKind kind,
   );
+}
+
+abstract class NodeFirewallGateway {
+  Future<NodeFirewall> nodeFirewall(String node);
 }
 
 abstract class NodeVersionsGateway {
@@ -203,6 +208,7 @@ class DioPveGateway
         NodeDisksGateway,
         NodeInterfacesGateway,
         NodeVersionsGateway,
+        NodeFirewallGateway,
         StorageContentGateway,
         SdnInventoryGateway,
         ZfsPoolGateway,
@@ -541,6 +547,20 @@ class DioPveGateway
       );
     }
     return StorageContent.fromRows(response, storage: storage.id, kind: kind);
+  }
+
+  @override
+  Future<NodeFirewall> nodeFirewall(String node) async {
+    if (!NodeFirewall.isNodeName(node)) {
+      throw const PveFailure('Invalid node name for firewall settings.');
+    }
+    final response = await _request(
+      '/nodes/${Uri.encodeComponent(node)}/firewall/options',
+    );
+    if (response is! Map<String, dynamic>) {
+      throw const PveFailure('Proxmox returned invalid firewall settings.');
+    }
+    return NodeFirewall.fromOptions(response);
   }
 
   @override

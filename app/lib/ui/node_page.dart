@@ -10,6 +10,7 @@ import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'node_certificates_page.dart';
 import 'node_disks_page.dart';
+import 'node_firewall_page.dart';
 import 'node_interfaces_page.dart';
 import 'node_maintenance_page.dart';
 import 'node_services_page.dart';
@@ -633,6 +634,14 @@ class _NodePageState extends State<NodePage> {
               ),
             ]),
             ..._inspectionSection('Network', [
+              _inspectionTile(
+                id: 'open-node-firewall',
+                title: 'Firewall settings',
+                icon: Icons.shield_outlined,
+                readScope: () => controller.nodeFirewallScope(name),
+                page: (scope) =>
+                    NodeFirewallPage(controller: controller, scope: scope),
+              ),
               _inspectionTile(
                 id: 'open-node-interfaces',
                 title: 'Network interfaces',

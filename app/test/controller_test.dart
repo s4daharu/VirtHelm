@@ -17,6 +17,7 @@ import 'package:virthelm/core/guest_saved_view.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/node_certificates.dart';
 import 'package:virthelm/core/node_disks.dart';
+import 'package:virthelm/core/node_firewall.dart';
 import 'package:virthelm/core/node_interfaces.dart';
 import 'package:virthelm/core/node_services.dart';
 import 'package:virthelm/core/node_versions.dart';
@@ -243,6 +244,24 @@ class _StorageContentGateway extends _BackupScanGateway
       storage: storage.id,
       kind: kind,
     );
+  }
+}
+
+class _NodeFirewallGateway extends _BackupScanGateway
+    implements NodeFirewallGateway {
+  final firewallReads = <String>[];
+  final lateFirewall = Completer<NodeFirewall>();
+
+  @override
+  Future<NodeFirewall> nodeFirewall(String node) async {
+    firewallReads.add(node);
+    if (firewallReads.length == 1) {
+      return NodeFirewall.fromOptions({'enable': true, 'ndp': 'invalid'});
+    }
+    if (firewallReads.length == 2) {
+      throw const PveFailure('not allowed', status: 403);
+    }
+    return lateFirewall.future;
   }
 }
 
@@ -4932,6 +4951,59 @@ void main() {
       controller.setForeground(false);
     },
   );
+
+  testWidgets('Node firewall reports settings without claiming enforcement', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final gateway = _NodeFirewallGateway();
+    final controller = await _backupScanController(gateway);
+    final node = controller.inventory!.nodes.single;
+    expect(controller.nodeFirewallScope('different-node'), isNull);
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: NodePage(
+          controller: controller,
+          node: node,
+          profileId: controller.active!.id,
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(gateway.firewallReads, isEmpty);
+    await _selectNodeInspector(tester, 'open-node-firewall');
+    expect(find.textContaining('Live enforcement not checked'), findsOneWidget);
+    expect(find.text('Enabled'), findsOneWidget);
+    expect(find.text('Unrecognized value'), findsOneWidget);
+    expect(find.text('Not reported'), findsWidgets);
+    final reload = find.byTooltip('Reload firewall settings');
+    await tester.tap(reload);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Sys.Audit'), findsOneWidget);
+    expect(find.text('Enabled'), findsNothing);
+    await tester.tap(reload);
+    await tester.pump();
+    controller.setForeground(false);
+    gateway.lateFirewall.complete(NodeFirewall.fromOptions({'enable': false}));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('This node is no longer current.'),
+      findsOneWidget,
+    );
+    expect(find.text('Disabled'), findsNothing);
+    expect(gateway.firewallReads, [node.name, node.name, node.name]);
+    expect(gateway.submissions, 0);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'Node package versions distinguish running and installed components',

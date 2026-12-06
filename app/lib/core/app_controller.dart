@@ -25,6 +25,7 @@ import 'incident_triage.dart';
 import 'models.dart';
 import 'node_certificates.dart';
 import 'node_disks.dart';
+import 'node_firewall.dart';
 import 'node_interfaces.dart';
 import 'node_services.dart';
 import 'node_versions.dart';
@@ -829,6 +830,11 @@ class AppController extends ChangeNotifier {
             NodeInterfaces.isNodeName(node),
       );
 
+  NodeObservationScope? nodeFirewallScope(String node) => _nodeObservationScope(
+    node,
+    supported: _gateway is NodeFirewallGateway && NodeFirewall.isNodeName(node),
+  );
+
   NodeObservationScope? nodeVersionsScope(String node) => _nodeObservationScope(
     node,
     supported: _gateway is NodeVersionsGateway && NodeVersions.isNodeName(node),
@@ -917,6 +923,13 @@ class AppController extends ChangeNotifier {
         currentScope: nodeInterfacesScope,
         read: () =>
             (_gateway as NodeInterfacesGateway).nodeInterfaces(scope.node),
+      );
+
+  Future<NodeFirewall?> inspectNodeFirewall(NodeObservationScope scope) =>
+      _inspectNodeObservation(
+        scope,
+        currentScope: nodeFirewallScope,
+        read: () => (_gateway as NodeFirewallGateway).nodeFirewall(scope.node),
       );
 
   Future<NodeVersions?> inspectNodeVersions(NodeObservationScope scope) =>

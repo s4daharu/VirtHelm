@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.154 adds [a local guest power review](docs/197-implementation-guest-power-review.md), with per-guest findings and no batch commands.
+VirtHelm 0.1.155 adds [read-only node firewall settings](docs/198-implementation-node-firewall.md), without inferring live enforcement.
 
 VirtHelm 0.1.152 adds a separate [200-guest Android performance benchmark](docs/195-implementation-guest-benchmark.md) that needs no Proxmox server or credentials.
 

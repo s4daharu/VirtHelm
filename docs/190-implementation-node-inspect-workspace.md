@@ -8,7 +8,7 @@ Overview keeps status, CPU, memory and uptime together, with one
 | --- | --- |
 | System | [Services](185-implementation-node-services.md), [package versions](189-implementation-node-versions.md), [certificates](186-implementation-node-certificates.md), [maintenance review](175-implementation-node-maintenance-review.md) |
 | Storage | [Disks](187-implementation-node-disks.md), [ZFS pools](174-implementation-zfs-pools.md), [Ceph details](184-implementation-ceph-detail.md) |
-| Network | [Network interfaces](188-implementation-node-interfaces.md) |
+| Network | [Network interfaces](188-implementation-node-interfaces.md), [firewall settings](198-implementation-node-firewall.md) (added in 0.1.155) |
 
 Older milestone notes show the entry point used by those releases. The same
 read views now start in Inspect. Selecting Inspect or moving between node
