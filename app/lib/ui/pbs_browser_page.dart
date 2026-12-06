@@ -43,6 +43,9 @@ enum _PbsLevel {
 }
 
 typedef _Row = ({String title, String? subtitle, VoidCallback? open});
+typedef _BrowsePosition = ({String query, int visible});
+
+const _pageSize = 40;
 
 class _PbsBrowserPageState extends State<PbsBrowserPage>
     with WidgetsBindingObserver {
@@ -51,6 +54,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   final _secret = TextEditingController();
   final _filter = TextEditingController();
   final _form = GlobalKey<FormState>();
+  final _parentPositions = <_BrowsePosition>[];
 
   PbsBrowserGateway? _gateway;
   _PbsLevel _level = _PbsLevel.stores;
@@ -64,7 +68,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   bool _partial = false;
   bool _busy = false;
   int _sequence = 0;
-  int _visible = 40;
+  int _visible = _pageSize;
 
   @override
   void initState() {
@@ -99,6 +103,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _token.clear();
     _secret.clear();
     _filter.clear();
+    _parentPositions.clear();
     if (!mounted) return;
     setState(() {
       _gateway = null;
@@ -112,7 +117,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _error = error;
       _partial = false;
       _rows = const [];
-      _visible = 40;
+      _visible = _pageSize;
     });
   }
 
@@ -150,7 +155,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _partial = result.truncated || result.malformed != 0;
   }
 
-  Future<void> _load() async {
+  Future<void> _load({int visible = _pageSize}) async {
     final gateway = _gateway;
     if (gateway == null || _busy) return;
     final request = ++_sequence;
@@ -162,7 +167,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _error = null;
       _rows = const [];
       _partial = false;
-      _visible = 40;
+      _visible = visible;
     });
     try {
       switch (level) {
@@ -253,6 +258,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   }) {
     if (_busy || _gateway == null || _version == null) return;
     FocusScope.of(context).unfocus();
+    _parentPositions.add((query: _filter.text, visible: _visible));
     _filter.clear();
     setState(() {
       _level = level;
@@ -272,7 +278,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     }
     final previous = _PbsLevel.values[_level.index - 1];
     FocusScope.of(context).unfocus();
-    _filter.clear();
+    final position = _parentPositions.removeLast();
+    _filter.text = position.query;
     setState(() {
       _busy = false;
       _level = previous;
@@ -280,7 +287,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       if (previous.index < _PbsLevel.groups.index) _namespace = null;
       if (previous.index < _PbsLevel.namespaces.index) _store = null;
     });
-    unawaited(_load());
+    unawaited(_load(visible: position.visible));
   }
 
   String _snapshotSubtitle(PbsSnapshot snapshot) => [
@@ -445,7 +452,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               enableIMEPersonalizedLearning: false,
               maxLength: 128,
               textInputAction: TextInputAction.search,
-              onChanged: (_) => setState(() => _visible = 40),
+              onChanged: (_) => setState(() => _visible = _pageSize),
               decoration: InputDecoration(
                 labelText: 'Filter loaded results',
                 prefixIcon: const Icon(Icons.search_rounded),
@@ -456,7 +463,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                         tooltip: 'Clear filter',
                         onPressed: () => setState(() {
                           _filter.clear();
-                          _visible = 40;
+                          _visible = _pageSize;
                         }),
                         icon: const Icon(Icons.close_rounded),
                       ),
@@ -484,7 +491,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             ),
           if (matches.length > _visible)
             OutlinedButton(
-              onPressed: () => setState(() => _visible += 40),
+              onPressed: () => setState(() => _visible += _pageSize),
               child: const Text('Show more'),
             ),
         ],

@@ -211,6 +211,51 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
+  testWidgets(
+    'Back restores the parent filter and expanded page on fresh rows',
+    (tester) async {
+      final browser = _Browser()
+        ..stores = PbsRows(
+          items: [for (var i = 0; i < 42; i++) 'store-$i', 'other-vault'],
+        );
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+
+      final filter = find.byKey(const Key('pbs-filter'));
+      await _bring(tester, filter, 'pbs-stores');
+      await tester.enterText(filter, 'store-');
+      await tester.pumpAndSettle();
+      final more = find.text('Show more');
+      await _bring(tester, more, 'pbs-stores');
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      final lastStore = find.text('store-41');
+      await _bring(tester, lastStore, 'pbs-stores');
+      await tester.tap(lastStore);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pbs-namespaces')), findsOneWidget);
+
+      // The selected store disappeared while the operator read its namespaces.
+      // Keep the filter/page, not its old row or an old response.
+      browser.stores = PbsRows(
+        items: [for (var i = 0; i < 41; i++) 'store-$i', 'other-vault'],
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await _bring(tester, filter, 'pbs-stores');
+      expect(tester.widget<TextField>(filter).controller!.text, 'store-');
+      expect(browser.calls, ['open', 'namespace/store-41', 'open']);
+      final lastRemaining = find.text('store-40');
+      await _bring(tester, lastRemaining, 'pbs-stores');
+      expect(lastRemaining.hitTestable(), findsOneWidget);
+      expect(lastStore, findsNothing);
+      expect(more, findsNothing);
+      expect(find.text('other-vault'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('partial warning survives a filter miss and same-level reload', (
     tester,
   ) async {
