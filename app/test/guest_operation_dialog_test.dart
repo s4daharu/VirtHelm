@@ -112,6 +112,38 @@ class _Controller extends AppController {
     snapshotMutations++;
   }
 
+  bool archiveAccess = true;
+  int _archiveEpoch = 0;
+
+  void setArchiveAccess(bool value) {
+    archiveAccess = value;
+    _archiveEpoch++;
+    notifyListeners();
+  }
+
+  final Object _archiveConfiguration = Object();
+
+  @override
+  ReadConnectionSession? guestBackupArchiveSession({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+    required String storage,
+  }) {
+    if (profileId != active?.id ||
+        generation != connectionGeneration ||
+        !archiveAccess) {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      generation: generation,
+      networkEpoch: _archiveEpoch,
+      authEpoch: 0,
+      configuration: _archiveConfiguration,
+    );
+  }
+
   @override
   Future<GuestBackupArchiveInventory?> inspectGuestBackupArchives({
     required String profileId,
@@ -1183,6 +1215,37 @@ void main() {
       tester.getBottomLeft(card).dy,
       lessThan(tester.getTopLeft(older).dy),
     );
+  });
+
+  testWidgets('backup archives and open restore review expire on read loss', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    await _openDialog(tester, 'restore');
+    final input = find.byKey(const Key('guest-restore-target-vmid'));
+    await tester.enterText(input, '901');
+    await tester.pumpAndSettle();
+    final submit = find.byKey(const Key('guest-restore-plan-submit'));
+    expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+
+    controller.setArchiveAccess(false);
+    await tester.pumpAndSettle();
+    expect(submit, findsNothing);
+    controller.setArchiveAccess(true);
+    await tester.pumpAndSettle();
+    expect(submit, findsNothing);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    final scrollable = find.descendant(
+      of: find.byKey(const Key('guest-recovery-list')),
+      matching: find.byType(Scrollable),
+    );
+    final load = find.byKey(const Key('guest-load-backup-archives'));
+    await tester.scrollUntilVisible(load, -180, scrollable: scrollable);
+    expect(find.text('Refresh archives'), findsNothing);
+    expect(find.text('Load archives'), findsOneWidget);
+    expect(find.byKey(const ValueKey('guest-plan-restore-0')), findsNothing);
+    expect(controller.restoreRequests, isEmpty);
   });
 
   testWidgets('refreshing archives discards an in-flight restore plan result', (

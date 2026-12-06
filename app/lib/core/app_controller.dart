@@ -1403,59 +1403,60 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  ReadConnectionSession? guestBackupArchiveSession({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+    required String storage,
+  }) {
+    final session = _validatedReadSession;
+    final target = _guestHistoryTarget(guest);
+    if (session == null ||
+        session.profileId != profileId ||
+        session.generation != generation ||
+        !isInventoryFresh ||
+        !_hasCurrentStorageRows ||
+        target == null ||
+        target.isTemplate ||
+        !_backupStorageId.hasMatch(storage)) {
+      return null;
+    }
+    final matches = storages
+        .where((item) => item.node == target.node && item.id == storage)
+        .take(2);
+    if (matches.length != 1) return null;
+    final pool = matches.single;
+    return pool.enabled == true &&
+            pool.active == true &&
+            pool.contentTypes.contains('backup')
+        ? session
+        : null;
+  }
+
   Future<GuestBackupArchiveInventory?> inspectGuestBackupArchives({
     required String profileId,
     required int generation,
     required Guest guest,
     required String storage,
   }) async {
+    ReadConnectionSession? scope() => guestBackupArchiveSession(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+      storage: storage,
+    );
+    final session = scope();
     final gateway = _gateway;
-    bool current() =>
-        !_disposed && generation == _generation && active?.id == profileId;
-    Guest? currentGuest() {
-      final matches = inventory?.guests.where(
-        (item) =>
-            item.node == guest.node &&
-            item.kind == guest.kind &&
-            item.vmid == guest.vmid,
-      );
-      if (matches == null || matches.length != 1) return null;
-      return matches.single;
-    }
+    final target = _guestHistoryTarget(guest);
+    if (session == null || gateway == null || target == null) return null;
 
-    StoragePool? currentStorage() {
-      final matches = storages.where(
-        (item) =>
-            item.node == guest.node &&
-            item.id == storage &&
-            item.enabled == true &&
-            item.active == true &&
-            item.contentTypes.contains('backup'),
-      );
-      if (matches.length != 1) return null;
-      return matches.single;
-    }
-
-    if (!current() ||
-        gateway == null ||
-        deviceNetworkState == DeviceNetworkState.unavailable) {
-      return null;
-    }
-    final target = currentGuest();
-    final targetStorage = currentStorage();
-    if (target == null || targetStorage == null) return null;
-
+    bool current() => identical(gateway, _gateway) && scope() == session;
     try {
-      final result = await gateway.guestBackupArchives(
-        target,
-        targetStorage.id,
-      );
-      if (!current() || currentGuest() == null || currentStorage() == null) {
-        return null;
-      }
-      return result;
+      final result = await gateway.guestBackupArchives(target, storage);
+      return current() ? result : null;
     } on PveFailure catch (error) {
-      if (error.status == 401 && current()) {
+      if (!current()) return null;
+      if (error.status == 401) {
         await _recordAuthenticatedReadLoss(generation, error.message);
       }
       rethrow;

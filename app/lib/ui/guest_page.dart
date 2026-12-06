@@ -117,6 +117,8 @@ class _GuestPageState extends State<GuestPage> {
   DateTime? snapshotsLoadedAt;
   SnapshotAncestryScope? _loadedSnapshotAncestryScope;
   bool loadingBackupArchives = false;
+  ReadConnectionSession? _archiveSession;
+  int _archiveSequence = 0;
   GuestBackupArchiveInventory? backupArchiveInventory;
   String? backupArchiveError;
   DateTime? backupArchivesLoadedAt;
@@ -152,6 +154,7 @@ class _GuestPageState extends State<GuestPage> {
         oldWidget.guest.node != widget.guest.node ||
         oldWidget.guest.kind != widget.guest.kind) {
       _clearHistory();
+      _clearArchiveRead();
     }
     _expireGuestReads();
   }
@@ -204,8 +207,29 @@ class _GuestPageState extends State<GuestPage> {
     ),
   );
 
+  ReadConnectionSession? _backupArchiveSession(String? storage) =>
+      storage == null
+      ? null
+      : widget.controller.guestBackupArchiveSession(
+          profileId: widget.profileId,
+          generation: widget.generation,
+          guest: widget.guest,
+          storage: storage,
+        );
+
+  void _clearArchiveRead() {
+    _archiveSequence++;
+    _archiveSession = null;
+    loadingBackupArchives = false;
+    backupArchiveInventory = null;
+    backupArchivesLoadedAt = null;
+    backupArchiveError = null;
+    _clearRestorePlan();
+  }
+
   void _clearRestorePlan() {
     _restorePlanRevision++;
+    loadingRestorePlan = false;
     restorePlan = null;
     _restoreArchive = null;
     restorePlanError = null;
@@ -580,16 +604,27 @@ class _GuestPageState extends State<GuestPage> {
     final configScope = _configuration.scope;
     final accessScope = _permissions.scope;
     final clearHistory = _historySession != null && !_hasHistorySession;
-    if (!clearHistory && configScope == null && accessScope == null) return;
+    final clearArchive =
+        _archiveSession != null &&
+        _archiveSession != _backupArchiveSession(selectedBackupArchiveStorage);
+    if (!clearHistory &&
+        !clearArchive &&
+        configScope == null &&
+        accessScope == null) {
+      return;
+    }
     final guest = currentGuest();
     final clearConfig =
         configScope != null && configScope != _currentConfigurationScope(guest);
     final clearPermissions =
         accessScope != null && accessScope != _currentPermissionsScope(guest);
-    if (!clearHistory && !clearConfig && !clearPermissions) return;
+    if (!clearHistory && !clearArchive && !clearConfig && !clearPermissions) {
+      return;
+    }
     if (clearConfig) _configurationSearch.clear();
     setState(() {
       if (clearHistory) _clearHistory();
+      if (clearArchive) _clearArchiveRead();
       if (clearConfig) _configuration.clear();
       if (clearPermissions) {
         _permissions.clear();
@@ -712,15 +747,22 @@ class _GuestPageState extends State<GuestPage> {
     }
     if (storage == null) {
       setState(() {
-        backupArchiveInventory = null;
-        backupArchivesLoadedAt = null;
+        _clearArchiveRead();
         backupArchiveError =
             'Choose one backup storage before loading archives.';
       });
       return;
     }
 
+    final session = _backupArchiveSession(storage);
+    if (session == null) return;
+    final sequence = ++_archiveSequence;
+    bool current() =>
+        mounted &&
+        _archiveSequence == sequence &&
+        _backupArchiveSession(storage) == session;
     setState(() {
+      _archiveSession = session;
       loadingBackupArchives = true;
       selectedBackupArchiveStorage = storage;
       backupArchiveError = null;
@@ -733,31 +775,31 @@ class _GuestPageState extends State<GuestPage> {
         guest: guest,
         storage: storage,
       );
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() {
         backupArchiveInventory = result;
         backupArchivesLoadedAt = result == null ? null : DateTime.now();
         if (result == null) {
           backupArchiveError =
-              'Backup archive data is no longer current. Refresh and reopen this guest.';
+              'Backup archive data is no longer current. Refresh and try again.';
         }
       });
     } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() {
         backupArchiveInventory = null;
         backupArchivesLoadedAt = null;
         backupArchiveError = error.message;
       });
     } catch (_) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() {
         backupArchiveInventory = null;
         backupArchivesLoadedAt = null;
         backupArchiveError = 'Could not load backup archives.';
       });
     } finally {
-      if (mounted && _currentSession) {
+      if (current()) {
         setState(() => loadingBackupArchives = false);
       }
     }
@@ -1203,6 +1245,8 @@ class _GuestPageState extends State<GuestPage> {
         return 'Guest or inventory changed. Open the archive again.';
       }
       if (loadingBackupArchives ||
+          _archiveSession == null ||
+          _backupArchiveSession(archive.storage) != _archiveSession ||
           reviewedRevision != _restorePlanRevision ||
           !identical(backupArchiveInventory, reviewedArchives) ||
           reviewedArchives?.archives.contains(archive) != true ||
@@ -1376,8 +1420,8 @@ class _GuestPageState extends State<GuestPage> {
     if (request == null || expiration != null || reviewBlock() != null) return;
 
     setState(() {
-      loadingRestorePlan = true;
       _clearRestorePlan();
+      loadingRestorePlan = true;
       _restoreArchive = archive;
     });
     final revision = _restorePlanRevision;
@@ -1419,7 +1463,7 @@ class _GuestPageState extends State<GuestPage> {
         restorePlanError = 'Could not complete restore preflight.';
       });
     } finally {
-      if (mounted && _currentSession) {
+      if (mounted && _currentSession && revision == _restorePlanRevision) {
         setState(() => loadingRestorePlan = false);
       }
     }
@@ -1631,10 +1675,7 @@ class _GuestPageState extends State<GuestPage> {
       if (!mounted || !_currentSession) return;
       setState(() {
         selectedBackupArchiveStorage = destination;
-        backupArchiveInventory = null;
-        backupArchivesLoadedAt = null;
-        backupArchiveError = null;
-        _clearRestorePlan();
+        _clearArchiveRead();
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -3719,7 +3760,11 @@ class _GuestPageState extends State<GuestPage> {
   GuestBackupArchiveInventory? _visibleBackupArchives(
     Guest? guest,
     String? storage,
-  ) => guest != null && backupArchiveInventory?.storage == storage
+  ) =>
+      guest != null &&
+          _archiveSession != null &&
+          _backupArchiveSession(storage) == _archiveSession &&
+          backupArchiveInventory?.storage == storage
       ? backupArchiveInventory
       : null;
 
@@ -3816,10 +3861,7 @@ class _GuestPageState extends State<GuestPage> {
                     : (value) {
                         setState(() {
                           selectedBackupArchiveStorage = value;
-                          backupArchiveInventory = null;
-                          backupArchivesLoadedAt = null;
-                          backupArchiveError = null;
-                          _clearRestorePlan();
+                          _clearArchiveRead();
                         });
                       },
               ),
@@ -3828,7 +3870,8 @@ class _GuestPageState extends State<GuestPage> {
               key: const Key('guest-load-backup-archives'),
               onPressed:
                   guest == null ||
-                      effectiveBackupArchiveStorage == null ||
+                      _backupArchiveSession(effectiveBackupArchiveStorage) ==
+                          null ||
                       loadingBackupArchives
                   ? null
                   : loadBackupArchives,
@@ -3846,6 +3889,12 @@ class _GuestPageState extends State<GuestPage> {
             ),
           ],
         ),
+      if (guest != null &&
+          effectiveBackupArchiveStorage != null &&
+          _backupArchiveSession(effectiveBackupArchiveStorage) == null) ...[
+        const SizedBox(height: 10),
+        const Text('Reconnect or refresh storage before loading archives.'),
+      ],
       if (guest != null && backupArchiveError != null) ...[
         const SizedBox(height: 10),
         Text(backupArchiveError!, style: TextStyle(color: scheme.error)),

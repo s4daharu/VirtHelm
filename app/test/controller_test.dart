@@ -517,6 +517,7 @@ class _Gateway
   Guest? lastBackupArchiveGuest;
   String? lastBackupArchiveStorage;
   PveFailure? backupArchiveFailure;
+  Completer<GuestBackupArchiveInventory>? backupArchiveGate;
   GuestBackupArchiveInventory backupArchiveResult =
       const GuestBackupArchiveInventory(
         storage: 'backup',
@@ -832,6 +833,7 @@ class _Gateway
     lastBackupArchiveGuest = guest;
     lastBackupArchiveStorage = storage;
     if (backupArchiveFailure != null) throw backupArchiveFailure!;
+    if (backupArchiveGate case final gate?) return gate.future;
     return backupArchiveResult;
   }
 
@@ -7123,6 +7125,59 @@ void main() {
       expect(gateway.backupArchiveCalls, 1);
     },
   );
+
+  test('backup archive replies expire across network recovery', () async {
+    for (final failWith401 in [false, true]) {
+      final (controller, gateway) = await _auditController();
+      final profileId = controller.active!.id;
+      final generation = controller.connectionGeneration;
+      final guest = controller.inventory!.guests.single;
+      ReadConnectionSession? scope() => controller.guestBackupArchiveSession(
+        profileId: profileId,
+        generation: generation,
+        guest: guest,
+        storage: 'backup',
+      );
+      Future<GuestBackupArchiveInventory?> load() =>
+          controller.inspectGuestBackupArchives(
+            profileId: profileId,
+            generation: generation,
+            guest: guest,
+            storage: 'backup',
+          );
+      final previous = scope();
+      expect(previous, isNotNull);
+      final gate = Completer<GuestBackupArchiveInventory>();
+      gateway.backupArchiveGate = gate;
+      final pending = load();
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      expect(scope(), isNull);
+      controller.setDeviceNetworkState(DeviceNetworkState.available);
+      await controller.refresh();
+      expect(scope(), isNotNull);
+      expect(scope(), isNot(previous));
+      if (failWith401) {
+        gate.completeError(
+          const PveFailure('Old authentication rejection', status: 401),
+        );
+      } else {
+        gate.complete(gateway.backupArchiveResult);
+      }
+      expect(await pending, isNull);
+      expect(controller.isInventoryWriteSafe, isTrue);
+      gateway.backupArchiveGate = null;
+      expect(await load(), same(gateway.backupArchiveResult));
+      gateway.storageFailure = const PveFailure(
+        'Storage unavailable',
+        status: 503,
+      );
+      await controller.refresh();
+      expect(scope(), isNull);
+      expect(await load(), isNull);
+      expect(gateway.backupArchiveCalls, 2);
+      expect(gateway.backupSubmissions, 0);
+    }
+  });
 
   test(
     'restore plan preflight revalidates archive target storage and ACL hints without mutation',

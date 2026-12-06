@@ -145,6 +145,27 @@ class _GuestSnapshotController extends AppController {
   final List<GuestSnapshot> deletedSnapshots = [];
   final List<GuestSnapshot> rolledBackSnapshots = [];
 
+  final Object _archiveConfiguration = Object();
+
+  @override
+  ReadConnectionSession? guestBackupArchiveSession({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+    required String storage,
+  }) {
+    if (profileId != active?.id || generation != connectionGeneration) {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      generation: generation,
+      networkEpoch: 0,
+      authEpoch: 0,
+      configuration: _archiveConfiguration,
+    );
+  }
+
   @override
   Future<GuestBackupArchiveInventory?> inspectGuestBackupArchives({
     required String profileId,
