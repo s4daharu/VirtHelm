@@ -15,6 +15,7 @@ import 'guest_notes.dart';
 import 'ha_status.dart';
 import 'models.dart';
 import 'node_certificates.dart';
+import 'node_clock.dart';
 import 'node_disks.dart';
 import 'node_firewall.dart';
 import 'node_interfaces.dart';
@@ -60,6 +61,10 @@ abstract class DatacenterFirewallGateway {
 
 abstract class NodeFirewallGateway {
   Future<NodeFirewall> nodeFirewall(String node);
+}
+
+abstract class NodeClockGateway {
+  Future<NodeClock> nodeClock(String node);
 }
 
 abstract class NodeVersionsGateway {
@@ -218,6 +223,7 @@ class DioPveGateway
         NodeDisksGateway,
         NodeInterfacesGateway,
         NodeVersionsGateway,
+        NodeClockGateway,
         NodeFirewallGateway,
         DatacenterFirewallGateway,
         StorageContentGateway,
@@ -584,6 +590,21 @@ class DioPveGateway
       throw const PveFailure('Proxmox returned invalid firewall settings.');
     }
     return NodeFirewall.fromOptions(response);
+  }
+
+  @override
+  Future<NodeClock> nodeClock(String node) async {
+    if (!NodeClock.isNodeName(node)) {
+      throw const PveFailure('Invalid node name for clock readings.');
+    }
+    final response = await _request(
+      '/nodes/${Uri.encodeComponent(node)}/time',
+      retryRead: false,
+    );
+    if (response is! Map<String, dynamic>) {
+      throw const PveFailure('Proxmox returned an invalid clock reading.');
+    }
+    return NodeClock.fromApi(response);
   }
 
   @override

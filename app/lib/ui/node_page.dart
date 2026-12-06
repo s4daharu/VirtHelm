@@ -9,6 +9,7 @@ import 'history_comparison_ui.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'node_certificates_page.dart';
+import 'node_clock_page.dart';
 import 'node_disks_page.dart';
 import 'node_firewall_page.dart';
 import 'node_interfaces_page.dart';
@@ -575,6 +576,14 @@ class _NodePageState extends State<NodePage> {
                 readScope: () => controller.nodeServicesScope(name),
                 page: (scope) =>
                     NodeServicesPage(controller: controller, scope: scope),
+              ),
+              _inspectionTile(
+                id: 'open-node-clock',
+                title: 'Clock and time zone',
+                icon: Icons.schedule_rounded,
+                readScope: () => controller.nodeClockScope(name),
+                page: (scope) =>
+                    NodeClockPage(controller: controller, scope: scope),
               ),
               _inspectionTile(
                 id: 'open-node-versions',

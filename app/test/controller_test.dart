@@ -17,6 +17,7 @@ import 'package:virthelm/core/guest_backup_overview.dart';
 import 'package:virthelm/core/guest_saved_view.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/node_certificates.dart';
+import 'package:virthelm/core/node_clock.dart';
 import 'package:virthelm/core/node_disks.dart';
 import 'package:virthelm/core/node_firewall.dart';
 import 'package:virthelm/core/node_interfaces.dart';
@@ -282,6 +283,25 @@ class _DatacenterFirewallGateway extends _NodeFirewallGateway
       default:
         return last.future;
     }
+  }
+}
+
+class _NodeClockGateway extends _BackupScanGateway implements NodeClockGateway {
+  final reads = <String>[];
+  final lateReading = Completer<NodeClock>();
+
+  @override
+  Future<NodeClock> nodeClock(String node) async {
+    reads.add(node);
+    return switch (reads.length) {
+      1 => NodeClock.fromApi({
+        'time': 1760000000,
+        'localtime': 1760019800,
+        'timezone': 'Asia/Kolkata',
+      }),
+      2 => throw const PveFailure('Fixture access denied.', status: 403),
+      _ => lateReading.future,
+    };
   }
 }
 
@@ -5116,6 +5136,61 @@ void main() {
     expect(gateway.submissions, 0);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Node clock is explicit, accessible, and drops late readings after network loss',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _NodeClockGateway();
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.single;
+      expect(controller.nodeClockScope('different-node'), isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.reads, isEmpty);
+      await _selectNodeInspector(tester, 'open-node-clock');
+      expect(find.text('2025-10-09 08:53:20 UTC'), findsOneWidget);
+      expect(find.text('Asia/Kolkata'), findsOneWidget);
+      expect(find.text('UTC+05:30'), findsOneWidget);
+      final reload = find.byTooltip('Reload node clock');
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Sys.Audit'), findsOneWidget);
+      expect(find.text('Asia/Kolkata'), findsNothing);
+      await tester.tap(reload);
+      await tester.pump();
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      gateway.lateReading.complete(NodeClock.fromApi({'timezone': 'Etc/UTC'}));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('This node is no longer current.'),
+        findsOneWidget,
+      );
+      expect(find.text('Etc/UTC'), findsNothing);
+      expect(gateway.reads, [node.name, node.name, node.name]);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
 
   testWidgets(
     'Node package versions distinguish running and installed components',

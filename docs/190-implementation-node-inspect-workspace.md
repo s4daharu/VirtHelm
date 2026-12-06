@@ -4,9 +4,9 @@ VirtHelm 0.1.147 groups existing node tools under **Node → Inspect**.
 Overview keeps status, CPU, memory and uptime together, with one
 **Inspect node** shortcut. Metrics remains in the existing tab.
 
-| Group | Existing read views |
+| Group | Read views |
 | --- | --- |
-| System | [Services](185-implementation-node-services.md), [package versions](189-implementation-node-versions.md), [certificates](186-implementation-node-certificates.md), [maintenance review](175-implementation-node-maintenance-review.md) |
+| System | [Services](185-implementation-node-services.md), [package versions](189-implementation-node-versions.md), [certificates](186-implementation-node-certificates.md), [maintenance review](175-implementation-node-maintenance-review.md), [clock and time zone](204-implementation-node-clock.md) (added in 0.1.161) |
 | Storage | [Disks](187-implementation-node-disks.md), [ZFS pools](174-implementation-zfs-pools.md), [Ceph details](184-implementation-ceph-detail.md) |
 | Network | [Network interfaces](188-implementation-node-interfaces.md), [firewall settings](198-implementation-node-firewall.md) (added in 0.1.155) |
 
@@ -22,5 +22,5 @@ At large text sizes Inspect is also in the existing **Node sections** menu.
 Focused widget tests open all eight existing routes through Inspect and
 verify their request/redaction boundaries. A separate 320 dp / 200% text
 test covers the Overview shortcut, no eager reads and an unavailable
-connection. No new API, permission or write path was added. Physical Android
+connection. The original workspace only moved navigation; it did not add an API, permission or write path. Physical Android
 and TalkBack checks remain open.

@@ -26,6 +26,7 @@ import 'incident_history.dart';
 import 'incident_triage.dart';
 import 'models.dart';
 import 'node_certificates.dart';
+import 'node_clock.dart';
 import 'node_disks.dart';
 import 'node_firewall.dart';
 import 'node_interfaces.dart';
@@ -848,6 +849,11 @@ class AppController extends ChangeNotifier {
     supported: _gateway is NodeFirewallGateway && NodeFirewall.isNodeName(node),
   );
 
+  NodeObservationScope? nodeClockScope(String node) => _nodeObservationScope(
+    node,
+    supported: _gateway is NodeClockGateway && NodeClock.isNodeName(node),
+  );
+
   NodeObservationScope? nodeVersionsScope(String node) => _nodeObservationScope(
     node,
     supported: _gateway is NodeVersionsGateway && NodeVersions.isNodeName(node),
@@ -955,6 +961,13 @@ class AppController extends ChangeNotifier {
         scope,
         currentScope: nodeFirewallScope,
         read: () => (_gateway as NodeFirewallGateway).nodeFirewall(scope.node),
+      );
+
+  Future<NodeClock?> inspectNodeClock(NodeObservationScope scope) =>
+      _inspectNodeObservation(
+        scope,
+        currentScope: nodeClockScope,
+        read: () => (_gateway as NodeClockGateway).nodeClock(scope.node),
       );
 
   Future<NodeVersions?> inspectNodeVersions(NodeObservationScope scope) =>
