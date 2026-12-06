@@ -156,6 +156,7 @@
     ],
     "full_premium_scope_complete": false,
     "current_flutter_tests_defined": 717,
+    "scheduled_native_ci_gate": "docs/247-validation-native-scheduled-ci.md",
     "scheduled_storage_identity": "docs/246-fix-scheduled-storage-identity.md",
     "storage_inventory_identity": "docs/245-fix-storage-inventory-identity.md",
     "capped_task_coverage": "docs/244-fix-recent-task-coverage-limit.md",

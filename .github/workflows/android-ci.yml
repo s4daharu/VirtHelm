@@ -9,6 +9,8 @@ on:
       - 'scripts/bootstrap_android.sh'
       - 'scripts/harden_android.py'
       - 'scripts/check_android_generated.py'
+      - 'scripts/test_scheduled_native.sh'
+      - 'scripts/tests/kotlin/**'
       - 'scripts/configure_ci_gradle.py'
       - '.github/workflows/android-ci.yml'
       - '.github/workflows/release-android.yml'
@@ -19,6 +21,8 @@ on:
       - 'scripts/bootstrap_android.sh'
       - 'scripts/harden_android.py'
       - 'scripts/check_android_generated.py'
+      - 'scripts/test_scheduled_native.sh'
+      - 'scripts/tests/kotlin/**'
       - 'scripts/configure_ci_gradle.py'
       - '.github/workflows/android-ci.yml'
       - '.github/workflows/release-android.yml'
@@ -107,6 +111,10 @@ jobs:
 
       - name: Compile ARM64 debug APK
         run: flutter build apk --debug --target-platform android-arm64 --no-pub
+
+      - name: Test native scheduled checks
+        timeout-minutes: 3
+        run: bash ../scripts/test_scheduled_native.sh
 
       - name: Stop Gradle daemons
         if: always()

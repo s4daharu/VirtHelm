@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.203 scope review
+## Open acceptance after the 0.1.204 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -51,7 +51,7 @@ Status here refers to the app source, not to a production certification.
 
 [Packaged Android privacy flags](237-validation-compiled-apk-policy.md)
 can now be checked in exact signed artifacts without installing them.
-[The release job](238-validation-release-policy-gate.md) now requires those checks on both splits. Physical runtime acceptance is separate.
+[The release job](238-validation-release-policy-gate.md) now requires those checks on both splits. [Native scheduled fixtures](247-validation-native-scheduled-ci.md) now gate Android CI. Physical runtime acceptance is separate.
 
 [Backup reporting](229-fix-ambiguous-backup-report-identities.md) now
 omits conflicting job and guest identities even when one duplicate is

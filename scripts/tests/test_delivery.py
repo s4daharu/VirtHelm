@@ -274,6 +274,20 @@ REPORT
                     (self.root / 'app/build/app/outputs/flutter-apk/SHA256SUMS.txt').exists(),
                 )
 
+    def test_native_fixtures_gate_android_ci(self):
+        android_ci = (ROOT / '.github/workflows/android-ci.yml').read_text()
+        for path in ("'scripts/test_scheduled_native.sh'", "'scripts/tests/kotlin/**'"):
+            self.assertEqual(android_ci.count(path), 2)
+        compile_index = android_ci.index('name: Compile ARM64 debug APK')
+        gate_index = android_ci.index('name: Test native scheduled checks')
+        cleanup_index = android_ci.index('name: Stop Gradle daemons')
+        self.assertLess(compile_index, gate_index)
+        self.assertLess(gate_index, cleanup_index)
+        gate = android_ci[gate_index:cleanup_index]
+        self.assertIn('run: bash ../scripts/test_scheduled_native.sh', gate)
+        self.assertNotIn('continue-on-error', gate)
+        self.assertNotIn('if:', gate)
+
     def test_workflows_never_store_apks_as_actions_artifacts(self):
         for path in (ROOT / '.github/workflows').iterdir():
             if path.suffix not in ('.yml', '.yaml'):
