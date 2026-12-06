@@ -47,6 +47,9 @@ build/raster frame durations and obvious UI stalls against the
 and driver pauses are not application stalls. A pass on one fast phone
 is not evidence for the reference midrange device.
 
+For warmed build/raster metrics and repeatable per-run p95 summaries,
+use [frame report mode](203-validation-guest-frame-reports.md).
+
 Repeat large-text and spoken traversal manually; this benchmark neither
 uses TalkBack nor checks the live Proxmox ACL matrix. Until a measured
 physical-device result is recorded, AC-15 remains open.

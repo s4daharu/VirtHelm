@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.160 adds [repeatable frame timing reports](docs/203-validation-guest-frame-reports.md) for the 200-guest Android benchmark.
+
 VirtHelm 0.1.159 [marks recent server tasks as out of date](docs/202-fix-recent-task-history-freshness.md) when a refresh is interrupted.
 
 VirtHelm 0.1.158 adds [offline acceptance tests](docs/201-validation-synthetic-inventory-acceptance.md) for inventory, restricted visibility and profile switching.

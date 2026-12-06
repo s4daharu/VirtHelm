@@ -8,6 +8,8 @@ import 'package:virthelm/core/pve_api.dart';
 import 'package:virthelm/ui/shell.dart';
 import 'package:virthelm/ui/theme.dart';
 
+const guestFixtureCount = 200;
+
 const _profile = ConnectionProfile(
   id: 'benchmark',
   name: 'Synthetic benchmark',
@@ -41,7 +43,7 @@ class _FixtureVault implements CredentialVault {
 
 class _FixtureGateway implements PveGateway {
   final _guests = List<Guest>.unmodifiable(
-    List.generate(200, (index) {
+    List.generate(guestFixtureCount, (index) {
       final number = (index + 1).toString().padLeft(3, '0');
       return Guest(
         node: _nodes[index % _nodes.length].name,
@@ -108,7 +110,7 @@ Future<void> exerciseGuestInventory(
   final controller = await tester.runAsync(_loadFixture);
   if (controller == null) throw StateError('Benchmark fixture did not load.');
   try {
-    expect(controller.inventory?.guests.length, 200);
+    expect(controller.inventory?.guests.length, guestFixtureCount);
     await tester.pumpWidget(
       MaterialApp(
         theme: virthelmTheme(Brightness.light),
