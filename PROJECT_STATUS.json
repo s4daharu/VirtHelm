@@ -160,6 +160,7 @@
     "guest_snapshot_read_scope": "docs/251-fix-guest-snapshot-read-scope.md",
     "snapshot_identity_coverage": "docs/252-fix-snapshot-inventory-identities.md",
     "maintenance_membership_evidence": "docs/253-fix-maintenance-membership-evidence.md",
+    "scheduled_node_evidence": "docs/254-fix-scheduled-node-evidence.md",
     "backup_archive_identity_coverage": "docs/249-fix-backup-archive-identity.md",
     "manual_release_validation_parity": "docs/248-validation-manual-release-checks.md",
     "scheduled_native_ci_gate": "docs/247-validation-native-scheduled-ci.md",

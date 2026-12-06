@@ -42,6 +42,43 @@ internal object ScheduledThresholdSamples {
     }
 }
 
+internal data class ScheduledNodeState(
+    val nodes: List<String>,
+    val incidentNodeIds: List<String>,
+    val cpuByNode: Map<String, Double>,
+)
+
+internal class ScheduledNodeStateSamples {
+    private val names = linkedSetOf<String>()
+    private val incidents = mutableListOf<String>()
+    private val cpuByNode = mutableMapOf<String, Double>()
+    private var invalid = false
+
+    fun observe(type: Any?, rawNode: Any?, id: Any?, status: Any?, cpu: Any?) {
+        if (invalid) return
+        val node = rawNode as? String
+        if (
+            type != "node" || node == null || !safeName.matches(node) ||
+            node == "." || node == ".." || (id != null && id != "node/$node") ||
+            status !is String || status !in states || !names.add(node)
+        ) {
+            invalid = true
+            return
+        }
+        if (status != "online") incidents.add(node)
+        ScheduledThresholdSamples.nodeCpu(status, cpu)?.let { cpuByNode[node] = it }
+    }
+
+    fun snapshot(): ScheduledNodeState? =
+        if (invalid || names.isEmpty()) null
+        else ScheduledNodeState(names.toList(), incidents.toList(), cpuByNode.toMap())
+
+    private companion object {
+        val safeName = Regex("^[A-Za-z0-9._-]{1,128}$")
+        val states = setOf("online", "offline", "unknown")
+    }
+}
+
 internal class ScheduledStorageIdentities(private val node: String) {
     private val seen = mutableSetOf<String>()
 

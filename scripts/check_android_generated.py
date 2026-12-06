@@ -76,7 +76,12 @@ if worker_template.is_file():
         policy = worker_template.with_name(filename)
         assert worker.with_name(filename).read_bytes() == policy.read_bytes()
     assert 'val identities = ScheduledTaskIdentities(node)' in worker_text
-    for method in ('nodeCpu', 'guestCpu', 'storageUsage'):
+    samples_text = worker.with_name('ScheduledThresholdSamples.kt').read_text(
+        encoding='utf-8'
+    )
+    assert 'val samples = ScheduledNodeStateSamples()' in worker_text
+    assert samples_text.count('ScheduledThresholdSamples.nodeCpu(') == 1
+    for method in ('guestCpu', 'storageUsage'):
         assert worker_text.count(f'ScheduledThresholdSamples.{method}(') == 1
     assert worker_text.count('ScheduledThresholdProgress.advance(') == 3
     assert worker_text.count('ScheduledThresholdProgress.restore(') == 1

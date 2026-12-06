@@ -9,6 +9,42 @@ fun main() {
     check(policy.nodeCpu("online", 1.01) == null)
     check(policy.nodeCpu("online", "0.75") == null)
 
+    check(ScheduledNodeStateSamples().snapshot() == null)
+    val nodes = ScheduledNodeStateSamples()
+    nodes.observe("node", "pve1", "node/pve1", "online", 0.25)
+    nodes.observe("node", "pve2", "node/pve2", "offline", 0.0)
+    nodes.observe("node", "pve3", null, "unknown", 0.0)
+    nodes.observe("node", "pve4", "node/pve4", "online", "not a measurement")
+    check(nodes.snapshot() == ScheduledNodeState(
+        listOf("pve1", "pve2", "pve3", "pve4"),
+        listOf("pve2", "pve3"),
+        mapOf("pve1" to 0.25),
+    ))
+    nodes.observe("node", "pve2", "node/pve2", "online", 0.0)
+    check(nodes.snapshot() == null)
+
+    val invalidRows = listOf(
+        listOf(null, null, null, null), // Not a node object.
+        listOf("qemu", "pve2", "node/pve2", "online"),
+        listOf("node", 42, "node/42", "online"),
+        listOf("node", " pve2 ", "node/pve2", "online"),
+        listOf("node", "..", "node/..", "online"),
+        listOf("node", "pve2", "node/pve1", "online"),
+        listOf("node", "pve2", "node/pve2", null),
+        listOf("node", "pve2", "node/pve2", false),
+        listOf("node", "pve2", "node/pve2", "unrecognized"),
+        listOf("node", "pve1", "node/pve1", null),
+    )
+    for ((type, name, id, status) in invalidRows) {
+        for (badFirst in listOf(false, true)) {
+            val samples = ScheduledNodeStateSamples()
+            if (!badFirst) samples.observe("node", "pve1", "node/pve1", "online", 0)
+            samples.observe(type, name, id, status, null)
+            if (badFirst) samples.observe("node", "pve1", "node/pve1", "online", 0)
+            check(samples.snapshot() == null)
+        }
+    }
+
     check(policy.guestCpu("running", 0, 0.85) == 0.85)
     check(policy.guestCpu("running", null, 0) == 0.0)
     check(policy.guestCpu("stopped", 0, 0) == null)

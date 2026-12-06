@@ -584,7 +584,8 @@ worker = files['scripts/android/BackgroundIncidentWorker.kt']
 sample_policy = files['scripts/android/ScheduledThresholdSamples.kt']
 for method in ('nodeCpu', 'guestCpu', 'storageUsage'):
     assert f'fun {method}(' in sample_policy
-    assert worker.count(f'ScheduledThresholdSamples.{method}(') == 1
+    consumer = sample_policy if method == 'nodeCpu' else worker
+    assert consumer.count(f'ScheduledThresholdSamples.{method}(') == 1
 assert worker.count('ScheduledThresholdProgress.advance(') == 3
 assert worker.count('ScheduledThresholdProgress.restore(') == 1
 assert 'val guestCpuSamples = ScheduledGuestCpuSamples()' in worker
@@ -628,8 +629,16 @@ assert 'IncidentNotificationDeliveryLedger.clearKey(context, key)' in worker
 assert 'cooldownMinutes = policy.cooldownMinutes' in worker
 assert 'failedTaskChecksEnabled' in worker
 assert 'MAX_BACKGROUND_TASK_NODES = 16' in worker
-assert 'var usableNodes = 0' in worker
-assert 'taskNodesComplete' in worker
+node_read = worker.split('private fun readNodeState(', 1)[1].split(
+    'private fun readFailedTaskState(', 1
+)[0]
+assert 'ScheduledNodeStateSamples()' in node_read
+assert 'samples.snapshot() ?: return NodeStateReadResult(' in node_read
+assert 'complete = false' in node_read
+node_marker = worker.split('if (result.nodeComplete) {', 1)[1].split(
+    'if (result.taskComplete)', 1
+)[0]
+assert '.remove(legacyIncidentKey(key))' in node_marker
 assert 'value != "."' in worker and 'value != ".."' in worker
 assert '/tasks?limit=${ScheduledTaskIdentities.MAX_ROWS}&source=all' in worker
 task_read = worker.split('private fun readFailedTaskState(', 1)[1].split('private fun readLimited(', 1)[0]

@@ -603,9 +603,7 @@ private data class NodeStateReadResult(
     val complete: Boolean,
     val incident: Boolean,
     val nodes: List<String> = emptyList(),
-    val taskNodesComplete: Boolean = false,
     val cpuByNode: Map<String, Double> = emptyMap(),
-    val correlationComplete: Boolean = false,
     val incidentNodeIds: List<String> = emptyList(),
 )
 
@@ -1091,6 +1089,7 @@ internal object BackgroundCheckCoordinator {
         var newlyNodeActive = false
         if (result.nodeComplete) {
             editor.putBoolean(nodeIncidentKey(key), result.nodeIncident)
+                .remove(legacyIncidentKey(key))
             if (result.nodeIncident && !previousNodeActive) {
                 newlyActive = true
                 newlyNodeActive = true
@@ -1115,7 +1114,7 @@ internal object BackgroundCheckCoordinator {
         if (result.thresholdNewIncident) newlyActive = true
         if (result.guestThresholdNewIncident) newlyActive = true
         if (result.storageThresholdNewIncident) newlyActive = true
-        editor.remove(legacyIncidentKey(key)).apply()
+        editor.apply()
 
         if (!newlyActive) return
         if (policy.isQuietNow()) return
@@ -1718,20 +1717,12 @@ internal object BackgroundCheckCoordinator {
                 newIncident = false,
                 watermarkSeconds = previousTaskWatermarkSeconds,
             )
-        } else if (node.taskNodesComplete) {
+        } else {
             readFailedTaskState(
                 secret = secret,
                 nodes = node.nodes,
                 previousWatermarkSeconds = previousTaskWatermarkSeconds,
                 stillCurrent = stillCurrent,
-            )
-        } else {
-            FailedTaskReadResult(
-                outcome = "task_incomplete",
-                complete = false,
-                incident = false,
-                newIncident = false,
-                watermarkSeconds = previousTaskWatermarkSeconds,
             )
         }
 
@@ -1786,14 +1777,12 @@ internal object BackgroundCheckCoordinator {
             policy.storageUsageThresholdChecksEnabled &&
                 secret.storageUsageThresholdRules.isNotEmpty()
         val storageRead =
-            if (storageMonitoringActive && node.taskNodesComplete) {
+            if (storageMonitoringActive) {
                 try {
                     readStorageUsageState(secret, node.nodes, stillCurrent)
                 } catch (_: Exception) {
                     StorageUsageReadResult("storage_usage_read_failed", false)
                 }
-            } else if (storageMonitoringActive) {
-                StorageUsageReadResult(outcome = "storage_usage_incomplete", complete = false)
             } else {
                 StorageUsageReadResult(outcome = "healthy", complete = true)
             }
@@ -1874,7 +1863,7 @@ internal object BackgroundCheckCoordinator {
             storageThresholdNewIncident = storageThresholds.newIncident,
             storageThresholdStateJson = storageThresholds.stateJson,
             correlation = ScheduledCorrelationEvidence(
-                nodeComplete = node.correlationComplete,
+                nodeComplete = true,
                 nodeIds = node.incidentNodeIds,
                 taskComplete =
                     !policy.failedTaskChecksEnabled || tasks.correlationComplete,
@@ -2121,63 +2110,30 @@ internal object BackgroundCheckCoordinator {
                     incident = false,
                 )
             }
-            var usableNodes = 0
-            var incident = false
-            var taskNodesComplete = true
-            val incidentNodeIds = linkedSetOf<String>()
-            val nodes = mutableListOf<String>()
-            val cpuByNode = mutableMapOf<String, Double>()
-            val seenCpuNodeIds = mutableSetOf<String>()
+            val samples = ScheduledNodeStateSamples()
             for (index in 0 until data.length()) {
-                val item = data.optJSONObject(index) ?: continue
-                if (item.optString("type") != "node") continue
-                val status = item.optString("status").trim().lowercase()
-                val nodeName = item.optString("node").trim()
-                val cpuIdentityUsable =
-                    nodeName.isNotEmpty() &&
-                        nodeName.length <= 120 &&
-                        !nodeName.any { it.code < 0x20 || it.code == 0x7f }
-                if (cpuIdentityUsable) {
-                    if (!seenCpuNodeIds.add(nodeName)) {
-                        cpuByNode.remove(nodeName)
-                    } else {
-                        val cpu = ScheduledThresholdSamples.nodeCpu(status, item.opt("cpu"))
-                        if (cpu != null) cpuByNode[nodeName] = cpu
-                    }
-                }
-                if (status.isEmpty()) continue
-                usableNodes += 1
-                if (status != "online") incident = true
-
-                if (status != "online" && isSafeNodePathSegment(nodeName)) {
-                    incidentNodeIds.add(nodeName)
-                }
-                if (!isSafeNodePathSegment(nodeName)) {
-                    taskNodesComplete = false
-                } else {
-                    nodes.add(nodeName)
-                }
-            }
-            if (usableNodes == 0) {
-                return NodeStateReadResult(
-                    outcome = "incomplete",
-                    complete = false,
-                    incident = false,
+                val item = data.optJSONObject(index)
+                samples.observe(
+                    item?.opt("type"),
+                    item?.opt("node"),
+                    item?.opt("id"),
+                    item?.opt("status"),
+                    item?.opt("cpu"),
                 )
             }
-            val uniqueNodes = nodes.distinct()
-            if (uniqueNodes.size != usableNodes) {
-                taskNodesComplete = false
-            }
+            val observed = samples.snapshot() ?: return NodeStateReadResult(
+                outcome = "incomplete",
+                complete = false,
+                incident = false,
+            )
+            val incident = observed.incidentNodeIds.isNotEmpty()
             return NodeStateReadResult(
                 outcome = if (incident) "incident" else "healthy",
                 complete = true,
                 incident = incident,
-                nodes = uniqueNodes,
-                taskNodesComplete = taskNodesComplete,
-                cpuByNode = cpuByNode.toMap(),
-                correlationComplete = taskNodesComplete,
-                incidentNodeIds = incidentNodeIds.toList(),
+                nodes = observed.nodes,
+                cpuByNode = observed.cpuByNode,
+                incidentNodeIds = observed.incidentNodeIds,
             )
         } finally {
             connection.disconnect()
