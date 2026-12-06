@@ -25,8 +25,10 @@ import androidx.work.WorkerParameters
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
@@ -1718,12 +1720,24 @@ internal object BackgroundCheckCoordinator {
                 watermarkSeconds = previousTaskWatermarkSeconds,
             )
         } else {
-            readFailedTaskState(
-                secret = secret,
-                nodes = node.nodes,
-                previousWatermarkSeconds = previousTaskWatermarkSeconds,
-                stillCurrent = stillCurrent,
-            )
+            readOptionalScheduledEvidence(
+                onReadFailure = {
+                    FailedTaskReadResult(
+                        outcome = "task_read_failed",
+                        complete = false,
+                        incident = false,
+                        newIncident = false,
+                        watermarkSeconds = previousTaskWatermarkSeconds,
+                    )
+                },
+            ) {
+                readFailedTaskState(
+                    secret = secret,
+                    nodes = node.nodes,
+                    previousWatermarkSeconds = previousTaskWatermarkSeconds,
+                    stillCurrent = stillCurrent,
+                )
+            }
         }
 
         val thresholds = if (policy.nodeCpuThresholdChecksEnabled) {
@@ -1747,7 +1761,11 @@ internal object BackgroundCheckCoordinator {
                 secret.guestCpuThresholdRules.isNotEmpty()
         val guestRead =
             if (guestMonitoringActive) {
-                readGuestCpuState(secret, stillCurrent)
+                readOptionalScheduledEvidence(
+                    onReadFailure = { GuestCpuReadResult("guest_cpu_read_failed", false) },
+                ) {
+                    readGuestCpuState(secret, stillCurrent)
+                }
             } else {
                 GuestCpuReadResult(
                     outcome = "healthy",
@@ -1778,10 +1796,10 @@ internal object BackgroundCheckCoordinator {
                 secret.storageUsageThresholdRules.isNotEmpty()
         val storageRead =
             if (storageMonitoringActive) {
-                try {
+                readOptionalScheduledEvidence(
+                    onReadFailure = { StorageUsageReadResult("storage_usage_read_failed", false) },
+                ) {
                     readStorageUsageState(secret, node.nodes, stillCurrent)
-                } catch (_: Exception) {
-                    StorageUsageReadResult("storage_usage_read_failed", false)
                 }
             } else {
                 StorageUsageReadResult(outcome = "healthy", complete = true)
@@ -1933,8 +1951,7 @@ internal object BackgroundCheckCoordinator {
                     complete = false,
                 )
             }
-            val body = connection.inputStream.use { readLimited(it) }
-            val root = JSONObject(body)
+            val root = readScheduledJson(connection)
             val data = root.opt("data")
             if (data !is JSONArray) {
                 return GuestCpuReadResult(
@@ -2007,7 +2024,7 @@ internal object BackgroundCheckCoordinator {
                 if (code !in 200..299) {
                     return StorageUsageReadResult("storage_usage_read_failed", false)
                 }
-                val root = JSONObject(connection.inputStream.use { readLimited(it) })
+                val root = readScheduledJson(connection)
                 val data = root.opt("data")
                 if (data !is JSONArray) {
                     return StorageUsageReadResult("storage_usage_incomplete", false)
@@ -2189,8 +2206,7 @@ internal object BackgroundCheckCoordinator {
                         watermarkSeconds = previousWatermarkSeconds,
                     )
                 }
-                val body = connection.inputStream.use { readLimited(it) }
-                val root = JSONObject(body)
+                val root = readScheduledJson(connection)
                 val data = root.opt("data")
                 if (data !is JSONArray || data.length() > ScheduledTaskIdentities.MAX_ROWS) {
                     return FailedTaskReadResult(
@@ -2263,6 +2279,15 @@ internal object BackgroundCheckCoordinator {
         )
     }
 
+    private fun readScheduledJson(connection: HttpsURLConnection): JSONObject {
+        val body = connection.inputStream.use { readLimited(it) }
+        return try {
+            JSONObject(body)
+        } catch (error: JSONException) {
+            throw IOException("Invalid scheduled response JSON", error)
+        }
+    }
+
     private fun readLimited(stream: InputStream): String {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8 * 1024)
@@ -2271,7 +2296,7 @@ internal object BackgroundCheckCoordinator {
             val count = stream.read(buffer)
             if (count < 0) break
             total += count
-            require(total <= MAX_RESPONSE_BYTES)
+            if (total > MAX_RESPONSE_BYTES) throw IOException("Scheduled response exceeds limit")
             output.write(buffer, 0, count)
         }
         return output.toString(Charsets.UTF_8.name())

@@ -1,6 +1,11 @@
 package com.s4daharu.virthelm
 
+import java.io.IOException
+import java.net.SocketTimeoutException
+import javax.net.ssl.SSLHandshakeException
+
 fun main() {
+    checkScheduledReadFailures()
     val policy = ScheduledThresholdSamples
     check(policy.nodeCpu("online", 0.75) == 0.75)
     check(policy.nodeCpu("offline", 0) == null)
@@ -157,4 +162,29 @@ private fun checkScheduledThresholdProgress() {
     check(restarted.lastSampleMs == 10000L && !restarted.active)
     check(!next(next(restarted, 20000L), 69000L).active)
     check(next(next(restarted, 20000L), 70000L).active)
+}
+
+private fun checkScheduledReadFailures() {
+    val evidence = listOf(
+        "node_seen",
+        readOptionalScheduledEvidence(onReadFailure = { "task_read_failed" }) {
+            throw SocketTimeoutException("fixture")
+        },
+        readOptionalScheduledEvidence(onReadFailure = { "guest_cpu_read_failed" }) {
+            throw SSLHandshakeException("fixture")
+        },
+        readOptionalScheduledEvidence(onReadFailure = { error("not reached") }) {
+            "storage_seen"
+        },
+    )
+    check(evidence == listOf("node_seen", "task_read_failed", "guest_cpu_read_failed", "storage_seen"))
+
+    check(readOptionalScheduledEvidence(onReadFailure = { "storage_usage_read_failed" }) {
+        throw IOException("invalid response")
+    } == "storage_usage_read_failed")
+
+    val stale = IllegalStateException("stale configuration")
+    check(runCatching {
+        readOptionalScheduledEvidence(onReadFailure = { "unexpected fallback" }) { throw stale }
+    }.exceptionOrNull() === stale)
 }

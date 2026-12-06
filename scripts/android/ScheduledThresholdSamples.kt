@@ -1,5 +1,16 @@
 package com.s4daharu.virthelm
 
+import java.io.IOException
+
+internal inline fun <T> readOptionalScheduledEvidence(
+    onReadFailure: () -> T,
+    read: () -> T,
+): T = try {
+    read()
+} catch (_: IOException) {
+    onReadFailure()
+}
+
 internal object ScheduledThresholdSamples {
     private fun cpuFraction(value: Any?): Double? =
         (value as? Number)?.toDouble()?.takeIf { it.isFinite() && it in 0.0..1.0 }

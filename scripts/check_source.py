@@ -589,6 +589,7 @@ for method in ('nodeCpu', 'guestCpu', 'storageUsage'):
 assert worker.count('ScheduledThresholdProgress.advance(') == 3
 assert worker.count('ScheduledThresholdProgress.restore(') == 1
 assert 'val guestCpuSamples = ScheduledGuestCpuSamples()' in worker
+assert worker.count('readOptionalScheduledEvidence(') == 3
 assert 'val cpuByGuest = guestCpuSamples.snapshot()' in worker
 assert 'PeriodicWorkRequest.Builder' in worker
 assert 'NetworkType.CONNECTED' in worker

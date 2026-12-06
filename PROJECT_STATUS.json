@@ -161,6 +161,7 @@
     "snapshot_identity_coverage": "docs/252-fix-snapshot-inventory-identities.md",
     "maintenance_membership_evidence": "docs/253-fix-maintenance-membership-evidence.md",
     "scheduled_node_evidence": "docs/254-fix-scheduled-node-evidence.md",
+    "scheduled_partial_read_failures": "docs/257-fix-scheduled-partial-read-failures.md",
     "scheduled_guest_cpu_identity": "docs/256-fix-scheduled-guest-cpu-identity.md",
     "scheduled_settings_configuration_scope": "docs/255-fix-scheduled-settings-configuration-scope.md",
     "backup_archive_identity_coverage": "docs/249-fix-backup-archive-identity.md",

@@ -86,6 +86,7 @@ if worker_template.is_file():
     assert worker_text.count('ScheduledThresholdProgress.advance(') == 3
     assert worker_text.count('ScheduledThresholdProgress.restore(') == 1
     assert 'val guestCpuSamples = ScheduledGuestCpuSamples()' in worker_text
+    assert worker_text.count('readOptionalScheduledEvidence(') == 3
     assert 'val cpuByGuest = guestCpuSamples.snapshot()' in worker_text
     for mutation in ('configure', 'syncThresholdRules', 'disable'):
         assert f'@Synchronized\n    fun {mutation}(' in worker_text
