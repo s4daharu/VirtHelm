@@ -6157,6 +6157,20 @@ void main() {
           'maintenance-request-queued': 1,
         },
       ]);
+      final conflictingHa = HaStatusObservation.fromRows([
+        {
+          'type': 'lrm',
+          'id': 'lrm:pve1',
+          'node': 'pve1',
+          'maintenance-requested': 0,
+        },
+        {
+          'type': 'lrm',
+          'id': 'lrm:pve1',
+          'node': 'pve2',
+          'maintenance-requested': 1,
+        },
+      ]);
       final cluster = ClusterStatusObservation.fromRows([
         {'type': 'cluster', 'id': 'cluster', 'quorate': 0, 'nodes': 2},
         {'type': 'node', 'id': 'node/pve2', 'name': 'pve2', 'online': 1},
@@ -6188,7 +6202,7 @@ void main() {
       };
       gateway.haReader = () => switch (gateway.haReads) {
         1 => firstHa.future,
-        2 => ha,
+        2 => conflictingHa,
         _ => late.future,
       };
       final controller = await _backupScanController(gateway);
@@ -6259,6 +6273,18 @@ void main() {
       await tester.tap(find.byTooltip('Reload maintenance evidence'));
       await tester.pumpAndSettle();
       expect(gateway.haReads, 2);
+      await tester.scrollUntilVisible(
+        find.text('HA evidence is partial.').hitTestable(),
+        120,
+        scrollable: scrollable,
+      );
+      expect(
+        find.text('No readable local HA manager entry for this node.'),
+        findsOneWidget,
+      );
+      expect(find.text('Maintenance requested: No'), findsNothing);
+      expect(find.text('Maintenance requested: Yes'), findsNothing);
+
       await tester.scrollUntilVisible(
         find.text('Access denied for this connection.').hitTestable(),
         -120,

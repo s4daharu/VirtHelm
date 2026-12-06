@@ -98,6 +98,31 @@ void main() {
     },
   );
 
+  test('malformed HA records make both claimed identities ambiguous', () {
+    const reports = [
+      {'type': 'master', 'id': 'master', 'node': 'a'},
+      {'type': 'lrm', 'id': 'lrm:a', 'node': 'a', 'maintenance-requested': 0},
+      {'type': 'lrm', 'id': 'lrm:b', 'node': 'b', 'maintenance-requested': 1},
+      {'type': 'service', 'id': 'service:vm:100', 'sid': 'vm:100'},
+      {'type': 'service', 'id': 'service:vm:200', 'sid': 'vm:200'},
+      {'type': 'service', 'id': 'service:ct:300', 'sid': 'ct:300'},
+      {'type': 'fencing', 'id': 'fencing', 'armed-state': 'armed'},
+    ];
+    const conflicts = [
+      {'type': 'lrm', 'id': 'lrm:a', 'node': 'b'},
+      {'type': 'service', 'id': 'service:vm:100', 'sid': 'vm:200'},
+      {'type': 'master', 'id': 'disagrees', 'node': 'b'},
+      {'type': 'unrecognized', 'id': 'fencing'},
+    ];
+    final all = [...reports, ...conflicts];
+    for (final input in [all, all.reversed.toList()]) {
+      final result = HaStatusObservation.fromRows(input);
+      expect(result.entries.single.guest, 'ct:300');
+      expect(result.omittedRows, all.length - 1);
+      expect(result.truncated, isFalse);
+    }
+  });
+
   test(
     'HA status uses a parameter-free GET and does not retry ACL denial',
     () async {

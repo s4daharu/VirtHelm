@@ -76,21 +76,52 @@ final class HaStatusObservation {
     return DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
   }
 
+  static String? _nodeName(Object? value) =>
+      value is String && _node.hasMatch(value) ? value : null;
+
+  static String? _serviceId(Object? value) =>
+      value is String && _sid.hasMatch(value) ? value : null;
+
+  static Set<String> _identityClaims(Map<dynamic, dynamic> row) {
+    final rawId = row['id'];
+    final id = rawId is String ? rawId : '';
+    final node = _nodeName(row['node']);
+    final sid = _serviceId(row['sid']);
+    return {
+      if (id == 'master' ||
+          id == 'fencing' ||
+          (id.startsWith('lrm:') && _nodeName(id.substring(4)) != null) ||
+          (id.startsWith('service:') && _serviceId(id.substring(8)) != null))
+        id,
+      if (row['type'] == 'master') 'master',
+      if (row['type'] == 'fencing') 'fencing',
+      if (row['type'] == 'lrm' && node != null) 'lrm:$node',
+      if (row['type'] == 'service' && sid != null) 'service:$sid',
+    };
+  }
+
   factory HaStatusObservation.fromRows(List<Object?> rows) {
-    final entries = <String, HaStatusEntry>{};
+    final bounded = rows.take(maxRows);
+    final firstClaims = <String>{};
     final ambiguous = <String>{};
+    // Claim both identities before decoding a row. A contradictory identity
+    // cannot be discarded in a way that makes another row appear unique.
+    for (final row in bounded.whereType<Map<dynamic, dynamic>>()) {
+      for (final id in _identityClaims(row)) {
+        if (!firstClaims.add(id)) ambiguous.add(id);
+      }
+    }
+
+    final entries = <HaStatusEntry>[];
     var omitted = 0;
-    for (final value in rows.take(maxRows)) {
+    for (final value in bounded) {
       if (value is! Map) {
         omitted++;
         continue;
       }
-      final rawNode = value['node'];
-      final node = rawNode is String && _node.hasMatch(rawNode)
-          ? rawNode
-          : null;
+      final node = _nodeName(value['node']);
       final id = value['id'];
-      final sid = value['sid'];
+      final sid = _serviceId(value['sid']);
       // This view reports HA only; quorum has its own independently sourced page.
       if (value['type'] == 'quorum' && id == 'quorum') continue;
       final entry = switch (value['type']) {
@@ -116,27 +147,22 @@ final class HaStatusObservation {
             'disarmed',
           }),
         ),
-        'service'
-            when sid is String && _sid.hasMatch(sid) && id == 'service:$sid' =>
-          HaStatusEntry(
-            kind: HaEntryKind.service,
-            node: node,
-            guest: sid,
-            observedState: _known(value['crm_state'], _runtimeStates),
-            requestedState: _known(value['request_state'], _requestedStates),
-          ),
+        'service' when sid != null && id == 'service:$sid' => HaStatusEntry(
+          kind: HaEntryKind.service,
+          node: node,
+          guest: sid,
+          observedState: _known(value['crm_state'], _runtimeStates),
+          requestedState: _known(value['request_state'], _requestedStates),
+        ),
         _ => null,
       };
-      if (entry == null || id is! String || ambiguous.contains(id)) {
+      if (entry == null || ambiguous.contains(id)) {
         omitted++;
-      } else if (entries.remove(id) != null) {
-        ambiguous.add(id);
-        omitted += 2;
       } else {
-        entries[id] = entry;
+        entries.add(entry);
       }
     }
-    final ordered = entries.values.toList()
+    final ordered = entries
       ..sort((a, b) {
         final rank = a.kind.index.compareTo(b.kind.index);
         return rank != 0

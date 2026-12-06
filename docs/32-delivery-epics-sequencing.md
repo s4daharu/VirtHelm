@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.215 scope review
+## Open acceptance after the 0.1.216 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -60,7 +60,7 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [Guest snapshot scope](251-fix-guest-snapshot-read-scope.md) keeps listings, ancestry and reviews tied to current guest evidence.
 [Snapshot identity coverage](252-fix-snapshot-inventory-identities.md) omits ambiguous names and keeps incomplete lists read-only.
 
-[Maintenance membership evidence](253-fix-maintenance-membership-evidence.md) omits contradictory node identities without changing mutation or quorum policy.
+[Maintenance membership evidence](253-fix-maintenance-membership-evidence.md) omits contradictory node identities without changing mutation or quorum policy. [HA status](259-fix-ha-status-identity-conflicts.md) also withholds conflicting manager, fencing and service records.
 
 [Scheduled node evidence](254-fix-scheduled-node-evidence.md) prevents malformed or duplicate node samples from replacing an earlier observation.
 [Scheduled settings scope](255-fix-scheduled-settings-configuration-scope.md) prevents a stale policy from being reused after token replacement.
