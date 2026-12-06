@@ -38,6 +38,8 @@ For API-token profiles, AC-01 follows [TLS option](40-profile-tls-option.md). Fu
 
 The [synthetic inventory acceptance suite](201-validation-synthetic-inventory-acceptance.md) exercises the API-token part of AC-02 and identity, units and timestamps in AC-03 without a server. Ticket isolation and live contract/ACL gates remain open.
 
+The [socket-free cross-service suite](206-validation-cross-service-isolation.md) covers the PVE/PBS gateway portion of AC-14. It does not validate live co-hosted services or PDM.
+
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution
 and reconciliation remain open.

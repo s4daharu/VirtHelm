@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.163 adds [offline PVE/PBS isolation checks](docs/206-validation-cross-service-isolation.md) for overlapping IDs and independent sessions.
+
 VirtHelm 0.1.162 lets you [go back during slow PBS reads](docs/205-fix-pbs-pending-navigation.md) without disconnecting.
 
 VirtHelm 0.1.161 adds [read-only node clock and time-zone readings](docs/204-implementation-node-clock.md) under Node → Inspect.
