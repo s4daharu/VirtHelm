@@ -1941,40 +1941,42 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<GuestConfiguration?> inspectGuestConfiguration({
+  GuestConfigObservation? guestConfigurationScope({
     required String profileId,
     required int generation,
     required Guest guest,
-  }) async {
+  }) => _guestConfigObservation(
+    profileId: profileId,
+    generation: generation,
+    guest: guest,
+    supported: _gateway != null,
+    eligible: (target) =>
+        target.vmid > 0 && (target.kind == 'qemu' || target.kind == 'lxc'),
+  );
+
+  Future<GuestConfiguration?> inspectGuestConfiguration(
+    GuestConfigObservation scope,
+  ) async {
     final gateway = _gateway;
     bool current() =>
-        !_disposed && generation == _generation && active?.id == profileId;
-    Guest? currentGuest() {
-      final matches = inventory?.guests.where(
-        (item) =>
-            item.node == guest.node &&
-            item.kind == guest.kind &&
-            item.vmid == guest.vmid,
-      );
-      if (matches == null || matches.length != 1) return null;
-      return matches.single;
-    }
-
-    if (!current() ||
-        gateway == null ||
-        deviceNetworkState == DeviceNetworkState.unavailable) {
-      return null;
-    }
-    final target = currentGuest();
-    if (target == null) return null;
-
+        guestConfigurationScope(
+          profileId: scope.session.profileId,
+          generation: scope.session.generation,
+          guest: scope.guest,
+        ) ==
+        scope;
+    if (gateway == null || !current()) return null;
     try {
-      final result = await gateway.guestConfiguration(target);
-      if (!current() || currentGuest() == null) return null;
-      return result;
+      final result = await gateway.guestConfiguration(scope.guest);
+      return current() ? result : null;
     } on PveFailure catch (error) {
-      if (error.status == 401 && current()) {
-        await _recordAuthenticatedReadLoss(generation, error.message);
+      if (!current()) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(
+          scope.session.generation,
+          error.message,
+        );
+        return null;
       }
       rethrow;
     }

@@ -1494,22 +1494,81 @@ void main() {
 
       final guest = ctl.inventory!.guests.single;
       final generation = ctl.connectionGeneration;
-      final result = await ctl.inspectGuestConfiguration(
+      final scope = ctl.guestConfigurationScope(
         profileId: ctl.active!.id,
         generation: generation,
         guest: guest,
-      );
+      )!;
+      final result = await ctl.inspectGuestConfiguration(scope);
       expect(result?.visibleFieldCount, 3);
       expect(gateway.guestConfigurationCalls, 1);
       expect(gateway.submissions, 0);
 
-      final stale = await ctl.inspectGuestConfiguration(
+      expect(
+        ctl.guestConfigurationScope(
+          profileId: ctl.active!.id,
+          generation: generation - 1,
+          guest: guest,
+        ),
+        isNull,
+      );
+      expect(gateway.guestConfigurationCalls, 1);
+
+      final response = Completer<GuestConfiguration>();
+      gateway.guestConfigurationGate = response;
+      final pending = ctl.inspectGuestConfiguration(scope);
+      expect(gateway.guestConfigurationCalls, 2);
+      ctl.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      expect(await ctl.inspectGuestConfiguration(scope), isNull);
+      expect(gateway.guestConfigurationCalls, 2);
+      response.complete(gateway.guestConfigurationResult);
+      expect(await pending, isNull);
+      expect(gateway.submissions, 0);
+    },
+  );
+
+  test(
+    'guest configuration distinguishes guest ACL from connection loss',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final gateway = _Gateway();
+      final ctl = AppController(
+        repository: ProfileRepository(prefs, _Vault()),
+        gatewayFactory: (_, _) => gateway,
+      );
+      addTearDown(ctl.dispose);
+      await ctl.connect(
+        name: 'Lab',
+        address: 'https://pve.local',
+        tokenId: 'me@pve!test',
+        secret: 'test',
+      );
+      final guest = ctl.inventory!.guests.single;
+      GuestConfigObservation? current() => ctl.guestConfigurationScope(
         profileId: ctl.active!.id,
-        generation: generation - 1,
+        generation: ctl.connectionGeneration,
         guest: guest,
       );
-      expect(stale, isNull);
-      expect(gateway.guestConfigurationCalls, 1);
+      final scope = current()!;
+      gateway.guestConfigurationFailure = const PveFailure(
+        'Denied',
+        status: 403,
+      );
+      await expectLater(
+        ctl.inspectGuestConfiguration(scope),
+        throwsA(isA<PveFailure>().having((e) => e.status, 'status', 403)),
+      );
+      expect(current(), scope);
+
+      gateway.guestConfigurationFailure = const PveFailure(
+        'Revoked',
+        status: 401,
+      );
+      expect(await ctl.inspectGuestConfiguration(scope), isNull);
+      expect(current(), isNull);
+      expect(await ctl.inspectGuestConfiguration(scope), isNull);
+      expect(gateway.guestConfigurationCalls, 2);
+      expect(gateway.submissions, 0);
     },
   );
 

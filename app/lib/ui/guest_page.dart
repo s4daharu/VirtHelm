@@ -83,6 +83,8 @@ class _GuestPageState extends State<GuestPage> {
   GuestConfiguration? configuration;
   String? configurationError;
   DateTime? configurationLoadedAt;
+  GuestConfigObservation? _configurationScope;
+  int _configurationReadId = 0;
   final _configurationSearch = TextEditingController();
   bool loadingPermissions = false;
   GuestPermissionSnapshot? permissionSnapshot;
@@ -91,7 +93,24 @@ class _GuestPageState extends State<GuestPage> {
   bool _reportedPermissionsOnly = false;
 
   @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_expireConfiguration);
+  }
+
+  @override
+  void didUpdateWidget(GuestPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_expireConfiguration);
+      widget.controller.addListener(_expireConfiguration);
+    }
+    _expireConfiguration();
+  }
+
+  @override
   void dispose() {
+    widget.controller.removeListener(_expireConfiguration);
     _configurationSearch.dispose();
     super.dispose();
   }
@@ -482,44 +501,71 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
-  Future<void> loadConfiguration() async {
-    final guest = currentGuest();
-    if (loadingConfiguration || !_currentSession || guest == null) return;
+  GuestConfigObservation? _currentConfigurationScope(Guest? guest) =>
+      guest == null
+      ? null
+      : widget.controller.guestConfigurationScope(
+          profileId: widget.profileId,
+          generation: widget.generation,
+          guest: guest,
+        );
+
+  void _expireConfiguration() {
+    if (_configurationScope == null ||
+        _configurationScope == _currentConfigurationScope(currentGuest())) {
+      return;
+    }
+    _configurationSearch.clear();
     setState(() {
+      _configurationReadId++;
+      _configurationScope = null;
+      configuration = null;
+      configurationLoadedAt = null;
+      configurationError = null;
+      loadingConfiguration = false;
+    });
+  }
+
+  Future<void> loadConfiguration() async {
+    final scope = _currentConfigurationScope(currentGuest());
+    if (loadingConfiguration || scope == null) return;
+    final request = ++_configurationReadId;
+    bool current() =>
+        mounted &&
+        request == _configurationReadId &&
+        scope == _currentConfigurationScope(currentGuest());
+
+    setState(() {
+      _configurationScope = scope;
       loadingConfiguration = true;
       configurationError = null;
     });
     try {
-      final result = await widget.controller.inspectGuestConfiguration(
-        profileId: widget.profileId,
-        generation: widget.generation,
-        guest: guest,
-      );
-      if (!mounted || !_currentSession) return;
+      final result = await widget.controller.inspectGuestConfiguration(scope);
+      if (!current()) return;
       setState(() {
         configuration = result;
         configurationLoadedAt = result == null ? null : DateTime.now();
-        if (result == null) {
-          configurationError =
-              'Guest configuration is no longer current. Refresh and reopen this guest.';
-        }
+        configurationError = result == null
+            ? 'No current configuration returned.'
+            : null;
       });
     } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() {
         configuration = null;
         configurationLoadedAt = null;
         configurationError = error.message;
       });
     } catch (_) {
-      if (!mounted || !_currentSession) return;
+      if (!current()) return;
       setState(() {
         configuration = null;
         configurationLoadedAt = null;
         configurationError = 'Could not load guest configuration.';
       });
     } finally {
-      if (mounted && _currentSession) {
+      if (current()) {
         setState(() => loadingConfiguration = false);
       }
     }
@@ -2901,7 +2947,9 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   Widget _configurationTab(Guest? guest) {
-    final visibleConfiguration = guest == null ? null : configuration;
+    final scope = _currentConfigurationScope(guest);
+    final current = scope != null && scope == _configurationScope;
+    final visibleConfiguration = current ? configuration : null;
     final theme = Theme.of(context);
     final query = _configurationSearch.text.trim().toLowerCase();
     final filterActive = query.isNotEmpty;
@@ -2958,7 +3006,7 @@ class _GuestPageState extends State<GuestPage> {
           alignment: Alignment.centerLeft,
           child: FilledButton.tonalIcon(
             key: const Key('guest-load-configuration'),
-            onPressed: guest == null || loadingConfiguration
+            onPressed: scope == null || loadingConfiguration
                 ? null
                 : loadConfiguration,
             icon: loadingConfiguration
@@ -2981,7 +3029,14 @@ class _GuestPageState extends State<GuestPage> {
           _guestNotesEntry(guest),
           ?_guestFirewallEntry(guest),
         ],
-        if (guest != null && configurationError != null) ...[
+        if (guest != null && scope == null) ...[
+          const SizedBox(height: 8),
+          const MessageCard(
+            text:
+                'Configuration requires a current connection and guest inventory.',
+          ),
+        ],
+        if (current && configurationError != null) ...[
           const SizedBox(height: 10),
           MessageCard(text: configurationError!, tone: MessageTone.error),
         ],

@@ -27,6 +27,9 @@ The controller requires the active profile ID, connection generation and exact n
 
 If the guest disappears or moves after a refresh, previously loaded configuration is no longer rendered. The same increment tightens Recovery so previously loaded snapshot metadata is also hidden when the exact guest is no longer present.
 
+The [configuration freshness follow-up](208-fix-guest-configuration-freshness.md) clears the read and field
+search on network, inventory, foreground or authentication scope loss.
+
 ## Automated coverage
 
 Four new regressions cover:

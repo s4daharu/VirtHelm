@@ -208,13 +208,44 @@ class _GuestConfigurationController extends AppController {
   final List<int> requestedVmids = [];
   String diskValue = 'local-lvm:vm-101-disk-0,size=64G';
 
+  final _configSession = Object();
+  Completer<GuestConfiguration>? configurationGate;
+
   @override
-  Future<GuestConfiguration?> inspectGuestConfiguration({
+  GuestConfigObservation? guestConfigurationScope({
     required String profileId,
     required int generation,
     required Guest guest,
-  }) async {
+  }) {
+    final snapshot = inventory;
+    if (snapshot == null ||
+        active?.id != profileId ||
+        generation != connectionGeneration ||
+        !snapshot.guests.contains(guest) ||
+        deviceNetworkState == DeviceNetworkState.unavailable) {
+      return null;
+    }
+    return (
+      session: (
+        profileId: profileId,
+        generation: generation,
+        networkEpoch: 0,
+        authEpoch: 0,
+        configuration: _configSession,
+      ),
+      observation: snapshot,
+      guest: guest,
+      foregroundEpoch: 0,
+    );
+  }
+
+  @override
+  Future<GuestConfiguration?> inspectGuestConfiguration(
+    GuestConfigObservation scope,
+  ) async {
+    final guest = scope.guest;
     requestedVmids.add(guest.vmid);
+    if (configurationGate != null) return configurationGate!.future;
     return GuestConfiguration.fromApi({
       'cores': 4,
       'memory': 4096,
@@ -1088,9 +1119,42 @@ void main() {
       );
       expect(find.text('Network'), findsOneWidget);
 
+      final previousInventory = controller.inventory;
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('guest-configuration-coverage')),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('guest-configuration-search')), findsNothing);
+      controller.setDeviceNetworkState(DeviceNetworkState.unknown);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('guest-configuration-search')), findsNothing);
+      final load = find.byKey(const Key('guest-load-configuration'));
+      await tester.ensureVisible(load);
+      await tester.tap(load);
+      await tester.pumpAndSettle();
+      expect(controller.requestedVmids, [101, 101]);
+
+      await tester.ensureVisible(load);
+      final late = Completer<GuestConfiguration>();
+      controller.configurationGate = late;
+      await tester.tap(load);
+      await tester.pump();
+      expect(controller.requestedVmids, [101, 101, 101]);
       controller.inventory = Inventory.fromResources([]);
       controller.notifyListeners();
-      await tester.pump();
+      await tester.pumpAndSettle();
+      controller.inventory = previousInventory;
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      late.complete(GuestConfiguration.fromApi({'cores': 77}, kind: 'qemu'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('guest-configuration-coverage')),
+        findsNothing,
+      );
+      expect(find.text('77'), findsNothing);
       expect(find.text('CPU cores'), findsNothing);
       expect(find.text('local-lvm:vm-101-disk-0,size=64G'), findsNothing);
 
