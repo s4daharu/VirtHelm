@@ -22,8 +22,9 @@ splits exactly once. For the selected APK it checks the bytes against the
 trusted asset digest and the matching checksum entry; verifies required
 Flutter native library paths in exactly the expected ABI; and runs the
 installed SDK's `apksigner` and `aapt` to verify the signer, package,
-version name and version code. A successful check emits deterministic
-JSON. Failure returns a nonzero status and no report. The command does not
+version name and version code. Since 0.1.194 it also checks the
+[packaged application flags](237-validation-compiled-apk-policy.md).
+A successful check emits deterministic JSON with schema version 2. Failure returns a nonzero status and no report. The command does not
 install an APK, contact GitHub, read signing keys, change the release workflow,
 or certify the release.
 

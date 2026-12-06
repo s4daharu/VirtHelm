@@ -62,6 +62,10 @@ checks exact downloaded files against trusted digests, the expected
 certificate and Android package identity. It supplements, not replaces,
 the hosted build, exact release tag and device gates.
 
+The [compiled APK policy check](237-validation-compiled-apk-policy.md)
+provides artifact-side evidence for part of AC-12; it is not a test of
+Android backup behavior or network enforcement on a physical device.
+
 ## Server lab matrix
 PVE 8.4.x and 9.2.x precisely recorded; each single node and multi-node three-node cluster; QEMU (Windows and Linux sample), LXC, HA enabled/disabled, storage local/shared/PBS-backed, Ceph optional sandbox, SDN optional sandbox; roles admin, audit-only, power-only, denied, expired, separated-token and MFA ticket. For version-sensitive 9.2 features specifically test load balancing, HA arm/disarm, custom CPU models and WireGuard/BGP SDN **only on disposable lab**. PBS 4.2/PDM 1.1 separate contract+ACL suites.
 

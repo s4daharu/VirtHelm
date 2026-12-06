@@ -156,6 +156,7 @@
     ],
     "full_premium_scope_complete": false,
     "current_flutter_tests_defined": 707,
+    "apk_application_policy_evidence": "docs/237-validation-compiled-apk-policy.md",
     "capacity_resource_navigation": "docs/236-implementation-capacity-drilldown.md",
     "capacity_source_coverage": "docs/235-fix-capacity-source-coverage.md",
     "scheduled_task_identity": "docs/234-fix-scheduled-task-identities.md",

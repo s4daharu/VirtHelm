@@ -27,6 +27,17 @@ PACKAGE_LINE = re.compile(
     re.MULTILINE,
 )
 
+APPLICATION_FLAGS = {
+    "allowBackup": "01010280",
+    "usesCleartextTraffic": "010104ec",
+    "debuggable": "0101000f",
+    "testOnly": "01010272",
+    "networkSecurityConfig": "01010527",
+}
+FALSE_ANDROID_BOOLEAN = "(type 0x12)0x0"
+ELEMENT = re.compile(r"([ ]*)E: ([^ ]+)(?: .*)?")
+ATTRIBUTE = re.compile(r"([ ]*)A: ([^ (=:]+:)?([^ (=]+)(?:\(0x([0-9a-f]{8})\))?=(.*)")
+
 
 def checked_manifest(path, expected_sha, version):
     if not path.is_file():
@@ -66,6 +77,58 @@ def check_package(report, version, code):
         raise ValueError("APK package, version name or version code does not match")
 
 
+def check_application_policy(report):
+    """Check direct <application> declarations in SDK aapt's xmltree output."""
+    lines = report.splitlines()
+    namespace = "N: android=http://schemas.android.com/apk/res/android"
+    if [line.strip() for line in lines if line.lstrip().startswith("N: android=")] != [namespace]:
+        raise ValueError("APK Android manifest namespace was not recognized")
+    elements = [(index, len(match[1]), match[2])
+                for index, line in enumerate(lines) if (match := ELEMENT.fullmatch(line))]
+    roots = [element for element in elements if element[2] == "manifest"]
+    applications = [element for element in elements if element[2] == "application"]
+    if len(roots) != 1 or len(applications) != 1:
+        raise ValueError("APK must contain exactly one manifest and application")
+    root_index, root_depth, _ = roots[0]
+    app_index, app_depth, _ = applications[0]
+    if (elements[0] != roots[0] or app_depth != root_depth + 2
+            or app_index <= root_index
+            or any(depth <= root_depth for index, depth, _ in elements if index > root_index)):
+        raise ValueError("APK application is not a direct child of its manifest")
+
+    known_ids = {value: name for name, value in APPLICATION_FLAGS.items()}
+    flags = {}
+    for line in lines[app_index + 1:]:
+        if not line.startswith(" " * (app_depth + 2) + "A: "):
+            break
+        match = ATTRIBUTE.fullmatch(line)
+        if match is None:
+            raise ValueError("Unrecognized APK application attribute")
+        _, namespace_prefix, name, resource_id, value = match.groups()
+        if name not in APPLICATION_FLAGS and resource_id not in known_ids:
+            continue
+        if (namespace_prefix != "android:" or APPLICATION_FLAGS.get(name) != resource_id
+                or name in flags):
+            raise ValueError("Ambiguous APK application privacy attribute")
+        flags[name] = value
+
+    for name in ("allowBackup", "usesCleartextTraffic"):
+        if flags.get(name) != FALSE_ANDROID_BOOLEAN:
+            raise ValueError(f"APK application must explicitly disable android:{name}")
+    for name in ("debuggable", "testOnly"):
+        if flags.get(name, FALSE_ANDROID_BOOLEAN) != FALSE_ANDROID_BOOLEAN:
+            raise ValueError(f"APK application enables or does not resolve android:{name}")
+    if "networkSecurityConfig" in flags:
+        raise ValueError("APK application overrides the reviewed network security policy")
+    return {
+        "allow_backup": False,
+        "uses_cleartext_traffic": False,
+        "debuggable": False,
+        "test_only": False,
+        "network_security_config_declared": False,
+    }
+
+
 def _tool(tools, binary, *args):
     # The caller supplies a trusted, installed Android SDK build-tools folder.
     # Do not execute anything from the input APK or download a tool.
@@ -101,10 +164,14 @@ def verify(apk, manifest, *, apk_sha, manifest_sha, signer_sha, version, code, a
         raise ValueError("APK is missing the expected Flutter native libraries")
     check_signer(_tool(tools, "apksigner", "verify", "--verbose", "--print-certs", apk), signer_sha)
     check_package(_tool(tools, "aapt", "dump", "badging", apk), version, code)
+    policy = check_application_policy(
+        _tool(tools, "aapt", "dump", "xmltree", apk, "AndroidManifest.xml"),
+    )
     if before != _file_stamp(apk):
         raise ValueError("APK changed during verification")
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "application_policy": policy,
         "file": expected_name,
         "apk_sha256": apk_sha,
         "manifest_sha256": manifest_sha,
