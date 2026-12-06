@@ -182,6 +182,7 @@
     "guest_notes": "docs/183-implementation-guest-notes.md",
     "guest_permission_freshness": "docs/209-fix-guest-permission-freshness.md",
     "guest_configuration_freshness": "docs/208-fix-guest-configuration-freshness.md",
+    "offline_signed_apk_verification": "docs/224-validation-signed-apk-verifier.md",
     "apk_component_inventory": "docs/210-validation-apk-component-inventory.md",
     "flutter_dependency_inventory": "docs/207-validation-flutter-dependency-inventory.md",
     "synthetic_cross_service_acceptance": "docs/206-validation-cross-service-isolation.md",

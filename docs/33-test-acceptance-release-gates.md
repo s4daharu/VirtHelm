@@ -52,6 +52,11 @@ The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution
 and reconciliation remain open.
 
+The [offline signed APK verifier](224-validation-signed-apk-verifier.md)
+checks exact downloaded files against trusted digests, the expected
+certificate and Android package identity. It supplements, not replaces,
+the hosted build, exact release tag and device gates.
+
 ## Server lab matrix
 PVE 8.4.x and 9.2.x precisely recorded; each single node and multi-node three-node cluster; QEMU (Windows and Linux sample), LXC, HA enabled/disabled, storage local/shared/PBS-backed, Ceph optional sandbox, SDN optional sandbox; roles admin, audit-only, power-only, denied, expired, separated-token and MFA ticket. For version-sensitive 9.2 features specifically test load balancing, HA arm/disarm, custom CPU models and WireGuard/BGP SDN **only on disposable lab**. PBS 4.2/PDM 1.1 separate contract+ACL suites.
 

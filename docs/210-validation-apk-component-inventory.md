@@ -3,7 +3,8 @@
 VirtHelm 0.1.167 adds an offline release-review command for REL-01. Start
 with a downloaded release APK, its SHA-256 from the exact GitHub release,
 and the expected ABI. Verify the release tag, APK signature against the
-known release certificate, package identity and version independently.
+known release certificate, package identity and version independently with
+the [offline signed APK verifier](224-validation-signed-apk-verifier.md).
 
 ```sh
 python3 scripts/apk_component_inventory.py path/to/VirtHelm-arm64-v8a.apk \

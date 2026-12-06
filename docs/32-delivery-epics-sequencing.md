@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.180 scope review
+## Open acceptance after the 0.1.181 scope review
 
 Status here refers to the app source, not to a production certification.
 
