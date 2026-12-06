@@ -1995,6 +1995,80 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Home capacity opens current resources and rejects stale taps', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final controller =
+        AppController(
+            repository: ProfileRepository(
+              await SharedPreferences.getInstance(),
+              _EmptyVault(),
+            ),
+          )
+          ..active = const ConnectionProfile(
+            id: 'lab',
+            name: 'Lab',
+            endpoint: 'https://example.invalid',
+          );
+    addTearDown(controller.dispose);
+    Inventory snapshot() => Inventory.fromResources([
+      {
+        'type': 'node',
+        'node': 'pve1',
+        'status': 'online',
+        'mem': 90,
+        'maxmem': 100,
+      },
+      {
+        'type': 'qemu',
+        'node': 'pve1',
+        'vmid': 101,
+        'status': 'running',
+        'mem': 96,
+        'maxmem': 100,
+      },
+    ]);
+    controller.inventory = snapshot();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AnimatedBuilder(
+          animation: controller,
+          builder: (_, _) => ShellPage(controller: controller),
+        ),
+      ),
+    );
+    final link = find.byKey(const ValueKey('open-capacity-pve1'));
+    final scroll = find.descendant(
+      of: find.byKey(const Key('home-overview-list')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(link, 300, scrollable: scroll);
+    await tester.pumpAndSettle();
+    final staleTap = tester.widget<InkWell>(link).onTap!;
+    controller.inventory = snapshot();
+    staleTap();
+    await tester.pumpAndSettle();
+    expect(find.byType(NodePage), findsNothing);
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NodePage>(find.byType(NodePage)).node.name, 'pve1');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    final guestLink = find.byKey(
+      const ValueKey('open-capacity-QEMU 101 on pve1'),
+    );
+    await Scrollable.ensureVisible(tester.element(guestLink), alignment: 0.5);
+    await tester.pumpAndSettle();
+    expect(guestLink.hitTestable(), findsOneWidget);
+    await tester.tap(guestLink);
+    await tester.pumpAndSettle();
+    final guest = tester.widget<GuestPage>(find.byType(GuestPage)).guest;
+    expect((guest.node, guest.kind, guest.vmid), ('pve1', 'qemu', 101));
+  });
+
   testWidgets('task details open on demand and redact on profile switch', (
     tester,
   ) async {

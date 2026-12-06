@@ -798,6 +798,17 @@ class _OverviewTab extends StatelessWidget {
               inventory: inv,
               storages: controller.storages,
               storageCurrent: controller.hasCurrentCapacityStorage,
+              onOpen: profileId == null
+                  ? null
+                  : (signal) => _openCapacityResource(
+                      context,
+                      controller,
+                      profileId: profileId,
+                      generation: generation,
+                      inventory: inv,
+                      storageRows: storageRows,
+                      target: signal.target,
+                    ),
               isTrusted:
                   controller.isInventoryFresh &&
                   controller.inventoryWarning == null &&
@@ -2145,6 +2156,70 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
       ),
     );
   }
+}
+
+void _openCapacityResource(
+  BuildContext context,
+  AppController controller, {
+  required String profileId,
+  required int generation,
+  required Inventory inventory,
+  required List<StoragePool> storageRows,
+  required Object target,
+}) {
+  if (controller.active?.id != profileId ||
+      controller.connectionGeneration != generation ||
+      !controller.isInventoryFresh ||
+      controller.inventoryWarning != null ||
+      controller.refreshing ||
+      !identical(controller.inventory, inventory)) {
+    return;
+  }
+
+  final Widget page;
+  switch (target) {
+    case final Node node:
+      final matches = inventory.nodes.where((row) => row.name == node.name);
+      if (!_isExactCapacityTarget(matches, node)) return;
+      page = NodePage(
+        controller: controller,
+        node: node,
+        profileId: profileId,
+        generation: generation,
+      );
+    case final Guest guest:
+      final matches = inventory.guests.where((row) => row.vmid == guest.vmid);
+      if (!_isExactCapacityTarget(matches, guest)) return;
+      page = GuestPage(
+        controller: controller,
+        guest: guest,
+        profileId: profileId,
+        generation: generation,
+      );
+    case final StoragePool storage:
+      if (!controller.hasCurrentCapacityStorage ||
+          !identical(controller.storages, storageRows)) {
+        return;
+      }
+      final matches = storageRows.where(
+        (row) => row.node == storage.node && row.id == storage.id,
+      );
+      if (!_isExactCapacityTarget(matches, storage)) return;
+      page = StoragePage(
+        controller: controller,
+        storage: storage,
+        profileId: profileId,
+        generation: generation,
+      );
+    default:
+      return;
+  }
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+}
+
+bool _isExactCapacityTarget<T>(Iterable<T> matches, T target) {
+  final rows = matches.take(2).toList(growable: false);
+  return rows.length == 1 && identical(rows.single, target);
 }
 
 void _openTaskDetails(

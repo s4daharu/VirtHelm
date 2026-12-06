@@ -12,12 +12,14 @@ class CapacityReviewSection extends StatelessWidget {
     required this.storages,
     required this.storageCurrent,
     required this.isTrusted,
+    this.onOpen,
   });
 
   final Inventory inventory;
   final List<StoragePool> storages;
   final bool isTrusted;
   final bool storageCurrent;
+  final ValueChanged<CapacitySignal>? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -75,6 +77,9 @@ class CapacityReviewSection extends StatelessWidget {
               _CapacitySignalCard(
                 key: Key('capacity-signal-$index'),
                 signal: review.signals[index],
+                onTap: onOpen == null
+                    ? null
+                    : () => onOpen!(review.signals[index]),
               ),
               const SizedBox(height: 6),
             ],
@@ -107,36 +112,62 @@ class CapacityReviewSection extends StatelessWidget {
 }
 
 class _CapacitySignalCard extends StatelessWidget {
-  const _CapacitySignalCard({super.key, required this.signal});
+  const _CapacitySignalCard({
+    super.key,
+    required this.signal,
+    required this.onTap,
+  });
 
   final CapacitySignal signal;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(signal.metric.label, style: theme.textTheme.labelMedium),
-            const SizedBox(height: 4),
-            Text(signal.resource, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 6),
-            Text('${signal.percentage} used in this snapshot'),
-            const SizedBox(height: 8),
-            ExcludeSemantics(
-              child: LinearProgressIndicator(
-                value: signal.fraction,
-                minHeight: 5,
-                borderRadius: BorderRadius.circular(8),
-                color: theme.colorScheme.tertiary,
+    final content = Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(signal.metric.label, style: theme.textTheme.labelMedium),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  signal.resource,
+                  style: theme.textTheme.titleMedium,
+                ),
               ),
+              if (onTap != null)
+                const ExcludeSemantics(
+                  child: Icon(Icons.chevron_right_rounded),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text('${signal.percentage} used in this snapshot'),
+          const SizedBox(height: 8),
+          ExcludeSemantics(
+            child: LinearProgressIndicator(
+              value: signal.fraction,
+              minHeight: 5,
+              borderRadius: BorderRadius.circular(8),
+              color: theme.colorScheme.tertiary,
             ),
-          ],
-        ),
+          ),
+        ],
       ),
+    );
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null
+          ? content
+          : InkWell(
+              key: ValueKey('open-capacity-${signal.resource}'),
+              onTap: onTap,
+              child: content,
+            ),
     );
   }
 }

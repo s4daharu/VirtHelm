@@ -11,15 +11,17 @@ enum CapacityMetric {
 }
 
 class CapacitySignal {
-  const CapacitySignal({
+  const CapacitySignal._({
     required this.metric,
     required this.resource,
     required this.fraction,
+    required this.target,
   });
 
   final CapacityMetric metric;
   final String resource;
   final double fraction;
+  final Object target;
 
   String get percentage => '${(fraction * 100).toStringAsFixed(1)}%';
 }
@@ -70,7 +72,12 @@ class CapacityReview {
         inventory.guests.length > maxGuestCandidates ||
         storages.length > maxStorageCandidates;
 
-    void measure(CapacityMetric metric, String resource, double? fraction) {
+    void measure(
+      CapacityMetric metric,
+      String resource,
+      double? fraction,
+      Object target,
+    ) {
       if (fraction == null || !fraction.isFinite) {
         missing++;
         return;
@@ -78,10 +85,11 @@ class CapacityReview {
       usable++;
       if (fraction >= elevatedUsageFraction) {
         signals.add(
-          CapacitySignal(
+          CapacitySignal._(
             metric: metric,
             resource: resource,
             fraction: fraction,
+            target: target,
           ),
         );
       }
@@ -105,6 +113,7 @@ class CapacityReview {
         CapacityMetric.nodeMemory,
         node.name,
         _fraction(node.mem, node.maxMem),
+        node,
       );
     }
     for (final guest in inventory.guests.take(maxGuestCandidates)) {
@@ -117,6 +126,7 @@ class CapacityReview {
         CapacityMetric.guestMemory,
         '${guest.kind.toUpperCase()} ${guest.vmid} on ${guest.node}',
         _fraction(guest.mem, guest.maxMem),
+        guest,
       );
     }
 
@@ -144,6 +154,7 @@ class CapacityReview {
         CapacityMetric.storageUsage,
         '${storage.id} on ${storage.node}',
         _fraction(storage.used, storage.total),
+        storage,
       );
     }
 
