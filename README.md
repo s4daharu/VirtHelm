@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.167 adds a [signed APK executable inventory](docs/210-validation-apk-component-inventory.md) for comparing release binaries.
+
 VirtHelm 0.1.166 [clears outdated guest permission hints](docs/209-fix-guest-permission-freshness.md) when the connection or inventory changes.
 
 VirtHelm 0.1.165 [clears stale guest configuration](docs/208-fix-guest-configuration-freshness.md) when the session or inventory changes.
