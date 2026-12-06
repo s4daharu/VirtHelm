@@ -1131,6 +1131,8 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  ReadConnectionSession? get taskInspectionSession => _validatedReadSession;
+
   Future<TaskInspection?> inspectTask({
     required String profileId,
     required int generation,
@@ -1139,11 +1141,12 @@ class AppController extends ChangeNotifier {
     int logStart = 0,
   }) async {
     final gateway = _gateway;
-    bool current() =>
-        !_disposed && generation == _generation && active?.id == profileId;
-    if (!current() ||
+    final session = taskInspectionSession;
+    bool current() => taskInspectionSession == session;
+    if (session == null ||
+        session.profileId != profileId ||
+        session.generation != generation ||
         gateway == null ||
-        deviceNetworkState == DeviceNetworkState.unavailable ||
         !tasks.any((task) => task.node == node && task.upid == upid) &&
             !serverTasks.any(
               (task) => task.node == node && task.upid == upid,
@@ -1157,7 +1160,6 @@ class AppController extends ChangeNotifier {
     TaskLogResult? log;
     String? statusError;
     String? logError;
-    var authLost = false;
     try {
       status = await gateway.taskStatus(
         TrackedTask(
@@ -1170,27 +1172,22 @@ class AppController extends ChangeNotifier {
       );
     } on PveFailure catch (error) {
       statusError = error.message;
-      authLost = error.status == 401;
-      if (authLost && current()) {
+      if (error.status == 401 && current()) {
         await _recordAuthenticatedReadLoss(generation, error.message);
       }
     } catch (_) {
       statusError = 'Could not read task status.';
     }
     if (!current()) return null;
-    if (!authLost) {
-      try {
-        log = await gateway.taskLog(node, upid, start: logStart);
-      } on PveFailure catch (error) {
-        logError = error.message;
-        if (error.status == 401 && current()) {
-          await _recordAuthenticatedReadLoss(generation, error.message);
-        }
-      } catch (_) {
-        logError = 'Could not read task log.';
+    try {
+      log = await gateway.taskLog(node, upid, start: logStart);
+    } on PveFailure catch (error) {
+      logError = error.message;
+      if (error.status == 401 && current()) {
+        await _recordAuthenticatedReadLoss(generation, error.message);
       }
-    } else {
-      logError = 'Authentication required before task logs can be read.';
+    } catch (_) {
+      logError = 'Could not read task log.';
     }
     if (!current()) return null;
     return TaskInspection(

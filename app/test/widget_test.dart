@@ -38,6 +38,19 @@ class _TaskInspectionController extends AppController {
 
   final List<int> requestedStarts = [];
 
+  int inspectionEpoch = 0;
+
+  @override
+  ReadConnectionSession? get taskInspectionSession => active == null
+      ? null
+      : (
+          profileId: active!.id,
+          generation: connectionGeneration,
+          authEpoch: inspectionEpoch,
+          networkEpoch: 0,
+          configuration: active!,
+        );
+
   @override
   Future<TaskInspection?> inspectTask({
     required String profileId,

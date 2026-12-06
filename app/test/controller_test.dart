@@ -2175,6 +2175,49 @@ void main() {
     },
   );
 
+  test('task status and log completions expire after network loss', () async {
+    for (final readingStatus in [true, false]) {
+      final prefs = await SharedPreferences.getInstance();
+      late _Gateway gateway;
+      final ctl = AppController(
+        repository: ProfileRepository(prefs, _Vault()),
+        gatewayFactory: (profile, credentials) => gateway = _Gateway(),
+      );
+      addTearDown(ctl.dispose);
+      await ctl.connect(
+        name: 'Lab',
+        address: 'https://pve.local',
+        tokenId: 'me@pve!test',
+        secret: 'test',
+      );
+      final generation = ctl.connectionGeneration;
+      final task = ctl.serverTasks.single;
+      if (readingStatus) {
+        gateway.taskGate = Completer<ServerTaskStatus>();
+      } else {
+        gateway.logGate = Completer<TaskLogResult>();
+      }
+      final reading = ctl.inspectTask(
+        profileId: ctl.active!.id,
+        generation: generation,
+        node: task.node,
+        upid: task.upid,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(gateway.taskLogCalls, readingStatus ? 0 : 1);
+      ctl.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      expect(ctl.connectionGeneration, generation);
+      expect(ctl.taskInspectionSession, isNull);
+      if (readingStatus) {
+        gateway.taskGate!.complete(gateway.taskResult);
+      } else {
+        gateway.logGate!.complete(gateway.logResult);
+      }
+      expect(await reading, isNull);
+      expect(gateway.taskLogCalls, readingStatus ? 0 : 1);
+    }
+  });
+
   test(
     'malformed profile metadata cannot brick valid profiles or new onboarding',
     () async {
@@ -6167,7 +6210,8 @@ void main() {
       );
       oldRead.complete(previous);
       await refreshing;
-      expect(result?.statusError, contains('Authentication failed'));
+      expect(result, isNull);
+      expect(ctl.taskInspectionSession, isNull);
       expect(gateway.taskLogCalls, 0);
       expect(repo.readOfflineOverview(id), isNull);
       expect(repo.readOfflineInventory(id), isNull);

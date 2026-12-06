@@ -33,12 +33,32 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   static const _pageSize = 100;
   static const _limit = 500;
 
-  late Future<TaskInspection?> _inspection;
+  ReadConnectionSession? _session;
+  Future<TaskInspection?>? _inspection;
   int _pageStart = 0;
 
   bool get _current =>
-      widget.controller.active?.id == widget.profileId &&
-      widget.controller.connectionGeneration == widget.generation;
+      _session != null && widget.controller.taskInspectionSession == _session;
+
+  void _openInspection() {
+    final session = widget.controller.taskInspectionSession;
+    _session =
+        session?.profileId == widget.profileId &&
+            session?.generation == widget.generation
+        ? session
+        : null;
+    _pageStart = 0;
+    _inspection = _current ? _readPage(0) : null;
+  }
+
+  void _discardExpiredInspection() {
+    if (_session == null || _current) return;
+    setState(() {
+      _session = null;
+      _inspection = null;
+      _pageStart = 0;
+    });
+  }
 
   (String, int, String, String) _identity(TaskDetailsPage page) =>
       (page.profileId, page.generation, page.node, page.upid);
@@ -56,16 +76,29 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   @override
   void initState() {
     super.initState();
-    _inspection = _readPage(0);
+    widget.controller.addListener(_discardExpiredInspection);
+    _openInspection();
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_discardExpiredInspection);
+    super.dispose();
   }
 
   @override
   void didUpdateWidget(covariant TaskDetailsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.controller, widget.controller) ||
-        _identity(oldWidget) != _identity(widget)) {
-      _pageStart = 0;
-      _inspection = _readPage(0);
+    final controllerChanged = !identical(
+      oldWidget.controller,
+      widget.controller,
+    );
+    if (controllerChanged) {
+      oldWidget.controller.removeListener(_discardExpiredInspection);
+      widget.controller.addListener(_discardExpiredInspection);
+    }
+    if (controllerChanged || _identity(oldWidget) != _identity(widget)) {
+      _openInspection();
     }
   }
 

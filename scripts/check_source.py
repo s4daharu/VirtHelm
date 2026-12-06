@@ -349,7 +349,8 @@ assert "'cf': 'AVERAGE'" in files['app/lib/core/pve_api.dart']
 assert 'inspectGuestMetrics' in files['app/lib/core/app_controller.dart']
 controller = files['app/lib/core/app_controller.dart']
 task_inspection = controller.split('Future<TaskInspection?> inspectTask', 1)[1].split('Future<GuestMetricSeries?> inspectGuestMetrics', 1)[0]
-assert 'deviceNetworkState == DeviceNetworkState.unavailable' in task_inspection
+assert 'taskInspectionSession == session' in task_inspection
+assert 'get taskInspectionSession => _validatedReadSession' in controller
 assert '_recordAuthenticatedReadLoss' in controller
 assert 'Performance history' in files['app/lib/ui/guest_page.dart']
 assert 'class GuestSnapshot' in files['app/lib/core/models.dart']
@@ -545,7 +546,7 @@ assert 'ServerTaskStateFilter' in files['app/lib/core/task_history_filter.dart']
 assert 'Future<TaskLogResult> taskLog' in files['app/lib/core/pve_api.dart']
 assert "'limit': 100" in files['app/lib/core/pve_api.dart']
 assert 'generation == _generation' in files['app/lib/core/app_controller.dart']
-assert 'connectionGeneration == widget.generation' in files['app/lib/ui/task_details_page.dart']
+assert 'taskInspectionSession == _session' in files['app/lib/ui/task_details_page.dart']
 assert 'GuestAction.stop' in files['app/lib/core/app_controller.dart'] or 'GuestAction' in files['app/lib/core/app_controller.dart']
 for p in (root/'app/lib').rglob('*.dart'):
     data = p.read_text(encoding='utf-8')

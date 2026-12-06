@@ -30,6 +30,19 @@ class _LogController extends AppController {
   final reads = <({String upid, int start})>[];
   final replies = <Completer<TaskInspection?>>[];
 
+  int inspectionEpoch = 0;
+
+  @override
+  ReadConnectionSession? get taskInspectionSession => active == null
+      ? null
+      : (
+          profileId: active!.id,
+          generation: connectionGeneration,
+          authEpoch: inspectionEpoch,
+          networkEpoch: 0,
+          configuration: active!,
+        );
+
   @override
   Future<TaskInspection?> inspectTask({
     required String profileId,
@@ -88,6 +101,49 @@ TaskInspection _page(int start) => TaskInspection(
 );
 
 void main() {
+  testWidgets(
+    'open task route drops stale logs after a same-profile epoch change',
+    (tester) async {
+      final controller = await _controller();
+      await tester.pumpWidget(_workspace(controller, 'preview-1'));
+      controller.replies.single.complete(_page(0));
+      await tester.pumpAndSettle();
+      final entry = find.textContaining(RegExp(r'Log line 1$'));
+      await tester.scrollUntilVisible(
+        entry,
+        220,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('task-detail-scroll')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(entry.hitTestable(), findsWidgets);
+
+      controller.inspectionEpoch++;
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Connection changed.'), findsOneWidget);
+      expect(find.textContaining('Log line'), findsNothing);
+      expect(
+        tester
+            .widget<IconButton>(find.byKey(const Key('task-detail-refresh')))
+            .onPressed,
+        isNull,
+      );
+      expect(controller.reads.length, 1);
+
+      await tester.pumpWidget(_workspace(controller, 'preview-2'));
+      expect(controller.reads.length, 2);
+      controller.inspectionEpoch++;
+      controller.notifyListeners();
+      controller.replies.last.complete(_page(100));
+      await tester.pumpAndSettle();
+      expect(find.text('Connection changed.'), findsOneWidget);
+      expect(find.textContaining('Log line'), findsNothing);
+      expect(controller.reads.length, 2);
+    },
+  );
+
   testWidgets(
     'pager stays in reach at 320dp and 200% text; capped at five pages',
     (tester) async {
