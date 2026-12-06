@@ -93,6 +93,25 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: flutter test --no-pub
 
+      - name: Test native scheduled checks for manual release
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          (cd android && ./gradlew --version)
+          bash ../scripts/test_scheduled_native.sh
+
+      - name: Check guest benchmark fixture for manual release
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: benchmarks/guest_inventory
+        shell: bash
+        run: |
+          bash resolve_dependencies.sh
+          git diff --exit-code -- pubspec.lock
+          dart format --output=none --set-exit-if-changed lib integration_test test test_driver
+          flutter analyze --no-pub --fatal-infos
+          flutter test --no-pub
+
       - name: Read app version
         id: metadata
         shell: bash

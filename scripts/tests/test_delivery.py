@@ -288,6 +288,53 @@ REPORT
         self.assertNotIn('continue-on-error', gate)
         self.assertNotIn('if:', gate)
 
+    def test_manual_release_runs_native_and_guest_checks_before_signing(self):
+        release = (ROOT / '.github/workflows/release-android.yml').read_text()
+        signing = release.index('name: Restore required release keystore')
+        for name in ('Test native scheduled checks for manual release',
+                     'Check guest benchmark fixture for manual release'):
+            heading = f'      - name: {name}\n'
+            self.assertLess(release.index(heading), signing)
+            step = release.split(heading, 1)[1].split('\n      - name:', 1)[0]
+            self.assertIn("if: github.event_name == 'workflow_dispatch'", step)
+            self.assertIn('shell: bash', step)
+            self.assertNotIn('continue-on-error', step)
+            if name.startswith('Check guest benchmark'):
+                self.assertIn('working-directory: benchmarks/guest_inventory', step)
+        self.assertIn('git diff --exit-code -- pubspec.lock',
+                      release_script('Check guest benchmark fixture for manual release'))
+        self.assertIn('flutter test --no-pub',
+                      release_script('Check guest benchmark fixture for manual release'))
+
+    def test_manual_release_native_command_propagates_both_failures(self):
+        app = self.root / 'app'
+        wrapper = app / 'android/gradlew'
+        wrapper.parent.mkdir()
+        wrapper.write_text(
+            '#!/bin/bash\n[[ "$*" == --version ]] || exit 90\n'
+            'echo gradle >> "$TRACE"\nexit "$GRADLE_STATUS"\n')
+        wrapper.chmod(0o755)
+        (self.root / 'scripts/test_scheduled_native.sh').write_text(
+            'echo native >> "$TRACE"\nexit "$NATIVE_STATUS"\n')
+        trace = self.root / 'manual-native-trace'
+        command = release_script('Test native scheduled checks for manual release')
+        for gradle, native, expected, calls in (
+            ('0', '0', 0, ['gradle', 'native']),
+            ('11', '0', 11, ['gradle']),
+            ('0', '13', 13, ['gradle', 'native']),
+        ):
+            with self.subTest(gradle=gradle, native=native):
+                trace.write_text('')
+                result = subprocess.run(
+                    ['bash', '-eo', 'pipefail', '-c', command],
+                    cwd=app, capture_output=True, text=True,
+                    env={**os.environ, 'TRACE': str(trace),
+                         'GRADLE_STATUS': gradle, 'NATIVE_STATUS': native},
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual(trace.read_text().splitlines(), calls)
+        self.assertFalse((app / 'android/keystore').exists())
+
     def test_workflows_never_store_apks_as_actions_artifacts(self):
         for path in (ROOT / '.github/workflows').iterdir():
             if path.suffix not in ('.yml', '.yaml'):
