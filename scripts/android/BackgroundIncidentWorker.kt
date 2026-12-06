@@ -2275,6 +2275,7 @@ internal object BackgroundCheckCoordinator {
                     )
                 }
                 val identities = ScheduledTaskIdentities(node)
+                val observedAtSeconds = System.currentTimeMillis() / 1_000L
                 for (index in 0 until data.length()) {
                     val item = data.optJSONObject(index)
                         ?: return FailedTaskReadResult(
@@ -2294,46 +2295,23 @@ internal object BackgroundCheckCoordinator {
                         newIncident = false,
                         watermarkSeconds = previousWatermarkSeconds,
                     )
-                    val rawStatus = item.optString("status").trim()
-                    if (rawStatus.isEmpty()) {
-                        return FailedTaskReadResult(
-                            outcome = "task_incomplete",
-                            complete = false,
-                            incident = false,
-                            newIncident = false,
-                            watermarkSeconds = previousWatermarkSeconds,
-                        )
-                    }
-                    if (rawStatus.equals("RUNNING", ignoreCase = true)) {
-                        continue
-                    }
-                    val endTimeSeconds = item.optLong("endtime", 0L)
-                    if (endTimeSeconds > 0L) {
+                    val evidence = ScheduledTaskEvidence.parse(
+                        item.opt("status"),
+                        if (item.isNull("exitstatus")) null else item.opt("exitstatus"),
+                        if (item.isNull("endtime")) null else item.opt("endtime"),
+                        observedAtSeconds,
+                    ) ?: return FailedTaskReadResult(
+                        outcome = "task_incomplete",
+                        complete = false,
+                        incident = false,
+                        newIncident = false,
+                        watermarkSeconds = previousWatermarkSeconds,
+                    )
+                    val endTimeSeconds = evidence.endTimeSeconds
+                    if (endTimeSeconds != null) {
                         watermarkSeconds = maxOf(watermarkSeconds, endTimeSeconds)
                     }
-                    if (rawStatus.equals("unknown", ignoreCase = true)) {
-                        continue
-                    }
-                    val explicitExitStatus = item.optString("exitstatus").trim()
-                    val exitStatus = if (explicitExitStatus.isNotEmpty()) {
-                        explicitExitStatus
-                    } else if (rawStatus.equals("stopped", ignoreCase = true)) {
-                        null
-                    } else {
-                        rawStatus
-                    }
-                    if (exitStatus != null &&
-                        !exitStatus.equals("OK", ignoreCase = true)
-                    ) {
-                        if (endTimeSeconds <= 0L) {
-                            return FailedTaskReadResult(
-                                outcome = "task_incomplete",
-                                complete = false,
-                                incident = false,
-                                newIncident = false,
-                                watermarkSeconds = previousWatermarkSeconds,
-                            )
-                        }
+                    if (evidence.failed && endTimeSeconds != null) {
                         incident = true
                         incidentTaskIds.add(taskId)
                         if (endTimeSeconds > previousWatermarkSeconds) {

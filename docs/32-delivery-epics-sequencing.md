@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.195 scope review
+## Open acceptance after the 0.1.196 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -69,6 +69,8 @@ storage data or inferring health. [Tap a reading](236-implementation-capacity-dr
 
 [Scheduled failed-task checks](234-fix-scheduled-task-identities.md)
 keep prior evidence without advancing the watermark on ambiguous input.
+[Completion evidence](239-fix-scheduled-task-completion-evidence.md) also
+rejects unknown results and future completion times.
 
 [Foreground confirmation](233-fix-foreground-threshold-clock.md)
 restarts its pending window after a backward clock step, matching the

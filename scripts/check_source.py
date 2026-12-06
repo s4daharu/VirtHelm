@@ -634,7 +634,7 @@ assert 'value != "."' in worker and 'value != ".."' in worker
 assert '/tasks?limit=${ScheduledTaskIdentities.MAX_ROWS}&source=all' in worker
 task_read = worker.split('private fun readFailedTaskState(', 1)[1].split('private fun readLimited(', 1)[0]
 assert 'data.length() > ScheduledTaskIdentities.MAX_ROWS' in task_read
-assert task_read.index('identities.claim(') < task_read.index('val rawStatus') < task_read.index('maxOf(watermarkSeconds')
+assert task_read.index('identities.claim(') < task_read.index('ScheduledTaskEvidence.parse(') < task_read.index('maxOf(watermarkSeconds')
 assert 'const val MAX_ROWS = 20' in files['scripts/android/ScheduledTaskIdentities.kt']
 assert 'task-incident-active:' in worker
 assert 'task-watermark:' in worker

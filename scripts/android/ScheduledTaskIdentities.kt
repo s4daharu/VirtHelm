@@ -28,3 +28,46 @@ internal class ScheduledTaskIdentities(private val node: String) {
         return upid.takeIf { seen.add(it) }
     }
 }
+
+/** A usable task status with an optional, non-future completion time. */
+internal data class ScheduledTaskEvidence(val failed: Boolean, val endTimeSeconds: Long?) {
+    companion object {
+        fun parse(
+            rawStatus: Any?,
+            rawExitStatus: Any?,
+            rawEndTime: Any?,
+            observedAtSeconds: Long,
+        ): ScheduledTaskEvidence? {
+            val status = (rawStatus as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return null
+            if (status.equals("running", ignoreCase = true)) {
+                return ScheduledTaskEvidence(failed = false, endTimeSeconds = null)
+            }
+            if (status.equals("unknown", ignoreCase = true)) return null
+            val explicitExit = when (rawExitStatus) {
+                null -> null
+                is String -> rawExitStatus.trim().takeIf { it.isNotEmpty() }
+                else -> return null
+            }
+            val exit = explicitExit ?: status
+            if (exit.equals("stopped", ignoreCase = true) ||
+                exit.equals("running", ignoreCase = true) ||
+                exit.equals("unknown", ignoreCase = true)
+            ) {
+                return null
+            }
+            val endTime = when (rawEndTime) {
+                null -> null
+                is Int -> rawEndTime.toLong()
+                is Long -> rawEndTime
+                else -> return null
+            }
+            if (endTime != null && (endTime <= 0L || endTime > observedAtSeconds)) {
+                return null
+            }
+            val failed = !exit.equals("OK", ignoreCase = true)
+            if (failed && endTime == null) return null
+            return ScheduledTaskEvidence(failed, endTime)
+        }
+    }
+}
