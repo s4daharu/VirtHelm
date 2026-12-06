@@ -94,6 +94,40 @@ void main() {
     expect(CephInventory.readOsds([]).partial, isFalse);
   });
 
+  test('malformed pool rows still claim a readable name or ID', () {
+    const input = [
+      {'pool': 1, 'pool_name': 'alternate'},
+      {'pool': 1, 'pool_name': 'invalid/name'},
+      {'pool': '2', 'pool_name': 'repeated'},
+      {'pool': 'unreadable', 'pool_name': 'repeated'},
+      {'pool': 3, 'pool_name': 'independent'},
+    ];
+    for (final rows in [input, input.reversed.toList()]) {
+      final result = CephInventory.readPools(rows);
+      expect(result.partial, isTrue);
+      expect(result.rows.single.name, 'independent');
+    }
+  });
+
+  test('disagreeing OSD names and IDs withhold both claimed devices', () {
+    const input = [
+      {'type': 'osd', 'id': 1, 'name': 'osd.1', 'status': 'up'},
+      {'type': 'osd', 'id': '2', 'name': 'osd.2', 'status': 'up'},
+      {'type': 'osd', 'id': 1, 'name': 'osd.2', 'status': 'down'},
+      {'type': 'osd', 'id': 3, 'name': 'osd.3', 'status': 'down'},
+      {'type': 'osd', 'id': 4, 'name': 'osd.4', 'status': 'up'},
+      {'type': 'osd', 'id': -1, 'name': 'osd.4', 'status': 'down'},
+    ];
+    for (final rows in [input, input.reversed.toList()]) {
+      final result = CephInventory.readOsds([
+        {'type': 'root', 'children': rows},
+      ]);
+      expect(result.partial, isTrue);
+      expect(result.rows.single.id, 3);
+      expect(result.rows.single.status, 'Down');
+    }
+  });
+
   test(
     'Gateway uses only explicit node-scoped GETs and preserves denied/invalid responses',
     () async {

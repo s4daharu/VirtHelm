@@ -42,8 +42,8 @@ final class CephInventory<T> {
   static CephInventory<CephPool> readPools(List<Object?> rows) {
     final result = <int, CephPool>{};
     final seenIds = <int>{};
-    final names = <String, int>{};
-    final ambiguousNames = <String>{};
+    final seenNames = <String>{};
+    final visibleIdsByName = <String, int>{};
     var partial = rows.length > maxPools;
     for (final row in rows.take(maxPools)) {
       if (row is! Map) {
@@ -51,23 +51,22 @@ final class CephInventory<T> {
         continue;
       }
       final id = _id(row['pool']);
-      final name = row['pool_name'];
+      final rawName = row['pool_name'];
+      final name = rawName is String && _poolName.hasMatch(rawName)
+          ? rawName
+          : null;
       final duplicateId = id != null && !seenIds.add(id);
+      final duplicateName = name != null && !seenNames.add(name);
       if (duplicateId) result.remove(id);
-      if (id == null || name is! String || !_poolName.hasMatch(name)) {
+      if (duplicateName) {
+        final oldId = visibleIdsByName.remove(name);
+        if (oldId != null) result.remove(oldId);
+      }
+      if (id == null || name == null || duplicateId || duplicateName) {
         partial = true;
         continue;
       }
-      final previousId = names[name];
-      if (previousId != null && previousId != id) {
-        result.remove(previousId);
-        ambiguousNames.add(name);
-      }
-      names[name] = id;
-      if (duplicateId || ambiguousNames.contains(name)) {
-        partial = true;
-        continue;
-      }
+      visibleIdsByName[name] = id;
       result[id] = (
         id: id,
         name: name,
@@ -115,6 +114,21 @@ final class CephInventory<T> {
         if (type is! String || type.isEmpty) partial = true;
         if (type == 'osd') {
           final id = _id(child['id']);
+          final name = child['name'];
+          final namedId = name is String && name.startsWith('osd.')
+              ? _id(name.substring(4))
+              : null;
+          final mismatchedName =
+              child.containsKey('name') && (namedId == null || namedId != id);
+          if (mismatchedName) {
+            // Keep both claims blocked even if a matching row appears later.
+            for (final claim in {id, namedId}.whereType<int>()) {
+              seen.add(claim);
+              result.remove(claim);
+            }
+            partial = true;
+            continue;
+          }
           final duplicate = id != null && !seen.add(id);
           if (duplicate) result.remove(id);
           if (id == null || duplicate || descendants != null) {
