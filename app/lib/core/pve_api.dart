@@ -25,6 +25,7 @@ import 'node_services.dart';
 import 'node_versions.dart';
 import 'sdn_inventory.dart';
 import 'storage_content.dart';
+import 'task_audit.dart';
 import 'zfs_pools.dart';
 
 abstract class ZfsPoolGateway {
@@ -851,36 +852,47 @@ class DioPveGateway
   Future<ReadCollection<RecentServerTask>> recentTasks(
     List<String> nodes,
   ) async {
-    final values = <RecentServerTask>[];
+    const perNodeLimit = 20;
+    final byIdentity = <TaskIdentity, RecentServerTask>{};
+    final seen = <TaskIdentity>{};
     var denied = 0;
     var failed = 0;
     var malformed = 0;
-    for (final node in nodes) {
+    for (final node in nodes.toSet()) {
       try {
         final raw = await _request(
           '/nodes/${_segment(node)}/tasks',
-          queryParameters: const {'limit': 20, 'source': 'all'},
+          queryParameters: const {'limit': perNodeLimit, 'source': 'all'},
         );
         if (raw is! List) {
           failed++;
           continue;
         }
-        for (final entry in raw) {
-          if (entry is! Map) {
+        if (raw.length > perNodeLimit) malformed += raw.length - perNodeLimit;
+        for (final entry in raw.take(perNodeLimit)) {
+          final upid = entry is Map ? entry['upid'] : null;
+          final id = upid is String ? taskIdentity(node, upid) : null;
+          if (id == null || entry is! Map) {
+            malformed++;
+            continue;
+          }
+          if (!seen.add(id)) {
+            // A repeated identity is not reliable status evidence.
+            malformed += byIdentity.remove(id) == null ? 1 : 2;
+            continue;
+          }
+          if (entry['node'] != null && entry['node'] != node) {
             malformed++;
             continue;
           }
           try {
-            values.add(
-              RecentServerTask.fromApi(
-                Map<String, dynamic>.from(entry),
-                node: node,
-              ),
+            byIdentity[id] = RecentServerTask.fromApi(
+              Map<String, dynamic>.from(entry),
+              node: node,
             );
           } on FormatException {
             malformed++;
           } on TypeError {
-            // A malformed map key must not discard other valid rows.
             malformed++;
           }
         }
@@ -893,11 +905,12 @@ class DioPveGateway
         }
       }
     }
-    values.sort((a, b) {
-      final left = a.startedAt?.millisecondsSinceEpoch ?? 0;
-      final right = b.startedAt?.millisecondsSinceEpoch ?? 0;
-      return right.compareTo(left);
-    });
+    final values = byIdentity.values.toList()
+      ..sort((a, b) {
+        final left = a.startedAt?.millisecondsSinceEpoch ?? 0;
+        final right = b.startedAt?.millisecondsSinceEpoch ?? 0;
+        return right.compareTo(left);
+      });
     return ReadCollection(
       values: values.take(60).toList(growable: false),
       permissionDeniedNodes: denied,

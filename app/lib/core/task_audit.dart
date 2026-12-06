@@ -1,10 +1,11 @@
 import 'models.dart';
 
-typedef _TaskIdentity = ({String node, String upid});
+typedef TaskIdentity = ({String node, String upid});
 
 final _hex = RegExp(r'^[0-9a-fA-F]+$');
 
-_TaskIdentity? _identity(String node, String upid) {
+/// A task identity must agree with the exact node encoded in its full UPID.
+TaskIdentity? taskIdentity(String node, String upid) {
   if (node.isEmpty ||
       node != node.trim() ||
       upid.length > 512 ||
@@ -24,11 +25,11 @@ _TaskIdentity? _identity(String node, String upid) {
   return (node: node, upid: upid);
 }
 
-Map<_TaskIdentity, T?> _unique<T>(
+Map<TaskIdentity, T?> _unique<T>(
   Iterable<T> rows,
-  _TaskIdentity? Function(T) identify,
+  TaskIdentity? Function(T) identify,
 ) {
-  final index = <_TaskIdentity, T?>{};
+  final index = <TaskIdentity, T?>{};
   for (final row in rows) {
     final key = identify(row);
     if (key != null) index[key] = index.containsKey(key) ? null : row;
@@ -42,22 +43,22 @@ class TaskAuditIndex {
   TaskAuditIndex(
     Iterable<TrackedTask> session,
     Iterable<RecentServerTask> history,
-  ) : _session = _unique(session, (row) => _identity(row.node, row.upid)),
-      _history = _unique(history, (row) => _identity(row.node, row.upid));
+  ) : _session = _unique(session, (row) => taskIdentity(row.node, row.upid)),
+      _history = _unique(history, (row) => taskIdentity(row.node, row.upid));
 
-  final Map<_TaskIdentity, TrackedTask?> _session;
-  final Map<_TaskIdentity, RecentServerTask?> _history;
+  final Map<TaskIdentity, TrackedTask?> _session;
+  final Map<TaskIdentity, RecentServerTask?> _history;
 
   ({TrackedTask? session, RecentServerTask? history}) evidenceFor(
     String node,
     String upid,
   ) {
-    final key = _identity(node, upid);
+    final key = taskIdentity(node, upid);
     return (session: _session[key], history: _history[key]);
   }
 
   bool hasMatch(String node, String upid) {
-    final key = _identity(node, upid);
+    final key = taskIdentity(node, upid);
     return _session[key] != null && _history[key] != null;
   }
 }

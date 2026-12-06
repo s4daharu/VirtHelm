@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.188 scope review
+## Open acceptance after the 0.1.189 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -61,6 +61,9 @@ A [socket-free inventory acceptance suite](201-validation-synthetic-inventory-ac
 
 [Task details](231-fix-task-inspection-session.md) now clear loaded logs
 and discard pending status/log responses after loss of the read session.
+
+[Recent task identity](232-fix-task-history-row-identity.md) excludes
+ambiguous or wrong-node rows before incident and backup evidence uses them.
 
 [Recent-task freshness](202-fix-recent-task-history-freshness.md) is explicitly guarded across network and authentication changes; live recovery acceptance is unchanged.
 

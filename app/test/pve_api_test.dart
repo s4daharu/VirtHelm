@@ -654,6 +654,60 @@ void main() {
   );
 
   test(
+    'recent task history excludes conflicting or wrong-node evidence',
+    () async {
+      const conflict = 'UPID:pve1:1:2:3:vzdump:101:user@pve:';
+      const malformedPeer = 'UPID:pve1:1:2:4:vzdump:103:user@pve:';
+      const neighbor = 'UPID:pve1:1:2:5:vzdump:104:user@pve:';
+      const foreign = 'UPID:pve2:1:2:3:vzdump:102:user@pve:';
+      final requests = <RequestOptions>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            requests.add(options);
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'data': [
+                    {'upid': conflict, 'status': 'RUNNING'},
+                    {'upid': conflict, 'status': 'OK'},
+                    {'upid': foreign, 'node': 'pve2', 'status': 'OK'},
+                    {'upid': malformedPeer, 'node': 'pve2', 'status': 'OK'},
+                    {'upid': malformedPeer, 'status': 'OK'},
+                    {'upid': neighbor, 'status': 'RUNNING'},
+                    ...List.generate(14, (_) => null),
+                    {
+                      'upid': 'UPID:pve1:1:2:6:vzdump:105:user@pve:',
+                      'status': 'OK',
+                    },
+                  ],
+                },
+              ),
+            );
+          },
+        ),
+      );
+      final gateway = DioPveGateway(profile, credentials, http: dio);
+      addTearDown(gateway.close);
+
+      final result = await gateway.recentTasks(['pve1', 'pve1']);
+      expect(result.values.single.upid, neighbor);
+      expect(result.values.single.stateLabel, 'running');
+      expect(result.malformedRecords, 20);
+      expect(result.complete, isFalse);
+      expect(requests.single.method, 'GET');
+      expect(requests.single.uri.path, '/api2/json/nodes/pve1/tasks');
+      expect(requests.single.uri.queryParameters, {
+        'limit': '20',
+        'source': 'all',
+      });
+    },
+  );
+
+  test(
     'storage overview keeps successful nodes when another node is forbidden',
     () async {
       final dio = Dio();
