@@ -326,6 +326,131 @@ void main() {
     expect(engine.incidents, isEmpty);
   });
 
+  test(
+    'unusable resource readings neither trigger nor clear a foreground rule',
+    () {
+      final engine = ForegroundThresholdAlertEngine();
+      const rules = [
+        ForegroundThresholdAlertRule(
+          id: 'node',
+          metric: ForegroundThresholdMetric.nodeCpu,
+          node: 'pve1',
+          displayName: 'Node',
+          thresholdPercent: 80,
+          severity: ForegroundAlertSeverity.warning,
+        ),
+        ForegroundThresholdAlertRule(
+          id: 'guest',
+          metric: ForegroundThresholdMetric.guestCpu,
+          node: 'pve1',
+          displayName: 'VM',
+          thresholdPercent: 80,
+          severity: ForegroundAlertSeverity.warning,
+          guestKind: 'qemu',
+          guestVmid: 101,
+        ),
+        ForegroundThresholdAlertRule(
+          id: 'storage',
+          metric: ForegroundThresholdMetric.storageUsage,
+          node: 'pve1',
+          displayName: 'Storage',
+          thresholdPercent: 80,
+          severity: ForegroundAlertSeverity.warning,
+          storageId: 'local',
+        ),
+      ];
+      var timestamp = DateTime.utc(2026, 12, 6);
+      void observe({
+        double nodeCpu = 0.95,
+        double guestCpu = 0.95,
+        String nodeStatus = 'online',
+        String guestStatus = 'running',
+        int used = 95,
+        bool? active,
+        bool? enabled,
+        bool template = false,
+        bool duplicate = false,
+      }) {
+        timestamp = timestamp.add(_second);
+        engine.evaluate(
+          inventory: Inventory.fromResources([
+            {
+              'type': 'node',
+              'node': 'pve1',
+              'status': nodeStatus,
+              'cpu': nodeCpu,
+            },
+            {
+              'type': 'qemu',
+              'node': 'pve1',
+              'vmid': 101,
+              'status': guestStatus,
+              'cpu': guestCpu,
+              'template': template ? 1 : 0,
+            },
+            if (duplicate)
+              {
+                'type': 'lxc',
+                'node': 'pve2',
+                'vmid': 101,
+                'status': 'running',
+                'cpu': 0.0,
+              },
+          ], fetchedAt: timestamp),
+          storages: [
+            StoragePool(
+              node: 'pve1',
+              id: 'local',
+              type: 'dir',
+              total: 100,
+              used: used,
+              active: active,
+              enabled: enabled,
+            ),
+          ],
+          rules: rules,
+          storageDataCurrent: true,
+        );
+      }
+
+      observe(nodeStatus: 'offline', template: true, used: 101);
+      expect(engine.incidents, isEmpty);
+      observe();
+      final original = {
+        for (final row in engine.incidents) row.key: row.observedAt,
+      };
+      expect(original, hasLength(3));
+
+      observe(
+        nodeStatus: 'offline',
+        nodeCpu: 0.0,
+        guestStatus: 'stopped',
+        guestCpu: 0.0,
+        used: 0,
+        active: false,
+      );
+      expect({
+        for (final row in engine.incidents) row.key: row.observedAt,
+      }, original);
+      expect(
+        engine.incidents.map((row) => row.detail),
+        everyElement(contains('remains unresolved')),
+      );
+      observe(
+        nodeCpu: double.nan,
+        guestCpu: 0.0,
+        duplicate: true,
+        used: 0,
+        enabled: false,
+      );
+      expect({
+        for (final row in engine.incidents) row.key: row.observedAt,
+      }, original);
+      observe(nodeCpu: 0.1, guestCpu: 0.1, used: 10);
+      expect(engine.incidents, isEmpty);
+    },
+  );
+
   test('engine fires node, guest and storage threshold incidents', () {
     final inventory = Inventory.fromResources([
       {'type': 'node', 'node': 'pve1', 'status': 'online', 'cpu': 0.91},

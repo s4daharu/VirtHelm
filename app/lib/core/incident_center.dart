@@ -304,28 +304,36 @@ class ForegroundThresholdAlertEngine {
   }) {
     switch (rule.metric) {
       case ForegroundThresholdMetric.nodeCpu:
-        final matches = inventory.nodes.where((node) => node.name == rule.node);
-        if (matches.length != 1) return null;
-        final cpu = matches.single.cpu;
-        if (cpu == null || cpu < 0 || cpu > 1) return null;
+        final matches = inventory.nodes
+            .where((node) => node.name == rule.node)
+            .take(2)
+            .toList();
+        if (matches.length != 1 || matches.single.status != 'online') {
+          return null;
+        }
+        final node = matches.single;
+        final cpu = node.cpu;
+        if (cpu == null || !cpu.isFinite || cpu < 0 || cpu > 1) return null;
         return _ThresholdSample(
           fraction: cpu,
-          title:
-              'Node ${matches.single.name} CPU is '
-              '${(cpu * 100).toStringAsFixed(1)}%',
-          node: matches.single.name,
+          title: 'Node ${node.name} CPU is ${(cpu * 100).toStringAsFixed(1)}%',
+          node: node.name,
         );
       case ForegroundThresholdMetric.guestCpu:
-        final matches = inventory.guests.where(
-          (guest) =>
-              guest.node == rule.node &&
-              guest.kind == rule.guestKind &&
-              guest.vmid == rule.guestVmid,
-        );
+        final matches = inventory.guests
+            .where((guest) => guest.vmid == rule.guestVmid)
+            .take(2)
+            .toList();
         if (matches.length != 1) return null;
         final guest = matches.single;
+        if (guest.node != rule.node ||
+            guest.kind != rule.guestKind ||
+            !guest.isRunning ||
+            guest.isTemplate) {
+          return null;
+        }
         final cpu = guest.cpu;
-        if (cpu == null || cpu < 0 || cpu > 1) return null;
+        if (cpu == null || !cpu.isFinite || cpu < 0 || cpu > 1) return null;
         return _ThresholdSample(
           fraction: cpu,
           title:
@@ -337,14 +345,27 @@ class ForegroundThresholdAlertEngine {
         );
       case ForegroundThresholdMetric.storageUsage:
         if (!storageDataCurrent) return null;
-        final matches = storages.where(
-          (storage) =>
-              storage.node == rule.node && storage.id == rule.storageId,
-        );
+        final matches = storages
+            .where(
+              (storage) =>
+                  storage.node == rule.node && storage.id == rule.storageId,
+            )
+            .take(2)
+            .toList();
         if (matches.length != 1) return null;
         final storage = matches.single;
-        final usage = storage.usageFraction;
-        if (usage == null || usage < 0 || usage > 1) return null;
+        final used = storage.used;
+        final total = storage.total;
+        if (storage.active == false ||
+            storage.enabled == false ||
+            used == null ||
+            total == null ||
+            total <= 0 ||
+            used < 0 ||
+            used > total) {
+          return null;
+        }
+        final usage = used / total;
         return _ThresholdSample(
           fraction: usage,
           title:
