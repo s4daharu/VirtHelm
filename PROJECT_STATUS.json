@@ -180,6 +180,7 @@
     "node_services_followup": "docs/185-implementation-node-services.md",
     "ceph_inventory_followup": "docs/184-implementation-ceph-detail.md",
     "guest_notes": "docs/183-implementation-guest-notes.md",
+    "flutter_dependency_inventory": "docs/207-validation-flutter-dependency-inventory.md",
     "synthetic_cross_service_acceptance": "docs/206-validation-cross-service-isolation.md",
     "pbs_pending_navigation": "docs/205-fix-pbs-pending-navigation.md",
     "pbs_browser_followup": "docs/180-implementation-pbs-browser-preview.md",

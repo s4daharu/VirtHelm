@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.164 adds a [reproducible Flutter dependency inventory](docs/207-validation-flutter-dependency-inventory.md) for release review.
+
 VirtHelm 0.1.163 adds [offline PVE/PBS isolation checks](docs/206-validation-cross-service-isolation.md) for overlapping IDs and independent sessions.
 
 VirtHelm 0.1.162 lets you [go back during slow PBS reads](docs/205-fix-pbs-pending-navigation.md) without disconnecting.
