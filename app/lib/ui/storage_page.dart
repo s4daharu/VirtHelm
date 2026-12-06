@@ -34,6 +34,59 @@ class _StoragePageState extends State<StoragePage> {
   DateTime? _historyLoadedAt;
   String? metricError;
 
+  ReadConnectionSession? _historySession;
+  Object? _historyRequest;
+
+  ReadConnectionSession? get _currentHistorySession =>
+      widget.controller.storageHistorySession(
+        profileId: widget.profileId,
+        generation: widget.generation,
+        storage: widget.storage,
+      );
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_checkHistoryScope);
+  }
+
+  @override
+  void didUpdateWidget(covariant StoragePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_checkHistoryScope);
+      widget.controller.addListener(_checkHistoryScope);
+    }
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.profileId != widget.profileId ||
+        oldWidget.generation != widget.generation ||
+        oldWidget.storage.node != widget.storage.node ||
+        oldWidget.storage.id != widget.storage.id) {
+      _clearHistory();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_checkHistoryScope);
+    super.dispose();
+  }
+
+  void _clearHistory() {
+    _historySession = null;
+    _historyRequest = null;
+    loadingMetrics = false;
+    metricSeries = null;
+    _historyLoadedAt = null;
+    metricError = null;
+  }
+
+  void _checkHistoryScope() {
+    if (_historySession != null && _historySession != _currentHistorySession) {
+      setState(_clearHistory);
+    }
+  }
+
   bool get _currentSession =>
       widget.controller.active?.id == widget.profileId &&
       widget.controller.connectionGeneration == widget.generation;
@@ -55,8 +108,16 @@ class _StoragePageState extends State<StoragePage> {
 
   Future<void> loadMetrics() async {
     final storage = currentStorage();
-    if (loadingMetrics || !_currentSession || storage == null) return;
+    final session = _currentHistorySession;
+    if (loadingMetrics || storage == null || session == null) return;
+    final request = Object();
+    bool current() =>
+        mounted &&
+        identical(_historyRequest, request) &&
+        _currentHistorySession == session;
     setState(() {
+      _historySession = session;
+      _historyRequest = request;
       loadingMetrics = true;
       metricSeries = null;
       _historyLoadedAt = null;
@@ -69,32 +130,27 @@ class _StoragePageState extends State<StoragePage> {
         storage: storage,
         timeframe: metricTimeframe,
       );
-      if (!mounted || !_currentSession || currentStorage() == null) return;
+      if (!current()) return;
       setState(() {
         metricSeries = result;
         _historyLoadedAt = result == null ? null : DateTime.now();
         if (result == null) {
           metricError =
-              'Storage capacity data is no longer current. Refresh and reopen this storage.';
+              'Storage capacity data is no longer current. Refresh and try again.';
         }
       });
     } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
-      setState(() {
-        metricSeries = null;
-        _historyLoadedAt = null;
-        metricError = error.message;
-      });
+      if (!current()) return;
+      setState(() => metricError = error.message);
     } catch (_) {
-      if (!mounted || !_currentSession) return;
-      setState(() {
-        metricSeries = null;
-        _historyLoadedAt = null;
-        metricError = 'Could not load storage capacity history.';
-      });
+      if (!current()) return;
+      setState(() => metricError = 'Could not load storage capacity history.');
     } finally {
-      if (mounted && _currentSession) {
-        setState(() => loadingMetrics = false);
+      if (current()) {
+        setState(() {
+          _historyRequest = null;
+          loadingMetrics = false;
+        });
       }
     }
   }
@@ -277,7 +333,10 @@ class _StoragePageState extends State<StoragePage> {
         ],
       );
     }
-    final series = metricSeries;
+    final session = _currentHistorySession;
+    final series = session != null && _historySession == session
+        ? metricSeries
+        : null;
     final points = series?.points ?? const <StorageMetricPoint>[];
     final usablePoints = points
         .where((point) => point.usageFraction != null)
@@ -287,7 +346,9 @@ class _StoragePageState extends State<StoragePage> {
       changes: widget.controller,
       isCurrent: () =>
           mounted &&
-          currentStorage() != null &&
+          session != null &&
+          _currentHistorySession == session &&
+          _historySession == session &&
           identical(metricSeries, series),
     );
     final usageHistory = usablePoints
@@ -338,7 +399,7 @@ class _StoragePageState extends State<StoragePage> {
         Align(
           alignment: Alignment.centerLeft,
           child: FilledButton.tonalIcon(
-            onPressed: loadingMetrics ? null : loadMetrics,
+            onPressed: loadingMetrics || session == null ? null : loadMetrics,
             icon: loadingMetrics
                 ? const SizedBox.square(
                     dimension: 18,
@@ -362,7 +423,11 @@ class _StoragePageState extends State<StoragePage> {
             child: _capacitySnapshot(storage),
           ),
         ),
-        if (metricError != null) ...[
+        if (session == null)
+          const Text('Reconnect or refresh the overview to load history.'),
+        if (session != null &&
+            _historySession == session &&
+            metricError != null) ...[
           const SizedBox(height: 10),
           Text(
             metricError!,

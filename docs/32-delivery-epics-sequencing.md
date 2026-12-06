@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.197 scope review
+## Open acceptance after the 0.1.198 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -78,6 +78,7 @@ scheduled rule behavior without changing alert delivery.
 
 [Task details](231-fix-task-inspection-session.md) now clear loaded logs
 and discard pending status/log responses after loss of the read session.
+[Storage history](241-fix-storage-history-read-session.md) now also clears the chart and data table and requires a new explicit read after recovery.
 
 [Recent task identity](232-fix-task-history-row-identity.md) excludes
 ambiguous or wrong-node rows before incident and backup evidence uses them.

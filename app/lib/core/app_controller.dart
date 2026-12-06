@@ -2513,37 +2513,52 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  StoragePool? _storageHistoryTarget(StoragePool storage) {
+    final matches = storages
+        .where((item) => item.node == storage.node && item.id == storage.id)
+        .take(2)
+        .toList();
+    return matches.length == 1 ? matches.single : null;
+  }
+
+  ReadConnectionSession? storageHistorySession({
+    required String profileId,
+    required int generation,
+    required StoragePool storage,
+  }) {
+    final session = _validatedReadSession;
+    if (session == null ||
+        session.profileId != profileId ||
+        session.generation != generation ||
+        _storageHistoryTarget(storage) == null) {
+      return null;
+    }
+    return session;
+  }
+
   Future<StorageMetricSeries?> inspectStorageMetrics({
     required String profileId,
     required int generation,
     required StoragePool storage,
     required StorageMetricTimeframe timeframe,
   }) async {
+    ReadConnectionSession? scope() => storageHistorySession(
+      profileId: profileId,
+      generation: generation,
+      storage: storage,
+    );
+    final session = scope();
     final gateway = _gateway;
-    bool current() =>
-        !_disposed && generation == _generation && active?.id == profileId;
-    StoragePool? currentStorage() {
-      final matches = storages.where(
-        (item) => item.node == storage.node && item.id == storage.id,
-      );
-      if (matches.length != 1) return null;
-      return matches.single;
-    }
+    final target = _storageHistoryTarget(storage);
+    if (session == null || gateway == null || target == null) return null;
 
-    if (!current() ||
-        gateway == null ||
-        deviceNetworkState == DeviceNetworkState.unavailable) {
-      return null;
-    }
-    final target = currentStorage();
-    if (target == null) return null;
-
+    bool current() => identical(gateway, _gateway) && scope() == session;
     try {
       final result = await gateway.storageMetrics(target, timeframe);
-      if (!current() || currentStorage() == null) return null;
-      return result;
+      return current() ? result : null;
     } on PveFailure catch (error) {
-      if (error.status == 401 && current()) {
+      if (!current()) return null;
+      if (error.status == 401) {
         await _recordAuthenticatedReadLoss(generation, error.message);
       }
       rethrow;

@@ -1919,6 +1919,52 @@ void main() {
   );
 
   test(
+    'storage history discards replies from before network recovery',
+    () async {
+      for (final lateAuthFailure in [false, true]) {
+        final (ctl, gateway) = await _auditController();
+        final profileId = ctl.active!.id;
+        final generation = ctl.connectionGeneration;
+        final storage = ctl.storages.first;
+        ReadConnectionSession? session() => ctl.storageHistorySession(
+          profileId: profileId,
+          generation: generation,
+          storage: storage,
+        );
+        Future<StorageMetricSeries?> load() => ctl.inspectStorageMetrics(
+          profileId: profileId,
+          generation: generation,
+          storage: storage,
+          timeframe: StorageMetricTimeframe.day,
+        );
+        final original = session();
+        final pending = Completer<StorageMetricSeries>();
+        gateway.storageMetricGate = pending;
+        final reading = load();
+        expect(gateway.storageMetricCalls, 1);
+        ctl.setDeviceNetworkState(DeviceNetworkState.unavailable);
+        expect(session(), isNull);
+        ctl.setDeviceNetworkState(DeviceNetworkState.available);
+        await ctl.refresh();
+        expect(ctl.connectionGeneration, generation);
+        expect(session(), isNotNull);
+        expect(session(), isNot(original));
+        if (lateAuthFailure) {
+          pending.completeError(const PveFailure('Old rejection', status: 401));
+        } else {
+          pending.complete(gateway.storageMetricResult);
+        }
+        expect(await reading, isNull);
+        expect(ctl.isInventoryWriteSafe, isTrue);
+        gateway.storageMetricGate = null;
+        expect(await load(), same(gateway.storageMetricResult));
+        expect(gateway.storageMetricCalls, 2);
+        expect(gateway.submissions, 0);
+      }
+    },
+  );
+
+  test(
     'on-demand reads short-circuit while Android network is unavailable',
     () async {
       final prefs = await SharedPreferences.getInstance();

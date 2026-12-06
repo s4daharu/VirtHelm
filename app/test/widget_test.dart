@@ -368,6 +368,43 @@ class _StorageMetricController extends AppController {
 
   final List<StorageMetricTimeframe> requestedTimeframes = [];
   StorageMetricSeries? sampleOverride;
+  Completer<StorageMetricSeries>? pendingHistory;
+  bool historyAvailable = true;
+  int _historyEpoch = 0;
+  final Object _historyConfiguration = Object();
+
+  void setHistoryAvailable(bool available) {
+    if (historyAvailable == available) return;
+    historyAvailable = available;
+    _historyEpoch++;
+    notifyListeners();
+  }
+
+  @override
+  ReadConnectionSession? storageHistorySession({
+    required String profileId,
+    required int generation,
+    required StoragePool storage,
+  }) {
+    if (!historyAvailable ||
+        active?.id != profileId ||
+        generation != connectionGeneration ||
+        storages
+                .where(
+                  (row) => row.node == storage.node && row.id == storage.id,
+                )
+                .length !=
+            1) {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      generation: generation,
+      networkEpoch: _historyEpoch,
+      authEpoch: 0,
+      configuration: _historyConfiguration,
+    );
+  }
 
   @override
   Future<StorageMetricSeries?> inspectStorageMetrics({
@@ -377,6 +414,7 @@ class _StorageMetricController extends AppController {
     required StorageMetricTimeframe timeframe,
   }) async {
     requestedTimeframes.add(timeframe);
+    if (pendingHistory case final pending?) return pending.future;
     return sampleOverride ??
         StorageMetricSeries(
           points: [
@@ -902,6 +940,83 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('storage history needs a new explicit load after read loss', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final controller = _StorageMetricController(
+      ProfileRepository(prefs, _EmptyVault()),
+    );
+    addTearDown(controller.dispose);
+    const storage = StoragePool(
+      node: 'pve1',
+      id: 'local',
+      type: 'dir',
+      active: true,
+    );
+    controller.active = const ConnectionProfile(
+      id: 'a',
+      name: 'A',
+      endpoint: 'https://a.example',
+    );
+    controller.storages = const [storage];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StoragePage(
+          controller: controller,
+          storage: storage,
+          profileId: 'a',
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('storage-capacity-tab')));
+    await tester.pumpAndSettle();
+    final pending = Completer<StorageMetricSeries>();
+    controller.pendingHistory = pending;
+    await tester.tap(find.text('Load history'));
+    await tester.pump();
+    expect(find.text('Loading history…'), findsOneWidget);
+    controller.setHistoryAvailable(false);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Reconnect or refresh the overview to load history.'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Load history'),
+          )
+          .onPressed,
+      isNull,
+    );
+    controller.setHistoryAvailable(true);
+    controller.pendingHistory = null;
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Load history'));
+    await tester.pumpAndSettle();
+    final coverage = find.byKey(const Key('storage-history-coverage'));
+    expect(coverage, findsOneWidget);
+    pending.complete(const StorageMetricSeries(points: [], truncated: true));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('2 of 2 retained samples plotted'),
+      findsOneWidget,
+    );
+    controller.setHistoryAvailable(false);
+    await tester.pumpAndSettle();
+    expect(coverage, findsNothing);
+    controller.setHistoryAvailable(true);
+    await tester.pumpAndSettle();
+    expect(coverage, findsNothing);
+    expect(
+      controller.requestedTimeframes,
+      List.filled(2, StorageMetricTimeframe.hour),
+    );
+  });
 
   testWidgets('guest performance history is explicit and session redacted', (
     tester,
