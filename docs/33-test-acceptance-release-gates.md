@@ -40,6 +40,10 @@ The [synthetic inventory acceptance suite](201-validation-synthetic-inventory-ac
 
 The [socket-free cross-service suite](206-validation-cross-service-isolation.md) covers the PVE/PBS gateway portion of AC-14. It does not validate live co-hosted services or PDM.
 
+The [socket-free guest power tests](213-validation-guest-power-acceptance.md)
+cover one QEMU shutdown through the client for AC-04/05/06. Live writes,
+Android process death and backend/ACL differences remain open.
+
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution
 and reconciliation remain open.
