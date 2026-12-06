@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.185 scope review
+## Open acceptance after the 0.1.186 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -48,6 +48,10 @@ Status here refers to the app source, not to a production certification.
 | PBS and cross-site | Partial / not started | Session-only PBS preview exists; [Back cancels pending reads](205-fix-pbs-pending-navigation.md) and [loaded results can be filtered locally](211-implementation-pbs-local-filter.md), with [parent filters retained on Back](221-implementation-pbs-parent-browse-position.md). [Verification reports](215-implementation-pbs-verification-report.md) and [snapshot sizes](225-implementation-pbs-snapshot-size.md) are display-only, not evidence of a tested restore. Saved trusted PBS profiles and live ACL checks remain open. [Synthetic PVE/PBS isolation](206-validation-cross-service-isolation.md) covers part of AC-14. PDM and unified view are not started. |
 | Console, ticket/MFA and Android app lock/widgets | Gated / proposed | Separate security, credential lifecycle and physical accessibility evidence before console or lock; widgets require explicit data freshness and exposure design. |
 | Release promotion | Blocked on acceptance | Signed prereleases are not stable certification. Apply the live dual-version, Android accessibility, fault and independent review gates in [33](33-test-acceptance-release-gates.md). |
+
+[Backup reporting](229-fix-ambiguous-backup-report-identities.md) now
+omits conflicting job and guest identities even when one duplicate is
+malformed. The views remain read-only, bounded configuration evidence.
 
 A [strict TLS loopback fixture](228-validation-strict-tls.md) isolates
 hostname and trust checks for AC-01. It does not close physical Android

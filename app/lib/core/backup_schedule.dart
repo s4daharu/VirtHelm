@@ -1,3 +1,34 @@
+// Reserve identity even if the rest of a row is unreadable. Otherwise
+// an invalid duplicate can leave its valid-looking peer as false evidence.
+({List<R> rows, int skipped})
+_uniqueBackupRows<K extends Object, R extends Object>(
+  List<Object?> raw,
+  int limit,
+  K? Function(Object?) identify,
+  R? Function(Object?) parse,
+) {
+  final rows = <K, R>{};
+  final seen = <K>{};
+  var checked = 0;
+  for (final value in raw.take(limit)) {
+    checked++;
+    final id = identify(value);
+    if (id == null) continue;
+    if (!seen.add(id)) {
+      rows.remove(id);
+      continue;
+    }
+    final row = parse(value);
+    if (row != null) rows[id] = row;
+  }
+  return (rows: rows.values.toList(), skipped: checked - rows.length);
+}
+
+int? _backupVmid(Object? row, String key) {
+  final vmid = row is Map ? BackupSchedule._natural(row[key]) : null;
+  return vmid != null && vmid >= 100 && vmid < 1000000000 ? vmid : null;
+}
+
 enum BackupScheduleTargets { all, allExcept, selected, pool, unknown }
 
 enum BackupRetentionKind { notReported, explicit, unreadable }
@@ -192,28 +223,17 @@ final class BackupScheduleInventory {
     List<Object?> raw, {
     required DateTime fetchedAt,
   }) {
-    final rows = <String, BackupSchedule>{};
-    final duplicates = <String>{};
-    var skipped = 0;
-    for (final value in raw.take(maxRows)) {
-      final row = BackupSchedule._fromRow(value);
-      if (row == null) {
-        skipped++;
-        continue;
-      }
-      if (duplicates.contains(row.id)) {
-        skipped++;
-      } else if (rows.remove(row.id) != null) {
-        skipped += 2;
-        duplicates.add(row.id);
-      } else {
-        rows[row.id] = row;
-      }
-    }
+    final result = _uniqueBackupRows(
+      raw,
+      maxRows,
+      (value) =>
+          value is Map ? BackupSchedule._safeIdentifier(value['id']) : null,
+      BackupSchedule._fromRow,
+    );
     return BackupScheduleInventory._(
-      rows: List.unmodifiable(rows.values),
+      rows: List.unmodifiable(result.rows),
       fetchedAt: fetchedAt,
-      skipped: skipped,
+      skipped: result.skipped,
       truncated: raw.length > maxRows,
     );
   }
@@ -235,11 +255,9 @@ final class BackupCoverageGuest {
 
   static BackupCoverageGuest? _row(Object? value) {
     if (value is! Map) return null;
-    final vmid = BackupSchedule._natural(value['id']);
+    final vmid = _backupVmid(value, 'id');
     final kind = value['type'];
     if (vmid == null ||
-        vmid < 100 ||
-        vmid >= 1000000000 ||
         (kind != 'qemu' && kind != 'lxc' && kind != 'unknown')) {
       return null;
     }
@@ -306,25 +324,17 @@ final class BackupScheduleCoverage {
   final bool truncated;
 
   factory BackupScheduleCoverage.fromRows(List<Object?> raw) {
-    final guests = <int, BackupCoverageGuest>{};
-    final duplicates = <int>{};
-    var skipped = 0;
-    for (final value in raw.take(maxGuests)) {
-      final guest = BackupCoverageGuest._row(value);
-      if (guest == null || duplicates.contains(guest.vmid)) {
-        skipped++;
-      } else if (guests.remove(guest.vmid) != null) {
-        skipped += 2;
-        duplicates.add(guest.vmid);
-      } else {
-        guests[guest.vmid] = guest;
-      }
-    }
+    final result = _uniqueBackupRows(
+      raw,
+      maxGuests,
+      (value) => _backupVmid(value, 'id'),
+      BackupCoverageGuest._row,
+    );
     return BackupScheduleCoverage._(
       guests: List.unmodifiable(
-        guests.values.toList()..sort((a, b) => a.vmid.compareTo(b.vmid)),
+        result.rows..sort((a, b) => a.vmid.compareTo(b.vmid)),
       ),
-      skipped: skipped,
+      skipped: result.skipped,
       truncated: raw.length > maxGuests,
     );
   }
@@ -351,30 +361,22 @@ final class BackupJobGapReport {
   final bool truncated;
 
   factory BackupJobGapReport.fromRows(List<Object?> raw) {
-    final guests = <int, BackupJobGapGuest>{};
-    final duplicates = <int>{};
-    var skipped = 0;
-    for (final value in raw.take(maxGuests)) {
-      final vmid = value is Map ? BackupSchedule._natural(value['vmid']) : null;
-      final kind = value is Map ? value['type'] : null;
-      if (vmid == null ||
-          vmid < 100 ||
-          vmid >= 1000000000 ||
-          (kind != 'qemu' && kind != 'lxc') ||
-          duplicates.contains(vmid)) {
-        skipped++;
-      } else if (guests.remove(vmid) != null) {
-        skipped += 2;
-        duplicates.add(vmid);
-      } else {
-        guests[vmid] = BackupJobGapGuest._(vmid, kind as String);
-      }
-    }
+    final result = _uniqueBackupRows(
+      raw,
+      maxGuests,
+      (value) => _backupVmid(value, 'vmid'),
+      (value) {
+        final vmid = _backupVmid(value, 'vmid');
+        final kind = value is Map ? value['type'] : null;
+        if (vmid == null || (kind != 'qemu' && kind != 'lxc')) return null;
+        return BackupJobGapGuest._(vmid, kind as String);
+      },
+    );
     return BackupJobGapReport._(
       guests: List.unmodifiable(
-        guests.values.toList()..sort((a, b) => a.vmid.compareTo(b.vmid)),
+        result.rows..sort((a, b) => a.vmid.compareTo(b.vmid)),
       ),
-      skipped: skipped,
+      skipped: result.skipped,
       truncated: raw.length > maxGuests,
     );
   }

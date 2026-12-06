@@ -339,6 +339,52 @@ void main() {
     expect(report.guests.length, BackupJobGapReport.maxGuests - 5);
   });
 
+  test('malformed backup duplicates invalidate every copy in either order', () {
+    List<Map<String, Object>> rows(
+      Map<String, Object> good,
+      Map<String, Object> bad,
+      Map<String, Object> neighbor,
+      bool reverse,
+    ) => [if (reverse) bad, good, neighbor, if (!reverse) bad];
+
+    for (final reverse in [false, true]) {
+      final schedules = BackupScheduleInventory.fromRows(
+        rows(
+          {'id': 'conflicting', 'type': 'vzdump', 'enabled': 1},
+          {'id': 'conflicting', 'type': 'unexpected'},
+          {'id': 'neighbor', 'type': 'vzdump'},
+          reverse,
+        ),
+        fetchedAt: DateTime.utc(2026, 12, 6),
+      );
+      expect(schedules.rows.single.id, 'neighbor');
+      expect(schedules.skipped, 2);
+      expect(schedules.truncated, isFalse);
+
+      final coverage = BackupScheduleCoverage.fromRows(
+        rows({'id': 101, 'type': 'qemu'}, {'id': '101', 'type': 'unexpected'}, {
+          'id': 202,
+          'type': 'lxc',
+        }, reverse),
+      );
+      expect(coverage.guests.single.vmid, 202);
+      expect(coverage.skipped, 2);
+      expect(coverage.truncated, isFalse);
+
+      final gaps = BackupJobGapReport.fromRows(
+        rows(
+          {'vmid': 101, 'type': 'qemu'},
+          {'vmid': '101', 'type': 'unexpected'},
+          {'vmid': 202, 'type': 'lxc'},
+          reverse,
+        ),
+      );
+      expect(gaps.guests.single.vmid, 202);
+      expect(gaps.skipped, 2);
+      expect(gaps.truncated, isFalse);
+    }
+  });
+
   test(
     'job gaps use a parameter-free GET and preserve denial separately',
     () async {
