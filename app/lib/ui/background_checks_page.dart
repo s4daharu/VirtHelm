@@ -28,6 +28,9 @@ class BackgroundChecksPage extends StatefulWidget {
 }
 
 class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
+  late final AppController _openedController;
+  late final String _openedProfileId;
+  late final Object _openedConfiguration;
   BackgroundCheckStatus? _status;
   bool _busy = false;
   bool _readingStatus = false;
@@ -35,12 +38,24 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
   String? _error;
 
   bool get _controlsBusy =>
-      _busy || _readingStatus || _statusReadFailed || _status == null;
+      _busy ||
+      _readingStatus ||
+      _statusReadFailed ||
+      _status == null ||
+      widget.controller.connecting;
 
   BackgroundCheckPolicy get _policy =>
       _status?.policy ?? const BackgroundCheckPolicy();
 
   ConnectionProfile? get _currentProfile {
+    if (!identical(widget.controller, _openedController) ||
+        widget.profile.id != _openedProfileId ||
+        !identical(
+          widget.controller.repository.offlineCacheScope(_openedProfileId),
+          _openedConfiguration,
+        )) {
+      return null;
+    }
     final matches = widget.controller.profiles.where(
       (profile) => profile.id == widget.profile.id,
     );
@@ -56,6 +71,11 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
   @override
   void initState() {
     super.initState();
+    _openedController = widget.controller;
+    _openedProfileId = widget.profile.id;
+    _openedConfiguration = widget.controller.repository.offlineCacheScope(
+      _openedProfileId,
+    );
     unawaited(_reload());
   }
 
@@ -115,7 +135,11 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
         final credentials = await widget.controller.repository.vault.retrieve(
           profile.id,
         );
-        if (!mounted || !identical(_currentProfile, profile)) return;
+        if (!mounted ||
+            widget.controller.connecting ||
+            !identical(_currentProfile, profile)) {
+          return;
+        }
         if (credentials == null || !credentials.isValid) {
           throw const BackgroundCheckException(
             'Saved API token is unavailable. Edit this connection and enter a replacement token.',
@@ -123,7 +147,11 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
         }
         if (_policy.enabled == false) {
           final granted = await widget.notifier.requestPermission();
-          if (!mounted || !identical(_currentProfile, profile)) return;
+          if (!mounted ||
+              widget.controller.connecting ||
+              !identical(_currentProfile, profile)) {
+            return;
+          }
           if (!granted) {
             throw const BackgroundCheckException(
               'Android notification permission was not granted. Scheduled checks remain off.',

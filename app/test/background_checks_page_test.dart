@@ -267,4 +267,86 @@ void main() {
       expect(find.text('Selected lab'), findsNothing);
     },
   );
+
+  testWidgets('same-endpoint token replacement expires a loaded schedule', (
+    tester,
+  ) async {
+    final controller = await _controller();
+    final scheduler = _Scheduler(
+      const BackgroundCheckStatus(
+        policy: BackgroundCheckPolicy(enabled: true),
+        lastOutcome: 'healthy',
+      ),
+    );
+    await tester.pumpWidget(_page(controller, scheduler));
+    await tester.pumpAndSettle();
+    final enable = find.byKey(const Key('periodic-incident-checks'));
+    await _see(tester, enable);
+    final oldEnable = tester.widget<SwitchListTile>(enable).onChanged!;
+    expect(tester.widget<SwitchListTile>(enable).value, isTrue);
+
+    controller.connecting = true;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(enable).onChanged, isNull);
+    oldEnable(true);
+    await tester.pumpAndSettle();
+    expect(scheduler.writes, isEmpty);
+    controller.connecting = false;
+
+    await controller.repository.update(
+      _selected,
+      const ApiCredentials(
+        tokenId: 'reader@pve!replacement',
+        secret: 'fixture',
+      ),
+    );
+    controller.profiles = controller.repository.readProfiles();
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Connection changed or was removed'),
+      findsOneWidget,
+    );
+    expect(enable, findsNothing);
+    expect(
+      find.byKey(const Key('periodic-check-latest-outcome')),
+      findsNothing,
+    );
+    oldEnable(true);
+    await tester.pumpAndSettle();
+    expect(scheduler.writes, isEmpty);
+  });
+
+  testWidgets('an obsolete status reply cannot refill the schedule page', (
+    tester,
+  ) async {
+    final controller = await _controller();
+    final late = Completer<BackgroundCheckStatus>();
+    final scheduler = _Scheduler(const BackgroundCheckStatus())..pending = late;
+    await tester.pumpWidget(_page(controller, scheduler));
+    await tester.pumpAndSettle();
+    expect(find.text('Checking status…'), findsOneWidget);
+
+    await controller.repository.update(
+      _selected,
+      const ApiCredentials(
+        tokenId: 'reader@pve!replacement',
+        secret: 'fixture',
+      ),
+    );
+    controller.profiles = controller.repository.readProfiles();
+    controller.notifyListeners();
+    late.complete(
+      const BackgroundCheckStatus(policy: BackgroundCheckPolicy(enabled: true)),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Connection changed or was removed'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('periodic-incident-checks')), findsNothing);
+    expect(scheduler.reads, [_selected.id]);
+    expect(scheduler.writes, isEmpty);
+  });
 }
