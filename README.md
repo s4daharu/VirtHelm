@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.174 [refreshes after returning during a slow read](docs/217-fix-resume-refresh-followup.md).
+
 VirtHelm 0.1.173 [keeps foreground alerts open](docs/216-fix-foreground-alert-evidence.md) when a delayed reading is no longer current.
 
 VirtHelm 0.1.172 shows [reported snapshot verification in the Backup Server browser](docs/215-implementation-pbs-verification-report.md).

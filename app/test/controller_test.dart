@@ -1133,7 +1133,8 @@ class _ForegroundAlertGateway extends _Gateway {
   ) async {
     final gate = releaseStorage;
     if (gate != null) {
-      storageStarted?.complete();
+      final started = storageStarted;
+      if (started != null && !started.isCompleted) started.complete();
       await gate.future;
     }
     return ReadCollection(values: const []);
@@ -1207,12 +1208,16 @@ void main() {
         } else {
           now = now.add(const Duration(minutes: 3));
         }
+        if (background) gateway.cpu = 0.95;
         gateway.releaseStorage!.complete();
         await delayed;
+        if (background) await controller.refresh();
         expect(ruleKeys(), ['rule:node-load']);
         expect(controller.earlierIncidentTriage, isEmpty);
 
-        gateway.releaseStorage = null;
+        gateway
+          ..releaseStorage = null
+          ..cpu = 0.2;
         now = now.add(const Duration(seconds: 10));
         await controller.refresh();
         expect(ruleKeys(), isEmpty);
@@ -3574,6 +3579,85 @@ void main() {
     expect(ctl.guestSavedViews.single.name, 'Stopped');
     expect(repo.readGuestViews(a.id), isEmpty);
   });
+
+  for (final scenario in [
+    'latest resume',
+    'background again',
+    'rejected token',
+  ]) {
+    test('a slow foreground refresh respects $scenario', () async {
+      final repo = ProfileRepository(
+        await SharedPreferences.getInstance(),
+        _Vault(),
+      );
+      final gateway = _Gateway();
+      final controller = AppController(
+        repository: repo,
+        gatewayFactory: (_, _) => gateway,
+      );
+      addTearDown(controller.dispose);
+      await controller.connect(
+        name: 'Lab',
+        address: 'https://pve.invalid',
+        tokenId: 'fixture@pve!app',
+        secret: 'synthetic',
+      );
+      final before = gateway.inventoryCalls;
+      final oldSnapshot = Completer<Inventory>();
+      gateway.inventoryGate = oldSnapshot;
+      final pending = controller.refresh();
+      expect(gateway.inventoryCalls, before + 1);
+
+      controller.setForeground(false);
+      controller.setForeground(true);
+      controller.setForeground(false);
+      controller.setForeground(true);
+      if (scenario == 'background again') controller.setForeground(false);
+      expect(gateway.inventoryCalls, before + 1);
+
+      final refreshed = Completer<void>();
+      controller.addListener(() {
+        if (!refreshed.isCompleted &&
+            !controller.refreshing &&
+            gateway.inventoryCalls == before + 2) {
+          refreshed.complete();
+        }
+      });
+      gateway.inventoryGate = null;
+      if (scenario == 'rejected token') {
+        oldSnapshot.completeError(
+          const PveFailure('Fixture token rejected.', status: 401),
+        );
+      } else {
+        oldSnapshot.complete(
+          Inventory.fromResources([
+            {'type': 'node', 'node': 'pve1', 'status': 'online'},
+            {
+              'type': 'qemu',
+              'vmid': 101,
+              'node': 'pve1',
+              'name': 'Earlier read',
+              'status': 'running',
+            },
+          ]),
+        );
+      }
+      await pending;
+
+      if (scenario == 'latest resume') {
+        await refreshed.future.timeout(const Duration(seconds: 2));
+        expect(controller.inventory!.guests.single.name, 'Web');
+        expect(gateway.inventoryCalls, before + 2);
+      } else {
+        await Future<void>.delayed(Duration.zero);
+        expect(gateway.inventoryCalls, before + 1);
+        if (scenario == 'rejected token') {
+          expect(controller.message, 'Fixture token rejected.');
+        }
+      }
+      expect(gateway.submissions, 0);
+    });
+  }
 
   testWidgets('auto refresh stops in background and resumes in foreground', (
     tester,

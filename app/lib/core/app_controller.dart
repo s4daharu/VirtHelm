@@ -5609,6 +5609,31 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> _refreshAfterResume(
+    Future<void> previous, {
+    required int generation,
+    required int foregroundEpoch,
+    required int networkEpoch,
+    required int authEpoch,
+  }) async {
+    try {
+      await previous;
+    } catch (_) {
+      // Follow-up still depends on the current authenticated connection.
+    }
+    if (_disposed ||
+        !_foreground ||
+        generation != _generation ||
+        foregroundEpoch != _foregroundEpoch ||
+        networkEpoch != _networkEpoch ||
+        authEpoch != _offlineAuthEpoch ||
+        _authRejectedGeneration == generation ||
+        deviceNetworkState == DeviceNetworkState.unavailable) {
+      return;
+    }
+    await refresh();
+  }
+
   void setForeground(bool visible) {
     if (_disposed) return;
     final changed = visible != _foreground;
@@ -5618,6 +5643,11 @@ class AppController extends ChangeNotifier {
       if (!visible) _thresholdAlertEngine.interruptSamples();
     }
     _foreground = visible;
+    final pendingAtResume = resumed ? _refreshFuture : null;
+    final resumeGeneration = _generation;
+    final resumeForegroundEpoch = _foregroundEpoch;
+    final resumeNetworkEpoch = _networkEpoch;
+    final resumeAuthEpoch = _offlineAuthEpoch;
     if (visible) {
       if (resumed) {
         _scheduleInventoryExpiry();
@@ -5628,6 +5658,16 @@ class AppController extends ChangeNotifier {
       if (resumed && deviceNetworkState != DeviceNetworkState.unavailable) {
         if (_requiresRecovery && _gateway == null && active != null) {
           unawaited(activate(active!));
+        } else if (pendingAtResume != null) {
+          unawaited(
+            _refreshAfterResume(
+              pendingAtResume,
+              generation: resumeGeneration,
+              foregroundEpoch: resumeForegroundEpoch,
+              networkEpoch: resumeNetworkEpoch,
+              authEpoch: resumeAuthEpoch,
+            ),
+          );
         } else {
           unawaited(refresh());
         }
