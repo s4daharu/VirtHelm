@@ -51,6 +51,58 @@ void main() {
     },
   );
 
+  test('malformed aliases cannot confirm either claimed member', () {
+    final a = {'type': 'node', 'id': 'node/a', 'name': 'a', 'online': 1};
+    final b = {'type': 'node', 'id': 'node/b', 'name': 'b', 'online': 1};
+    final c = {'type': 'node', 'id': 'node/c', 'name': 'c', 'online': 0};
+    final conflict = {'type': 'node', 'id': 'node/a', 'name': 'b'};
+    for (final rows in [
+      [a, b, c, conflict],
+      [conflict, b, a, c],
+    ]) {
+      final status = ClusterStatusObservation.fromRows(rows);
+      expect(status.nodes.single.name, 'c');
+      expect(status.nodes.single.online, isFalse);
+      expect(status.omittedRecords, 3);
+      expect(status.incomplete, isTrue);
+    }
+  });
+
+  test('ambiguous or truncated responder claims do not label a node', () {
+    final a = {
+      'type': 'node',
+      'id': 'node/a',
+      'name': 'a',
+      'online': 1,
+      'local': 1,
+    };
+    final b = {
+      'type': 'node',
+      'id': 'node/b',
+      'name': 'b',
+      'online': 0,
+      'local': 1,
+    };
+    final status = ClusterStatusObservation.fromRows([a, b]);
+    expect(status.conflictingResponders, isTrue);
+    expect(status.incomplete, isTrue);
+    expect(status.nodes.map((node) => node.responding), [null, null]);
+    expect(status.nodes.map((node) => node.online), [true, false]);
+
+    final truncated = ClusterStatusObservation.fromRows([
+      a,
+      ...List.generate(
+        ClusterStatusObservation.maxRows,
+        (i) => {'type': 'node', 'id': 'node/n$i', 'name': 'n$i'},
+      ),
+    ]);
+    expect(truncated.truncated, isTrue);
+    expect(truncated.conflictingResponders, isFalse);
+    expect(truncated.nodes.first.name, 'a');
+    expect(truncated.nodes.first.responding, isNull);
+    expect(truncated.nodes.first.online, isTrue);
+  });
+
   test(
     'cluster status uses a parameter-free GET and does not retry ACL denial',
     () async {

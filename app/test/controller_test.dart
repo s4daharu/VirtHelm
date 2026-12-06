@@ -6160,6 +6160,8 @@ void main() {
       final cluster = ClusterStatusObservation.fromRows([
         {'type': 'cluster', 'id': 'cluster', 'quorate': 0, 'nodes': 2},
         {'type': 'node', 'id': 'node/pve2', 'name': 'pve2', 'online': 1},
+        {'type': 'node', 'id': 'node/pve1', 'name': 'pve1', 'online': 0},
+        {'type': 'node', 'id': 'node/pve1', 'name': 'other-node', 'online': 1},
       ]);
       final firstHa = Completer<HaStatusObservation>();
       final late = Completer<HaStatusObservation>();
@@ -6234,6 +6236,10 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Membership evidence is partial.'), findsOneWidget);
+      expect(
+        find.textContaining('reported offline in membership'),
+        findsNothing,
+      );
       expect(find.text('Maintenance requested: No'), findsNothing);
       expect(
         find.textContaining(RegExp(r'Cluster and HA requested .+ UTC\.')),

@@ -271,6 +271,8 @@ class _QuorumSummary extends StatelessWidget {
               const Text(
                 'Partial observation. Membership or rows may be incomplete.',
               ),
+            if (observation.conflictingResponders)
+              const Text('Conflicting responding-node reports.'),
             if (observation.truncated)
               const Text(
                 'Only the first ${ClusterStatusObservation.maxRows} rows were checked.',

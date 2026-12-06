@@ -20,6 +20,7 @@ final class ClusterStatusObservation {
     required this.nodes,
     required this.omittedRecords,
     required this.truncated,
+    required this.conflictingResponders,
   });
 
   static const maxRows = 256;
@@ -31,9 +32,11 @@ final class ClusterStatusObservation {
   final List<ClusterStatusNode> nodes;
   final int omittedRecords;
   final bool truncated;
+  final bool conflictingResponders;
 
   bool get incomplete =>
       truncated ||
+      conflictingResponders ||
       omittedRecords > 0 ||
       (configuredNodes != null && configuredNodes != nodes.length);
 
@@ -59,6 +62,11 @@ final class ClusterStatusObservation {
     var omitted = 0;
     final nodes = <String, ClusterStatusNode>{};
     final ambiguous = <String>{};
+    void omitIdentity(String name) {
+      ambiguous.add(name);
+      if (nodes.remove(name) != null) omitted++;
+    }
+
     for (final value in rows.take(maxRows)) {
       if (value is! Map) {
         omitted++;
@@ -83,15 +91,26 @@ final class ClusterStatusObservation {
         continue;
       }
       final name = value['name'];
+      final id = value['id'];
+      final idName = id is String && id.startsWith('node/')
+          ? id.substring(5)
+          : null;
       if (value['type'] != 'node' ||
           name is! String ||
           !_nodeName.hasMatch(name) ||
-          value['id'] != 'node/$name' ||
-          ambiguous.contains(name)) {
+          idName != name) {
         omitted++;
-      } else if (nodes.remove(name) != null) {
-        ambiguous.add(name);
-        omitted += 2;
+        if (idName != null && _nodeName.hasMatch(idName)) omitIdentity(idName);
+        if (value['type'] == 'node' &&
+            name is String &&
+            _nodeName.hasMatch(name)) {
+          omitIdentity(name);
+        }
+      } else if (ambiguous.contains(name)) {
+        omitted++;
+      } else if (nodes.containsKey(name)) {
+        omitted++;
+        omitIdentity(name);
       } else {
         nodes[name] = ClusterStatusNode(
           name: name,
@@ -100,14 +119,28 @@ final class ClusterStatusObservation {
         );
       }
     }
-    final ordered = nodes.values.toList()
-      ..sort((a, b) => a.name.compareTo(b.name));
+    final truncated = rows.length > maxRows;
+    final conflictingResponders =
+        nodes.values.where((node) => node.responding == true).take(2).length ==
+        2;
+    final ordered = [
+      for (final node in nodes.values)
+        if ((truncated || conflictingResponders) && node.responding == true)
+          ClusterStatusNode(
+            name: node.name,
+            online: node.online,
+            responding: null,
+          )
+        else
+          node,
+    ]..sort((a, b) => a.name.compareTo(b.name));
     return ClusterStatusObservation._(
       quorum: quorum,
       configuredNodes: configuredNodes,
       nodes: List.unmodifiable(ordered),
       omittedRecords: omitted,
-      truncated: rows.length > maxRows,
+      truncated: truncated,
+      conflictingResponders: conflictingResponders,
     );
   }
 }

@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.209 scope review
+## Open acceptance after the 0.1.210 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -59,6 +59,8 @@ malformed. The views remain read-only, bounded configuration evidence. [Archive 
 
 [Guest snapshot scope](251-fix-guest-snapshot-read-scope.md) keeps listings, ancestry and reviews tied to current guest evidence.
 [Snapshot identity coverage](252-fix-snapshot-inventory-identities.md) omits ambiguous names and keeps incomplete lists read-only.
+
+[Maintenance membership evidence](253-fix-maintenance-membership-evidence.md) omits contradictory node identities without changing mutation or quorum policy.
 
 [Storage inventory](245-fix-storage-inventory-identity.md) now reports partial coverage when a pool ID is ambiguous or attributed to another node. [Scheduled storage thresholds](246-fix-scheduled-storage-identity.md) also refuse misattributed, coerced or whitespace-aliased IDs.
 
