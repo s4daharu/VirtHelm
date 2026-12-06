@@ -583,6 +583,8 @@ sample_policy = files['scripts/android/ScheduledThresholdSamples.kt']
 for method in ('nodeCpu', 'guestCpu', 'storageUsage'):
     assert f'fun {method}(' in sample_policy
     assert worker.count(f'ScheduledThresholdSamples.{method}(') == 1
+assert worker.count('ScheduledThresholdProgress.advance(') == 3
+assert worker.count('ScheduledThresholdProgress.restore(') == 1
 assert 'val guestCpuSamples = ScheduledGuestCpuSamples()' in worker
 assert 'cpuByGuest = guestCpuSamples.snapshot()' in worker
 assert 'PeriodicWorkRequest.Builder' in worker
@@ -653,8 +655,8 @@ assert '/api2/json/cluster/resources?type=vm' in worker
 assert '/api2/json/nodes/$node/storage' in worker
 assert 'fun syncThresholdRules(' in worker
 assert 'nodeRules.size + guestRules.size + storageRules.size <=' in worker
-assert 'thresholdPercent - hysteresisPercent' in worker
-assert 'previous.pendingSamples + 1' in worker
+assert 'thresholdPercent - hysteresisPercent' in sample_policy
+assert '(previous.pendingSamples + 1).coerceAtMost(consecutiveSamples)' in sample_policy
 assert 'minimumDurationSeconds in 0..3600' in worker
 assert '.put("minimumDurationSeconds", minimumDurationSeconds)' in worker
 assert 'minimumDurationSeconds = map["minimumDurationSeconds"] as? Int' in worker
@@ -663,7 +665,7 @@ assert 'item.optLong("pendingSinceMs", 0L)' in worker
 assert 'item.optLong("lastSampleMs", 0L)' in worker
 assert '.put("pendingSinceMs", state.pendingSinceMs)' in worker
 assert '.put("lastSampleMs", state.lastSampleMs)' in worker
-assert 'nowMs > previous.lastSampleMs' in worker
+assert 'nowMs > previous.lastSampleMs' in sample_policy
 assert 'nowMs = nowMs,' in worker
 assert 'IncidentNotificationDeliveryLedger.profileKey(ruleId)' in worker
 threshold_state = worker.split('private fun encodeThresholdState', 1)[1].split('private fun reconcileThresholdState', 1)[0]

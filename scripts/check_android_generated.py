@@ -76,6 +76,8 @@ if worker_template.is_file():
     assert worker.with_name(sample_policy.name).read_bytes() == sample_policy.read_bytes()
     for method in ('nodeCpu', 'guestCpu', 'storageUsage'):
         assert worker_text.count(f'ScheduledThresholdSamples.{method}(') == 1
+    assert worker_text.count('ScheduledThresholdProgress.advance(') == 3
+    assert worker_text.count('ScheduledThresholdProgress.restore(') == 1
     assert 'val guestCpuSamples = ScheduledGuestCpuSamples()' in worker_text
     assert 'cpuByGuest = guestCpuSamples.snapshot()' in worker_text
     for mutation in ('configure', 'syncThresholdRules', 'disable'):

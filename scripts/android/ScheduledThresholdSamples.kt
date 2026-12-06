@@ -58,3 +58,94 @@ internal class ScheduledGuestCpuSamples {
 
     fun snapshot(): Map<String, Double> = readings.toMap()
 }
+
+internal data class ThresholdRuleRuntimeState(
+    val pendingSamples: Int,
+    val active: Boolean,
+    val pendingSinceMs: Long = 0L,
+    val lastSampleMs: Long = 0L,
+)
+
+internal object ScheduledThresholdProgress {
+    fun restore(
+        pendingSamples: Int,
+        active: Boolean,
+        pendingSinceMs: Long,
+        lastSampleMs: Long,
+    ): ThresholdRuleRuntimeState {
+        require(pendingSamples >= 0 && pendingSinceMs >= 0 && lastSampleMs >= 0)
+        require(lastSampleMs == 0L || lastSampleMs >= pendingSinceMs)
+        if (pendingSamples > 10) {
+            // Older builds kept incrementing while waiting for the duration.
+            return ThresholdRuleRuntimeState(pendingSamples = 0, active = active)
+        }
+        return ThresholdRuleRuntimeState(pendingSamples, active, pendingSinceMs, lastSampleMs)
+    }
+
+    fun advance(
+        previous: ThresholdRuleRuntimeState,
+        sample: Double,
+        thresholdPercent: Int,
+        consecutiveSamples: Int,
+        hysteresisPercent: Int,
+        minimumDurationSeconds: Int,
+        nowMs: Long,
+    ): ThresholdRuleRuntimeState {
+        if (previous.active) {
+            val clearPercent = thresholdPercent - hysteresisPercent
+            val shouldResolve =
+                if (hysteresisPercent == 0) {
+                    sample < thresholdPercent / 100.0
+                } else {
+                    sample <= clearPercent / 100.0
+                }
+            return if (shouldResolve) {
+                ThresholdRuleRuntimeState(pendingSamples = 0, active = false)
+            } else {
+                previous.copy(
+                    pendingSamples = 0,
+                    pendingSinceMs = 0L,
+                    lastSampleMs = 0L,
+                )
+            }
+        }
+
+        if (sample < thresholdPercent / 100.0) {
+            return ThresholdRuleRuntimeState(pendingSamples = 0, active = false)
+        }
+
+        val samples: Int
+        val sinceMs: Long
+        val lastSampleMs: Long
+        if (
+            previous.pendingSamples == 0 || previous.pendingSinceMs <= 0L ||
+            nowMs < previous.lastSampleMs
+        ) {
+            samples = 1
+            sinceMs = nowMs
+            lastSampleMs = nowMs
+        } else if (nowMs > previous.lastSampleMs) {
+            // More samples cannot satisfy the separate duration requirement.
+            samples = (previous.pendingSamples + 1).coerceAtMost(consecutiveSamples)
+            sinceMs = previous.pendingSinceMs
+            lastSampleMs = nowMs
+        } else {
+            samples = previous.pendingSamples
+            sinceMs = previous.pendingSinceMs
+            lastSampleMs = previous.lastSampleMs
+        }
+
+        val elapsedMs = lastSampleMs - sinceMs
+        val durationMs = minimumDurationSeconds * 1000L
+        return if (samples >= consecutiveSamples && elapsedMs >= durationMs) {
+            ThresholdRuleRuntimeState(pendingSamples = 0, active = true)
+        } else {
+            ThresholdRuleRuntimeState(
+                pendingSamples = samples,
+                active = false,
+                pendingSinceMs = sinceMs,
+                lastSampleMs = lastSampleMs,
+            )
+        }
+    }
+}

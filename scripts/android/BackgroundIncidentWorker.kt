@@ -633,13 +633,6 @@ private data class FailedTaskReadResult(
     val newIncidentTaskIds: List<String> = emptyList(),
 )
 
-private data class ThresholdRuleRuntimeState(
-    val pendingSamples: Int,
-    val active: Boolean,
-    val pendingSinceMs: Long = 0L,
-    val lastSampleMs: Long = 0L,
-)
-
 private data class ThresholdEvaluationResult(
     val complete: Boolean,
     val incident: Boolean,
@@ -1413,11 +1406,7 @@ internal object BackgroundCheckCoordinator {
                 val active = item.getBoolean("active")
                 val pendingSinceMs = item.optLong("pendingSinceMs", 0L)
                 val lastSampleMs = item.optLong("lastSampleMs", 0L)
-                require(pending in 0..10)
-                require(pendingSinceMs >= 0L)
-                require(lastSampleMs >= 0L)
-                require(lastSampleMs == 0L || lastSampleMs >= pendingSinceMs)
-                state[id] = ThresholdRuleRuntimeState(
+                state[id] = ScheduledThresholdProgress.restore(
                     pendingSamples = pending,
                     active = active,
                     pendingSinceMs = pendingSinceMs,
@@ -1472,69 +1461,6 @@ internal object BackgroundCheckCoordinator {
             .apply()
     }
 
-    private fun advanceThresholdState(
-        previous: ThresholdRuleRuntimeState,
-        sample: Double,
-        thresholdPercent: Int,
-        consecutiveSamples: Int,
-        hysteresisPercent: Int,
-        minimumDurationSeconds: Int,
-        nowMs: Long,
-    ): ThresholdRuleRuntimeState {
-        if (previous.active) {
-            val clearPercent = thresholdPercent - hysteresisPercent
-            val shouldResolve =
-                if (hysteresisPercent == 0) {
-                    sample < thresholdPercent / 100.0
-                } else {
-                    sample <= clearPercent / 100.0
-                }
-            return if (shouldResolve) {
-                ThresholdRuleRuntimeState(pendingSamples = 0, active = false)
-            } else {
-                previous.copy(
-                    pendingSamples = 0,
-                    pendingSinceMs = 0L,
-                    lastSampleMs = 0L,
-                )
-            }
-        }
-
-        if (sample < thresholdPercent / 100.0) {
-            return ThresholdRuleRuntimeState(pendingSamples = 0, active = false)
-        }
-
-        val samples: Int
-        val sinceMs: Long
-        val lastSampleMs: Long
-        if (previous.pendingSamples == 0 || previous.pendingSinceMs <= 0L) {
-            samples = 1
-            sinceMs = nowMs
-            lastSampleMs = nowMs
-        } else if (nowMs > previous.lastSampleMs) {
-            samples = previous.pendingSamples + 1
-            sinceMs = previous.pendingSinceMs
-            lastSampleMs = nowMs
-        } else {
-            samples = previous.pendingSamples
-            sinceMs = previous.pendingSinceMs
-            lastSampleMs = previous.lastSampleMs
-        }
-
-        val elapsedMs = lastSampleMs - sinceMs
-        val durationMs = minimumDurationSeconds * 1000L
-        return if (samples >= consecutiveSamples && elapsedMs >= durationMs) {
-            ThresholdRuleRuntimeState(pendingSamples = 0, active = true)
-        } else {
-            ThresholdRuleRuntimeState(
-                pendingSamples = samples,
-                active = false,
-                pendingSinceMs = sinceMs,
-                lastSampleMs = lastSampleMs,
-            )
-        }
-    }
-
     private fun evaluateNodeCpuThresholds(
         rules: List<ScheduledNodeCpuRule>,
         cpuByNode: Map<String, Double>,
@@ -1569,7 +1495,7 @@ internal object BackgroundCheckCoordinator {
                 continue
             }
 
-            val next = advanceThresholdState(
+            val next = ScheduledThresholdProgress.advance(
                 previous = previous,
                 sample = sample,
                 thresholdPercent = rule.thresholdPercent,
@@ -1645,7 +1571,7 @@ internal object BackgroundCheckCoordinator {
                 continue
             }
 
-            val next = advanceThresholdState(
+            val next = ScheduledThresholdProgress.advance(
                 previous = previous,
                 sample = sample,
                 thresholdPercent = rule.thresholdPercent,
@@ -1721,7 +1647,7 @@ internal object BackgroundCheckCoordinator {
                 continue
             }
 
-            val next = advanceThresholdState(
+            val next = ScheduledThresholdProgress.advance(
                 previous = previous,
                 sample = sample,
                 thresholdPercent = rule.thresholdPercent,

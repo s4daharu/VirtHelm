@@ -192,6 +192,7 @@
     "guest_power_acceptance": "docs/213-validation-guest-power-acceptance.md",
     "connection_input_privacy": "docs/212-implementation-connection-input-privacy.md",
     "saved_task_incident_privacy": "docs/220-fix-saved-task-incident-privacy.md",
+    "scheduled_threshold_confirmation": "docs/226-fix-scheduled-threshold-confirmation.md",
     "scheduled_threshold_sample_validity": "docs/219-fix-scheduled-threshold-samples.md",
     "foreground_threshold_sample_validity": "docs/218-fix-foreground-threshold-samples.md",
     "resume_refresh_followup": "docs/217-fix-resume-refresh-followup.md",
