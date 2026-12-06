@@ -188,6 +188,7 @@
     "guest_filesystem_observation": "docs/214-implementation-guest-filesystems.md",
     "guest_power_acceptance": "docs/213-validation-guest-power-acceptance.md",
     "connection_input_privacy": "docs/212-implementation-connection-input-privacy.md",
+    "scheduled_threshold_sample_validity": "docs/219-fix-scheduled-threshold-samples.md",
     "foreground_threshold_sample_validity": "docs/218-fix-foreground-threshold-samples.md",
     "resume_refresh_followup": "docs/217-fix-resume-refresh-followup.md",
     "foreground_alert_evidence": "docs/216-fix-foreground-alert-evidence.md",

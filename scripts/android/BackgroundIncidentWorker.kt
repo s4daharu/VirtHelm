@@ -2027,8 +2027,7 @@ internal object BackgroundCheckCoordinator {
                     complete = false,
                 )
             }
-            val cpuByGuest = mutableMapOf<String, Double>()
-            val seenGuestIds = mutableSetOf<String>()
+            val guestCpuSamples = ScheduledGuestCpuSamples()
             for (index in 0 until data.length()) {
                 val item = data.optJSONObject(index) ?: continue
                 val kind = item.optString("type").trim().lowercase()
@@ -2041,23 +2040,18 @@ internal object BackgroundCheckCoordinator {
                         !nodeName.any { it.code < 0x20 || it.code == 0x7f }
                 if (!identityUsable) continue
                 val identity = "${kind}:${nodeName}:${vmid}"
-                if (!seenGuestIds.add(identity)) {
-                    cpuByGuest.remove(identity)
-                    continue
-                }
-                val cpu = (item.opt("cpu") as? Number)?.toDouble()
-                if (
-                    cpu != null &&
-                    cpu.isFinite() &&
-                    cpu in 0.0..1.0
-                ) {
-                    cpuByGuest[identity] = cpu
-                }
+                guestCpuSamples.observe(
+                    vmid,
+                    identity,
+                    ScheduledThresholdSamples.guestCpu(
+                        item.optString("status"), item.opt("template"), item.opt("cpu"),
+                    ),
+                )
             }
             return GuestCpuReadResult(
                 outcome = "healthy",
                 complete = true,
-                cpuByGuest = cpuByGuest.toMap(),
+                cpuByGuest = guestCpuSamples.snapshot(),
             )
         } finally {
             connection.disconnect()
@@ -2125,16 +2119,10 @@ internal object BackgroundCheckCoordinator {
                     ) {
                         return StorageUsageReadResult("storage_usage_incomplete", false)
                     }
-                    val used = (item.opt("used") as? Number)?.toDouble()
-                    val total = (item.opt("total") as? Number)?.toDouble()
-                    if (
-                        used != null && total != null &&
-                        used.isFinite() && total.isFinite() &&
-                        total > 0.0 && used >= 0.0 && used <= total &&
-                        used % 1.0 == 0.0 && total % 1.0 == 0.0
-                    ) {
-                        usageByStorage["$node:$id"] = used / total
-                    }
+                    val usage = ScheduledThresholdSamples.storageUsage(
+                        item.opt("enabled"), item.opt("active"), item.opt("used"), item.opt("total"),
+                    )
+                    if (usage != null) usageByStorage["$node:$id"] = usage
                 }
             } finally {
                 connection.disconnect()
@@ -2223,22 +2211,7 @@ internal object BackgroundCheckCoordinator {
                 val item = data.optJSONObject(index) ?: continue
                 if (item.optString("type") != "node") continue
                 val status = item.optString("status").trim().lowercase()
-                if (status.isEmpty()) continue
-                usableNodes += 1
-                if (status != "online") incident = true
-
                 val nodeName = item.optString("node").trim()
-                if (status != "online" && isSafeNodePathSegment(nodeName)) {
-                    incidentNodeIds.add(nodeName)
-                }
-                if (!isSafeNodePathSegment(nodeName)) {
-                    taskNodesComplete = false
-                } else {
-                    nodes.add(nodeName)
-                }
-
-                val rawCpu = item.opt("cpu")
-                val cpu = (rawCpu as? Number)?.toDouble()
                 val cpuIdentityUsable =
                     nodeName.isNotEmpty() &&
                         nodeName.length <= 120 &&
@@ -2246,13 +2219,22 @@ internal object BackgroundCheckCoordinator {
                 if (cpuIdentityUsable) {
                     if (!seenCpuNodeIds.add(nodeName)) {
                         cpuByNode.remove(nodeName)
-                    } else if (
-                        cpu != null &&
-                        cpu.isFinite() &&
-                        cpu in 0.0..1.0
-                    ) {
-                        cpuByNode[nodeName] = cpu
+                    } else {
+                        val cpu = ScheduledThresholdSamples.nodeCpu(status, item.opt("cpu"))
+                        if (cpu != null) cpuByNode[nodeName] = cpu
                     }
+                }
+                if (status.isEmpty()) continue
+                usableNodes += 1
+                if (status != "online") incident = true
+
+                if (status != "online" && isSafeNodePathSegment(nodeName)) {
+                    incidentNodeIds.add(nodeName)
+                }
+                if (!isSafeNodePathSegment(nodeName)) {
+                    taskNodesComplete = false
+                } else {
+                    nodes.add(nodeName)
                 }
             }
             if (usableNodes == 0) {

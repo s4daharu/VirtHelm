@@ -65,6 +65,7 @@ required = [
   'app/test/offline_inventory_test.dart',
   'scripts/bootstrap_android.sh','scripts/harden_android.py',
   'scripts/check_android_generated.py','scripts/android/BackgroundIncidentWorker.kt',
+  'scripts/android/ScheduledThresholdSamples.kt','scripts/tests/kotlin/ScheduledThresholdSamplesTest.kt',
   'scripts/android/MainActivity.kt',
   'scripts/android/launcher/drawable/virthelm_icon_background.xml',
   'scripts/android/launcher/drawable/virthelm_icon_foreground.xml',
@@ -578,6 +579,12 @@ assert 'IncidentNotificationNavigation.contentIntent(this, targetHash)' in main_
 assert 'IncidentNotificationDeliveryLedger.profileKey(profileId)' in main_activity
 assert 'cooldownMinutes = cooldownMinutes' in main_activity
 worker = files['scripts/android/BackgroundIncidentWorker.kt']
+sample_policy = files['scripts/android/ScheduledThresholdSamples.kt']
+for method in ('nodeCpu', 'guestCpu', 'storageUsage'):
+    assert f'fun {method}(' in sample_policy
+    assert worker.count(f'ScheduledThresholdSamples.{method}(') == 1
+assert 'val guestCpuSamples = ScheduledGuestCpuSamples()' in worker
+assert 'cpuByGuest = guestCpuSamples.snapshot()' in worker
 assert 'PeriodicWorkRequest.Builder' in worker
 assert 'NetworkType.CONNECTED' in worker
 assert 'MIN_BACKGROUND_INTERVAL_MINUTES = 15' in worker

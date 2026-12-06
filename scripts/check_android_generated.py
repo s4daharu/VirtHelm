@@ -72,6 +72,12 @@ if worker_template.is_file():
     assert worker.is_file()
     worker_text = worker.read_text(encoding='utf-8')
     assert worker_text == worker_template.read_text(encoding='utf-8')
+    sample_policy = worker_template.with_name('ScheduledThresholdSamples.kt')
+    assert worker.with_name(sample_policy.name).read_bytes() == sample_policy.read_bytes()
+    for method in ('nodeCpu', 'guestCpu', 'storageUsage'):
+        assert worker_text.count(f'ScheduledThresholdSamples.{method}(') == 1
+    assert 'val guestCpuSamples = ScheduledGuestCpuSamples()' in worker_text
+    assert 'cpuByGuest = guestCpuSamples.snapshot()' in worker_text
     for mutation in ('configure', 'syncThresholdRules', 'disable'):
         assert f'@Synchronized\n    fun {mutation}(' in worker_text
     scheduled_run = worker_text.split('fun runPeriodicCheck(', 1)[1].split(

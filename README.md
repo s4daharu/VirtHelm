@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.176 [rejects unusable CPU and storage readings in scheduled Android alerts](docs/219-fix-scheduled-threshold-samples.md).
+
 VirtHelm 0.1.175 [ignores unusable CPU and storage alert samples](docs/218-fix-foreground-threshold-samples.md).
 
 VirtHelm 0.1.174 [refreshes after returning during a slow read](docs/217-fix-resume-refresh-followup.md).
