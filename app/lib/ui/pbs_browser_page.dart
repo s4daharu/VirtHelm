@@ -217,7 +217,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               (value) => (
                 title:
                     '${value.time.toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC',
-                subtitle: value.protected == true ? 'Protected' : null,
+                subtitle: _snapshotSubtitle(value),
                 open: null,
               ),
             ),
@@ -282,6 +282,16 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     });
     unawaited(_load());
   }
+
+  String _snapshotSubtitle(PbsSnapshot snapshot) => [
+    switch (snapshot.verification) {
+      PbsVerification.passed => 'Verification: passed',
+      PbsVerification.failed => 'Verification: failed',
+      PbsVerification.notReported => 'Verification: not reported',
+      PbsVerification.unrecognized => 'Verification: unrecognized result',
+    },
+    if (snapshot.protected == true) 'Protected',
+  ].join('\n');
 
   String _nsLabel(String value) => value.isEmpty ? 'Root namespace' : value;
 
@@ -422,6 +432,10 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                   'Some response rows were omitted or exceed this preview’s limit.',
               tone: MessageTone.warning,
             ),
+          if (_level == _PbsLevel.snapshots && _rows.isNotEmpty) ...[
+            const Text('Reported by PBS. A pass is not a restore test.'),
+            const SizedBox(height: 8),
+          ],
           if (_rows.length > 1 || query.isNotEmpty) ...[
             TextField(
               key: const Key('pbs-filter'),

@@ -44,7 +44,13 @@ class _Browser implements PbsBrowserGateway {
     calls.add('snapshots/$store/$ns/${group.type}/${group.id}');
     return pendingSnapshots?.future ??
         PbsRows(
-          items: [(time: DateTime.utc(2026, 12, 5, 12), protected: true)],
+          items: [
+            (
+              time: DateTime.utc(2026, 12, 5, 12),
+              protected: true,
+              verification: PbsVerification.passed,
+            ),
+          ],
         );
   }
 
@@ -131,7 +137,8 @@ void main() {
     final snapshot = find.text('2026-12-05 12:00:00 UTC');
     await _bring(tester, snapshot, 'pbs-snapshots');
     expect(snapshot.hitTestable(), findsOneWidget);
-    expect(find.text('Protected'), findsOneWidget);
+    expect(find.text('Verification: passed\nProtected'), findsOneWidget);
+    expect(find.textContaining('not a restore test'), findsOneWidget);
     expect(browser.calls, [
       'open',
       'namespace/lab-vault',
@@ -292,7 +299,15 @@ void main() {
 
       if (systemBack) {
         late.complete(
-          PbsRows(items: [(time: DateTime.utc(2026, 12, 5), protected: true)]),
+          PbsRows(
+            items: [
+              (
+                time: DateTime.utc(2026, 12, 5),
+                protected: true,
+                verification: PbsVerification.failed,
+              ),
+            ],
+          ),
         );
       } else {
         late.completeError(const PbsFailure(PbsFailureKind.unavailable));
@@ -300,6 +315,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('ct/101'), findsOneWidget);
       expect(find.text('2026-12-05 00:00:00 UTC'), findsNothing);
+      expect(find.textContaining('Verification: failed'), findsNothing);
       expect(find.textContaining('PBS did not return'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(tester.takeException(), isNull);

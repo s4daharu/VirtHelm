@@ -89,6 +89,67 @@ void main() {
   );
 
   test(
+    'recognizes only reported PBS verify results without exposing task IDs',
+    () async {
+      const group = (type: 'ct', id: '101', count: null);
+      const upid =
+          'UPID:pbs-lab:00000123:00004567:00000000:68E77800:verificationjob:fixture:audit@pbs!virt:';
+      final states = <Object?>[
+        {'upid': upid, 'state': 'ok'},
+        {'upid': upid, 'state': 'failed'},
+        null,
+        {'upid': upid, 'state': 'future-state'},
+        {'state': 'ok'},
+        {'upid': 'unparseable', 'state': 'ok'},
+        'ok',
+      ];
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/snapshots' => _response([
+            for (final (index, state) in states.indexed)
+              {
+                'backup-type': 'ct',
+                'backup-id': '101',
+                'backup-time': 10000 - index,
+                'verification': ?state,
+              },
+            {
+              'backup-type': 'ct',
+              'backup-id': '101',
+              'backup-time': 9000,
+              'verification': {'upid': upid, 'state': 'ok'},
+            },
+            {
+              'backup-type': 'ct',
+              'backup-id': '101',
+              'backup-time': 9000,
+              'verification': {'upid': upid, 'state': 'failed'},
+            },
+          ]),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await browser.open();
+      final snapshots = await browser.snapshots('vault', 'tenant/books', group);
+      expect(snapshots.items.map((row) => row.verification), [
+        PbsVerification.passed,
+        PbsVerification.failed,
+        PbsVerification.notReported,
+        ...List.filled(5, PbsVerification.unrecognized),
+      ]);
+      expect(snapshots.malformed, 1);
+      expect(snapshots.items.toString(), isNot(contains(upid)));
+      expect(adapter.requests.map((r) => r.method), ['GET', 'GET', 'GET']);
+    },
+  );
+
+  test(
     'uses an unauthenticated version probe and four exact GET paths',
     () async {
       final adapter = _Adapter(

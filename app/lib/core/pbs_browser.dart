@@ -124,7 +124,35 @@ class PbsRows<T> {
 }
 
 typedef PbsGroup = ({String type, String id, int? count});
-typedef PbsSnapshot = ({DateTime time, bool? protected});
+
+enum PbsVerification { passed, failed, notReported, unrecognized }
+
+typedef PbsSnapshot = ({
+  DateTime time,
+  bool? protected,
+  PbsVerification verification,
+});
+
+final _invalidTaskText = RegExp(r'[\s\x00-\x1f\x7f]');
+
+PbsVerification _snapshotVerification(Object? raw) {
+  if (raw == null) return PbsVerification.notReported;
+  if (raw is! Map) return PbsVerification.unrecognized;
+  final upid = raw['upid'];
+  if (upid is! String ||
+      upid.length <= 6 ||
+      upid.length > 512 ||
+      !upid.startsWith('UPID:') ||
+      !upid.endsWith(':') ||
+      upid.contains(_invalidTaskText)) {
+    return PbsVerification.unrecognized;
+  }
+  return switch (raw['state']) {
+    'ok' => PbsVerification.passed,
+    'failed' => PbsVerification.failed,
+    _ => PbsVerification.unrecognized,
+  };
+}
 
 abstract interface class PbsBrowserGateway {
   Future<({String version, PbsRows<String> stores})> open();
@@ -221,6 +249,8 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
     if (!_backupTypes.contains(group.type) || _safeId(group.id, 128) == null) {
       throw const PbsFailure(PbsFailureKind.invalid);
     }
+    final seenTimes = <DateTime>{};
+    final duplicateTimes = <DateTime>{};
     final result = _rows(
       await _get(
         ['admin', 'datastore', _validatedStore(datastore), 'snapshots'],
@@ -238,17 +268,33 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
         }
         final time = row['backup-time'];
         if (time is! int || time < 0 || time > 253402300799) return null;
+        final timestamp = DateTime.fromMillisecondsSinceEpoch(
+          time * 1000,
+          isUtc: true,
+        );
+        if (!seenTimes.add(timestamp)) duplicateTimes.add(timestamp);
         final protected = row['protected'];
         return (
-          time: DateTime.fromMillisecondsSinceEpoch(time * 1000, isUtc: true),
+          time: timestamp,
           protected: protected is bool ? protected : null,
+          verification: _snapshotVerification(row['verification']),
         );
       },
       (snapshot) => snapshot.time,
     );
     return PbsRows(
       items: List.unmodifiable(
-        [...result.items]..sort((a, b) => b.time.compareTo(a.time)),
+        [
+          for (final snapshot in result.items)
+            if (duplicateTimes.contains(snapshot.time))
+              (
+                time: snapshot.time,
+                protected: null,
+                verification: PbsVerification.unrecognized,
+              )
+            else
+              snapshot,
+        ]..sort((a, b) => b.time.compareTo(a.time)),
       ),
       malformed: result.malformed,
       truncated: result.truncated,
