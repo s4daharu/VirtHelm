@@ -9,6 +9,7 @@ import 'ceph_inventory.dart';
 import 'ceph_status.dart';
 import 'cluster_status.dart';
 import 'datacenter_firewall.dart';
+import 'guest_firewall.dart';
 import 'guest_network.dart';
 import 'guest_notes.dart';
 import 'ha_status.dart';
@@ -94,6 +95,10 @@ abstract class BackupScheduleGateway {
 
 abstract class GuestNetworkGateway {
   Future<GuestNetworkInventory> guestNetworkAddresses(Guest guest);
+}
+
+abstract class GuestFirewallGateway {
+  Future<GuestFirewall> guestFirewall(Guest guest);
 }
 
 abstract class GuestNotesGateway {
@@ -222,6 +227,7 @@ class DioPveGateway
         GuestPermissionGateway,
         GuestNetworkGateway,
         GuestNotesGateway,
+        GuestFirewallGateway,
         GuestBackupGateway,
         GuestSnapshotCreateGateway,
         GuestSnapshotMutationGateway,
@@ -1305,6 +1311,21 @@ class DioPveGateway
     } on FormatException {
       throw const PveFailure('Unexpected guest network response.');
     }
+  }
+
+  @override
+  Future<GuestFirewall> guestFirewall(Guest guest) async {
+    if (!isGuestFirewallTarget(guest)) {
+      throw const PveFailure('Invalid guest for firewall settings.');
+    }
+    final raw = await _request(
+      '${_guestPath(guest)}/firewall/options',
+      retryRead: false,
+    );
+    if (raw is! Map<String, dynamic>) {
+      throw const PveFailure('Unexpected guest firewall response.');
+    }
+    return GuestFirewall.fromOptions(raw);
   }
 
   @override

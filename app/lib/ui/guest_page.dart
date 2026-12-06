@@ -12,6 +12,7 @@ import 'components.dart';
 import 'guest_backup_overview_page.dart';
 import 'guest_network_page.dart';
 import 'guest_notes_page.dart';
+import 'guest_firewall_page.dart';
 import 'history_comparison_ui.dart';
 import 'inventory_presentation.dart';
 import 'operation_review_dialog.dart';
@@ -2871,6 +2872,34 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
+  Widget? _guestFirewallEntry(Guest guest) {
+    final controller = widget.controller;
+    GuestFirewallScope? current() => controller.guestFirewallScope(
+      profileId: widget.profileId,
+      generation: widget.generation,
+      guest: guest,
+    );
+    if (current() == null) return null;
+    return Card(
+      child: ListTile(
+        key: const Key('open-guest-firewall'),
+        leading: const Icon(Icons.shield_outlined),
+        title: const Text('Firewall settings'),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () {
+          final scope = current();
+          if (!mounted || scope == null) return;
+          Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  GuestFirewallPage(controller: controller, scope: scope),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _configurationTab(Guest? guest) {
     final visibleConfiguration = guest == null ? null : configuration;
     final theme = Theme.of(context);
@@ -2950,6 +2979,7 @@ class _GuestPageState extends State<GuestPage> {
         if (guest != null) ...[
           const SizedBox(height: 8),
           _guestNotesEntry(guest),
+          ?_guestFirewallEntry(guest),
         ],
         if (guest != null && configurationError != null) ...[
           const SizedBox(height: 10),

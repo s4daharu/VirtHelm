@@ -17,6 +17,7 @@ import 'connection_audit.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
 import 'guest_backup_overview.dart';
+import 'guest_firewall.dart';
 import 'guest_network.dart';
 import 'guest_notes.dart';
 import 'guest_saved_view.dart';
@@ -68,12 +69,15 @@ typedef GuestNetworkScope = ({
   int foregroundEpoch,
 });
 
-typedef GuestNotesScope = ({
+typedef GuestConfigObservation = ({
   ReadConnectionSession session,
   Inventory observation,
   Guest guest,
   int foregroundEpoch,
 });
+typedef GuestNotesScope = GuestConfigObservation;
+typedef GuestFirewallScope = GuestConfigObservation;
+
 typedef SnapshotAncestryScope = ({
   String profileId,
   int generation,
@@ -1789,6 +1793,43 @@ class AppController extends ChangeNotifier {
     required String profileId,
     required int generation,
     required Guest guest,
+  }) => _guestConfigObservation(
+    profileId: profileId,
+    generation: generation,
+    guest: guest,
+    supported:
+        _gateway is GuestNotesGateway &&
+        supportsGuestNotesVersion(active?.lastServerVersion),
+    eligible: isGuestNotesTarget,
+  );
+
+  GuestFirewallScope? guestFirewallScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    final scope = _guestConfigObservation(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+      supported:
+          _gateway is GuestFirewallGateway &&
+          supportsGuestFirewallVersion(active?.lastServerVersion),
+      eligible: isGuestFirewallTarget,
+    );
+    if (scope == null) return null;
+    final nodes = scope.observation.nodes
+        .where((node) => node.name == guest.node)
+        .take(2);
+    return nodes.length == 1 && nodes.single.status == 'online' ? scope : null;
+  }
+
+  GuestConfigObservation? _guestConfigObservation({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+    required bool supported,
+    required bool Function(Guest) eligible,
   }) {
     final session = _validatedReadSession;
     final snapshot = inventory;
@@ -1801,8 +1842,7 @@ class AppController extends ChangeNotifier {
         snapshot == null ||
         inventoryWarning != null ||
         snapshot.malformedGuestRecords != 0 ||
-        !supportsGuestNotesVersion(active?.lastServerVersion) ||
-        _gateway is! GuestNotesGateway) {
+        !supported) {
       return null;
     }
     final matches = snapshot.guests
@@ -1810,7 +1850,7 @@ class AppController extends ChangeNotifier {
         .take(2);
     if (matches.length != 1) return null;
     final target = matches.single;
-    if (!isGuestNotesTarget(target) ||
+    if (!eligible(target) ||
         target.kind != guest.kind ||
         target.node != guest.node ||
         target.name != guest.name) {
@@ -1822,6 +1862,34 @@ class AppController extends ChangeNotifier {
       guest: target,
       foregroundEpoch: _foregroundEpoch,
     );
+  }
+
+  Future<GuestFirewall?> inspectGuestFirewall(GuestFirewallScope scope) async {
+    final gateway = _gateway;
+    bool current() =>
+        guestFirewallScope(
+          profileId: scope.session.profileId,
+          generation: scope.session.generation,
+          guest: scope.guest,
+        ) ==
+        scope;
+    if (gateway is! GuestFirewallGateway || !current()) return null;
+    try {
+      final result = await (gateway as GuestFirewallGateway).guestFirewall(
+        scope.guest,
+      );
+      return current() ? result : null;
+    } on PveFailure catch (failure) {
+      if (!current()) return null;
+      if (failure.status == 401) {
+        await _recordAuthenticatedReadLoss(
+          scope.session.generation,
+          failure.message,
+        );
+        return null;
+      }
+      rethrow;
+    }
   }
 
   Future<GuestNotes?> inspectGuestNotes(GuestNotesScope scope) async {

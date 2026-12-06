@@ -1,6 +1,6 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
-VirtHelm 0.1.156 adds [reported datacenter firewall options](docs/199-implementation-datacenter-firewall.md) beside node settings, without inferring live enforcement.
+VirtHelm 0.1.157 adds [reported guest firewall settings](docs/200-implementation-guest-firewall.md) for VMs and containers, without changing rules.
 
 VirtHelm 0.1.152 adds a separate [200-guest Android performance benchmark](docs/195-implementation-guest-benchmark.md) that needs no Proxmox server or credentials.
 

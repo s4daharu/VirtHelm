@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/guest_network.dart';
+import 'package:virthelm/core/guest_firewall.dart';
 import 'package:virthelm/core/guest_notes.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
@@ -40,7 +41,12 @@ const _container = Guest(
   status: 'running',
 );
 
-class _Gateway implements PveGateway, GuestNetworkGateway, GuestNotesGateway {
+class _Gateway
+    implements
+        PveGateway,
+        GuestNetworkGateway,
+        GuestNotesGateway,
+        GuestFirewallGateway {
   _Gateway(this.release);
   final String release;
   List<Guest> guests = const [_vm];
@@ -77,6 +83,17 @@ class _Gateway implements PveGateway, GuestNetworkGateway, GuestNotesGateway {
     noteReads.add(guest);
     final response = Completer<GuestNotes>();
     pendingNotes.add(response);
+    return response.future;
+  }
+
+  final firewallReads = <Guest>[];
+  final pendingFirewall = <Completer<GuestFirewall>>[];
+
+  @override
+  Future<GuestFirewall> guestFirewall(Guest guest) {
+    firewallReads.add(guest);
+    final response = Completer<GuestFirewall>();
+    pendingFirewall.add(response);
     return response.future;
   }
 
@@ -146,6 +163,37 @@ GuestNotesScope? _notesScope(AppController controller, Guest guest) =>
     );
 
 void main() {
+  test(
+    'Guest firewall scope rejects a reply after the workload moves',
+    () async {
+      final (controller, gateway) = await _fixture();
+      GuestFirewallScope? current() => controller.guestFirewallScope(
+        profileId: controller.active!.id,
+        generation: controller.connectionGeneration,
+        guest: _vm,
+      );
+      final scope = current()!;
+      final pending = controller.inspectGuestFirewall(scope);
+      gateway.guests = const [
+        Guest(
+          node: 'other-node',
+          vmid: 101,
+          kind: 'qemu',
+          name: 'Fixture VM',
+          status: 'running',
+        ),
+      ];
+      await controller.refresh();
+      gateway.pendingFirewall.single.complete(
+        GuestFirewall.fromOptions({'enable': true}),
+      );
+      expect(await pending, isNull);
+      expect(current(), isNull);
+      expect(await controller.inspectGuestFirewall(scope), isNull);
+      expect(gateway.firewallReads, [_vm]);
+    },
+  );
+
   test(
     'drops pending reads when inventory refreshes or the VM moves',
     () async {
@@ -345,6 +393,89 @@ void main() {
       expect(find.byKey(const Key('guest-notes-text')), findsNothing);
       expect(find.text('Notes hidden'), findsOneWidget);
       expect(gateway.noteReads, [_container, _container]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Configuration reads guest firewall explicitly and clears on foreground loss',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final (controller, gateway) = (await tester.runAsync(
+        () => _fixture(guest: _container),
+      ))!;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: virthelmTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: GuestPage(
+            controller: controller,
+            guest: _container,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('guest-sections-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('guest-section-2')));
+      await tester.pumpAndSettle();
+      expect(gateway.firewallReads, isEmpty);
+      final entry = find.byKey(const Key('open-guest-firewall'));
+      final list = find.descendant(
+        of: find.byKey(const Key('guest-configuration-list')),
+        matching: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        ),
+      );
+      await tester.scrollUntilVisible(
+        entry.hitTestable(),
+        100,
+        scrollable: list,
+      );
+      await tester.tap(entry.hitTestable());
+      await tester.pump();
+      expect(gateway.firewallReads, [_container]);
+      gateway.pendingFirewall.single.completeError(
+        const PveFailure('raw error', status: 403),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('VM.Audit'), findsOneWidget);
+      expect(find.text('raw error'), findsNothing);
+      final reload = find.byTooltip('Reload guest firewall settings');
+      await tester.tap(reload);
+      await tester.pump();
+      gateway.pendingFirewall.last.complete(
+        GuestFirewall.fromOptions({
+          'enable': true,
+          'policy_in': 'DROP',
+          'policy_out': 'REJECT',
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Enabled'), findsOneWidget);
+      expect(find.text('Container 101 · pve-lab'), findsOneWidget);
+      await tester.tap(reload);
+      await tester.pump();
+      controller.setForeground(false);
+      gateway.pendingFirewall.last.complete(
+        GuestFirewall.fromOptions({'enable': false}),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('This guest is no longer current'),
+        findsOneWidget,
+      );
+      expect(find.text('Enabled'), findsNothing);
+      expect(find.text('Disabled'), findsNothing);
+      expect(gateway.firewallReads, [_container, _container, _container]);
       expect(tester.takeException(), isNull);
     },
   );
