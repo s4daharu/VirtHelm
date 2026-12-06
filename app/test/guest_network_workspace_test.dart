@@ -9,6 +9,7 @@ import 'package:virthelm/core/guest_filesystems.dart';
 import 'package:virthelm/core/guest_network.dart';
 import 'package:virthelm/core/guest_firewall.dart';
 import 'package:virthelm/core/guest_notes.dart';
+import 'package:virthelm/core/guest_os.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
@@ -47,6 +48,7 @@ class _Gateway
         PveGateway,
         GuestNetworkGateway,
         GuestFilesystemGateway,
+        GuestOsGateway,
         GuestNotesGateway,
         GuestFirewallGateway {
   _Gateway(this.release);
@@ -84,6 +86,15 @@ class _Gateway
     expect(guest, _vm);
     final response = Completer<GuestFilesystemInventory>();
     pendingFilesystems.add(response);
+    return response.future;
+  }
+
+  final pendingOs = <Completer<GuestOsReport>>[];
+  @override
+  Future<GuestOsReport> guestOs(Guest guest) {
+    expect(guest, _vm);
+    final response = Completer<GuestOsReport>();
+    pendingOs.add(response);
     return response.future;
   }
 
@@ -261,6 +272,83 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Guest OS is on demand and hides obsolete results at 200% text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 680);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final (controller, gateway) = await _fixture();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: virthelmTheme(Brightness.dark),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: GuestPage(
+          controller: controller,
+          guest: _vm,
+          profileId: controller.active!.id,
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    final entry = find.byKey(const Key('open-guest-os'));
+    expect(gateway.pendingOs, isEmpty);
+    await tester.scrollUntilVisible(
+      entry.hitTestable(),
+      190,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('guest-overview-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(entry);
+    await tester.pump();
+    GuestOsReport report(String name) => GuestOsReport.fromApi({
+      'result': {'pretty-name': name, 'machine': 'aarch64'},
+    });
+    gateway.pendingOs.single.complete(report('Fixture Linux'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fixture Linux'), findsOneWidget);
+    expect(find.text('Kernel or OS build'), findsNothing);
+    expect(gateway.pendingFilesystems, isEmpty);
+
+    final reload = find.byKey(const Key('reload-guest-os'));
+    await tester.ensureVisible(reload);
+    await tester.tap(reload);
+    await tester.pump();
+    gateway.pendingOs.last.completeError(
+      const PveFailure('untrusted body', status: 403),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('This token cannot read the guest OS.'), findsOneWidget);
+    expect(find.text('untrusted body'), findsNothing);
+    expect(find.text('Fixture Linux'), findsNothing);
+
+    await tester.tap(reload);
+    await tester.pump();
+    controller.setForeground(false);
+    await tester.pump();
+    gateway.pendingOs.last.complete(report('Obsolete Linux'));
+    await tester.pumpAndSettle();
+    expect(find.text('Guest OS hidden'), findsOneWidget);
+    expect(find.text('Obsolete Linux'), findsNothing);
+    controller.setForeground(true);
+    await tester.pumpAndSettle();
+    expect(gateway.pendingOs, hasLength(3));
+    expect(find.text('Obsolete Linux'), findsNothing);
+    controller.setForeground(false);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
 
   test(
     'Guest firewall scope rejects a reply after the workload moves',

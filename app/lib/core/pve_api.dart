@@ -12,6 +12,7 @@ import 'datacenter_firewall.dart';
 import 'guest_filesystems.dart';
 import 'guest_firewall.dart';
 import 'guest_network.dart';
+import 'guest_os.dart';
 import 'guest_notes.dart';
 import 'ha_status.dart';
 import 'models.dart';
@@ -97,6 +98,10 @@ abstract class BackupScheduleGateway {
   Future<BackupScheduleInventory> backupSchedules();
   Future<BackupScheduleCoverage> backupScheduleCoverage(BackupSchedule job);
   Future<BackupJobGapReport> backupJobGaps();
+}
+
+abstract class GuestOsGateway {
+  Future<GuestOsReport> guestOs(Guest guest);
 }
 
 abstract class GuestFilesystemGateway {
@@ -237,6 +242,7 @@ class DioPveGateway
         BackupScheduleGateway,
         GuestPermissionGateway,
         GuestFilesystemGateway,
+        GuestOsGateway,
         GuestNetworkGateway,
         GuestNotesGateway,
         GuestFirewallGateway,
@@ -1310,6 +1316,23 @@ class DioPveGateway
       expectedWorker,
       'snapshot rollback',
     );
+  }
+
+  @override
+  Future<GuestOsReport> guestOs(Guest guest) async {
+    if (!isGuestOsTarget(guest)) {
+      throw const PveFailure('Guest OS lookup requires a running VM.');
+    }
+    final raw = await _request(
+      '${_guestPath(guest)}/agent/get-osinfo',
+      retryRead: false,
+      classifyGuestAgent: true,
+    );
+    try {
+      return GuestOsReport.fromApi(raw);
+    } on FormatException {
+      throw const PveFailure('Unexpected guest operating system response.');
+    }
   }
 
   @override

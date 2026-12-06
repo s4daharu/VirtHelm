@@ -11,6 +11,7 @@ import '../core/snapshot_ancestry.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
 import 'guest_filesystems_page.dart';
+import 'guest_os_page.dart';
 import 'guest_network_page.dart';
 import 'guest_notes_page.dart';
 import 'guest_firewall_page.dart';
@@ -2429,6 +2430,7 @@ class _GuestPageState extends State<GuestPage> {
           if (guest.kind == 'qemu' && !guest.isTemplate) ...[
             const SizedBox(height: 12),
             _guestFilesystemsEntry(guest),
+            _guestOsEntry(guest),
           ],
         ],
       ],
@@ -2511,6 +2513,40 @@ class _GuestPageState extends State<GuestPage> {
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => GuestFilesystemsPage(
+                      controller: controller,
+                      initialScope: scope,
+                    ),
+                  ),
+                );
+              },
+      ),
+    );
+  }
+
+  Widget _guestOsEntry(Guest guest) {
+    final controller = widget.controller;
+    if (!supportsGuestNetworkVersion(controller.active?.lastServerVersion)) {
+      return const SizedBox.shrink();
+    }
+    GuestConfigObservation? current() => controller.guestOsScope(
+      profileId: widget.profileId,
+      generation: widget.generation,
+      guest: guest,
+    );
+    return Card(
+      child: ListTile(
+        key: const Key('open-guest-os'),
+        leading: const Icon(Icons.computer_outlined),
+        title: const Text('Guest OS'),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: current() == null
+            ? null
+            : () {
+                final scope = current();
+                if (scope == null) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => GuestOsPage(
                       controller: controller,
                       initialScope: scope,
                     ),

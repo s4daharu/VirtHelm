@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/guest_filesystems.dart';
 import 'package:virthelm/core/guest_network.dart';
+import 'package:virthelm/core/guest_os.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/pve_api.dart';
 
@@ -71,6 +72,94 @@ DioPveGateway gateway({
 }
 
 void main() {
+  test(
+    'guest OS accepts only bounded report fields and no invented values',
+    () {
+      final report = GuestOsReport.fromApi({
+        'result': {
+          'pretty-name': '  Fixture Linux 12  ',
+          'name': 'Fixture Linux',
+          'kernel-release': '6.8.0',
+          'machine': 'x86_64',
+          'hostname': 'not projected',
+        },
+      });
+      expect(report.name, 'Fixture Linux 12');
+      expect(report.kernelRelease, '6.8.0');
+      expect(report.machine, 'x86_64');
+      final partial = GuestOsReport.fromApi({
+        'result': {
+          'pretty-name': 'Not\u202eUsable',
+          'name': 'Microsoft Windows',
+          'kernel-release': 'a' * 121,
+          'machine': 7,
+        },
+      });
+      expect(partial.name, 'Microsoft Windows');
+      expect(partial.kernelRelease, isNull);
+      expect(partial.machine, isNull);
+      expect(GuestOsReport.fromApi({'result': {}}).isEmpty, isTrue);
+      expect(
+        () => GuestOsReport.fromApi({'result': []}),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test('guest OS uses one exact GET and only for a running QEMU VM', () async {
+    for (final rejected in const [
+      Guest(
+        node: 'pve-lab',
+        vmid: 101,
+        name: 'CT',
+        kind: 'lxc',
+        status: 'running',
+      ),
+      Guest(
+        node: 'pve-lab',
+        vmid: 101,
+        name: 'VM',
+        kind: 'qemu',
+        status: 'stopped',
+      ),
+    ]) {
+      final requests = <RequestOptions>[];
+      await expectLater(
+        gateway(requests: requests).guestOs(rejected),
+        throwsA(isA<PveFailure>()),
+      );
+      expect(requests, isEmpty);
+    }
+    for (final status in [200, 403, 500]) {
+      final requests = <RequestOptions>[];
+      final api = gateway(
+        requests: requests,
+        status: status,
+        body: {
+          'data': {
+            'result': {'pretty-name': 'Fixture OS'},
+          },
+        },
+      );
+      if (status == 200) {
+        expect((await api.guestOs(_guest)).name, 'Fixture OS');
+      } else {
+        await expectLater(
+          api.guestOs(_guest),
+          throwsA(isA<PveFailure>().having((e) => e.status, 'status', status)),
+        );
+      }
+      final request = requests.single;
+      expect(request.method, 'GET');
+      expect(
+        request.path,
+        endsWith('/nodes/pve-lab/qemu/101/agent/get-osinfo'),
+      );
+      expect(request.queryParameters, isEmpty);
+      expect(request.followRedirects, isFalse);
+    }
+  });
+
   test(
     'filesystem rows preserve reported bytes and omit unsupported fields',
     () {

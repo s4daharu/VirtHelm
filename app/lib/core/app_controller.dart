@@ -20,6 +20,7 @@ import 'guest_backup_overview.dart';
 import 'guest_filesystems.dart';
 import 'guest_firewall.dart';
 import 'guest_network.dart';
+import 'guest_os.dart';
 import 'guest_notes.dart';
 import 'guest_saved_view.dart';
 import 'incident_center.dart';
@@ -1815,6 +1816,32 @@ class AppController extends ChangeNotifier {
     required String profileId,
     required int generation,
     required Guest guest,
+  }) => _guestRuntimeObservation(
+    profileId: profileId,
+    generation: generation,
+    guest: guest,
+    supported: _gateway is GuestFilesystemGateway,
+    eligible: isGuestFilesystemTarget,
+  );
+
+  GuestConfigObservation? guestOsScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) => _guestRuntimeObservation(
+    profileId: profileId,
+    generation: generation,
+    guest: guest,
+    supported: _gateway is GuestOsGateway,
+    eligible: isGuestOsTarget,
+  );
+
+  GuestConfigObservation? _guestRuntimeObservation({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+    required bool supported,
+    required bool Function(Guest) eligible,
   }) {
     if (guest.kind != 'qemu' || guest.isTemplate) return null;
     final scope = _guestConfigObservation(
@@ -1822,9 +1849,8 @@ class AppController extends ChangeNotifier {
       generation: generation,
       guest: guest,
       supported:
-          _gateway is GuestFilesystemGateway &&
-          supportsGuestNetworkVersion(active?.lastServerVersion),
-      eligible: isGuestFilesystemTarget,
+          supported && supportsGuestNetworkVersion(active?.lastServerVersion),
+      eligible: eligible,
     );
     if (scope == null) return null;
     final nodes = scope.observation.nodes
@@ -1841,20 +1867,53 @@ class AppController extends ChangeNotifier {
   Future<({GuestFilesystemInventory inventory, DateTime observedAt})?>
   inspectGuestFilesystems(GuestConfigObservation scope) async {
     final gateway = _gateway;
+    if (gateway is! GuestFilesystemGateway) return null;
+    final result = await _readGuestRuntime(
+      scope,
+      guestFilesystemScope,
+      (gateway as GuestFilesystemGateway).guestFilesystems,
+    );
+    return result == null
+        ? null
+        : (inventory: result.report, observedAt: result.observedAt);
+  }
+
+  Future<({GuestOsReport report, DateTime observedAt})?> inspectGuestOs(
+    GuestConfigObservation scope,
+  ) async {
+    final gateway = _gateway;
+    if (gateway is! GuestOsGateway) return null;
+    return _readGuestRuntime(
+      scope,
+      guestOsScope,
+      (gateway as GuestOsGateway).guestOs,
+    );
+  }
+
+  Future<({T report, DateTime observedAt})?> _readGuestRuntime<T>(
+    GuestConfigObservation scope,
+    GuestConfigObservation? Function({
+      required String profileId,
+      required int generation,
+      required Guest guest,
+    })
+    capture,
+    Future<T> Function(Guest) read,
+  ) async {
+    final gateway = _gateway;
     bool current() =>
-        guestFilesystemScope(
-          profileId: scope.session.profileId,
-          generation: scope.session.generation,
-          guest: scope.guest,
-        ) ==
-        scope;
-    if (gateway is! GuestFilesystemGateway || !current()) return null;
+        identical(gateway, _gateway) &&
+        capture(
+              profileId: scope.session.profileId,
+              generation: scope.session.generation,
+              guest: scope.guest,
+            ) ==
+            scope;
+    if (!current()) return null;
     try {
-      final result = await (gateway as GuestFilesystemGateway).guestFilesystems(
-        scope.guest,
-      );
+      final report = await read(scope.guest);
       return current()
-          ? (inventory: result, observedAt: _inventoryClock().toUtc())
+          ? (report: report, observedAt: _inventoryClock().toUtc())
           : null;
     } on PveFailure catch (failure) {
       if (!current()) return null;
