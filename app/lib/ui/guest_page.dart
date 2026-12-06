@@ -934,7 +934,8 @@ class _GuestPageState extends State<GuestPage> {
     final sequence = _snapshots.sequence;
     if (reviewedInventory == null ||
         scope == null ||
-        reviewedSnapshots == null) {
+        reviewedSnapshots == null ||
+        !reviewedSnapshots.isComplete) {
       return;
     }
     bool isReviewCurrent() =>
@@ -3614,6 +3615,8 @@ class _GuestPageState extends State<GuestPage> {
         ? _snapshots.value
         : null;
     final snapshots = visibleSnapshots?.snapshots ?? const <GuestSnapshot>[];
+    final canReviewSnapshots = visibleSnapshots?.isComplete == true;
+    final omitted = visibleSnapshots?.malformedRecords ?? 0;
     final recoveryPoints = snapshots.where((item) => !item.isCurrent).length;
     final scheme = Theme.of(context).colorScheme;
     final snapshotCreateAllowed =
@@ -3691,20 +3694,25 @@ class _GuestPageState extends State<GuestPage> {
             ),
           ),
         Text(
-          '$recoveryPoints snapshot${recoveryPoints == 1 ? '' : 's'}'
-          '${visibleSnapshots.malformedRecords > 0 ? ' • ${visibleSnapshots.malformedRecords} malformed ignored' : ''}'
+          '$recoveryPoints ${canReviewSnapshots ? '' : 'visible '}snapshot${recoveryPoints == 1 ? '' : 's'}'
+          '${omitted > 0 ? ' • $omitted unusable record${omitted == 1 ? '' : 's'} omitted' : ''}'
           '${visibleSnapshots.truncated ? ' • response truncated locally' : ''}'
           '${_snapshots.loadedAt != null ? ' • loaded ${formatAge(_snapshots.loadedAt!)}' : ''}',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
+        if (!canReviewSnapshots)
+          const Text(
+            'Refresh snapshots before reviewing rollback or deletion.',
+          ),
         if (snapshots.isEmpty)
-          const Card(
+          Card(
             child: ListTile(
-              leading: Icon(Icons.restore_page_outlined),
-              title: Text('No snapshots reported'),
-              subtitle: Text(
-                'Proxmox did not return any snapshot entries for this guest.',
+              leading: const Icon(Icons.restore_page_outlined),
+              title: Text(
+                canReviewSnapshots
+                    ? 'No snapshots reported'
+                    : 'No usable snapshot entries',
               ),
             ),
           ),
@@ -3712,7 +3720,7 @@ class _GuestPageState extends State<GuestPage> {
           Card(
             child: ListTile(
               key: Key('guest-snapshot-${snapshot.name}'),
-              onTap: snapshot.isCurrent
+              onTap: snapshot.isCurrent || !canReviewSnapshots
                   ? null
                   : () => _openSnapshotActions(guest, snapshot),
               leading: Icon(
@@ -3722,12 +3730,12 @@ class _GuestPageState extends State<GuestPage> {
               ),
               title: Text(snapshot.isCurrent ? 'Current state' : snapshot.name),
               subtitle: Text(
-                snapshot.isCurrent
+                snapshot.isCurrent || !canReviewSnapshots
                     ? _snapshotSubtitle(snapshot)
                     : '${_snapshotSubtitle(snapshot)}\n'
                           'Tap for rollback or delete',
               ),
-              trailing: snapshot.isCurrent
+              trailing: snapshot.isCurrent || !canReviewSnapshots
                   ? null
                   : const Icon(Icons.chevron_right_rounded),
             ),

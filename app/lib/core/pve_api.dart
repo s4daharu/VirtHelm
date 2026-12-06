@@ -1235,7 +1235,8 @@ class DioPveGateway
     }
 
     const snapshotLimit = 500;
-    final snapshots = <GuestSnapshot>[];
+    final unique = <String, GuestSnapshot>{};
+    final ambiguous = <String>{};
     var malformed = 0;
     for (final row in raw.take(snapshotLimit)) {
       if (row is! Map) {
@@ -1243,18 +1244,30 @@ class DioPveGateway
         continue;
       }
       try {
-        snapshots.add(GuestSnapshot.fromApi(Map<String, dynamic>.from(row)));
+        final snapshot = GuestSnapshot.fromApi(Map<String, dynamic>.from(row));
+        if (ambiguous.contains(snapshot.name)) {
+          malformed++;
+        } else if (unique.remove(snapshot.name) != null) {
+          ambiguous.add(snapshot.name);
+          malformed += 2;
+        } else {
+          unique[snapshot.name] = snapshot;
+        }
       } on FormatException {
         malformed++;
       } on TypeError {
         malformed++;
       }
     }
+    final snapshots = unique.values.toList();
     snapshots.sort((a, b) {
       if (a.isCurrent != b.isCurrent) return a.isCurrent ? -1 : 1;
       final aTime = a.createdAt;
       final bTime = b.createdAt;
-      if (aTime != null && bTime != null) return bTime.compareTo(aTime);
+      if (aTime != null && bTime != null) {
+        final compareTime = bTime.compareTo(aTime);
+        return compareTime == 0 ? a.name.compareTo(b.name) : compareTime;
+      }
       if (aTime != null) return -1;
       if (bTime != null) return 1;
       return a.name.compareTo(b.name);

@@ -4795,8 +4795,7 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during snapshot-name verification.',
         );
       }
-      if (currentSnapshots.malformedRecords != 0 ||
-          currentSnapshots.truncated) {
+      if (!currentSnapshots.isComplete) {
         throw const PveFailure(
           'Snapshot inventory verification is incomplete. Snapshot was not submitted.',
         );
@@ -5046,8 +5045,7 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during snapshot $actionLabel verification.',
         );
       }
-      if (currentSnapshots.malformedRecords != 0 ||
-          currentSnapshots.truncated) {
+      if (!currentSnapshots.isComplete) {
         throw PveFailure(
           'Snapshot inventory verification is incomplete. '
           'Snapshot $actionLabel was not submitted.',

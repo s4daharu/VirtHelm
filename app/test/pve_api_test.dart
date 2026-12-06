@@ -331,6 +331,45 @@ void main() {
     expect(result.truncated, isFalse);
   });
 
+  test('snapshot listing drops every copy of ambiguous names', () async {
+    final dio = Dio();
+    final requests = <RequestOptions>[];
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          requests.add(options);
+          handler.resolve(
+            Response<dynamic>(
+              requestOptions: options,
+              statusCode: 200,
+              data: {
+                'data': [
+                  {'name': 'current', 'parent': 'keep'},
+                  {'name': 'before', 'vmstate': 0},
+                  {'name': 'keep', 'parent': 'before'},
+                  {'name': ' before ', 'vmstate': 1},
+                  {'name': 'before'},
+                  {'name': 'current', 'parent': 'before'},
+                  {'name': ''},
+                ],
+              },
+            ),
+          );
+        },
+      ),
+    );
+    final gateway = DioPveGateway(profile, credentials, http: dio);
+    addTearDown(gateway.close);
+
+    final result = await gateway.guestSnapshots(guest);
+    expect(result.snapshots.map((row) => row.name), ['keep']);
+    expect(result.snapshots.single.parent, 'before');
+    expect(result.malformedRecords, 6);
+    expect(result.truncated, isFalse);
+    expect(result.isComplete, isFalse);
+    expect(requests.single.method, 'GET');
+  });
+
   test('guest configuration GET returns only allowlisted fields', () async {
     final dio = Dio();
     late RequestOptions request;

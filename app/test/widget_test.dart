@@ -139,6 +139,7 @@ class _GuestSnapshotController extends AppController {
   _GuestSnapshotController(ProfileRepository repository)
     : super(repository: repository);
 
+  bool incompleteSnapshots = false;
   final List<int> requestedVmids = [];
   final List<String> requestedBackupStorages = [];
   final List<int> requestedRestoreVmids = [];
@@ -264,7 +265,7 @@ class _GuestSnapshotController extends AppController {
           includesMemory: true,
         ),
       ],
-      malformedRecords: 1,
+      malformedRecords: incompleteSnapshots ? 1 : 0,
     );
   }
 
@@ -1773,7 +1774,7 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       final controller = _GuestSnapshotController(
         ProfileRepository(prefs, _EmptyVault()),
-      );
+      )..incompleteSnapshots = true;
       addTearDown(controller.dispose);
       controller.active = const ConnectionProfile(
         id: 'a',
@@ -1981,12 +1982,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.requestedVmids, [101]);
       await tester.scrollUntilVisible(
-        find.textContaining('1 malformed ignored'),
+        find.textContaining('1 unusable record omitted'),
         160,
         scrollable: recoveryScroll,
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('1 malformed ignored'), findsOneWidget);
+      expect(find.textContaining('1 unusable record omitted'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('Current state'),
         120,
@@ -2002,6 +2003,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('before-upgrade'), findsOneWidget);
       expect(find.textContaining('Includes VM memory state'), findsOneWidget);
+
+      final snapshotTile = tester.widget<ListTile>(
+        find.byKey(const Key('guest-snapshot-before-upgrade')),
+      );
+      expect(snapshotTile.onTap, isNull);
+      expect(controller.deletedSnapshots, isEmpty);
+      expect(controller.rolledBackSnapshots, isEmpty);
 
       controller.serverTaskMessage = 'Recent server tasks are not current.';
       controller.notifyListeners();

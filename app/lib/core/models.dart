@@ -836,8 +836,11 @@ class GuestSnapshotInventory {
   });
 
   final List<GuestSnapshot> snapshots;
+  // Includes the omitted copies of conflicting snapshot names.
   final int malformedRecords;
   final bool truncated;
+
+  bool get isComplete => malformedRecords == 0 && !truncated;
 }
 
 String? _backupArchiveText(Object? value, {int maxLength = 512}) {
