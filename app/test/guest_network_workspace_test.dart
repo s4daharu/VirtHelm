@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
+import 'package:virthelm/core/guest_filesystems.dart';
 import 'package:virthelm/core/guest_network.dart';
 import 'package:virthelm/core/guest_firewall.dart';
 import 'package:virthelm/core/guest_notes.dart';
@@ -45,6 +46,7 @@ class _Gateway
     implements
         PveGateway,
         GuestNetworkGateway,
+        GuestFilesystemGateway,
         GuestNotesGateway,
         GuestFirewallGateway {
   _Gateway(this.release);
@@ -73,6 +75,15 @@ class _Gateway
     reads.add(guest);
     final response = Completer<GuestNetworkInventory>();
     pending.add(response);
+    return response.future;
+  }
+
+  final pendingFilesystems = <Completer<GuestFilesystemInventory>>[];
+  @override
+  Future<GuestFilesystemInventory> guestFilesystems(Guest guest) {
+    expect(guest, _vm);
+    final response = Completer<GuestFilesystemInventory>();
+    pendingFilesystems.add(response);
     return response.future;
   }
 
@@ -163,6 +174,94 @@ GuestNotesScope? _notesScope(AppController controller, Guest guest) =>
     );
 
 void main() {
+  testWidgets(
+    'filesystems are on demand and stale replies stay hidden at 200% text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 680);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final (controller, gateway) = await _fixture();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: virthelmTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: GuestPage(
+            controller: controller,
+            guest: _vm,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      final entry = find.byKey(const Key('open-guest-filesystems'));
+      expect(gateway.pendingFilesystems, isEmpty);
+      await tester.scrollUntilVisible(
+        entry.hitTestable(),
+        190,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('guest-overview-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(entry);
+      await tester.pump();
+      expect(gateway.pendingFilesystems, hasLength(1));
+      GuestFilesystemInventory fake(String path) =>
+          GuestFilesystemInventory.fromApi({
+            'result': [
+              {'mountpoint': path, 'type': 'ext4', 'used-bytes': 1024},
+            ],
+          });
+      gateway.pendingFilesystems.first.complete(fake('/fixture/data'));
+      await tester.pumpAndSettle();
+      final mount = find.text('/fixture/data');
+      await tester.scrollUntilVisible(
+        mount.hitTestable(),
+        130,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('guest-filesystem-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(mount.hitTestable(), findsOneWidget);
+      expect(find.text('Used: 1.0 KiB'), findsOneWidget);
+      expect(find.text('Total: Not reported'), findsOneWidget);
+
+      final reload = find.byKey(const Key('reload-guest-filesystems'));
+      await tester.ensureVisible(reload);
+      await tester.tap(reload);
+      await tester.pump();
+      expect(gateway.pendingFilesystems, hasLength(2));
+      controller.setForeground(false);
+      await tester.pump();
+      gateway.pendingFilesystems.last.complete(fake('/obsolete'));
+      await tester.pumpAndSettle();
+      expect(find.text('Filesystems hidden'), findsOneWidget);
+      expect(mount, findsNothing);
+      expect(find.text('/obsolete'), findsNothing);
+      expect(gateway.pendingFilesystems, hasLength(2));
+      controller.setForeground(true);
+      await tester.pumpAndSettle();
+      expect(find.text('Filesystems hidden'), findsNothing);
+      expect(mount, findsNothing);
+      expect(find.text('/obsolete'), findsNothing);
+      expect(gateway.pendingFilesystems, hasLength(2));
+      controller.setForeground(false);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test(
     'Guest firewall scope rejects a reply after the workload moves',
     () async {

@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:virthelm/core/guest_filesystems.dart';
 import 'package:virthelm/core/guest_network.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/pve_api.dart';
@@ -70,6 +71,126 @@ DioPveGateway gateway({
 }
 
 void main() {
+  test(
+    'filesystem rows preserve reported bytes and omit unsupported fields',
+    () {
+      final report = GuestFilesystemInventory.fromApi({
+        'result': [
+          {
+            'mountpoint': '/',
+            'type': 'ext4',
+            'used-bytes': 1024,
+            'total-bytes': 4096,
+            'total-bytes-privileged': 6000,
+            'disk': [
+              {'serial': 'not projected'},
+            ],
+          },
+          {'mountpoint': '/mnt', 'type': 'tmpfs'},
+          {
+            'mountpoint': '/unknown',
+            'type': 'test',
+            'used-bytes': 4,
+            'total-bytes': 1,
+          },
+          {'mountpoint': '\u202einvalid', 'type': 'ext4'},
+        ],
+      });
+      expect(report.partial, isTrue);
+      expect(report.filesystems.map((r) => r.mountPoint), [
+        '/',
+        '/mnt',
+        '/unknown',
+      ]);
+      expect(report.filesystems.first.usedBytes, 1024);
+      expect(report.filesystems.first.totalBytes, 4096);
+      for (final row in report.filesystems.skip(1)) {
+        expect(row.usedBytes, isNull);
+        expect(row.totalBytes, isNull);
+      }
+    },
+  );
+
+  test(
+    'filesystem report caps rows and distinguishes a malformed envelope',
+    () {
+      expect(
+        () => GuestFilesystemInventory.fromApi({'result': {}}),
+        throwsFormatException,
+      );
+      expect(
+        GuestFilesystemInventory.fromApi({'result': []}).filesystems,
+        isEmpty,
+      );
+      final report = GuestFilesystemInventory.fromApi({
+        'result': [
+          for (var i = 0; i <= maxGuestFilesystems; i++)
+            {'mountpoint': '/mount-$i', 'type': 'test', 'used-bytes': 0},
+        ],
+      });
+      expect(report.filesystems.length, maxGuestFilesystems);
+      expect(report.filesystems.last.usedBytes, 0);
+      expect(report.partial, isTrue);
+    },
+  );
+
+  test(
+    'filesystems use only the exact running VM GET without retry or redirect',
+    () async {
+      final requests = <RequestOptions>[];
+      final api = gateway(
+        requests: requests,
+        status: 500,
+        reason: 'QEMU guest agent is not running',
+        body: {'data': null},
+      );
+      await expectLater(
+        api.guestFilesystems(_guest),
+        throwsA(isA<GuestNetworkAgentUnavailable>()),
+      );
+      final request = requests.single;
+      expect(request.method, 'GET');
+      expect(
+        request.path,
+        endsWith('/nodes/pve-lab/qemu/101/agent/get-fsinfo'),
+      );
+      expect(request.followRedirects, isFalse);
+      expect(request.queryParameters, isEmpty);
+      const container = Guest(
+        node: 'pve-lab',
+        vmid: 101,
+        name: 'Container',
+        kind: 'lxc',
+        status: 'running',
+      );
+      await expectLater(
+        api.guestFilesystems(container),
+        throwsA(isA<PveFailure>()),
+      );
+      expect(requests, hasLength(1));
+      final successful = <RequestOptions>[];
+      final current = gateway(
+        requests: successful,
+        body: {
+          'data': {
+            'result': [
+              {
+                'mountpoint': '/',
+                'type': 'ext4',
+                'used-bytes': 4096,
+                'total-bytes': 8192,
+              },
+            ],
+          },
+        },
+      );
+      final report = await current.guestFilesystems(_guest);
+      expect(report.filesystems.single.usedBytes, 4096);
+      expect(successful.single.method, 'GET');
+      expect(successful.single.path, request.path);
+    },
+  );
+
   test('accepts only the reviewed server families', () {
     for (final version in ['8.4.10', '9.2', '9.2.26', '8.4.1-2']) {
       expect(supportsGuestNetworkVersion(version), isTrue);

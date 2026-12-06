@@ -9,6 +9,7 @@ import 'ceph_inventory.dart';
 import 'ceph_status.dart';
 import 'cluster_status.dart';
 import 'datacenter_firewall.dart';
+import 'guest_filesystems.dart';
 import 'guest_firewall.dart';
 import 'guest_network.dart';
 import 'guest_notes.dart';
@@ -96,6 +97,10 @@ abstract class BackupScheduleGateway {
   Future<BackupScheduleInventory> backupSchedules();
   Future<BackupScheduleCoverage> backupScheduleCoverage(BackupSchedule job);
   Future<BackupJobGapReport> backupJobGaps();
+}
+
+abstract class GuestFilesystemGateway {
+  Future<GuestFilesystemInventory> guestFilesystems(Guest guest);
 }
 
 abstract class GuestNetworkGateway {
@@ -231,6 +236,7 @@ class DioPveGateway
         ZfsPoolGateway,
         BackupScheduleGateway,
         GuestPermissionGateway,
+        GuestFilesystemGateway,
         GuestNetworkGateway,
         GuestNotesGateway,
         GuestFirewallGateway,
@@ -1304,6 +1310,23 @@ class DioPveGateway
       expectedWorker,
       'snapshot rollback',
     );
+  }
+
+  @override
+  Future<GuestFilesystemInventory> guestFilesystems(Guest guest) async {
+    if (!isGuestFilesystemTarget(guest)) {
+      throw const PveFailure('Guest filesystem lookup requires a running VM.');
+    }
+    final raw = await _request(
+      '${_guestPath(guest)}/agent/get-fsinfo',
+      retryRead: false,
+      classifyGuestAgent: true,
+    );
+    try {
+      return GuestFilesystemInventory.fromApi(raw);
+    } on FormatException {
+      throw const PveFailure('Unexpected guest filesystem response.');
+    }
   }
 
   @override

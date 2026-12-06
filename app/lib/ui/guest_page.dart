@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../core/snapshot_ancestry.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
+import 'guest_filesystems_page.dart';
 import 'guest_network_page.dart';
 import 'guest_notes_page.dart';
 import 'guest_firewall_page.dart';
@@ -2425,6 +2426,10 @@ class _GuestPageState extends State<GuestPage> {
               ),
             ),
           ],
+          if (guest.kind == 'qemu' && !guest.isTemplate) ...[
+            const SizedBox(height: 12),
+            _guestFilesystemsEntry(guest),
+          ],
         ],
       ],
     );
@@ -2467,6 +2472,45 @@ class _GuestPageState extends State<GuestPage> {
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => GuestNetworkPage(
+                      controller: controller,
+                      initialScope: scope,
+                    ),
+                  ),
+                );
+              },
+      ),
+    );
+  }
+
+  Widget _guestFilesystemsEntry(Guest guest) {
+    final controller = widget.controller;
+    if (!supportsGuestNetworkVersion(controller.active?.lastServerVersion)) {
+      return const SizedBox.shrink();
+    }
+    GuestConfigObservation? current() => controller.guestFilesystemScope(
+      profileId: widget.profileId,
+      generation: widget.generation,
+      guest: guest,
+    );
+    return Card(
+      child: ListTile(
+        key: const Key('open-guest-filesystems'),
+        leading: const Icon(Icons.folder_outlined),
+        title: const Text('Guest filesystems'),
+        subtitle: Text(
+          !guest.isRunning
+              ? 'VM must be running'
+              : 'Reported by the guest agent',
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: current() == null
+            ? null
+            : () {
+                final scope = current();
+                if (scope == null) return;
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => GuestFilesystemsPage(
                       controller: controller,
                       initialScope: scope,
                     ),

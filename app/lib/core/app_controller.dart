@@ -17,6 +17,7 @@ import 'connection_audit.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
 import 'guest_backup_overview.dart';
+import 'guest_filesystems.dart';
 import 'guest_firewall.dart';
 import 'guest_network.dart';
 import 'guest_notes.dart';
@@ -1803,6 +1804,64 @@ class AppController extends ChangeNotifier {
         await _recordAuthenticatedReadLoss(
           scope.session.generation,
           error.message,
+        );
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  GuestConfigObservation? guestFilesystemScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    if (guest.kind != 'qemu' || guest.isTemplate) return null;
+    final scope = _guestConfigObservation(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+      supported:
+          _gateway is GuestFilesystemGateway &&
+          supportsGuestNetworkVersion(active?.lastServerVersion),
+      eligible: isGuestFilesystemTarget,
+    );
+    if (scope == null) return null;
+    final nodes = scope.observation.nodes
+        .where((node) => node.name.trim() == scope.guest.node)
+        .take(2)
+        .toList();
+    return nodes.length == 1 &&
+            nodes.single.name == scope.guest.node &&
+            nodes.single.status == 'online'
+        ? scope
+        : null;
+  }
+
+  Future<({GuestFilesystemInventory inventory, DateTime observedAt})?>
+  inspectGuestFilesystems(GuestConfigObservation scope) async {
+    final gateway = _gateway;
+    bool current() =>
+        guestFilesystemScope(
+          profileId: scope.session.profileId,
+          generation: scope.session.generation,
+          guest: scope.guest,
+        ) ==
+        scope;
+    if (gateway is! GuestFilesystemGateway || !current()) return null;
+    try {
+      final result = await (gateway as GuestFilesystemGateway).guestFilesystems(
+        scope.guest,
+      );
+      return current()
+          ? (inventory: result, observedAt: _inventoryClock().toUtc())
+          : null;
+    } on PveFailure catch (failure) {
+      if (!current()) return null;
+      if (failure.status == 401) {
+        await _recordAuthenticatedReadLoss(
+          scope.session.generation,
+          failure.message,
         );
         return null;
       }
