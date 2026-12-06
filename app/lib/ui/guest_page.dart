@@ -49,6 +49,24 @@ class GuestPage extends StatefulWidget {
   State<GuestPage> createState() => _GuestPageState();
 }
 
+class _GuestRead<T> {
+  GuestConfigObservation? scope;
+  T? value;
+  DateTime? loadedAt;
+  String? error;
+  bool loading = false;
+  int sequence = 0;
+
+  void clear() {
+    sequence++;
+    scope = null;
+    value = null;
+    loadedAt = null;
+    error = null;
+    loading = false;
+  }
+}
+
 class _GuestPageState extends State<GuestPage> {
   _RecoverySection _recoverySection = _RecoverySection.snapshots;
   bool submitting = false;
@@ -79,38 +97,30 @@ class _GuestPageState extends State<GuestPage> {
   GuestBackupArchive? _restoreArchive;
   DateTime? restorePlanLoadedAt;
   int _restorePlanRevision = 0;
-  bool loadingConfiguration = false;
-  GuestConfiguration? configuration;
-  String? configurationError;
-  DateTime? configurationLoadedAt;
-  GuestConfigObservation? _configurationScope;
-  int _configurationReadId = 0;
+  final _configuration = _GuestRead<GuestConfiguration>();
+  final _permissions = _GuestRead<GuestPermissionSnapshot>();
   final _configurationSearch = TextEditingController();
-  bool loadingPermissions = false;
-  GuestPermissionSnapshot? permissionSnapshot;
-  String? permissionError;
-  DateTime? permissionsLoadedAt;
   bool _reportedPermissionsOnly = false;
 
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_expireConfiguration);
+    widget.controller.addListener(_expireGuestReads);
   }
 
   @override
   void didUpdateWidget(GuestPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_expireConfiguration);
-      widget.controller.addListener(_expireConfiguration);
+      oldWidget.controller.removeListener(_expireGuestReads);
+      widget.controller.addListener(_expireGuestReads);
     }
-    _expireConfiguration();
+    _expireGuestReads();
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_expireConfiguration);
+    widget.controller.removeListener(_expireGuestReads);
     _configurationSearch.dispose();
     super.dispose();
   }
@@ -510,109 +520,88 @@ class _GuestPageState extends State<GuestPage> {
           guest: guest,
         );
 
-  void _expireConfiguration() {
-    if (_configurationScope == null ||
-        _configurationScope == _currentConfigurationScope(currentGuest())) {
+  GuestConfigObservation? _currentPermissionsScope(Guest? guest) =>
+      guest == null
+      ? null
+      : widget.controller.guestPermissionsScope(
+          profileId: widget.profileId,
+          generation: widget.generation,
+          guest: guest,
+        );
+
+  void _expireGuestReads() {
+    final configScope = _configuration.scope;
+    final accessScope = _permissions.scope;
+    if (configScope == null && accessScope == null) return;
+    final guest = currentGuest();
+    final clearConfig =
+        configScope != null && configScope != _currentConfigurationScope(guest);
+    final clearPermissions =
+        accessScope != null && accessScope != _currentPermissionsScope(guest);
+    if (!clearConfig && !clearPermissions) return;
+    if (clearConfig) _configurationSearch.clear();
+    setState(() {
+      if (clearConfig) _configuration.clear();
+      if (clearPermissions) {
+        _permissions.clear();
+        _reportedPermissionsOnly = false;
+      }
+    });
+  }
+
+  Future<void> _readGuestReport<T>({
+    required _GuestRead<T> state,
+    required GuestConfigObservation? Function(Guest?) currentScope,
+    required Future<T?> Function(GuestConfigObservation) read,
+    required String emptyMessage,
+    required String errorMessage,
+  }) async {
+    final scope = currentScope(currentGuest());
+    if (state.loading || scope == null) return;
+    final request = ++state.sequence;
+    setState(() {
+      state.scope = scope;
+      state.loading = true;
+      state.error = null;
+    });
+    T? result;
+    String? error;
+    try {
+      result = await read(scope);
+      if (result == null) error = emptyMessage;
+    } on PveFailure catch (failure) {
+      error = failure.message;
+    } catch (_) {
+      error = errorMessage;
+    }
+    if (!mounted ||
+        state.sequence != request ||
+        scope != currentScope(currentGuest())) {
       return;
     }
-    _configurationSearch.clear();
     setState(() {
-      _configurationReadId++;
-      _configurationScope = null;
-      configuration = null;
-      configurationLoadedAt = null;
-      configurationError = null;
-      loadingConfiguration = false;
+      state.value = result;
+      state.loadedAt = result == null ? null : DateTime.now();
+      state.error = error;
+      state.loading = false;
     });
   }
 
-  Future<void> loadConfiguration() async {
-    final scope = _currentConfigurationScope(currentGuest());
-    if (loadingConfiguration || scope == null) return;
-    final request = ++_configurationReadId;
-    bool current() =>
-        mounted &&
-        request == _configurationReadId &&
-        scope == _currentConfigurationScope(currentGuest());
+  Future<void> loadConfiguration() => _readGuestReport(
+    state: _configuration,
+    currentScope: _currentConfigurationScope,
+    read: widget.controller.inspectGuestConfiguration,
+    emptyMessage: 'No current configuration returned.',
+    errorMessage: 'Could not load guest configuration.',
+  );
 
-    setState(() {
-      _configurationScope = scope;
-      loadingConfiguration = true;
-      configurationError = null;
-    });
-    try {
-      final result = await widget.controller.inspectGuestConfiguration(scope);
-      if (!current()) return;
-      setState(() {
-        configuration = result;
-        configurationLoadedAt = result == null ? null : DateTime.now();
-        configurationError = result == null
-            ? 'No current configuration returned.'
-            : null;
-      });
-    } on PveFailure catch (error) {
-      if (!current()) return;
-      setState(() {
-        configuration = null;
-        configurationLoadedAt = null;
-        configurationError = error.message;
-      });
-    } catch (_) {
-      if (!current()) return;
-      setState(() {
-        configuration = null;
-        configurationLoadedAt = null;
-        configurationError = 'Could not load guest configuration.';
-      });
-    } finally {
-      if (current()) {
-        setState(() => loadingConfiguration = false);
-      }
-    }
-  }
-
-  Future<void> loadPermissions() async {
-    final guest = currentGuest();
-    if (loadingPermissions || !_currentSession || guest == null) return;
-    setState(() {
-      loadingPermissions = true;
-      permissionError = null;
-    });
-    try {
-      final result = await widget.controller.inspectGuestPermissions(
-        profileId: widget.profileId,
-        generation: widget.generation,
-        guest: guest,
-      );
-      if (!mounted || !_currentSession) return;
-      setState(() {
-        permissionSnapshot = result;
-        permissionsLoadedAt = result == null ? null : DateTime.now();
-        if (result == null) {
-          permissionError =
-              'Guest permission data is no longer current. Refresh and reopen this guest.';
-        }
-      });
-    } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
-      setState(() {
-        permissionSnapshot = null;
-        permissionsLoadedAt = null;
-        permissionError = error.message;
-      });
-    } catch (_) {
-      if (!mounted || !_currentSession) return;
-      setState(() {
-        permissionSnapshot = null;
-        permissionsLoadedAt = null;
-        permissionError = 'Could not load guest permission hints.';
-      });
-    } finally {
-      if (mounted && _currentSession) {
-        setState(() => loadingPermissions = false);
-      }
-    }
-  }
+  Future<void> loadPermissions() => _readGuestReport(
+    state: _permissions,
+    currentScope: _currentPermissionsScope,
+    read: widget.controller.inspectGuestPermissions,
+    emptyMessage: 'No current permission report returned.',
+    errorMessage: 'Could not load guest permission hints.',
+  );
 
   Future<void> loadSnapshots() async {
     final guest = currentGuest();
@@ -2756,7 +2745,9 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   Widget _accessTab(Guest? guest) {
-    final visible = guest == null ? null : permissionSnapshot;
+    final scope = _currentPermissionsScope(guest);
+    final current = scope != null && scope == _permissions.scope;
+    final visible = current ? _permissions.value : null;
     final theme = Theme.of(context);
     final reported = visible == null
         ? 0
@@ -2798,17 +2789,17 @@ class _GuestPageState extends State<GuestPage> {
           alignment: Alignment.centerLeft,
           child: FilledButton.tonalIcon(
             key: const Key('guest-load-permissions'),
-            onPressed: guest == null || loadingPermissions
+            onPressed: scope == null || _permissions.loading
                 ? null
                 : loadPermissions,
-            icon: loadingPermissions
+            icon: _permissions.loading
                 ? const SizedBox.square(
                     dimension: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.admin_panel_settings_outlined),
             label: Text(
-              loadingPermissions
+              _permissions.loading
                   ? 'Loading permission hints…'
                   : visible == null
                   ? 'Load permission hints'
@@ -2816,9 +2807,16 @@ class _GuestPageState extends State<GuestPage> {
             ),
           ),
         ),
-        if (guest != null && permissionError != null) ...[
+        if (guest != null && scope == null) ...[
+          const SizedBox(height: 8),
+          const MessageCard(
+            text:
+                'Permission hints require a current connection and guest inventory.',
+          ),
+        ],
+        if (current && _permissions.error != null) ...[
           const SizedBox(height: 10),
-          MessageCard(text: permissionError!, tone: MessageTone.error),
+          MessageCard(text: _permissions.error!, tone: MessageTone.error),
         ],
         if (visible != null) ...[
           const SizedBox(height: 10),
@@ -2831,8 +2829,8 @@ class _GuestPageState extends State<GuestPage> {
               if (visible.malformedPrivileges > 0)
                 '${visible.malformedPrivileges} malformed ignored',
               if (visible.truncated) 'Privilege list truncated locally',
-              if (permissionsLoadedAt != null)
-                '${loadingPermissions ? 'Previous read' : 'Loaded'} ${formatAge(permissionsLoadedAt!)}',
+              if (_permissions.loadedAt != null)
+                '${_permissions.loading ? 'Previous read' : 'Loaded'} ${formatAge(_permissions.loadedAt!)}',
             ].join('\n'),
             icon: Icons.fact_check_outlined,
             tone: partial ? MessageTone.warning : MessageTone.neutral,
@@ -2948,8 +2946,8 @@ class _GuestPageState extends State<GuestPage> {
 
   Widget _configurationTab(Guest? guest) {
     final scope = _currentConfigurationScope(guest);
-    final current = scope != null && scope == _configurationScope;
-    final visibleConfiguration = current ? configuration : null;
+    final current = scope != null && scope == _configuration.scope;
+    final visibleConfiguration = current ? _configuration.value : null;
     final theme = Theme.of(context);
     final query = _configurationSearch.text.trim().toLowerCase();
     final filterActive = query.isNotEmpty;
@@ -3006,17 +3004,17 @@ class _GuestPageState extends State<GuestPage> {
           alignment: Alignment.centerLeft,
           child: FilledButton.tonalIcon(
             key: const Key('guest-load-configuration'),
-            onPressed: scope == null || loadingConfiguration
+            onPressed: scope == null || _configuration.loading
                 ? null
                 : loadConfiguration,
-            icon: loadingConfiguration
+            icon: _configuration.loading
                 ? const SizedBox.square(
                     dimension: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.tune_rounded),
             label: Text(
-              loadingConfiguration
+              _configuration.loading
                   ? 'Loading configuration…'
                   : visibleConfiguration == null
                   ? 'Load configuration'
@@ -3036,17 +3034,17 @@ class _GuestPageState extends State<GuestPage> {
                 'Configuration requires a current connection and guest inventory.',
           ),
         ],
-        if (current && configurationError != null) ...[
+        if (current && _configuration.error != null) ...[
           const SizedBox(height: 10),
-          MessageCard(text: configurationError!, tone: MessageTone.error),
+          MessageCard(text: _configuration.error!, tone: MessageTone.error),
         ],
         if (visibleConfiguration != null) ...[
           const SizedBox(height: 10),
           MessageCard(
             key: const Key('guest-configuration-coverage'),
-            title: configurationLoadedAt == null
+            title: _configuration.loadedAt == null
                 ? 'Configuration snapshot'
-                : '${loadingConfiguration ? 'Previous read' : 'Loaded'} ${formatAge(configurationLoadedAt!)}',
+                : '${_configuration.loading ? 'Previous read' : 'Loaded'} ${formatAge(_configuration.loadedAt!)}',
             text: [
               '${visibleConfiguration.visibleFieldCount} reviewed fields',
               if (visibleConfiguration.withheldFields > 0)

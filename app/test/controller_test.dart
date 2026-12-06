@@ -545,6 +545,7 @@ class _Gateway
     'scsi0': 'local-lvm:vm-101-disk-0,size=64G',
   }, kind: 'qemu');
   int guestPermissionCalls = 0;
+  Completer<GuestPermissionSnapshot>? guestPermissionGate;
   PveFailure? guestPermissionFailure;
   GuestPermissionSnapshot guestPermissionResult = const GuestPermissionSnapshot(
     privileges: {'VM.Audit', 'VM.PowerMgmt', 'VM.Snapshot'},
@@ -864,6 +865,7 @@ class _Gateway
   @override
   Future<GuestPermissionSnapshot> guestPermissions(Guest guest) async {
     guestPermissionCalls++;
+    if (guestPermissionGate != null) return guestPermissionGate!.future;
     if (guestPermissionFailure != null) throw guestPermissionFailure!;
     return guestPermissionResult;
   }
@@ -1591,22 +1593,36 @@ void main() {
 
       final guest = ctl.inventory!.guests.single;
       final generation = ctl.connectionGeneration;
-      final result = await ctl.inspectGuestPermissions(
+      final scope = ctl.guestPermissionsScope(
         profileId: ctl.active!.id,
         generation: generation,
         guest: guest,
-      );
+      )!;
+      final result = await ctl.inspectGuestPermissions(scope);
       expect(result?.has('VM.PowerMgmt'), isTrue);
       expect(gateway.guestPermissionCalls, 1);
       expect(gateway.submissions, 0);
 
-      final stale = await ctl.inspectGuestPermissions(
-        profileId: ctl.active!.id,
-        generation: generation - 1,
-        guest: guest,
+      expect(
+        ctl.guestPermissionsScope(
+          profileId: ctl.active!.id,
+          generation: generation - 1,
+          guest: guest,
+        ),
+        isNull,
       );
-      expect(stale, isNull);
-      expect(gateway.guestPermissionCalls, 1);
+      final delayed = Completer<GuestPermissionSnapshot>();
+      gateway.guestPermissionGate = delayed;
+      final pending = ctl.inspectGuestPermissions(scope);
+      expect(gateway.guestPermissionCalls, 2);
+      ctl.setForeground(false);
+      expect(await ctl.inspectGuestPermissions(scope), isNull);
+      expect(gateway.guestPermissionCalls, 2);
+      delayed.completeError(
+        const PveFailure('Old token rejection', status: 401),
+      );
+      expect(await pending, isNull);
+      expect(ctl.message, isNull);
     },
   );
 

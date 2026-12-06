@@ -201,6 +201,35 @@ class _GuestSnapshotController extends AppController {
   }
 }
 
+GuestConfigObservation? _fixtureGuestReadScope(
+  AppController controller,
+  Object configuration,
+  String profileId,
+  int generation,
+  Guest guest,
+) {
+  final snapshot = controller.inventory;
+  if (snapshot == null ||
+      controller.active?.id != profileId ||
+      generation != controller.connectionGeneration ||
+      !snapshot.guests.contains(guest) ||
+      controller.deviceNetworkState == DeviceNetworkState.unavailable) {
+    return null;
+  }
+  return (
+    session: (
+      profileId: profileId,
+      generation: generation,
+      networkEpoch: 0,
+      authEpoch: 0,
+      configuration: configuration,
+    ),
+    observation: snapshot,
+    guest: guest,
+    foregroundEpoch: 0,
+  );
+}
+
 class _GuestConfigurationController extends AppController {
   _GuestConfigurationController(ProfileRepository repository)
     : super(repository: repository);
@@ -217,25 +246,12 @@ class _GuestConfigurationController extends AppController {
     required int generation,
     required Guest guest,
   }) {
-    final snapshot = inventory;
-    if (snapshot == null ||
-        active?.id != profileId ||
-        generation != connectionGeneration ||
-        !snapshot.guests.contains(guest) ||
-        deviceNetworkState == DeviceNetworkState.unavailable) {
-      return null;
-    }
-    return (
-      session: (
-        profileId: profileId,
-        generation: generation,
-        networkEpoch: 0,
-        authEpoch: 0,
-        configuration: _configSession,
-      ),
-      observation: snapshot,
-      guest: guest,
-      foregroundEpoch: 0,
+    return _fixtureGuestReadScope(
+      this,
+      _configSession,
+      profileId,
+      generation,
+      guest,
     );
   }
 
@@ -265,13 +281,28 @@ class _GuestPermissionController extends AppController {
   final List<int> requestedVmids = [];
   GuestPermissionSnapshot? report;
 
+  final _configSession = Object();
+  Completer<GuestPermissionSnapshot>? pendingPermissions;
+
   @override
-  Future<GuestPermissionSnapshot?> inspectGuestPermissions({
+  GuestConfigObservation? guestPermissionsScope({
     required String profileId,
     required int generation,
     required Guest guest,
-  }) async {
-    requestedVmids.add(guest.vmid);
+  }) => _fixtureGuestReadScope(
+    this,
+    _configSession,
+    profileId,
+    generation,
+    guest,
+  );
+
+  @override
+  Future<GuestPermissionSnapshot?> inspectGuestPermissions(
+    GuestConfigObservation scope,
+  ) async {
+    requestedVmids.add(scope.guest.vmid);
+    if (pendingPermissions != null) return pendingPermissions!.future;
     return report ??
         const GuestPermissionSnapshot(
           privileges: {
@@ -1486,6 +1517,27 @@ void main() {
     expect(find.text('VM.GuestAgent.Audit'), findsNothing);
     expect(controller.requestedVmids, [101]);
     expect(tester.widget<FilledButton>(power).onPressed != null, initialPower);
+
+    await tester.scrollUntilVisible(load, -135, scrollable: scroll);
+    await tester.pumpAndSettle();
+    final late = Completer<GuestPermissionSnapshot>();
+    controller.pendingPermissions = late;
+    await tester.tap(load);
+    await tester.pump();
+    expect(controller.requestedVmids, [101, 101]);
+    controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+    await tester.pumpAndSettle();
+    expect(coverage, findsNothing);
+    expect(filter, findsNothing);
+    expect(tester.widget<FilledButton>(load).onPressed, isNull);
+
+    controller.setDeviceNetworkState(DeviceNetworkState.unknown);
+    await tester.pumpAndSettle();
+    late.complete(const GuestPermissionSnapshot(privileges: {'VM.Audit'}));
+    await tester.pumpAndSettle();
+    expect(coverage, findsNothing);
+    expect(tester.widget<FilledButton>(load).onPressed, isNotNull);
+    expect(controller.requestedVmids, [101, 101]);
     expect(tester.takeException(), isNull);
   });
 

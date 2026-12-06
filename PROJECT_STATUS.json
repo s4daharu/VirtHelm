@@ -180,6 +180,7 @@
     "node_services_followup": "docs/185-implementation-node-services.md",
     "ceph_inventory_followup": "docs/184-implementation-ceph-detail.md",
     "guest_notes": "docs/183-implementation-guest-notes.md",
+    "guest_permission_freshness": "docs/209-fix-guest-permission-freshness.md",
     "guest_configuration_freshness": "docs/208-fix-guest-configuration-freshness.md",
     "flutter_dependency_inventory": "docs/207-validation-flutter-dependency-inventory.md",
     "synthetic_cross_service_acceptance": "docs/206-validation-cross-service-isolation.md",

@@ -22,6 +22,9 @@ The controller revalidates active profile ID, connection generation and the exac
 
 Permission hints do **not** unlock, disable or authorize existing power controls. Existing live inventory freshness, status preflight, exact-target guards, single-flight submission and server ACL enforcement remain authoritative. Likewise, seeing `VM.Snapshot`, `VM.Clone` or `VM.Migrate` does not enable those still-unimplemented M4 operations or prove that every companion privilege/storage/node requirement is satisfied.
 
+The [permission freshness follow-up](209-fix-guest-permission-freshness.md) also clears the report when its
+authenticated foreground or inventory scope changes.
+
 ## Automated coverage
 
 Four regression layers cover:
