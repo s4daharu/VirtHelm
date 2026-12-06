@@ -50,6 +50,13 @@ typedef ReadConnectionSession = ({
 
 typedef ConnectionAuditSession = ReadConnectionSession;
 
+typedef _InventoryObservation = ({
+  int generation,
+  int revision,
+  int networkEpoch,
+  int authEpoch,
+});
+
 typedef NodeObservationScope = ({
   ReadConnectionSession session,
   Inventory observation,
@@ -606,17 +613,18 @@ class AppController extends ChangeNotifier {
   /// Identifies the active connection session, even across reconnects.
   int get connectionGeneration => _generation;
 
-  ({int generation, int revision, int networkEpoch, int authEpoch})?
-  _storageObservation;
+  _InventoryObservation? _storageObservation;
   List<StoragePool>? _observedStorageRows;
 
-  ({int generation, int revision, int networkEpoch, int authEpoch})
-  get _currentStorageObservation => (
+  _InventoryObservation get _currentInventoryObservation => (
     generation: _generation,
     revision: _inventoryRevision,
     networkEpoch: _networkEpoch,
     authEpoch: _offlineAuthEpoch,
   );
+
+  bool _isCurrentInventoryObservation(_InventoryObservation observation) =>
+      !_disposed && observation == _currentInventoryObservation;
 
   BackupDestinationReport? inspectBackupDestination(
     BackupScheduleSession session,
@@ -626,7 +634,7 @@ class AppController extends ChangeNotifier {
     final current =
         !refreshing &&
         isInventoryFresh &&
-        _storageObservation == _currentStorageObservation &&
+        _storageObservation == _currentInventoryObservation &&
         identical(storages, _observedStorageRows);
     return BackupDestinationReport.evaluate(
       job,
@@ -1009,7 +1017,7 @@ class AppController extends ChangeNotifier {
         connectionAuditSession == session && !refreshing && isInventoryFresh;
     final storageCurrent =
         current &&
-        _storageObservation == _currentStorageObservation &&
+        _storageObservation == _currentInventoryObservation &&
         identical(storages, _observedStorageRows);
     return ConnectionAuditTargets(
       nodes: current ? inventory!.nodes.map((node) => node.name) : const [],
@@ -2303,7 +2311,7 @@ class AppController extends ChangeNotifier {
     );
     if (scope == null ||
         storageMessage != null ||
-        _storageObservation != _currentStorageObservation ||
+        _storageObservation != _currentInventoryObservation ||
         !identical(storages, _observedStorageRows)) {
       return null;
     }
@@ -2830,6 +2838,9 @@ class AppController extends ChangeNotifier {
     final profileId = active?.id;
     _offlineAuthEpoch++;
     _authRejectedGeneration = generation;
+    if (_gatewayValidated || serverTasks.isNotEmpty) {
+      serverTaskMessage = _staleTaskHistory;
+    }
     cachedOverview = null;
     cachedInventory = null;
     if (profileId == null) return;
@@ -3371,9 +3382,10 @@ class AppController extends ChangeNotifier {
                 'Guest mutations are disabled until a clean inventory refresh.';
       _scheduleInventoryExpiry();
       final nodes = next.nodes.map((node) => node.name).toList(growable: false);
+      final supplementalObservation = _currentInventoryObservation;
       await Future.wait<void>([
-        _loadStorage(gateway, nodes, generation),
-        _loadServerTasks(gateway, nodes, generation),
+        _loadStorage(gateway, nodes, supplementalObservation),
+        _loadServerTasks(gateway, nodes, supplementalObservation),
       ]);
       if (generation != _generation ||
           networkEpoch != _networkEpoch ||
@@ -3501,13 +3513,10 @@ class AppController extends ChangeNotifier {
   Future<void> _loadStorage(
     PveGateway gateway,
     List<String> nodes,
-    int generation,
+    _InventoryObservation observation,
   ) async {
-    final observation = _currentStorageObservation;
-    bool current() =>
-        !_disposed &&
-        generation == _generation &&
-        observation == _currentStorageObservation;
+    bool current() => _isCurrentInventoryObservation(observation);
+    if (!current()) return;
     try {
       final result = await gateway.storageOverview(nodes);
       if (!current()) return;
@@ -3517,13 +3526,12 @@ class AppController extends ChangeNotifier {
       storageMessage = _sectionWarning(result, 'storage data');
     } on PveFailure catch (error) {
       if (!current()) return;
-      if (error.status == 401) {
-        message = error.message;
-        await _clearOfflineAfterAuth(generation);
-      }
-      if (generation != _generation || _disposed) return;
       storageMessage =
           'Storage overview could not be refreshed. Previously shown data may be stale.';
+      if (error.status == 401) {
+        message = error.message;
+        await _clearOfflineAfterAuth(observation.generation);
+      }
     } catch (_) {
       if (!current()) return;
       storageMessage =
@@ -3534,11 +3542,13 @@ class AppController extends ChangeNotifier {
   Future<void> _loadServerTasks(
     PveGateway gateway,
     List<String> nodes,
-    int generation,
+    _InventoryObservation observation,
   ) async {
+    bool current() => _isCurrentInventoryObservation(observation);
+    if (!current()) return;
     try {
       final result = await gateway.recentTasks(nodes);
-      if (generation != _generation || _disposed) return;
+      if (!current()) return;
       if (result.complete) {
         _retainedServerTaskIncidents = const <CockpitIncident>[];
       } else {
@@ -3558,20 +3568,20 @@ class AppController extends ChangeNotifier {
       serverTasks = result.values;
       serverTaskMessage = _sectionWarning(result, 'server task history');
     } on PveFailure catch (error) {
-      if (generation != _generation || _disposed) return;
+      if (!current()) return;
+      serverTaskMessage = _staleTaskHistory;
       if (error.status == 401) {
         message = error.message;
-        await _clearOfflineAfterAuth(generation);
+        await _clearOfflineAfterAuth(observation.generation);
       }
-      if (generation != _generation || _disposed) return;
-      serverTaskMessage =
-          'Server task history could not be refreshed. Previously shown data may be stale.';
     } catch (_) {
-      if (generation != _generation || _disposed) return;
-      serverTaskMessage =
-          'Server task history could not be refreshed. Previously shown data may be stale.';
+      if (!current()) return;
+      serverTaskMessage = _staleTaskHistory;
     }
   }
+
+  static const _staleTaskHistory =
+      'Recent server tasks are not current. Refresh the connection to check again.';
 
   String? _sectionWarning<T>(ReadCollection<T> result, String label) {
     if (result.complete) return null;
@@ -5464,6 +5474,9 @@ class AppController extends ChangeNotifier {
     if (next == DeviceNetworkState.unavailable) {
       _networkEpoch++;
       _requiresRecovery = true;
+      if (_gatewayValidated || serverTasks.isNotEmpty) {
+        serverTaskMessage = _staleTaskHistory;
+      }
       _pollTimer?.cancel();
       _autoRefreshTimer?.cancel();
       _inventoryExpiryTimer?.cancel();

@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.159 [marks recent server tasks as out of date](docs/202-fix-recent-task-history-freshness.md) when a refresh is interrupted.
+
 VirtHelm 0.1.158 adds [offline acceptance tests](docs/201-validation-synthetic-inventory-acceptance.md) for inventory, restricted visibility and profile switching.
 
 VirtHelm 0.1.157 adds [reported guest firewall settings](docs/200-implementation-guest-firewall.md) for VMs and containers, without changing rules.

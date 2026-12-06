@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
+import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
@@ -38,6 +39,21 @@ final class _Vault implements CredentialVault {
   }
 }
 
+final class _FixtureRepository extends ProfileRepository {
+  _FixtureRepository(super.prefs, super.vault, this.authCacheCleared);
+
+  final Completer<void>? authCacheCleared;
+
+  @override
+  Future<void> clearOfflineCaches(
+    String profileId, {
+    required Object scope,
+  }) async {
+    await super.clearOfflineCaches(profileId, scope: scope);
+    if (authCacheCleared?.isCompleted == false) authCacheCleared!.complete();
+  }
+}
+
 /// A socket-free allowlist at the wire boundary, after Dio assembles requests.
 final class _Site implements HttpClientAdapter {
   _Site(this.family, {required this.restricted});
@@ -56,10 +72,14 @@ final class _Site implements HttpClientAdapter {
   final requests = <String>[];
   final unexpected = <String>[];
   bool revoked = false;
+  bool storageAuthRejected = false;
+  bool priorTaskFailed = false;
+  bool omitTasks = false;
   bool closed = false;
   Completer<void>? storageStarted;
   Completer<void>? tasksStarted;
   Completer<void>? releaseStorage;
+  Completer<void>? releaseTasks;
 
   List<Object?> get resources => [
     if (restricted) {'type': 'node', 'node': 'lab-b', 'status': 'online'},
@@ -103,8 +123,12 @@ final class _Site implements HttpClientAdapter {
       'type': 'qmstart',
       'id': '101',
       'user': 'fixture@pve',
-      'status': restricted ? 'stopped' : 'OK',
-      if (restricted) 'exitstatus': 'OK',
+      'status': restricted
+          ? 'stopped'
+          : priorTaskFailed
+          ? 'ERROR'
+          : 'OK',
+      if (restricted) 'exitstatus': priorTaskFailed ? 'ERROR' : 'OK',
       'starttime': _startTime,
       'endtime': _startTime + (restricted ? 2 : 1),
     },
@@ -150,10 +174,11 @@ final class _Site implements HttpClientAdapter {
         storageStarted?.complete();
         // Deliberately late completion even if the old client was closed.
         await releaseStorage?.future;
-        reply = (200, storage);
+        reply = storageAuthRejected ? (401, null) : (200, storage);
       case _mainTasks:
         tasksStarted?.complete();
-        reply = (200, tasks);
+        await releaseTasks?.future;
+        reply = (200, omitTasks ? const [] : tasks);
       case _peerStorage || _peerTasks when restricted:
         reply = (403, null);
       default:
@@ -181,10 +206,11 @@ final class _Site implements HttpClientAdapter {
 Future<AppController> _controller(
   List<_Site> sites, {
   bool seedOfflineOnRefresh = false,
+  Completer<void>? authCacheCleared,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
-  final repository = ProfileRepository(prefs, _Vault());
+  final repository = _FixtureRepository(prefs, _Vault(), authCacheCleared);
   for (final site in sites) {
     await repository.save(site.profile, site.credentials);
     if (seedOfflineOnRefresh) {
@@ -399,4 +425,65 @@ void main() {
       );
     },
   );
+
+  for (final authRejected in [false, true]) {
+    final interruption = authRejected
+        ? 'storage auth rejection'
+        : 'network loss';
+    test('late recent task rows are not applied after $interruption', () async {
+      final authCacheCleared = Completer<void>();
+      final site = _Site('9.2', restricted: false)..priorTaskFailed = true;
+      final controller = await _controller([
+        site,
+      ], authCacheCleared: authRejected ? authCacheCleared : null);
+      await controller.activate(site.profile);
+      final lastObserved = controller.serverTasks;
+      final incidentKey = controller.incidents.single.key;
+      expect(lastObserved.single.stateLabel, 'failed');
+      expect(controller.serverTaskMessage, isNull);
+
+      final late = Completer<void>();
+      final started = Completer<void>();
+      site
+        ..tasksStarted = started
+        ..releaseTasks = late
+        ..omitTasks = true
+        ..storageAuthRejected = authRejected;
+      final refresh = controller.refreshManually();
+      try {
+        await started.future.timeout(const Duration(seconds: 5));
+        if (authRejected) {
+          await authCacheCleared.future.timeout(const Duration(seconds: 5));
+        } else {
+          controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+        }
+        expect(controller.serverTaskMessage, contains('not current'));
+        expect(controller.isInventoryFresh, isFalse);
+      } finally {
+        late.complete();
+        await refresh;
+      }
+      expect(controller.serverTasks, same(lastObserved));
+      expect(controller.incidents.map((i) => i.key), contains(incidentKey));
+      expect(controller.serverTaskMessage, contains('not current'));
+
+      site
+        ..storageAuthRejected = false
+        ..tasksStarted = null
+        ..releaseTasks = null;
+      if (!authRejected) {
+        // A network hint alone does not mark the old task rows current.
+        controller.setDeviceNetworkState(DeviceNetworkState.unknown);
+        expect(controller.serverTaskMessage, contains('not current'));
+      }
+      await controller.refreshManually();
+      expect(controller.isInventoryFresh, isTrue);
+      expect(controller.serverTaskMessage, isNull);
+      expect(controller.serverTasks, isEmpty);
+      expect(
+        controller.incidents.map((i) => i.key),
+        isNot(contains(incidentKey)),
+      );
+    });
+  }
 }
