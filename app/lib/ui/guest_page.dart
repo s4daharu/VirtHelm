@@ -1611,11 +1611,16 @@ class _GuestPageState extends State<GuestPage> {
 
   List<RecentServerTask> _backupTasks(Guest? guest) {
     if (guest == null || !_currentSession) return const <RecentServerTask>[];
+    final matchesInInventory = widget.controller.inventory?.guests
+        .where((row) => row.vmid == guest.vmid)
+        .take(2);
+    if (matchesInInventory?.length != 1) return const <RecentServerTask>[];
     final vmid = guest.vmid.toString();
     final matches = widget.controller.serverTasks
         .where(
           (task) =>
               task.operation.toLowerCase() == 'vzdump' &&
+              task.node == guest.node &&
               task.resourceId == vmid,
         )
         .toList(growable: false);
@@ -1713,7 +1718,7 @@ class _GuestPageState extends State<GuestPage> {
   String _backupValidationTaskText(GuestBackupValidationAssessment assessment) {
     final task = assessment.latestBackupTask;
     if (task == null) {
-      return 'No vzdump task for this VMID is visible in the current recent-task window.';
+      return 'No matching task for this node and VMID in recent history.';
     }
     final when = task.endedAt ?? task.startedAt;
     final state = switch (assessment.taskEvidence) {
@@ -3872,13 +3877,16 @@ class _GuestPageState extends State<GuestPage> {
 
   List<Widget> _recoveryEvidence(Guest? guest) {
     final backupTasks = _backupTasks(guest);
+    final incompleteTaskHistory =
+        widget.controller.serverTaskMessage != null ||
+        widget.controller.refreshing;
     final visibleBackupArchives = _visibleBackupArchives(
       guest,
       _effectiveBackupArchiveStorage(_backupStorageIds(guest)),
     );
     final backupValidation = GuestBackupValidationAssessment.evaluate(
       archives: visibleBackupArchives,
-      backupTasks: backupTasks,
+      backupTasks: incompleteTaskHistory ? const [] : backupTasks,
     );
     final scheme = Theme.of(context).colorScheme;
     final scanScope = guest == null || !_currentSession
@@ -3946,7 +3954,11 @@ class _GuestPageState extends State<GuestPage> {
                 dense: true,
                 leading: const Icon(Icons.task_alt_outlined),
                 title: const Text('Recent backup task evidence'),
-                subtitle: Text(_backupValidationTaskText(backupValidation)),
+                subtitle: Text(
+                  incompleteTaskHistory
+                      ? 'Task evidence unavailable while history is incomplete.'
+                      : _backupValidationTaskText(backupValidation),
+                ),
               ),
               const ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -4016,7 +4028,7 @@ class _GuestPageState extends State<GuestPage> {
       ),
       const SizedBox(height: 6),
       Text(
-        'Recent Proxmox vzdump task outcomes for this VMID only. A successful '
+        'Recent Proxmox vzdump tasks for this node and VMID. A successful '
         'task does not by itself prove a matching archive is still visible, '
         'verified, or restorable; load archive visibility separately.',
         style: Theme.of(context).textTheme.bodySmall,
@@ -4036,8 +4048,7 @@ class _GuestPageState extends State<GuestPage> {
             leading: Icon(Icons.backup_outlined),
             title: Text('No recent backup task visible'),
             subtitle: Text(
-              'The current recent-task window does not contain a vzdump task '
-              'for this guest.',
+              'No matching task for this node and VMID in recent history.',
             ),
           ),
         ),

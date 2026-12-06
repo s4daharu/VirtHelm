@@ -1593,6 +1593,14 @@ void main() {
           exitStatus: 'OK',
         ),
         RecentServerTask(
+          upid: 'UPID:pve2:7:8:9:vzdump:101:user@pve:',
+          node: 'pve2',
+          operation: 'vzdump',
+          resourceId: '101',
+          status: 'stopped',
+          exitStatus: 'Unrelated node failure',
+        ),
+        RecentServerTask(
           upid: 'UPID:pve1:4:5:6:vzdump:202:user@pve:',
           node: 'pve1',
           operation: 'vzdump',
@@ -1649,6 +1657,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Backup task • succeeded'), findsOneWidget);
+      expect(find.text('Backup task • failed'), findsNothing);
       expect(find.textContaining('202'), findsNothing);
 
       await selectRecoverySection(tester, 'backups');
@@ -1768,6 +1777,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('before-upgrade'), findsOneWidget);
       expect(find.textContaining('Includes VM memory state'), findsOneWidget);
+
+      controller.serverTaskMessage = 'Recent server tasks are not current.';
+      controller.notifyListeners();
+      await selectRecoverySection(tester, 'evidence');
+      await tester.scrollUntilVisible(
+        find.text('Task evidence unavailable while history is incomplete.'),
+        160,
+        scrollable: recoveryScroll,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Latest visible task: succeeded'),
+        findsNothing,
+      );
+      expect(
+        find.text('Task evidence unavailable while history is incomplete.'),
+        findsOneWidget,
+      );
 
       controller.inventory = Inventory.fromResources([]);
       controller.notifyListeners();

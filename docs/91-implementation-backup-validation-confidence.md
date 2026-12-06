@@ -52,7 +52,9 @@ The card independently shows the newest visible `vzdump` task from the current r
 - unknown when terminal result is missing;
 - not visible when the recent-task window contains no matching task.
 
-Task history remains supporting evidence only. It never proves archive presence or integrity.
+As of [0.1.184](227-fix-backup-task-evidence-scope.md), the evidence card
+requires current task history and limits the match to the current node and
+VMID. Task history remains supporting evidence only. It never proves archive presence or integrity.
 
 ### Integrity verification
 
