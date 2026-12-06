@@ -2383,11 +2383,19 @@ class AppController extends ChangeNotifier {
     return inventory;
   }
 
-  String guestPowerReviewFinding(
+  GuestPowerReviewFinding guestPowerReviewFinding(
     Inventory snapshot,
     Guest guest,
-    GuestAction action,
-  ) {
+    GuestAction action, {
+    required String profileId,
+    required int generation,
+  }) {
+    if (!identical(
+      snapshot,
+      powerReviewInventory(profileId: profileId, generation: generation),
+    )) {
+      return GuestPowerReviewFinding.expired;
+    }
     final matches = snapshot.guests
         .where((row) => row.vmid == guest.vmid)
         .take(2);
@@ -2395,21 +2403,26 @@ class AppController extends ChangeNotifier {
         !identical(matches.single, guest) ||
         guest.isTemplate ||
         (guest.kind != 'qemu' && guest.kind != 'lxc')) {
-      return 'Blocked: target is not an unambiguous workload.';
+      return GuestPowerReviewFinding.ambiguousTarget;
     }
     final nodes = snapshot.nodes
-        .where((node) => node.name == guest.node)
+        .where((node) => node.name.trim() == guest.node)
         .take(2);
-    if (nodes.length != 1 || nodes.single.status != 'online') {
-      return 'Blocked: node not confirmed online.';
+    if (nodes.length != 1 ||
+        nodes.single.name != guest.node ||
+        nodes.single.status != 'online') {
+      return GuestPowerReviewFinding.unconfirmedNode;
     }
     if (isGuestActionBlocked(guest)) {
-      return 'Blocked: earlier operation is pending or unresolved.';
+      return GuestPowerReviewFinding.unresolvedOperation;
+    }
+    if (!guest.isStopped && !guest.isRunning) {
+      return GuestPowerReviewFinding.unknownState;
     }
     if (!action.allowedFor(guest)) {
-      return 'Blocked: reported state does not support this action.';
+      return GuestPowerReviewFinding.incompatibleState;
     }
-    return 'Reported state matches. Permission and live status not checked.';
+    return GuestPowerReviewFinding.reportedMatch;
   }
 
   Inventory? nodeWorkloadInventory({

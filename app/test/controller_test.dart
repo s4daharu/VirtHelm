@@ -4937,9 +4937,11 @@ void main() {
       expect(find.text('Review (2/10)'), findsOneWidget);
       await tester.tap(find.text('Review (2/10)'));
       await tester.pumpAndSettle();
+      expect(find.text('1 blocked · 1 reported match'), findsOneWidget);
       for (final finding in [
         'Permission and live status not checked',
         'node not confirmed online',
+        'Reported state matches.',
       ]) {
         final row = find.textContaining(finding);
         await tester.scrollUntilVisible(row, 100, scrollable: scroll);

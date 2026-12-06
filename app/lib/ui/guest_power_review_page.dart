@@ -5,6 +5,20 @@ import '../core/guest_list_filter.dart';
 import '../core/models.dart';
 import 'components.dart';
 
+String _findingLabel(GuestPowerReviewFinding finding) => switch (finding) {
+  GuestPowerReviewFinding.expired => 'Blocked: review expired.',
+  GuestPowerReviewFinding.ambiguousTarget =>
+    'Blocked: target is not an unambiguous workload.',
+  GuestPowerReviewFinding.unconfirmedNode =>
+    'Blocked: node not confirmed online.',
+  GuestPowerReviewFinding.unresolvedOperation =>
+    'Blocked: earlier operation is pending or unresolved.',
+  GuestPowerReviewFinding.unknownState => 'Blocked: guest state is unknown.',
+  GuestPowerReviewFinding.incompatibleState =>
+    'Blocked: reported state does not support this action.',
+  GuestPowerReviewFinding.reportedMatch => 'Reported state matches.',
+};
+
 /// Local planning only: no calls to a gateway or an operation entry point.
 class GuestPowerReviewPage extends StatefulWidget {
   const GuestPowerReviewPage({
@@ -74,9 +88,30 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
   @override
   Widget build(BuildContext context) {
     final valid = _valid;
+    final findings = <Guest, GuestPowerReviewFinding>{
+      if (valid && _review)
+        for (final guest in _selected)
+          guest: widget.controller.guestPowerReviewFinding(
+            widget.snapshot,
+            guest,
+            _action,
+            profileId: widget.profileId,
+            generation: widget.generation,
+          ),
+    };
+    final blocked = findings.entries
+        .where((entry) => entry.value != GuestPowerReviewFinding.reportedMatch)
+        .map((entry) => entry.key)
+        .toList();
+    final matched = findings.length - blocked.length;
     final rows = valid
         ? _review
-              ? _selected.toList()
+              ? [
+                  ...blocked,
+                  for (final entry in findings.entries)
+                    if (entry.value == GuestPowerReviewFinding.reportedMatch)
+                      entry.key,
+                ]
               : _index.visible(sort: GuestSort.name, search: _query)
         : const <Guest>[];
     return Scaffold(
@@ -108,6 +143,10 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
                       const SizedBox(height: 12),
                       if (_review) ...[
                         Text('${_action.label} · ${_selected.length} selected'),
+                        Text(
+                          '${blocked.length} blocked · $matched reported match${matched == 1 ? '' : 'es'}',
+                        ),
+                        const Text('Permission and live status not checked.'),
                         Text('Observed ${widget.snapshot.fetchedAt.toUtc()}'),
                         TextButton(
                           onPressed: () {
@@ -167,7 +206,7 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
                             title: Text(guest.name),
                             subtitle: Text(
                               '${_identity(guest)}\n'
-                              '${widget.controller.guestPowerReviewFinding(widget.snapshot, guest, _action)}',
+                              '${_findingLabel(findings[guest]!)}',
                             ),
                           )
                         : CheckboxListTile(

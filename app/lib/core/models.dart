@@ -1586,6 +1586,17 @@ class Inventory {
   }
 }
 
+/// Local inventory evidence only; no finding determines authorization.
+enum GuestPowerReviewFinding {
+  expired,
+  ambiguousTarget,
+  unconfirmedNode,
+  unresolvedOperation,
+  unknownState,
+  incompatibleState,
+  reportedMatch,
+}
+
 enum GuestAction { start, shutdown, reboot, stop }
 
 extension GuestActionLabel on GuestAction {

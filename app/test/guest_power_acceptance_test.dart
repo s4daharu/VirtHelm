@@ -51,6 +51,7 @@ final class _PowerServer implements HttpClientAdapter {
   bool allowPower = false;
   String currentGuestStatus = 'running';
   String inventoryGuestStatus = 'running';
+  final extraInventoryRows = <Map<String, Object>>[];
 
   int get posts => requests.where((r) => r.startsWith('POST ')).length;
 
@@ -99,6 +100,7 @@ final class _PowerServer implements HttpClientAdapter {
             'name': 'Test VM',
             'status': inventoryGuestStatus,
           },
+          ...extraInventoryRows,
         ];
       case 'GET /api2/json/nodes/lab-a/storage':
       case 'GET /api2/json/nodes/lab-a/tasks':
@@ -187,6 +189,83 @@ Future<void> _shutdown(AppController controller) => controller.runAction(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'mixed local power review emits no requests and expires old evidence',
+    () async {
+      Map<String, Object> row(String kind, int vmid, String status) => {
+        'type': kind,
+        'node': 'lab-a',
+        'vmid': vmid,
+        'name': 'Fixture $kind $vmid',
+        'status': status,
+      };
+      final server = _PowerServer()
+        ..extraInventoryRows.addAll([
+          row('lxc', 102, 'unknown'),
+          row('qemu', 103, 'stopped'),
+          row('qemu', 104, 'stopped'),
+        ]);
+      final (:controller, stop: _) = await _connect(
+        await _repository(),
+        server,
+      );
+      final generation = controller.connectionGeneration;
+      final snapshot = controller.powerReviewInventory(
+        profileId: _profile.id,
+        generation: generation,
+      )!;
+      GuestPowerReviewFinding finding(
+        Guest guest, {
+        String id = 'synthetic-guest-power',
+      }) => controller.guestPowerReviewFinding(
+        snapshot,
+        guest,
+        GuestAction.shutdown,
+        profileId: id,
+        generation: generation,
+      );
+
+      final initial = List<String>.of(server.requests);
+      expect(
+        {
+          for (final guest in snapshot.guests)
+            (guest.kind, guest.vmid): finding(guest),
+        },
+        {
+          ('qemu', 101): GuestPowerReviewFinding.reportedMatch,
+          ('lxc', 102): GuestPowerReviewFinding.unknownState,
+          ('qemu', 103): GuestPowerReviewFinding.incompatibleState,
+          ('qemu', 104): GuestPowerReviewFinding.incompatibleState,
+        },
+      );
+      expect(
+        finding(snapshot.guests.first, id: 'other'),
+        GuestPowerReviewFinding.expired,
+      );
+      expect(server.requests, initial);
+
+      // An identical-looking refresh still invalidates the original selection.
+      await controller.refresh();
+      final afterRefresh = List<String>.of(server.requests);
+      expect(finding(snapshot.guests.first), GuestPowerReviewFinding.expired);
+      expect(server.requests, afterRefresh);
+      server.extraInventoryRows.add(row('lxc', 103, 'stopped'));
+      await controller.refresh();
+      expect(controller.inventory!.malformedGuestRecords, greaterThan(0));
+      final afterDuplicate = List<String>.of(server.requests);
+      expect(
+        controller.powerReviewInventory(
+          profileId: _profile.id,
+          generation: generation,
+        ),
+        isNull,
+      );
+      expect(finding(snapshot.guests.first), GuestPowerReviewFinding.expired);
+      expect(server.requests, afterDuplicate);
+      expect(server.posts, 0);
+    },
+  );
 
   test(
     'UPID acceptance stays running until task and inventory reconcile',
