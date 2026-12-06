@@ -19,11 +19,23 @@ const _credentials = ApiCredentials(
   tokenId: 'fixture@pve!offline',
   secret: 'not-a-real-token',
 );
-const _guestPath = '/api2/json/nodes/lab-a/qemu/101/status';
 const _resources = '/api2/json/cluster/resources';
-const _upid =
-    'UPID:lab-a:00000001:00000002:68E77800:qmshutdown:101:fixture@pve:';
-const _taskStatus = '/api2/json/nodes/lab-a/tasks/$_upid/status';
+
+enum _GuestFixture {
+  qemu('qmshutdown', 'Test VM'),
+  lxc('vzshutdown', 'Test container');
+
+  const _GuestFixture(this.taskType, this.label);
+  final String taskType;
+  final String label;
+
+  String get statusPath => '/api2/json/nodes/lab-a/$name/101/status';
+  String get upid =>
+      'UPID:lab-a:00000001:00000002:68E77800:$taskType:101:fixture@pve:';
+  String get taskStatusPath => '/api2/json/nodes/lab-a/tasks/$upid/status';
+}
+
+const _fixtureVersions = ['8.4.0', '9.2.0'];
 
 final class _Vault implements CredentialVault {
   @override
@@ -38,6 +50,10 @@ final class _Vault implements CredentialVault {
 }
 
 final class _PowerServer implements HttpClientAdapter {
+  _PowerServer({this.guest = _GuestFixture.qemu, this.version = '9.2.0'});
+
+  final _GuestFixture guest;
+  final String version;
   final requests = <String>[];
   final unexpected = <String>[];
   final statusStarted = Completer<void>();
@@ -45,6 +61,7 @@ final class _PowerServer implements HttpClientAdapter {
   final reconciliationStarted = Completer<void>();
   final releaseReconciliation = Completer<void>();
   bool timeoutPost = false;
+  bool denyPreflight = false;
   bool holdTaskStatus = false;
   bool holdReconciliation = false;
   bool closed = false;
@@ -72,6 +89,12 @@ final class _PowerServer implements HttpClientAdapter {
     if (closed ||
         uri.origin != Uri.parse(_profile.endpoint).origin ||
         request.headers['Authorization'] != _credentials.header ||
+        request.headers.keys.any(
+          (header) => const {
+            'cookie',
+            'csrfpreventiontoken',
+          }.contains(header.toLowerCase()),
+        ) ||
         request.followRedirects ||
         request.maxRedirects != 0 ||
         request.data != null ||
@@ -81,9 +104,10 @@ final class _PowerServer implements HttpClientAdapter {
     }
     requests.add(key);
     Object? data;
+    var status = 200;
     switch (key) {
       case 'GET /api2/json/version':
-        data = {'version': '9.2.0'};
+        data = {'version': version};
       case 'GET $_resources':
         if (holdReconciliation && posts != 0) {
           if (!reconciliationStarted.isCompleted) {
@@ -94,10 +118,10 @@ final class _PowerServer implements HttpClientAdapter {
         data = [
           {'type': 'node', 'node': 'lab-a', 'status': 'online'},
           {
-            'type': 'qemu',
+            'type': guest.name,
             'node': 'lab-a',
             'vmid': 101,
-            'name': 'Test VM',
+            'name': guest.label,
             'status': inventoryGuestStatus,
           },
           ...extraInventoryRows,
@@ -105,17 +129,24 @@ final class _PowerServer implements HttpClientAdapter {
       case 'GET /api2/json/nodes/lab-a/storage':
       case 'GET /api2/json/nodes/lab-a/tasks':
         data = const [];
-      case 'GET $_guestPath/current' when allowPower:
-        data = {'status': currentGuestStatus};
-      case 'POST $_guestPath/shutdown' when allowPower:
+      case _ when allowPower && key == 'GET ${guest.statusPath}/current':
+        if (denyPreflight) {
+          status = 403;
+        } else {
+          data = {'status': currentGuestStatus};
+        }
+      case _ when allowPower && key == 'POST ${guest.statusPath}/shutdown':
         if (timeoutPost) {
           throw DioException(
             requestOptions: request,
             type: DioExceptionType.receiveTimeout,
           );
         }
-        data = _upid;
-      case 'GET $_taskStatus' when allowPower && holdTaskStatus:
+        data = guest.upid;
+      case _
+          when allowPower &&
+              holdTaskStatus &&
+              key == 'GET ${guest.taskStatusPath}':
         if (!statusStarted.isCompleted) statusStarted.complete();
         await releaseStatus.future;
         data = {'status': 'stopped', 'exitstatus': 'OK'};
@@ -125,7 +156,7 @@ final class _PowerServer implements HttpClientAdapter {
     }
     return ResponseBody.fromString(
       jsonEncode({'data': data}),
-      200,
+      status,
       headers: {
         Headers.contentTypeHeader: [Headers.jsonContentType],
       },
@@ -177,6 +208,8 @@ Future<({AppController controller, void Function() stop})> _connect(
   });
   await controller.initialize();
   expect(controller.active?.id, _profile.id);
+  expect(controller.active?.lastServerVersion, server.version);
+  expect(controller.inventory!.guests.first.kind, server.guest.name);
   expect(controller.isInventoryWriteSafe, isTrue);
   return (controller: controller, stop: stop);
 }
@@ -267,117 +300,162 @@ void main() {
     },
   );
 
-  test(
-    'UPID acceptance stays running until task and inventory reconcile',
-    () async {
-      final server = _PowerServer()
-        ..allowPower = true
-        ..holdTaskStatus = true
-        ..holdReconciliation = true;
-      final (:controller, stop: _) = await _connect(
-        await _repository(),
-        server,
+  for (final version in _fixtureVersions) {
+    for (final guest in _GuestFixture.values) {
+      final label = 'Synthetic $version ${guest.name.toUpperCase()}';
+      test(
+        '$label: UPID acceptance stays running until inventory reconciliation',
+        () async {
+          final server = _PowerServer(guest: guest, version: version)
+            ..allowPower = true
+            ..holdTaskStatus = true
+            ..holdReconciliation = true;
+          final (:controller, stop: _) = await _connect(
+            await _repository(),
+            server,
+          );
+          final start = server.requests.length;
+          final reconciled = Completer<void>();
+          controller.addListener(() {
+            final guests = controller.inventory?.guests;
+            if (!reconciled.isCompleted &&
+                guests?.single.status == 'stopped' &&
+                !controller.isGuestActionBlocked(guests!.single)) {
+              reconciled.complete();
+            }
+          });
+
+          await _shutdown(controller);
+          await server.statusStarted.future.timeout(const Duration(seconds: 2));
+          expect(controller.tasks.single.outcome, OperationOutcome.running);
+          expect(controller.tasks.single.upid, guest.upid);
+          expect(
+            controller.isGuestActionBlocked(
+              controller.inventory!.guests.single,
+            ),
+            isTrue,
+          );
+          expect(server.requests.skip(start), [
+            'GET ${guest.statusPath}/current',
+            'POST ${guest.statusPath}/shutdown',
+            'GET ${guest.taskStatusPath}',
+          ]);
+
+          server.inventoryGuestStatus = 'stopped';
+          server.releaseStatus.complete();
+          await server.reconciliationStarted.future.timeout(
+            const Duration(seconds: 2),
+          );
+          expect(controller.tasks.single.outcome, OperationOutcome.succeeded);
+          expect(controller.inventory!.guests.single.status, 'running');
+          expect(
+            controller.isGuestActionBlocked(
+              controller.inventory!.guests.single,
+            ),
+            isTrue,
+          );
+
+          server.releaseReconciliation.complete();
+          await reconciled.future.timeout(const Duration(seconds: 2));
+          expect(controller.inventory!.guests.single.status, 'stopped');
+          expect(server.posts, 1);
+        },
       );
-      final start = server.requests.length;
-      final reconciled = Completer<void>();
-      controller.addListener(() {
-        final guests = controller.inventory?.guests;
-        if (!reconciled.isCompleted &&
-            guests?.single.status == 'stopped' &&
-            !controller.isGuestActionBlocked(guests!.single)) {
-          reconciled.complete();
-        }
+
+      test(
+        '$label: ambiguous timeout stays blocked without replay after reopening',
+        () async {
+          final repo = await _repository();
+          final server = _PowerServer(guest: guest, version: version)
+            ..allowPower = true
+            ..timeoutPost = true;
+          final (:controller, :stop) = await _connect(repo, server);
+          await expectLater(
+            _shutdown(controller),
+            throwsA(
+              isA<PveFailure>().having(
+                (e) => e.mayHaveExecuted,
+                'ambiguous',
+                true,
+              ),
+            ),
+          );
+          expect(controller.tasks, isEmpty);
+          final afterTimeout = List<String>.of(server.requests);
+          await expectLater(
+            _shutdown(controller),
+            throwsA(
+              isA<PveFailure>().having(
+                (e) => e.message,
+                'warning',
+                contains('unknown outcome'),
+              ),
+            ),
+          );
+          expect(server.requests, afterTimeout);
+          expect(server.posts, 1);
+
+          stop();
+          expect(server.closed, isTrue);
+          final restarted = _PowerServer(guest: guest, version: version);
+          final (controller: reopened, stop: _) = await _connect(
+            repo,
+            restarted,
+          );
+          expect(reopened.tasks, isEmpty);
+          expect(restarted.posts, 0);
+          expect(restarted.requests.every((r) => r.startsWith('GET ')), isTrue);
+        },
+      );
+
+      test('$label: live status disagreement sends no power command', () async {
+        final server = _PowerServer(guest: guest, version: version)
+          ..allowPower = true
+          ..currentGuestStatus = 'stopped';
+        final (:controller, stop: _) = await _connect(
+          await _repository(),
+          server,
+        );
+        final start = server.requests.length;
+        await expectLater(
+          _shutdown(controller),
+          throwsA(
+            isA<PveFailure>().having(
+              (e) => e.message,
+              'warning',
+              contains('Guest state changed'),
+            ),
+          ),
+        );
+        expect(server.requests.skip(start), [
+          'GET ${guest.statusPath}/current',
+        ]);
+        expect(controller.tasks, isEmpty);
+        expect(server.posts, 0);
       });
 
-      await _shutdown(controller);
-      await server.statusStarted.future.timeout(const Duration(seconds: 2));
-      expect(controller.tasks.single.outcome, OperationOutcome.running);
-      expect(
-        controller.isGuestActionBlocked(controller.inventory!.guests.single),
-        isTrue,
+      test(
+        '$label: a denied live preflight does not submit shutdown',
+        () async {
+          final server = _PowerServer(guest: guest, version: version)
+            ..allowPower = true
+            ..denyPreflight = true;
+          final (:controller, stop: _) = await _connect(
+            await _repository(),
+            server,
+          );
+          final start = server.requests.length;
+          await expectLater(
+            _shutdown(controller),
+            throwsA(isA<PveFailure>().having((e) => e.status, 'status', 403)),
+          );
+          expect(server.requests.skip(start), [
+            'GET ${guest.statusPath}/current',
+          ]);
+          expect(controller.tasks, isEmpty);
+          expect(server.posts, 0);
+        },
       );
-      expect(server.requests.skip(start), [
-        'GET $_guestPath/current',
-        'POST $_guestPath/shutdown',
-        'GET $_taskStatus',
-      ]);
-
-      server.inventoryGuestStatus = 'stopped';
-      server.releaseStatus.complete();
-      await server.reconciliationStarted.future.timeout(
-        const Duration(seconds: 2),
-      );
-      expect(controller.tasks.single.outcome, OperationOutcome.succeeded);
-      expect(controller.inventory!.guests.single.status, 'running');
-      expect(
-        controller.isGuestActionBlocked(controller.inventory!.guests.single),
-        isTrue,
-      );
-
-      server.releaseReconciliation.complete();
-      await reconciled.future.timeout(const Duration(seconds: 2));
-      expect(controller.inventory!.guests.single.status, 'stopped');
-      expect(server.posts, 1);
-    },
-  );
-
-  test(
-    'an ambiguous timeout stays blocked and is never replayed on reopening',
-    () async {
-      final repo = await _repository();
-      final server = _PowerServer()
-        ..allowPower = true
-        ..timeoutPost = true;
-      final (:controller, :stop) = await _connect(repo, server);
-      await expectLater(
-        _shutdown(controller),
-        throwsA(
-          isA<PveFailure>().having((e) => e.mayHaveExecuted, 'ambiguous', true),
-        ),
-      );
-      expect(controller.tasks, isEmpty);
-      final afterTimeout = List<String>.of(server.requests);
-      await expectLater(
-        _shutdown(controller),
-        throwsA(
-          isA<PveFailure>().having(
-            (e) => e.message,
-            'warning',
-            contains('unknown outcome'),
-          ),
-        ),
-      );
-      expect(server.requests, afterTimeout);
-      expect(server.posts, 1);
-
-      stop();
-      expect(server.closed, isTrue);
-      final restarted = _PowerServer();
-      final (controller: reopened, stop: _) = await _connect(repo, restarted);
-      expect(reopened.tasks, isEmpty);
-      expect(restarted.posts, 0);
-      expect(restarted.requests.every((r) => r.startsWith('GET ')), isTrue);
-    },
-  );
-
-  test('live status disagreement sends no power command', () async {
-    final server = _PowerServer()
-      ..allowPower = true
-      ..currentGuestStatus = 'stopped';
-    final (:controller, stop: _) = await _connect(await _repository(), server);
-    final start = server.requests.length;
-    await expectLater(
-      _shutdown(controller),
-      throwsA(
-        isA<PveFailure>().having(
-          (e) => e.message,
-          'warning',
-          contains('Guest state changed'),
-        ),
-      ),
-    );
-    expect(server.requests.skip(start), ['GET $_guestPath/current']);
-    expect(controller.tasks, isEmpty);
-    expect(server.posts, 0);
-  });
+    }
+  }
 }

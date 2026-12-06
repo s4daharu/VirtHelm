@@ -49,9 +49,10 @@ The [foreground alert freshness suite](216-fix-foreground-alert-evidence.md)
 checks delayed or interrupted evidence for AC-10. Scheduled and physical
 Android acceptance is separate.
 
-The [socket-free guest power tests](213-validation-guest-power-acceptance.md)
-cover one QEMU shutdown through the client for AC-04/05/06. Live writes,
-Android process death and backend/ACL differences remain open.
+The [socket-free QEMU/LXC shutdown matrix](263-validation-guest-power-version-matrix.md)
+covers AC-04/05/06 for both synthetic version labels, including a
+denied live preflight. Live writes, physical Android process death and
+backend and ACL differences remain open.
 
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution

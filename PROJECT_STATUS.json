@@ -155,7 +155,7 @@
       "GET-only smoke testing against one PVE 9.2.26 server exercised HTTP schemas and actual gateway parsers, including server-side free/occupied VMID checks. No mutations were attempted; 8.4, restricted ACL, backend variants, physical-device and production gates remain open."
     ],
     "full_premium_scope_complete": false,
-    "current_flutter_tests_defined": 735,
+    "current_flutter_tests_defined": 736,
     "backup_archive_read_session": "docs/250-fix-backup-archive-read-session.md",
     "guest_snapshot_read_scope": "docs/251-fix-guest-snapshot-read-scope.md",
     "snapshot_identity_coverage": "docs/252-fix-snapshot-inventory-identities.md",
@@ -163,6 +163,7 @@
     "scheduled_node_evidence": "docs/254-fix-scheduled-node-evidence.md",
     "auth_loss_publish_before_cache_cleanup": "docs/261-fix-auth-loss-publish-before-cache-cleanup.md",
     "auth_loss_queued_cache_read_guard": "docs/262-fix-auth-loss-queued-cache-read-guard.md",
+    "guest_power_acceptance_matrix": "docs/263-validation-guest-power-version-matrix.md",
     "ceph_inventory_identity_conflicts": "docs/260-fix-ceph-inventory-identity-conflicts.md",
     "ha_status_identity_conflicts": "docs/259-fix-ha-status-identity-conflicts.md",
     "backup_schedule_foreground_scope": "docs/258-fix-backup-schedule-foreground-scope.md",
