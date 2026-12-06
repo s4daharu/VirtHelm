@@ -4511,6 +4511,106 @@ void main() {
   });
 
   testWidgets(
+    'power review shows explicit blockers without contacting Proxmox',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final gateway = _BackupScanGateway()
+        ..inventoryResources = [
+          {'type': 'node', 'node': 'pve1', 'status': 'online'},
+          {'type': 'node', 'node': 'pve2', 'status': 'offline'},
+          {
+            'type': 'qemu',
+            'node': 'pve1',
+            'vmid': 120,
+            'name': 'Alpha VM',
+            'status': 'stopped',
+          },
+          {
+            'type': 'lxc',
+            'node': 'pve2',
+            'vmid': 121,
+            'name': 'Beta Container',
+            'status': 'stopped',
+          },
+          {
+            'type': 'qemu',
+            'node': 'pve1',
+            'vmid': 122,
+            'name': 'Hidden Template',
+            'status': 'stopped',
+            'template': 1,
+          },
+        ];
+      final controller = await _backupScanController(gateway);
+      final before = gateway.inventoryCalls;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: AnimatedBuilder(
+              animation: controller,
+              builder: (_, _) => GuestInventoryTab(controller: controller),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Review guest power'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final scroll = find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      for (final label in ['Alpha VM', 'Beta Container']) {
+        await tester.scrollUntilVisible(
+          find.text(label).hitTestable(),
+          100,
+          scrollable: scroll,
+        );
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Hidden Template'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('Review (2/10)'), findsOneWidget);
+      await tester.tap(find.text('Review (2/10)'));
+      await tester.pumpAndSettle();
+      for (final finding in [
+        'Permission and live status not checked',
+        'node not confirmed online',
+      ]) {
+        final row = find.textContaining(finding);
+        await tester.scrollUntilVisible(row, 100, scrollable: scroll);
+        expect(row, findsOneWidget);
+      }
+      expect(gateway.guestStatusCalls, 0);
+      expect(find.byType(FilledButton), findsNothing);
+      expect(gateway.inventoryCalls, before);
+      expect(gateway.submissions, 0);
+
+      controller.setForeground(false);
+      controller.setForeground(true);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Review expired'), findsOneWidget);
+      expect(find.text('Alpha VM'), findsNothing);
+      expect(find.text('Edit selection'), findsNothing);
+      expect(gateway.submissions, 0);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+
+  testWidgets(
     'node workloads filter local placement and reject obsolete rows',
     (tester) async {
       tester.view.physicalSize = const Size(320, 850);

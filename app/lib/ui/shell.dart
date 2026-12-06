@@ -22,6 +22,7 @@ import 'connections_page.dart';
 import 'connection_switcher_page.dart';
 import 'inventory_presentation.dart';
 import 'guest_page.dart';
+import 'guest_power_review_page.dart';
 import 'home_workload_preview.dart';
 import 'incident_center_tab.dart';
 import 'lxc_create_page.dart';
@@ -1898,6 +1899,14 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
     final selectedView = controller.guestSavedViews
         .where((view) => view.id == activeViewId)
         .firstOrNull;
+    final generation = controller.connectionGeneration;
+    final reviewProfileId = profileId;
+    final powerReview = reviewProfileId == null
+        ? null
+        : controller.powerReviewInventory(
+            profileId: reviewProfileId,
+            generation: generation,
+          );
     final canCreate = _canCreateWorkload;
     final guests = index.visible(
       search: query,
@@ -2039,6 +2048,40 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
                     ],
                   ),
                 ),
+                if (powerReview != null &&
+                    powerReview.guests.any((guest) => !guest.isTemplate))
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.fact_check_outlined),
+                        label: const Text('Review guest power'),
+                        onPressed: () {
+                          final id = reviewProfileId!;
+                          if (!identical(
+                            powerReview,
+                            controller.powerReviewInventory(
+                              profileId: id,
+                              generation: generation,
+                            ),
+                          )) {
+                            return;
+                          }
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (_) => GuestPowerReviewPage(
+                                controller: controller,
+                                profileId: id,
+                                generation: generation,
+                                snapshot: powerReview,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
                 if (refinements.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),

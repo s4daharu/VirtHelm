@@ -2131,6 +2131,51 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Inventory? powerReviewInventory({
+    required String profileId,
+    required int generation,
+  }) {
+    if (!_foreground ||
+        _gateway == null ||
+        refreshing ||
+        active?.id != profileId ||
+        _generation != generation ||
+        !isInventoryWriteSafe ||
+        inventoryWarning != null) {
+      return null;
+    }
+    return inventory;
+  }
+
+  String guestPowerReviewFinding(
+    Inventory snapshot,
+    Guest guest,
+    GuestAction action,
+  ) {
+    final matches = snapshot.guests
+        .where((row) => row.vmid == guest.vmid)
+        .take(2);
+    if (matches.length != 1 ||
+        !identical(matches.single, guest) ||
+        guest.isTemplate ||
+        (guest.kind != 'qemu' && guest.kind != 'lxc')) {
+      return 'Blocked: target is not an unambiguous workload.';
+    }
+    final nodes = snapshot.nodes
+        .where((node) => node.name == guest.node)
+        .take(2);
+    if (nodes.length != 1 || nodes.single.status != 'online') {
+      return 'Blocked: node not confirmed online.';
+    }
+    if (isGuestActionBlocked(guest)) {
+      return 'Blocked: earlier operation is pending or unresolved.';
+    }
+    if (!action.allowedFor(guest)) {
+      return 'Blocked: reported state does not support this action.';
+    }
+    return 'Reported state matches. Permission and live status not checked.';
+  }
+
   Inventory? nodeWorkloadInventory({
     required String profileId,
     required int generation,
