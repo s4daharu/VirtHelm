@@ -2503,6 +2503,78 @@ void main() {
     );
   });
 
+  testWidgets('a revealed connection secret is masked on focus loss', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final controller = _RecordingController(
+      ProfileRepository(await SharedPreferences.getInstance(), _EmptyVault()),
+    );
+    addTearDown(controller.dispose);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    addTearDown(() {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: ConnectPage(controller: controller)),
+    );
+
+    EditableText input(String key) => tester.widget<EditableText>(
+      find.descendant(
+        of: find.byKey(Key(key)),
+        matching: find.byType(EditableText),
+      ),
+    );
+
+    expect(input('connection-url').enableIMEPersonalizedLearning, isFalse);
+    await tester.enterText(find.byKey(const Key('connection-name')), 'Lab');
+    await tester.enterText(
+      find.byKey(const Key('connection-url')),
+      'https://pve.invalid',
+    );
+    await _tapAndSettle(tester, find.byKey(const Key('connection-next')));
+    await tester.enterText(
+      find.byKey(const Key('connection-token-id')),
+      'audit@pve!fixture',
+    );
+    await tester.enterText(
+      find.byKey(const Key('connection-token-secret')),
+      'synthetic-token-value',
+    );
+    expect(input('connection-token-id').enableIMEPersonalizedLearning, isFalse);
+    expect(input('connection-token-secret').obscureText, isTrue);
+    await _tapAndSettle(tester, find.byTooltip('Show token'));
+    expect(input('connection-token-secret').obscureText, isFalse);
+    expect(
+      input('connection-token-secret').enableIMEPersonalizedLearning,
+      isFalse,
+    );
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(input('connection-token-secret').obscureText, isTrue);
+    await _tapAndSettle(tester, find.byTooltip('Show token'));
+    expect(input('connection-token-secret').obscureText, isTrue);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(input('connection-token-secret').obscureText, isTrue);
+    expect(
+      input('connection-token-secret').controller.text,
+      'synthetic-token-value',
+    );
+    await _tapAndSettle(tester, find.byTooltip('Show token'));
+    await _tapAndSettle(tester, find.byKey(const Key('connection-back')));
+    await _tapAndSettle(tester, find.byKey(const Key('connection-next')));
+    expect(input('connection-token-secret').obscureText, isTrue);
+    expect(
+      input('connection-token-secret').controller.text,
+      'synthetic-token-value',
+    );
+    expect(controller.checks, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'insecure connection requires confirmation before check and save',
     (tester) async {

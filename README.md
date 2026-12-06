@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.169 [re-masks revealed token secrets](docs/212-implementation-connection-input-privacy.md) when the app loses focus.
+
 VirtHelm 0.1.168 adds a [local filter in the Backup Server browser](docs/211-implementation-pbs-local-filter.md).
 
 VirtHelm 0.1.167 adds a [signed APK executable inventory](docs/210-validation-apk-component-inventory.md) for comparing release binaries.

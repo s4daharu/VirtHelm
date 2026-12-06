@@ -17,7 +17,7 @@ class ConnectPage extends StatefulWidget {
 
 enum _ConnectionOperation { testing, saving }
 
-class _ConnectPageState extends State<ConnectPage> {
+class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
   final serverForm = GlobalKey<FormState>();
   final credentialForm = GlobalKey<FormState>();
   final alias = TextEditingController();
@@ -39,6 +39,7 @@ class _ConnectPageState extends State<ConnectPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final profile = widget.profile;
     if (profile != null) {
       alias.text = profile.name;
@@ -49,11 +50,19 @@ class _ConnectPageState extends State<ConnectPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     alias.dispose();
     endpoint.dispose();
     tokenId.dispose();
     tokenSecret.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && showSecret) {
+      setState(() => showSecret = false);
+    }
   }
 
   String? _nameError(String? value) =>
@@ -129,6 +138,7 @@ class _ConnectPageState extends State<ConnectPage> {
     FocusScope.of(context).unfocus();
     setState(() {
       step--;
+      showSecret = false;
       error = null;
       checkResult = null;
     });
@@ -309,6 +319,8 @@ class _ConnectPageState extends State<ConnectPage> {
           controller: endpoint,
           keyboardType: TextInputType.url,
           autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
           autofillHints: const [AutofillHints.url],
           decoration: const InputDecoration(
             labelText: 'Server URL',
@@ -363,6 +375,8 @@ class _ConnectPageState extends State<ConnectPage> {
           key: const Key('connection-token-id'),
           controller: tokenId,
           autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
           autofillHints: const [AutofillHints.username],
           decoration: const InputDecoration(
             labelText: 'API token identifier',
@@ -379,6 +393,7 @@ class _ConnectPageState extends State<ConnectPage> {
           obscureText: !showSecret,
           enableSuggestions: false,
           autocorrect: false,
+          enableIMEPersonalizedLearning: false,
           autofillHints: const [AutofillHints.password],
           textInputAction: TextInputAction.done,
           onFieldSubmitted: (_) => _next(),
@@ -386,7 +401,14 @@ class _ConnectPageState extends State<ConnectPage> {
             labelText: 'API token secret',
             suffixIcon: IconButton(
               tooltip: showSecret ? 'Hide token' : 'Show token',
-              onPressed: () => setState(() => showSecret = !showSecret),
+              onPressed: () {
+                final state = WidgetsBinding.instance.lifecycleState;
+                if (showSecret ||
+                    state == null ||
+                    state == AppLifecycleState.resumed) {
+                  setState(() => showSecret = !showSecret);
+                }
+              },
               icon: Icon(
                 showSecret
                     ? Icons.visibility_off_outlined

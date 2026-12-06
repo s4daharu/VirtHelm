@@ -96,6 +96,11 @@ Future<void> _fill(WidgetTester tester) async {
   ]) {
     final field = find.byKey(Key(id));
     await _bring(tester, field, 'pbs-connect-list');
+    final input = tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+    expect(input.enableIMEPersonalizedLearning, isFalse);
+    expect(input.obscureText, id == 'pbs-secret');
     await tester.enterText(field, value);
     await tester.pumpAndSettle();
   }

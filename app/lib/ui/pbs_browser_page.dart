@@ -308,6 +308,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           maxLength: 300,
           autocorrect: false,
           enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
           keyboardType: TextInputType.url,
           textInputAction: TextInputAction.next,
           validator: _required,
@@ -325,6 +326,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           maxLength: 192,
           autocorrect: false,
           enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
           textInputAction: TextInputAction.next,
           validator: _required,
           decoration: const InputDecoration(
@@ -342,6 +344,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           obscureText: true,
           autocorrect: false,
           enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
           textInputAction: TextInputAction.done,
           validator: _required,
           onFieldSubmitted: (_) => _connect(),
