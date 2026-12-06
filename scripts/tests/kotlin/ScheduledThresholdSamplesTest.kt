@@ -25,6 +25,19 @@ fun main() {
     check(policy.storageUsage(true, true, 0, 0) == null)
     check(policy.storageUsage(true, true, 1.5, 100) == null)
 
+    val pve1Pools = ScheduledStorageIdentities("pve1")
+    check(pve1Pools.claim("local", "pve1") == "local")
+    check(pve1Pools.claim("local", null) == null)
+    check(pve1Pools.claim("shared", null) == "shared")
+    check(ScheduledStorageIdentities("pve2").claim("shared", "pve2") == "shared")
+    check(pve1Pools.claim("other", "pve2") == null)
+    check(pve1Pools.claim("other", 1) == null)
+    check(pve1Pools.claim("other", " pve1 ") == null)
+    for (bad in listOf(null, 42, true, "", " local", "local ", "a\nb", "x".repeat(121))) {
+        check(pve1Pools.claim(bad, null) == null)
+    }
+    check(pve1Pools.claim("other", null) == "other")
+
     val inventory = ScheduledGuestCpuSamples()
     inventory.observe(101, "qemu:pve1:101", 0.9)
     inventory.observe(102, "qemu:pve1:102", 0.2)

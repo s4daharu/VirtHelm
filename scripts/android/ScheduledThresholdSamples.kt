@@ -42,6 +42,20 @@ internal object ScheduledThresholdSamples {
     }
 }
 
+internal class ScheduledStorageIdentities(private val node: String) {
+    private val seen = mutableSetOf<String>()
+
+    fun claim(rawStorageId: Any?, reportedNode: Any?): String? {
+        val id = rawStorageId as? String ?: return null
+        if (
+            id.isEmpty() || id.length > 120 || id != id.trim() ||
+            id.any { it.code < 0x20 || it.code == 0x7f } ||
+            (reportedNode != null && reportedNode != node)
+        ) return null
+        return id.takeIf { seen.add(it) }
+    }
+}
+
 internal class ScheduledGuestCpuSamples {
     private val seenVmids = mutableMapOf<Int, String>()
     private val readings = mutableMapOf<String, Double>()

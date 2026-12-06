@@ -2033,18 +2033,13 @@ internal object BackgroundCheckCoordinator {
                 if (data !is JSONArray) {
                     return StorageUsageReadResult("storage_usage_incomplete", false)
                 }
-                val seen = mutableSetOf<String>()
+                val identities = ScheduledStorageIdentities(node)
                 for (index in 0 until data.length()) {
                     val item = data.optJSONObject(index)
                         ?: return StorageUsageReadResult("storage_usage_incomplete", false)
-                    val id = item.optString("storage").trim()
-                    if (
-                        id.isEmpty() || id.length > 120 ||
-                        id.any { it.code < 0x20 || it.code == 0x7f } ||
-                        !seen.add(id)
-                    ) {
-                        return StorageUsageReadResult("storage_usage_incomplete", false)
-                    }
+                    val reportedNode = item.opt("node").takeUnless { it === JSONObject.NULL }
+                    val id = identities.claim(item.opt("storage"), reportedNode)
+                        ?: return StorageUsageReadResult("storage_usage_incomplete", false)
                     val usage = ScheduledThresholdSamples.storageUsage(
                         item.opt("enabled"), item.opt("active"), item.opt("used"), item.opt("total"),
                     )
