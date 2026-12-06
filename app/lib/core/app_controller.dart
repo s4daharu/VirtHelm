@@ -629,16 +629,22 @@ class AppController extends ChangeNotifier {
   bool _isCurrentInventoryObservation(_InventoryObservation observation) =>
       !_disposed && observation == _currentInventoryObservation;
 
+  bool get _hasCurrentStorageRows =>
+      _storageObservation == _currentInventoryObservation &&
+      identical(storages, _observedStorageRows);
+
+  bool get hasCurrentCapacityStorage =>
+      isInventoryFresh &&
+      !refreshing &&
+      storageMessage == null &&
+      _hasCurrentStorageRows;
+
   BackupDestinationReport? inspectBackupDestination(
     BackupScheduleSession session,
     BackupSchedule job,
   ) {
     if (backupScheduleSession != session) return null;
-    final current =
-        !refreshing &&
-        isInventoryFresh &&
-        _storageObservation == _currentInventoryObservation &&
-        identical(storages, _observedStorageRows);
+    final current = !refreshing && isInventoryFresh && _hasCurrentStorageRows;
     return BackupDestinationReport.evaluate(
       job,
       currentStorage: current ? storages : null,
@@ -1030,10 +1036,7 @@ class AppController extends ChangeNotifier {
   ) {
     final current =
         connectionAuditSession == session && !refreshing && isInventoryFresh;
-    final storageCurrent =
-        current &&
-        _storageObservation == _currentInventoryObservation &&
-        identical(storages, _observedStorageRows);
+    final storageCurrent = current && _hasCurrentStorageRows;
     return ConnectionAuditTargets(
       nodes: current ? inventory!.nodes.map((node) => node.name) : const [],
       storages: storageCurrent

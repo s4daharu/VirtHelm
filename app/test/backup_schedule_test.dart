@@ -538,11 +538,13 @@ void main() {
             : held.future,
       );
       final scope = controller.backupScheduleSession!;
+      expect(controller.hasCurrentCapacityStorage, isTrue);
       final job = jobAt(_job);
       expect(controller.inspectBackupDestination(scope, job)?.rows.length, 1);
       final refreshing = controller.refreshManually();
       await Future<void>.delayed(Duration.zero);
       expect(reads, 2);
+      expect(controller.hasCurrentCapacityStorage, isFalse);
       expect(
         controller.inspectBackupDestination(scope, job)?.state,
         BackupDestinationState.observationUnavailable,
@@ -551,6 +553,7 @@ void main() {
       held.complete(ReadCollection(values: [otherNode]));
       await refreshing;
       expect(controller.inspectBackupDestination(scope, job), isNull);
+      expect(controller.hasCurrentCapacityStorage, isFalse);
       expect(controller.storages.single.node, 'node-a');
     },
   );
@@ -825,6 +828,7 @@ void main() {
       await tester.tap(destination);
       await tester.pumpAndSettle();
       expect(reads, 1);
+      expect(controller.hasCurrentCapacityStorage, isTrue);
       await scrollReport(
         tester,
         'backup-destination-list',
@@ -838,6 +842,8 @@ void main() {
       await tester.tap(find.byTooltip('Refresh storage inventory'));
       await tester.pumpAndSettle();
       expect(reads, 2);
+      expect(controller.isInventoryFresh, isTrue);
+      expect(controller.hasCurrentCapacityStorage, isFalse);
       expect(find.text('Storage active'), findsNothing);
       await scrollReport(
         tester,

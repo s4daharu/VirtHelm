@@ -4,23 +4,28 @@ import '../core/capacity_review.dart';
 import '../core/models.dart';
 import 'components.dart';
 
-/// Snapshot-only observations; unavailable for stale or partial reads.
+/// Fresh inventory measurements, with storage included only when current.
 class CapacityReviewSection extends StatelessWidget {
   const CapacityReviewSection({
     super.key,
     required this.inventory,
     required this.storages,
+    required this.storageCurrent,
     required this.isTrusted,
   });
 
   final Inventory inventory;
   final List<StoragePool> storages;
   final bool isTrusted;
+  final bool storageCurrent;
 
   @override
   Widget build(BuildContext context) {
     final review = isTrusted
-        ? CapacityReview.evaluate(inventory: inventory, storages: storages)
+        ? CapacityReview.evaluate(
+            inventory: inventory,
+            storages: storageCurrent ? storages : const [],
+          )
         : null;
     final theme = Theme.of(context);
     return Column(
@@ -37,9 +42,15 @@ class CapacityReviewSection extends StatelessWidget {
             title: 'Current capacity unavailable',
             text:
                 'Capacity review is unavailable until a fresh, complete '
-                'foreground inventory and storage read succeeds.',
+                'foreground inventory read succeeds.',
           )
         else ...[
+          if (!storageCurrent)
+            const MessageCard(
+              key: Key('capacity-storage-unavailable'),
+              title: 'Storage not assessed',
+              text: 'No complete current storage reading.',
+            ),
           if (review.usableMeasurements == 0)
             const MessageCard(
               title: 'No usable capacity measurements',

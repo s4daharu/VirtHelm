@@ -797,10 +797,10 @@ class _OverviewTab extends StatelessWidget {
             CapacityReviewSection(
               inventory: inv,
               storages: controller.storages,
+              storageCurrent: controller.hasCurrentCapacityStorage,
               isTrusted:
                   controller.isInventoryFresh &&
                   controller.inventoryWarning == null &&
-                  controller.storageMessage == null &&
                   !controller.refreshing,
             ),
           ],

@@ -12,6 +12,7 @@ void main() {
 
   Widget display({
     required bool trusted,
+    bool storageCurrent = true,
     List<StoragePool> storages = const [],
   }) => MaterialApp(
     home: Scaffold(
@@ -20,6 +21,7 @@ void main() {
           inventory: snapshot,
           storages: storages,
           isTrusted: trusted,
+          storageCurrent: storageCurrent,
         ),
       ),
     ),
@@ -39,6 +41,32 @@ void main() {
     expect(find.textContaining('No trend, forecast'), findsOneWidget);
     expect(find.byType(ElevatedButton), findsNothing);
   });
+
+  testWidgets(
+    'missing storage does not hide current memory or show old storage',
+    (tester) async {
+      const storage = StoragePool(
+        id: 'old-storage',
+        node: 'pve1',
+        type: 'dir',
+        active: true,
+        used: 98,
+        total: 100,
+      );
+      await tester.pumpWidget(display(trusted: true, storages: [storage]));
+      expect(find.text('old-storage on pve1'), findsOneWidget);
+      await tester.pumpWidget(
+        display(trusted: true, storageCurrent: false, storages: [storage]),
+      );
+      expect(find.text('Storage not assessed'), findsOneWidget);
+      expect(find.text('Node memory'), findsOneWidget);
+      expect(find.text('old-storage on pve1'), findsNothing);
+      expect(find.text('Showing 1 elevated reading.'), findsOneWidget);
+      await tester.pumpWidget(display(trusted: true, storages: [storage]));
+      expect(find.text('Storage not assessed'), findsNothing);
+      expect(find.text('old-storage on pve1'), findsOneWidget);
+    },
+  );
 
   testWidgets('stale or incomplete input never produces apparent advice', (
     tester,
@@ -64,6 +92,7 @@ void main() {
             inventory: missing,
             storages: const [],
             isTrusted: true,
+            storageCurrent: true,
           ),
         ),
       ),
@@ -108,6 +137,7 @@ void main() {
               inventory: capped,
               storages: const [],
               isTrusted: trusted,
+              storageCurrent: true,
             ),
           ),
         ),
