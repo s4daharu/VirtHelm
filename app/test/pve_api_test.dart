@@ -869,6 +869,61 @@ void main() {
     },
   );
 
+  test(
+    'storage inventory excludes ambiguous IDs and foreign node claims',
+    () async {
+      final dio = Dio();
+      final requested = <String>[];
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final node = options.uri.pathSegments.reversed.skip(1).first;
+            requested.add(node);
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'data': node == 'pve1'
+                      ? [
+                          {'storage': 'local', 'type': 'dir'},
+                          {'storage': 'local', 'type': 'lvm'},
+                          {'storage': 'foreign', 'node': 'pve2'},
+                          {'storage': ' alias ', 'active': 1},
+                          {'storage': 'alias', 'active': 1},
+                          <Object?, Object?>{'storage': 'bad-key', 1: 'wrong'},
+                          {'storage': 'bad-key', 'active': 1},
+                          {
+                            'storage': 'same-shared',
+                            'node': 'pve1',
+                            'shared': 1,
+                          },
+                        ]
+                      : [
+                          {'storage': 'local', 'type': 'dir'},
+                          {'storage': 'same-shared', 'shared': 1},
+                        ],
+                },
+              ),
+            );
+          },
+        ),
+      );
+      final gateway = DioPveGateway(profile, credentials, http: dio);
+      addTearDown(gateway.close);
+      final result = await gateway.storageOverview(['pve2', 'pve1', 'pve2']);
+      expect(requested, ['pve2', 'pve1']);
+      expect(result.values.map((row) => (row.node, row.id)), [
+        ('pve1', 'same-shared'),
+        ('pve2', 'local'),
+        ('pve2', 'same-shared'),
+      ]);
+      expect(result.failedNodes, 0);
+      expect(result.malformedRecords, 7);
+      expect(result.complete, isFalse);
+    },
+  );
+
   test('certificate failures produce explicit fail-closed guidance', () async {
     final dio = Dio();
     dio.interceptors.add(

@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.201 scope review
+## Open acceptance after the 0.1.202 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -56,6 +56,8 @@ can now be checked in exact signed artifacts without installing them.
 [Backup reporting](229-fix-ambiguous-backup-report-identities.md) now
 omits conflicting job and guest identities even when one duplicate is
 malformed. The views remain read-only, bounded configuration evidence.
+
+[Storage inventory](245-fix-storage-inventory-identity.md) now reports partial coverage when a pool ID is ambiguous or attributed to another node.
 
 A [strict TLS loopback fixture](228-validation-strict-tls.md) isolates
 hostname and trust checks for AC-01. It does not close physical Android

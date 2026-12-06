@@ -804,29 +804,44 @@ class DioPveGateway
     var denied = 0;
     var failed = 0;
     var malformed = 0;
-    for (final node in nodes) {
+    for (final node in nodes.toSet()) {
       try {
         final raw = await _request('/nodes/${_segment(node)}/storage');
         if (raw is! List) {
           failed++;
           continue;
         }
+        final byId = <String, StoragePool>{};
+        final seen = <String>{};
         for (final entry in raw) {
-          if (entry is! Map) {
+          final rawId = entry is Map ? entry['storage'] : null;
+          final id = rawId is String ? rawId.trim() : '';
+          if (entry is! Map || id.isEmpty) {
+            malformed++;
+            continue;
+          }
+          // Claim recognizable IDs even on malformed peers; keeping one
+          // copy would make an ambiguous pool look uniquely observed.
+          if (!seen.add(id)) {
+            malformed += byId.remove(id) == null ? 1 : 2;
+            continue;
+          }
+          if (rawId != id || (entry['node'] != null && entry['node'] != node)) {
             malformed++;
             continue;
           }
           try {
-            values.add(
-              StoragePool.fromApi(Map<String, dynamic>.from(entry), node: node),
+            byId[id] = StoragePool.fromApi(
+              Map<String, dynamic>.from(entry),
+              node: node,
             );
           } on FormatException {
             malformed++;
           } on TypeError {
-            // A malformed map key must not discard other valid rows.
             malformed++;
           }
         }
+        values.addAll(byId.values);
       } on PveFailure catch (error) {
         if (error.status == 401) rethrow;
         if (error.status == 403) {
