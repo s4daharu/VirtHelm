@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -27,6 +28,57 @@ class _Vault implements CredentialVault {
   Future<void> remove(String id) async {
     values.remove(id);
   }
+}
+
+class _PausedVault extends _Vault {
+  final started = Completer<void>();
+  final resume = Completer<void>();
+  bool holdStore = false;
+
+  @override
+  Future<void> store(String id, ApiCredentials credentials) async {
+    if (holdStore) {
+      started.complete();
+      await resume.future;
+    }
+    await super.store(id, credentials);
+  }
+}
+
+class _HeldSnapshotPreferences implements SharedPreferences {
+  _HeldSnapshotPreferences(this.delegate);
+
+  final SharedPreferences delegate;
+  final started = Completer<void>();
+  final resume = Completer<void>();
+  bool holdCountsWrite = false;
+  bool rejectErasure = false;
+
+  bool _isSnapshot(String key) =>
+      key.startsWith('offline_counts_v1:') ||
+      key.startsWith('offline_inventory_v1:');
+
+  @override
+  Object? get(String key) => delegate.get(key);
+
+  @override
+  Future<bool> setBool(String key, bool value) => delegate.setBool(key, value);
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    if (holdCountsWrite && key.startsWith('offline_counts_v1:')) {
+      started.complete();
+      await resume.future;
+    }
+    return delegate.setString(key, value);
+  }
+
+  @override
+  Future<bool> remove(String key) async =>
+      rejectErasure && _isSnapshot(key) ? false : delegate.remove(key);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -383,6 +435,115 @@ void main() {
       expect(repo.offlineInventoryEnabled(profile.id), isTrue);
     },
   );
+
+  test(
+    'offline reselection hides rejected snapshots before queued erasure',
+    () async {
+      const peer = ConnectionProfile(
+        id: 'peer',
+        name: 'Peer',
+        endpoint: 'https://peer.local:8006',
+      );
+      final prefs = await SharedPreferences.getInstance();
+      final vault = _PausedVault();
+      final repo = ProfileRepository(prefs, vault);
+      final inventory = liveInventory(DateTime.now());
+      final details = OfflineInventorySnapshot.fromInventory(inventory)!;
+      final counts = OfflineOverview.fromInventory(inventory);
+      for (final saved in [profile, peer]) {
+        await repo.save(saved, credentials);
+        await repo.setOfflineOverviewEnabled(saved.id, true);
+        await repo.setOfflineInventoryEnabled(saved.id, true);
+        await repo.saveOfflineOverview(saved.id, counts);
+        await repo.saveOfflineInventory(saved.id, details);
+      }
+      final controller = AppController(
+        repository: repo,
+        gatewayFactory: (_, _) => throw StateError('No network expected'),
+      );
+      addTearDown(controller.dispose);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      await controller.activate(profile);
+      expect(controller.cachedOverview, isNotNull);
+      expect(controller.cachedInventory, isNotNull);
+
+      // An unrelated queued vault operation holds the platform write queue.
+      // Reselecting the same offline profile can still load synchronously.
+      vault.holdStore = true;
+      final held = repo.save(
+        const ConnectionProfile(
+          id: 'new',
+          name: 'New',
+          endpoint: 'https://new.local:8006',
+        ),
+        credentials,
+      );
+      await vault.started.future;
+      final erasure = repo.clearOfflineCaches(
+        profile.id,
+        scope: repo.offlineCacheScope(profile.id),
+      );
+      try {
+        expect(prefs.get('offline_counts_v1:lab'), isNotNull);
+        expect(prefs.get('offline_inventory_v1:lab'), isNotNull);
+        await controller.activate(profile);
+        expect(controller.cachedOverview, isNull);
+        expect(controller.cachedInventory, isNull);
+        expect(controller.isInventoryWriteSafe, isFalse);
+        expect(repo.readOfflineOverview(peer.id), isNotNull);
+        expect(repo.readOfflineInventory(peer.id), isNotNull);
+      } finally {
+        vault.resume.complete();
+        await held;
+        await erasure;
+      }
+      expect(prefs.get('offline_counts_v1:lab'), isNull);
+      expect(prefs.get('offline_inventory_v1:lab'), isNull);
+      await repo.saveOfflineOverview(profile.id, counts);
+      await repo.saveOfflineInventory(profile.id, details);
+      expect(repo.readOfflineOverview(profile.id), isNotNull);
+      expect(repo.readOfflineInventory(profile.id), isNotNull);
+    },
+  );
+
+  test('failed erasure stays hidden and only new snapshots recover', () async {
+    final delegate = await SharedPreferences.getInstance();
+    final prefs = _HeldSnapshotPreferences(delegate);
+    final repo = ProfileRepository(prefs, _Vault());
+    await repo.save(profile, credentials);
+    await repo.setOfflineOverviewEnabled(profile.id, true);
+    await repo.setOfflineInventoryEnabled(profile.id, true);
+    final inventory = liveInventory(DateTime.now());
+    final details = OfflineInventorySnapshot.fromInventory(inventory)!;
+    final counts = OfflineOverview.fromInventory(inventory);
+    await repo.saveOfflineInventory(profile.id, details);
+    prefs.holdCountsWrite = true;
+    final oldWrite = repo.saveOfflineOverview(profile.id, counts);
+    await prefs.started.future;
+
+    prefs.rejectErasure = true;
+    final failure = expectLater(
+      repo.clearOfflineCaches(
+        profile.id,
+        scope: repo.offlineCacheScope(profile.id),
+      ),
+      throwsStateError,
+    );
+    prefs.resume.complete();
+    await oldWrite;
+    await failure;
+    expect(delegate.get('offline_counts_v1:lab'), isNotNull);
+    expect(delegate.get('offline_inventory_v1:lab'), isNotNull);
+    expect(repo.readOfflineOverview(profile.id), isNull);
+    expect(repo.readOfflineInventory(profile.id), isNull);
+
+    prefs.holdCountsWrite = false;
+    await repo.saveOfflineOverview(profile.id, counts);
+    expect(repo.readOfflineOverview(profile.id), isNotNull);
+    expect(repo.readOfflineInventory(profile.id), isNull);
+    await repo.saveOfflineInventory(profile.id, details);
+    expect(repo.readOfflineInventory(profile.id), isNotNull);
+  });
 
   testWidgets(
     'open Home stops showing identities and then counts at their deadlines',

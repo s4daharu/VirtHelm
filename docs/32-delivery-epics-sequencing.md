@@ -102,6 +102,8 @@ ambiguous or wrong-node rows before incident and backup evidence uses them. [Loc
 
 The 200-guest benchmark now has [per-run frame summaries](203-validation-guest-frame-reports.md). No physical performance result has been recorded.
 
+[Rejected offline snapshots](262-fix-auth-loss-queued-cache-read-guard.md) stay hidden during same-profile reselection while erasure is queued.
+
 ## Dependencies and critical path
 SEC-01 -> CORE-01/05 -> CORE-02/03 -> UX-02/03/04 -> GUEST-01 -> REL staging. Ticket/MFA -> console; backup read -> backup execution -> restore; guest config read -> create/clone -> migrate; network/quorum observation -> HA/SDN changes; PDM/PBS adapter versions -> cross-site operations; relay auth/infrastructure -> remote push alerts.
 

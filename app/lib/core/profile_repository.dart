@@ -69,6 +69,9 @@ class ProfileRepository {
   static const _offlineInventoryPrefix = 'offline_inventory_v1:';
   Future<void> _writes = Future<void>.value();
   final _offlineCacheScopes = <String, Object>{};
+  // Only the matching successful erase or replacement may make a rejected
+  // cache readable again. Separate keys allow each cache to recover alone.
+  final _rejectedOfflineSnapshots = <String, Object>{};
 
   /// Memory-only marker for the currently saved endpoint and credentials.
   Object offlineCacheScope(String profileId) =>
@@ -365,14 +368,13 @@ class ProfileRepository {
       _prefs.get(_offlineEnabledKey(profileId)) == true;
 
   OfflineOverview? readOfflineOverview(String profileId, {DateTime? now}) {
-    if (!offlineOverviewEnabled(profileId) ||
+    final key = _offlineCountsKey(profileId);
+    if (_rejectedOfflineSnapshots.containsKey(key) ||
+        !offlineOverviewEnabled(profileId) ||
         !readProfiles().any((profile) => profile.id == profileId)) {
       return null;
     }
-    return _decodeOfflineOverview(
-      _prefs.get(_offlineCountsKey(profileId)),
-      now,
-    );
+    return _decodeOfflineOverview(_prefs.get(key), now);
   }
 
   static OfflineOverview? _decodeOfflineOverview(Object? raw, DateTime? now) {
@@ -416,15 +418,21 @@ class ProfileRepository {
     }
     final raw = jsonEncode(summary.toJson());
     if (raw.length > 512) return;
-    if (!await _prefs.setString(_offlineCountsKey(profileId), raw)) {
-      throw StateError('Could not save offline overview.');
-    }
+    final key = _offlineCountsKey(profileId);
+    await _replaceOfflineSnapshot(
+      key,
+      () => _prefs.setString(key, raw),
+      'Could not save offline overview.',
+    );
   });
 
-  Future<void> _clearOfflineOverview(String profileId) async {
-    if (!await _prefs.remove(_offlineCountsKey(profileId))) {
-      throw StateError('Could not clear offline overview.');
-    }
+  Future<void> _clearOfflineOverview(String profileId) {
+    final key = _offlineCountsKey(profileId);
+    return _replaceOfflineSnapshot(
+      key,
+      () => _prefs.remove(key),
+      'Could not clear offline overview.',
+    );
   }
 
   String _offlineInventoryEnabledKey(String id) =>
@@ -438,14 +446,13 @@ class ProfileRepository {
     String profileId, {
     DateTime? now,
   }) {
-    if (!offlineInventoryEnabled(profileId) ||
+    final key = _offlineInventoryKey(profileId);
+    if (_rejectedOfflineSnapshots.containsKey(key) ||
+        !offlineInventoryEnabled(profileId) ||
         !readProfiles().any((profile) => profile.id == profileId)) {
       return null;
     }
-    return _decodeOfflineInventory(
-      _prefs.get(_offlineInventoryKey(profileId)),
-      now,
-    );
+    return _decodeOfflineInventory(_prefs.get(key), now);
   }
 
   static OfflineInventorySnapshot? _decodeOfflineInventory(
@@ -530,9 +537,12 @@ class ProfileRepository {
       await _clearOfflineInventory(profileId);
       return;
     }
-    if (!await _prefs.setString(_offlineInventoryKey(profileId), raw)) {
-      throw StateError('Could not save offline inventory.');
-    }
+    final key = _offlineInventoryKey(profileId);
+    await _replaceOfflineSnapshot(
+      key,
+      () => _prefs.setString(key, raw),
+      'Could not save offline inventory.',
+    );
   });
 
   Future<void> clearOfflineInventory(
@@ -544,20 +554,45 @@ class ProfileRepository {
   });
 
   /// Both erasures occupy one queue slot, ahead of any newer observation.
-  Future<void> clearOfflineCaches(String profileId, {required Object scope}) =>
-      _mutate(() async {
-        if (!identical(_offlineCacheScopes[profileId], scope)) return;
-        try {
-          await _clearOfflineOverview(profileId);
-        } finally {
-          await _clearOfflineInventory(profileId);
-        }
-      });
-
-  Future<void> _clearOfflineInventory(String profileId) async {
-    if (!await _prefs.remove(_offlineInventoryKey(profileId))) {
-      throw StateError('Could not clear offline inventory.');
+  Future<void> clearOfflineCaches(String profileId, {required Object scope}) {
+    if (!identical(_offlineCacheScopes[profileId], scope)) {
+      return Future<void>.value();
     }
+    // A new activation can read preferences while the write queue is busy.
+    // Reject reads immediately without waiting for the serialized erasure.
+    final rejection = Object();
+    _rejectedOfflineSnapshots[_offlineCountsKey(profileId)] = rejection;
+    _rejectedOfflineSnapshots[_offlineInventoryKey(profileId)] = rejection;
+    return _mutate(() async {
+      if (!identical(_offlineCacheScopes[profileId], scope)) return;
+      try {
+        await _clearOfflineOverview(profileId);
+      } finally {
+        await _clearOfflineInventory(profileId);
+      }
+    });
+  }
+
+  Future<void> _replaceOfflineSnapshot(
+    String key,
+    Future<bool> Function() replace,
+    String failure,
+  ) async {
+    final rejection = _rejectedOfflineSnapshots[key];
+    if (!await replace()) throw StateError(failure);
+    if (rejection != null &&
+        identical(_rejectedOfflineSnapshots[key], rejection)) {
+      _rejectedOfflineSnapshots.remove(key);
+    }
+  }
+
+  Future<void> _clearOfflineInventory(String profileId) {
+    final key = _offlineInventoryKey(profileId);
+    return _replaceOfflineSnapshot(
+      key,
+      () => _prefs.remove(key),
+      'Could not clear offline inventory.',
+    );
   }
 
   List<ForegroundThresholdAlertRule> readThresholdAlertRules(String profileId) {
