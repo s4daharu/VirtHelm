@@ -692,12 +692,9 @@ class _NodePageState extends State<NodePage> {
                 id: 'open-zfs-pools',
                 title: 'ZFS pools',
                 icon: Icons.layers_outlined,
-                readScope: () => controller.zfsPoolSession(name),
-                page: (session) => ZfsPoolPage(
-                  controller: controller,
-                  session: session,
-                  node: name,
-                ),
+                readScope: () => controller.zfsPoolScope(name),
+                page: (scope) =>
+                    ZfsPoolPage(controller: controller, scope: scope),
               ),
               _inspectionTile(
                 id: 'open-ceph-inventory',

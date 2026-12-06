@@ -6096,7 +6096,7 @@ void main() {
           gateway.zfsReads.length == 1 ? status : late.future;
       final controller = await _backupScanController(gateway);
       final node = controller.inventory!.nodes.single;
-      expect(controller.zfsPoolSession('another-node'), isNull);
+      expect(controller.zfsPoolScope('another-node'), isNull);
       await tester.pumpWidget(
         MaterialApp(
           builder: (context, child) => MediaQuery(
@@ -6131,6 +6131,94 @@ void main() {
         findsOneWidget,
       );
       expect(gateway.submissions + gateway.backupSubmissions, 0);
+      controller.setForeground(false);
+    },
+  );
+
+  test('ZFS discards an old authentication reply after resume', () async {
+    final started = Completer<void>();
+    final late = Completer<ZfsPoolList>();
+    final gateway = _ZfsObservationGateway()
+      ..zfsReader = () {
+        started.complete();
+        return late.future;
+      };
+    final controller = await _backupScanController(gateway);
+    final node = controller.inventory!.nodes.single.name;
+    final scope = controller.zfsPoolScope(node)!;
+    final read = controller.inspectZfsPools(scope);
+    await started.future;
+    controller.setForeground(false);
+    expect(controller.zfsPoolScope(node), isNull);
+    controller.setForeground(true);
+    await controller.refresh();
+    expect(controller.zfsPoolScope(node), isNot(scope));
+    final result = expectLater(read, completion(isNull));
+    late.completeError(const PveFailure('Obsolete rejection', status: 401));
+    await result;
+    expect(controller.message, isNull);
+    expect(controller.isInventoryFresh, isTrue);
+    final resumed = controller.zfsPoolScope(node)!;
+    expect(gateway.zfsReads, [node]);
+
+    gateway.zfsReader = () =>
+        throw const PveFailure('Current rejection', status: 401);
+    expect(await controller.inspectZfsPools(resumed), isNull);
+    expect(controller.message, 'Current rejection');
+    expect(controller.zfsPoolScope(node), isNull);
+    expect(gateway.zfsReads, [node, node]);
+  });
+
+  testWidgets(
+    'ZFS clears displayed pools on background and requires reopening',
+    (tester) async {
+      final status = ZfsPoolList.fromRows([
+        {'name': 'foreground-pool', 'health': 'ONLINE'},
+      ]);
+      final gateway = _ZfsObservationGateway()..zfsReader = () => status;
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.single;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _selectNodeInspector(tester, 'open-zfs-pools');
+      expect(find.text('foreground-pool'), findsOneWidget);
+
+      controller.setForeground(false);
+      await tester.pumpAndSettle();
+      expect(find.text('foreground-pool'), findsNothing);
+      expect(find.text('Node: ${node.name}'), findsNothing);
+      expect(
+        find.textContaining('This node is no longer current'),
+        findsOneWidget,
+      );
+
+      controller.setForeground(true);
+      await tester.pumpAndSettle();
+      expect(find.text('foreground-pool'), findsNothing);
+      final reload = tester.widget<IconButton>(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is IconButton && widget.tooltip == 'Reload ZFS pools',
+        ),
+      );
+      expect(reload.onPressed, isNull);
+      expect(gateway.zfsReads, [node.name]);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await _selectNodeInspector(tester, 'open-zfs-pools');
+      expect(find.text('foreground-pool'), findsOneWidget);
+      expect(gateway.zfsReads, [node.name, node.name]);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      expect(tester.takeException(), isNull);
       controller.setForeground(false);
     },
   );

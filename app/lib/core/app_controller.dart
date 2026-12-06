@@ -975,7 +975,7 @@ class AppController extends ChangeNotifier {
         read: () => (_gateway as NodeVersionsGateway).nodeVersions(scope.node),
       );
 
-  ReadConnectionSession? zfsPoolSession(String node) => _nodeReadSession(
+  NodeObservationScope? zfsPoolScope(String node) => _nodeObservationScope(
     node,
     supported: _gateway is ZfsPoolGateway && ZfsPoolList.isNodeName(node),
   );
@@ -1000,26 +1000,12 @@ class AppController extends ChangeNotifier {
         : null;
   }
 
-  Future<ZfsPoolList?> inspectZfsPools(
-    ReadConnectionSession session,
-    String node,
-  ) async {
-    final gateway = _gateway;
-    if (gateway is! ZfsPoolGateway || zfsPoolSession(node) != session) {
-      return null;
-    }
-    try {
-      final result = await (gateway as ZfsPoolGateway).zfsPools(node);
-      return zfsPoolSession(node) == session ? result : null;
-    } on PveFailure catch (error) {
-      if (zfsPoolSession(node) != session) return null;
-      if (error.status == 401) {
-        await _recordAuthenticatedReadLoss(session.generation, error.message);
-        return null;
-      }
-      rethrow;
-    }
-  }
+  Future<ZfsPoolList?> inspectZfsPools(NodeObservationScope scope) =>
+      _inspectNodeObservation(
+        scope,
+        currentScope: zfsPoolScope,
+        read: () => (_gateway as ZfsPoolGateway).zfsPools(scope.node),
+      );
 
   ConnectionAuditTargets connectionAuditTargets(
     ConnectionAuditSession session,

@@ -8,16 +8,10 @@ import '../core/models.dart';
 import 'components.dart';
 
 class ZfsPoolPage extends StatefulWidget {
-  const ZfsPoolPage({
-    super.key,
-    required this.controller,
-    required this.session,
-    required this.node,
-  });
+  const ZfsPoolPage({super.key, required this.controller, required this.scope});
 
   final AppController controller;
-  final ReadConnectionSession session;
-  final String node;
+  final NodeObservationScope scope;
 
   @override
   State<ZfsPoolPage> createState() => _ZfsPoolPageState();
@@ -31,22 +25,22 @@ class _ZfsPoolPageState extends State<ZfsPoolPage> {
 
   bool get _current =>
       !_expired &&
-      widget.controller.zfsPoolSession(widget.node) == widget.session;
+      widget.controller.zfsPoolScope(widget.scope.node) == widget.scope;
 
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_checkSession);
+    widget.controller.addListener(_checkScope);
     unawaited(_read());
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_checkSession);
+    widget.controller.removeListener(_checkScope);
     super.dispose();
   }
 
-  void _checkSession() {
+  void _checkScope() {
     if (_current || _expired) return;
     setState(() {
       _expired = true;
@@ -66,10 +60,7 @@ class _ZfsPoolPageState extends State<ZfsPoolPage> {
     ZfsPoolList? response;
     String? message;
     try {
-      response = await widget.controller.inspectZfsPools(
-        widget.session,
-        widget.node,
-      );
+      response = await widget.controller.inspectZfsPools(widget.scope);
     } on PveFailure catch (error) {
       message = error.status == 403
           ? 'This token cannot read ZFS pools. Proxmox checks Sys.Audit on /.'
@@ -119,7 +110,7 @@ class _ZfsPoolPageState extends State<ZfsPoolPage> {
                         trailing: 'READ ONLY',
                       ),
                       const SizedBox(height: 8),
-                      if (_current) Text('Node: ${widget.node}'),
+                      if (_current) Text('Node: ${widget.scope.node}'),
                       const Text(
                         'Raw pool capacity is not the space available to a dataset or a backup.',
                       ),
