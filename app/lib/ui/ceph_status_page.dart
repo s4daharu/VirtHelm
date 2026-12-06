@@ -15,7 +15,7 @@ class CephStatusPage extends StatefulWidget {
   });
 
   final AppController controller;
-  final ReadConnectionSession session;
+  final ClusterObservationSession session;
 
   @override
   State<CephStatusPage> createState() => _CephStatusPageState();

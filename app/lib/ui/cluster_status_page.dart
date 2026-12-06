@@ -18,7 +18,7 @@ class ClusterStatusPage extends StatefulWidget {
   });
 
   final AppController controller;
-  final ReadConnectionSession session;
+  final ClusterObservationSession session;
 
   @override
   State<ClusterStatusPage> createState() => _ClusterStatusPageState();

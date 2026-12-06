@@ -31,6 +31,7 @@ import 'package:virthelm/core/sdn_inventory.dart';
 import 'package:virthelm/core/storage_content.dart';
 import 'package:virthelm/core/zfs_pools.dart';
 import 'package:virthelm/ui/node_page.dart';
+import 'package:virthelm/ui/cluster_status_page.dart';
 import 'package:virthelm/ui/connections_page.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/shell.dart';
@@ -4690,6 +4691,80 @@ void main() {
       expect(find.text('Server reports no quorum'), findsNothing);
       expect(find.textContaining('Reopen Cluster status'), findsOneWidget);
       expect(gateway.submissions + gateway.backupSubmissions, 0);
+      controller.setForeground(false);
+    },
+  );
+
+  testWidgets('cluster status clears on background and must be reopened', (
+    tester,
+  ) async {
+    final gateway = _ClusterObservationGateway()
+      ..statusReader = () => ClusterStatusObservation.fromRows([
+        {'type': 'cluster', 'id': 'cluster', 'quorate': 0, 'nodes': 1},
+      ]);
+    final controller = await _backupScanController(gateway);
+    final scope = controller.clusterStatusSession!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ClusterStatusPage(controller: controller, session: scope),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Server reports no quorum'), findsOneWidget);
+    expect(gateway.reads, 1);
+
+    controller.setForeground(false);
+    await tester.pump();
+    expect(find.text('Server reports no quorum'), findsNothing);
+    controller.setForeground(true);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Reopen Cluster status'), findsOneWidget);
+    final reload = tester.widget<IconButton>(
+      find.widgetWithIcon(IconButton, Icons.refresh_rounded),
+    );
+    expect(reload.onPressed, isNull);
+    expect(gateway.reads, 1);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ClusterStatusPage(
+          key: const Key('reopened'),
+          controller: controller,
+          session: controller.clusterStatusSession!,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Server reports no quorum'), findsOneWidget);
+    expect(gateway.reads, 2);
+    controller.setForeground(false);
+  });
+
+  test(
+    'late cluster-menu authentication failure cannot reject a resumed scope',
+    () async {
+      final late = Completer<CephStatusObservation>();
+      final gateway = _CephObservationGateway()..cephReader = () => late.future;
+      final controller = await _backupScanController(gateway);
+      final old = controller.cephStatusSession!;
+      final pending = controller.inspectCephStatus(old);
+      expect(gateway.cephReads, 1);
+      controller.setForeground(false);
+      controller.setForeground(true);
+      final resumed = controller.cephStatusSession;
+      late.completeError(
+        const PveFailure('Obsolete fixture denial', status: 401),
+      );
+      expect(await pending, isNull);
+      expect(resumed, isNotNull);
+      expect(controller.cephStatusSession, resumed);
+      expect(await controller.inspectCephStatus(old), isNull);
+      expect(gateway.cephReads, 1);
+      gateway.cephReader = () =>
+          throw const PveFailure('Current fixture denial', status: 401);
+      expect(await controller.inspectCephStatus(resumed!), isNull);
+      expect(controller.cephStatusSession, isNull);
+      expect(gateway.cephReads, 2);
       controller.setForeground(false);
     },
   );

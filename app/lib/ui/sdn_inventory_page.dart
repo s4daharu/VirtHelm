@@ -18,7 +18,7 @@ class SdnInventoryPage extends StatefulWidget {
   });
 
   final AppController controller;
-  final ReadConnectionSession session;
+  final ClusterObservationSession session;
   final SdnViewMode mode;
 
   @override

@@ -19,7 +19,7 @@ class NodeMaintenancePage extends StatefulWidget {
   });
 
   final AppController controller;
-  final ReadConnectionSession session;
+  final ClusterObservationSession session;
   final String node;
 
   @override

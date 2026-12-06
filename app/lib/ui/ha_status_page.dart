@@ -15,7 +15,7 @@ class HaStatusPage extends StatefulWidget {
   });
 
   final AppController controller;
-  final ReadConnectionSession session;
+  final ClusterObservationSession session;
 
   @override
   State<HaStatusPage> createState() => _HaStatusPageState();

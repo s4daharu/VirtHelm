@@ -51,6 +51,11 @@ typedef ReadConnectionSession = ({
   Object configuration,
 });
 
+typedef ClusterObservationSession = ({
+  ReadConnectionSession connection,
+  int foregroundEpoch,
+});
+
 typedef ConnectionAuditSession = ReadConnectionSession;
 
 typedef _InventoryObservation = ({
@@ -667,11 +672,19 @@ class AppController extends ChangeNotifier {
   ConnectionAuditSession? get connectionAuditSession =>
       _gateway is PathPermissionGateway ? _validatedReadSession : null;
 
-  ReadConnectionSession? get clusterStatusSession =>
-      _gateway is ClusterStatusGateway ? _validatedReadSession : null;
+  ClusterObservationSession? get _clusterObservationSession {
+    if (!_foreground) return null;
+    final connection = _validatedReadSession;
+    return connection == null
+        ? null
+        : (connection: connection, foregroundEpoch: _foregroundEpoch);
+  }
+
+  ClusterObservationSession? get clusterStatusSession =>
+      _gateway is ClusterStatusGateway ? _clusterObservationSession : null;
 
   Future<ClusterStatusObservation?> inspectClusterStatus(
-    ReadConnectionSession session,
+    ClusterObservationSession session,
   ) async {
     final gateway = _gateway;
     if (gateway is! ClusterStatusGateway || clusterStatusSession != session) {
@@ -683,18 +696,21 @@ class AppController extends ChangeNotifier {
     } on PveFailure catch (error) {
       if (clusterStatusSession != session) return null;
       if (error.status == 401) {
-        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        await _recordAuthenticatedReadLoss(
+          session.connection.generation,
+          error.message,
+        );
         return null;
       }
       rethrow;
     }
   }
 
-  ReadConnectionSession? get haStatusSession =>
-      _gateway is HaStatusGateway ? _validatedReadSession : null;
+  ClusterObservationSession? get haStatusSession =>
+      _gateway is HaStatusGateway ? _clusterObservationSession : null;
 
   Future<HaStatusObservation?> inspectHaStatus(
-    ReadConnectionSession session,
+    ClusterObservationSession session,
   ) async {
     final gateway = _gateway;
     if (gateway is! HaStatusGateway || haStatusSession != session) {
@@ -706,18 +722,21 @@ class AppController extends ChangeNotifier {
     } on PveFailure catch (error) {
       if (haStatusSession != session) return null;
       if (error.status == 401) {
-        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        await _recordAuthenticatedReadLoss(
+          session.connection.generation,
+          error.message,
+        );
         return null;
       }
       rethrow;
     }
   }
 
-  ReadConnectionSession? get cephStatusSession =>
-      _gateway is CephStatusGateway ? _validatedReadSession : null;
+  ClusterObservationSession? get cephStatusSession =>
+      _gateway is CephStatusGateway ? _clusterObservationSession : null;
 
   Future<CephStatusObservation?> inspectCephStatus(
-    ReadConnectionSession session,
+    ClusterObservationSession session,
   ) async {
     final gateway = _gateway;
     if (gateway is! CephStatusGateway || cephStatusSession != session) {
@@ -729,18 +748,21 @@ class AppController extends ChangeNotifier {
     } on PveFailure catch (error) {
       if (cephStatusSession != session) return null;
       if (error.status == 401) {
-        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        await _recordAuthenticatedReadLoss(
+          session.connection.generation,
+          error.message,
+        );
         return null;
       }
       rethrow;
     }
   }
 
-  ReadConnectionSession? get sdnInventorySession =>
-      _gateway is SdnInventoryGateway ? _validatedReadSession : null;
+  ClusterObservationSession? get sdnInventorySession =>
+      _gateway is SdnInventoryGateway ? _clusterObservationSession : null;
 
   Future<SdnInventoryList?> inspectSdnInventoryList(
-    ReadConnectionSession session,
+    ClusterObservationSession session,
     SdnListKind kind, {
     SdnViewMode mode = SdnViewMode.running,
   }) async {
@@ -757,15 +779,18 @@ class AppController extends ChangeNotifier {
     } on PveFailure catch (error) {
       if (sdnInventorySession != session) return null;
       if (error.status == 401) {
-        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        await _recordAuthenticatedReadLoss(
+          session.connection.generation,
+          error.message,
+        );
         return null;
       }
       rethrow;
     }
   }
 
-  ReadConnectionSession? maintenanceReviewSession(String node) {
-    final session = _validatedReadSession;
+  ClusterObservationSession? maintenanceReviewSession(String node) {
+    final session = _clusterObservationSession;
     final snapshot = inventory;
     if (session == null ||
         snapshot == null ||
@@ -784,7 +809,7 @@ class AppController extends ChangeNotifier {
   }
 
   ({int running, int stopped, int other, DateTime observedAt})?
-  maintenanceWorkloads(ReadConnectionSession session, String node) {
+  maintenanceWorkloads(ClusterObservationSession session, String node) {
     if (maintenanceReviewSession(node) != session) return null;
     final snapshot = inventory!;
     var running = 0;
