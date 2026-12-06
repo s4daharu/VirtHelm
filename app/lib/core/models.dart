@@ -419,6 +419,7 @@ class ReadCollection<T> {
     this.permissionDeniedNodes = 0,
     this.failedNodes = 0,
     this.malformedRecords = 0,
+    this.omittedRecords = 0,
   }) : values = List.unmodifiable(values);
 
   final List<T> values;
@@ -426,8 +427,14 @@ class ReadCollection<T> {
   final int failedNodes;
   final int malformedRecords;
 
+  /// Records known to be outside a local retention or processing limit.
+  final int omittedRecords;
+
   bool get complete =>
-      permissionDeniedNodes == 0 && failedNodes == 0 && malformedRecords == 0;
+      permissionDeniedNodes == 0 &&
+      failedNodes == 0 &&
+      malformedRecords == 0 &&
+      omittedRecords == 0;
 }
 
 class StoragePool {

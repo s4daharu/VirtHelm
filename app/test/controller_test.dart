@@ -1869,6 +1869,30 @@ void main() {
       expect(ctl.serverTaskMessage, contains('denied access'));
 
       gateway.recentTaskResult = ReadCollection(
+        values: const [
+          RecentServerTask(
+            upid: 'UPID:pve1:1:2:4:qmstart:102:user@pve:',
+            node: 'pve1',
+            operation: 'qmstart',
+            resourceId: '102',
+            status: 'stopped',
+            exitStatus: 'OK',
+          ),
+        ],
+        omittedRecords: 1,
+      );
+      await ctl.refresh();
+      expect(ctl.serverTasks.single.resourceId, '102');
+      expect(
+        ctl.incidents.map((incident) => incident.title),
+        contains('Task failed: Start VM • 101'),
+      );
+      expect(
+        ctl.serverTaskMessage,
+        contains('1 record(s) beyond local limits'),
+      );
+
+      gateway.recentTaskResult = ReadCollection(
         values: const <RecentServerTask>[],
       );
       await ctl.refresh();

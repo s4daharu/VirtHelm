@@ -758,7 +758,8 @@ void main() {
       final result = await gateway.recentTasks(['pve1', 'pve1']);
       expect(result.values.single.upid, neighbor);
       expect(result.values.single.stateLabel, 'running');
-      expect(result.malformedRecords, 20);
+      expect(result.malformedRecords, 19);
+      expect(result.omittedRecords, 1);
       expect(result.complete, isFalse);
       expect(requests.single.method, 'GET');
       expect(requests.single.uri.path, '/api2/json/nodes/pve1/tasks');
@@ -768,6 +769,54 @@ void main() {
       });
     },
   );
+
+  test('combined task limit reports known omissions, with stable ties', () async {
+    final dio = Dio();
+    final requests = <String>[];
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          final node = options.uri.pathSegments.reversed.skip(1).first;
+          requests.add(node);
+          final count = node == 'pve4' ? 1 : 20;
+          handler.resolve(
+            Response<dynamic>(
+              requestOptions: options,
+              statusCode: 200,
+              data: {
+                'data': [
+                  for (var index = count - 1; index >= 0; index--)
+                    {
+                      'upid':
+                          'UPID:$node:1:2:${index.toRadixString(16)}:vzdump:100:user@pve:',
+                      'status': 'OK',
+                      'starttime': 1700000000,
+                    },
+                ],
+              },
+            ),
+          );
+        },
+      ),
+    );
+    final gateway = DioPveGateway(profile, credentials, http: dio);
+    addTearDown(gateway.close);
+
+    final exact = await gateway.recentTasks(['pve3', 'pve1', 'pve2']);
+    expect(exact.values, hasLength(60));
+    expect(exact.complete, isTrue);
+    expect(exact.omittedRecords, 0);
+
+    final capped = await gateway.recentTasks(['pve4', 'pve2', 'pve1', 'pve3']);
+    expect(requests, ['pve3', 'pve1', 'pve2', 'pve4', 'pve2', 'pve1', 'pve3']);
+    expect(
+      capped.values.map((task) => task.upid),
+      exact.values.map((task) => task.upid),
+    );
+    expect(capped.omittedRecords, 1);
+    expect(capped.malformedRecords, 0);
+    expect(capped.complete, isFalse);
+  });
 
   test(
     'storage overview keeps successful nodes when another node is forbidden',

@@ -3791,6 +3791,9 @@ class AppController extends ChangeNotifier {
     if (result.malformedRecords > 0) {
       details.add('${result.malformedRecords} malformed record(s) ignored');
     }
+    if (result.omittedRecords > 0) {
+      details.add('${result.omittedRecords} record(s) beyond local limits');
+    }
     final detail = details.join(', ');
     return result.values.isEmpty
         ? 'Could not load $label ($detail).'

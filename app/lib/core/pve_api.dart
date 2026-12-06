@@ -853,11 +853,13 @@ class DioPveGateway
     List<String> nodes,
   ) async {
     const perNodeLimit = 20;
+    const combinedLimit = 60;
     final byIdentity = <TaskIdentity, RecentServerTask>{};
     final seen = <TaskIdentity>{};
     var denied = 0;
     var failed = 0;
     var malformed = 0;
+    var omitted = 0;
     for (final node in nodes.toSet()) {
       try {
         final raw = await _request(
@@ -868,7 +870,7 @@ class DioPveGateway
           failed++;
           continue;
         }
-        if (raw.length > perNodeLimit) malformed += raw.length - perNodeLimit;
+        if (raw.length > perNodeLimit) omitted += raw.length - perNodeLimit;
         for (final entry in raw.take(perNodeLimit)) {
           final upid = entry is Map ? entry['upid'] : null;
           final id = upid is String ? taskIdentity(node, upid) : null;
@@ -909,13 +911,20 @@ class DioPveGateway
       ..sort((a, b) {
         final left = a.startedAt?.millisecondsSinceEpoch ?? 0;
         final right = b.startedAt?.millisecondsSinceEpoch ?? 0;
-        return right.compareTo(left);
+        final byTime = right.compareTo(left);
+        if (byTime != 0) return byTime;
+        final byNode = a.node.compareTo(b.node);
+        return byNode != 0 ? byNode : a.upid.compareTo(b.upid);
       });
+    if (values.length > combinedLimit) {
+      omitted += values.length - combinedLimit;
+    }
     return ReadCollection(
-      values: values.take(60).toList(growable: false),
+      values: values.take(combinedLimit).toList(growable: false),
       permissionDeniedNodes: denied,
       failedNodes: failed,
       malformedRecords: malformed,
+      omittedRecords: omitted,
     );
   }
 
