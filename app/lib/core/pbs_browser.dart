@@ -242,6 +242,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
       ], query: _namespaceQuery(namespace)),
       (row) => _matchesNamespace(row, namespace) ? _group(row) : null,
       (group) => (group.type, group.id),
+      onDuplicate: (group) => (type: group.type, id: group.id, count: null),
     );
   }
 
@@ -255,8 +256,6 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
     if (!_backupTypes.contains(group.type) || _safeId(group.id, 128) == null) {
       throw const PbsFailure(PbsFailureKind.invalid);
     }
-    final seenTimes = <DateTime>{};
-    final duplicateTimes = <DateTime>{};
     final result = _rows(
       await _get(
         ['admin', 'datastore', _validatedStore(datastore), 'snapshots'],
@@ -278,7 +277,6 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
           time * 1000,
           isUtc: true,
         );
-        if (!seenTimes.add(timestamp)) duplicateTimes.add(timestamp);
         final protected = row['protected'];
         return (
           time: timestamp,
@@ -288,21 +286,16 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
         );
       },
       (snapshot) => snapshot.time,
+      onDuplicate: (snapshot) => (
+        time: snapshot.time,
+        protected: null,
+        verification: PbsVerification.unrecognized,
+        reportedSizeBytes: null,
+      ),
     );
     return PbsRows(
       items: List.unmodifiable(
-        [
-          for (final snapshot in result.items)
-            if (duplicateTimes.contains(snapshot.time))
-              (
-                time: snapshot.time,
-                protected: null,
-                verification: PbsVerification.unrecognized,
-                reportedSizeBytes: null,
-              )
-            else
-              snapshot,
-        ]..sort((a, b) => b.time.compareTo(a.time)),
+        result.items.toList()..sort((a, b) => b.time.compareTo(a.time)),
       ),
       malformed: result.malformed,
       truncated: result.truncated,
@@ -452,22 +445,28 @@ PbsGroup? _group(Map row) {
 PbsRows<T> _rows<T>(
   Object? data,
   T? Function(Map row) parse,
-  Object Function(T) key,
-) {
+  Object Function(T) key, {
+  T Function(T)? onDuplicate,
+}) {
   if (data is! List) throw const PbsFailure(PbsFailureKind.invalid);
-  final values = <T>[];
-  final seen = <Object>{};
+  final values = <Object, T>{};
   var malformed = 0;
   for (final entry in data.take(pbsMaxVisibleRows)) {
     final value = entry is Map ? parse(entry) : null;
-    if (value == null || !seen.add(key(value))) {
+    if (value == null) {
       malformed++;
       continue;
     }
-    values.add(value);
+    final id = key(value);
+    if (values.containsKey(id)) {
+      malformed++;
+      if (onDuplicate != null) values[id] = onDuplicate(value);
+    } else {
+      values[id] = value;
+    }
   }
   return PbsRows(
-    items: List.unmodifiable(values),
+    items: List.unmodifiable(values.values),
     malformed: malformed,
     truncated: data.length > pbsMaxVisibleRows,
   );

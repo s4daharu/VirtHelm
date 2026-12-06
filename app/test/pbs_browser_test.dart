@@ -212,6 +212,63 @@ void main() {
   );
 
   test(
+    'duplicate PBS groups keep identity but lose the reported count',
+    () async {
+      Map<String, Object?> group(
+        String type,
+        Object? count, {
+        String ns = 'lab',
+      }) => {
+        'backup-type': type,
+        'backup-id': '101',
+        'backup-count': count,
+        'ns': ns,
+      };
+      var reverse = false;
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/groups' => _response([
+            group('ct', reverse ? null : 10),
+            group('vm', 2),
+            group('ct', reverse ? 10 : null),
+            group('ct', 1),
+            group('vm', 99, ns: 'elsewhere'),
+          ]),
+          '/api2/json/admin/datastore/vault/snapshots' => _response([]),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await browser.open();
+      for (final order in [false, true]) {
+        reverse = order;
+        final rows = await browser.groups('vault', 'lab');
+        expect(rows.items, [
+          (type: 'ct', id: '101', count: null),
+          (type: 'vm', id: '101', count: 2),
+        ]);
+        expect(rows.malformed, 3);
+        expect(rows.truncated, isFalse);
+        await browser.snapshots('vault', 'lab', rows.items.first);
+        expect(adapter.requests.last.uri.queryParameters, {
+          'ns': 'lab',
+          'backup-type': 'ct',
+          'backup-id': '101',
+        });
+      }
+      expect(
+        adapter.requests.every((request) => request.method == 'GET'),
+        isTrue,
+      );
+    },
+  );
+
+  test(
     'uses an unauthenticated version probe and four exact GET paths',
     () async {
       final adapter = _Adapter(
