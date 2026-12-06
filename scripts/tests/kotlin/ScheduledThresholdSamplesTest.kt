@@ -74,17 +74,46 @@ fun main() {
     }
     check(pve1Pools.claim("other", null) == "other")
 
+    fun ScheduledGuestCpuSamples.sample(
+        vmid: Any? = 101, kind: Any? = "qemu", node: Any? = "pve1",
+        id: Any? = null, cpu: Any? = 0.9, status: Any? = "running",
+    ) = observe(kind, node, vmid, id, status, null, cpu)
+
     val inventory = ScheduledGuestCpuSamples()
-    inventory.observe(101, "qemu:pve1:101", 0.9)
-    inventory.observe(102, "qemu:pve1:102", 0.2)
-    inventory.observe(101, "lxc:pve2:101", null)
-    inventory.observe(101, "qemu:pve3:101", 0.2)
+    inventory.sample(id = "qemu/101")
+    inventory.sample(vmid = 102, cpu = 0.2)
+    inventory.sample(kind = "lxc", node = "pve2", cpu = null)
+    inventory.sample(node = "pve3", cpu = 0.2)
     check(inventory.snapshot() == mapOf("qemu:pve1:102" to 0.2))
 
     val duplicateFirstUnusable = ScheduledGuestCpuSamples()
-    duplicateFirstUnusable.observe(101, "qemu:pve1:101", null)
-    duplicateFirstUnusable.observe(101, "qemu:pve1:101", 0.9)
-    check(duplicateFirstUnusable.snapshot().isEmpty())
+    duplicateFirstUnusable.sample(status = "stopped")
+    duplicateFirstUnusable.sample()
+    check(duplicateFirstUnusable.snapshot()?.isEmpty() == true)
+
+    // An inconsistent row must not vanish and make a conflicting sample unique.
+    for (badSample in listOf<ScheduledGuestCpuSamples.() -> Unit>(
+        { sample(node = null) }, { sample(node = " pve1") },
+        { sample(node = "..") }, { sample(node = 1) },
+        { sample(vmid = "101") }, { sample(vmid = 101.5) },
+        { sample(vmid = Double.NaN) }, { sample(vmid = 2147483648L) },
+        { sample(id = "qemu/102") }, { sample(id = "lxc/101") },
+        { sample(id = 101) }, { sample(kind = "QEMU") },
+    )) {
+        val invalidFirst = ScheduledGuestCpuSamples()
+        invalidFirst.badSample()
+        invalidFirst.sample(id = "qemu/101")
+        check(invalidFirst.snapshot() == null)
+        val invalidLast = ScheduledGuestCpuSamples()
+        invalidLast.sample()
+        invalidLast.badSample()
+        check(invalidLast.snapshot() == null)
+    }
+
+    val independentMetrics = ScheduledGuestCpuSamples()
+    independentMetrics.sample(cpu = "0.9")
+    independentMetrics.sample(vmid = 102, kind = "lxc", id = "lxc/102")
+    check(independentMetrics.snapshot() == mapOf("lxc:pve1:102" to 0.9))
     checkScheduledThresholdProgress()
     println("Scheduled threshold sample and progress fixtures passed")
 }

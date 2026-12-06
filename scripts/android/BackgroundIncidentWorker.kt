@@ -1944,29 +1944,19 @@ internal object BackgroundCheckCoordinator {
             }
             val guestCpuSamples = ScheduledGuestCpuSamples()
             for (index in 0 until data.length()) {
-                val item = data.optJSONObject(index) ?: continue
-                val kind = item.optString("type").trim().lowercase()
-                if (kind != "qemu" && kind != "lxc") continue
-                val nodeName = item.optString("node").trim()
-                val vmid = positiveInt(item.opt("vmid")) ?: continue
-                val identityUsable =
-                    nodeName.isNotEmpty() &&
-                        nodeName.length <= 120 &&
-                        !nodeName.any { it.code < 0x20 || it.code == 0x7f }
-                if (!identityUsable) continue
-                val identity = "${kind}:${nodeName}:${vmid}"
+                val item = data.optJSONObject(index)
+                    ?: return GuestCpuReadResult("guest_cpu_incomplete", false)
                 guestCpuSamples.observe(
-                    vmid,
-                    identity,
-                    ScheduledThresholdSamples.guestCpu(
-                        item.optString("status"), item.opt("template"), item.opt("cpu"),
-                    ),
+                    item.opt("type"), item.opt("node"), item.opt("vmid"), item.opt("id"),
+                    item.opt("status"), item.opt("template"), item.opt("cpu"),
                 )
             }
+            val cpuByGuest = guestCpuSamples.snapshot()
+                ?: return GuestCpuReadResult("guest_cpu_incomplete", false)
             return GuestCpuReadResult(
                 outcome = "healthy",
                 complete = true,
-                cpuByGuest = guestCpuSamples.snapshot(),
+                cpuByGuest = cpuByGuest,
             )
         } finally {
             connection.disconnect()
@@ -2043,20 +2033,6 @@ internal object BackgroundCheckCoordinator {
             complete = true,
             usageByStorage = usageByStorage.toMap(),
         )
-    }
-
-    private fun positiveInt(value: Any?): Int? {
-        val number = value as? Number ?: return null
-        val numeric = number.toDouble()
-        if (
-            !numeric.isFinite() ||
-            numeric <= 0.0 ||
-            numeric > Int.MAX_VALUE.toDouble() ||
-            numeric % 1.0 != 0.0
-        ) {
-            return null
-        }
-        return numeric.toInt()
     }
 
     private fun readNodeState(

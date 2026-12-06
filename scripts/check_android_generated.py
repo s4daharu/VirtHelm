@@ -80,13 +80,13 @@ if worker_template.is_file():
         encoding='utf-8'
     )
     assert 'val samples = ScheduledNodeStateSamples()' in worker_text
-    assert samples_text.count('ScheduledThresholdSamples.nodeCpu(') == 1
-    for method in ('guestCpu', 'storageUsage'):
-        assert worker_text.count(f'ScheduledThresholdSamples.{method}(') == 1
+    for method in ('nodeCpu', 'guestCpu'):
+        assert samples_text.count(f'ScheduledThresholdSamples.{method}(') == 1
+    assert worker_text.count('ScheduledThresholdSamples.storageUsage(') == 1
     assert worker_text.count('ScheduledThresholdProgress.advance(') == 3
     assert worker_text.count('ScheduledThresholdProgress.restore(') == 1
     assert 'val guestCpuSamples = ScheduledGuestCpuSamples()' in worker_text
-    assert 'cpuByGuest = guestCpuSamples.snapshot()' in worker_text
+    assert 'val cpuByGuest = guestCpuSamples.snapshot()' in worker_text
     for mutation in ('configure', 'syncThresholdRules', 'disable'):
         assert f'@Synchronized\n    fun {mutation}(' in worker_text
     scheduled_run = worker_text.split('fun runPeriodicCheck(', 1)[1].split(

@@ -584,12 +584,12 @@ worker = files['scripts/android/BackgroundIncidentWorker.kt']
 sample_policy = files['scripts/android/ScheduledThresholdSamples.kt']
 for method in ('nodeCpu', 'guestCpu', 'storageUsage'):
     assert f'fun {method}(' in sample_policy
-    consumer = sample_policy if method == 'nodeCpu' else worker
+    consumer = sample_policy if method in ('nodeCpu', 'guestCpu') else worker
     assert consumer.count(f'ScheduledThresholdSamples.{method}(') == 1
 assert worker.count('ScheduledThresholdProgress.advance(') == 3
 assert worker.count('ScheduledThresholdProgress.restore(') == 1
 assert 'val guestCpuSamples = ScheduledGuestCpuSamples()' in worker
-assert 'cpuByGuest = guestCpuSamples.snapshot()' in worker
+assert 'val cpuByGuest = guestCpuSamples.snapshot()' in worker
 assert 'PeriodicWorkRequest.Builder' in worker
 assert 'NetworkType.CONNECTED' in worker
 assert 'MIN_BACKGROUND_INTERVAL_MINUTES = 15' in worker

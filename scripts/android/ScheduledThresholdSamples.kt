@@ -97,17 +97,46 @@ internal class ScheduledGuestCpuSamples {
     private val seenVmids = mutableMapOf<Int, String>()
     private val readings = mutableMapOf<String, Double>()
 
-    fun observe(vmid: Int, identity: String, sample: Double?) {
+    private var invalid = false
+
+    fun observe(
+        kind: Any?, rawNode: Any?, rawVmid: Any?, id: Any?,
+        status: Any?, template: Any?, cpu: Any?,
+    ) {
+        if (invalid) return
+        val node = rawNode as? String
+        val numeric = (rawVmid as? Number)?.toDouble()
+        if (
+            (kind != "qemu" && kind != "lxc") ||
+            node == null || !safeName.matches(node) || node == "." || node == ".." ||
+            numeric == null || !numeric.isFinite() ||
+            numeric !in 1.0..Int.MAX_VALUE.toDouble() || numeric % 1.0 != 0.0
+        ) {
+            invalid = true
+            return
+        }
+        val vmid = numeric.toInt()
+        if (id != null && id != "$kind/$vmid") {
+            invalid = true
+            return
+        }
+        val identity = "$kind:$node:$vmid"
         val previous = seenVmids.put(vmid, identity)
         if (previous != null) {
             // The VMID is ambiguous even if the second row has no CPU sample.
             readings.remove(previous)
-        } else if (sample != null) {
-            readings[identity] = sample
+        } else if (status is String) {
+            ScheduledThresholdSamples.guestCpu(status, template, cpu)?.let {
+                readings[identity] = it
+            }
         }
     }
 
-    fun snapshot(): Map<String, Double> = readings.toMap()
+    fun snapshot(): Map<String, Double>? = if (invalid) null else readings.toMap()
+
+    private companion object {
+        val safeName = Regex("^[A-Za-z0-9._-]{1,128}$")
+    }
 }
 
 internal data class ThresholdRuleRuntimeState(
