@@ -2654,6 +2654,7 @@ class AppController extends ChangeNotifier {
       );
       profiles = repository.readProfiles();
       unawaited(repository.pruneOfflineCaches(_inventoryClock));
+      unawaited(repository.removeLegacyTaskIncidentDetails());
       final selected = repository.activeId;
       if (selected != null) {
         final matches = profiles.where((profile) => profile.id == selected);

@@ -714,6 +714,31 @@ class ProfileRepository {
     }
   }
 
+  /// Best-effort upgrade of the old raw task details, across all profiles.
+  /// Runs in the same queue as history writes and connection deletions.
+  Future<void> removeLegacyTaskIncidentDetails() async {
+    try {
+      await _mutate(() async {
+        final root = _readIncidentHistoryRoot();
+        var changed = false;
+        for (final entries in root.values.whereType<List<dynamic>>()) {
+          for (final entry in entries.whereType<Map<String, dynamic>>()) {
+            if (entry['source'] == 'task' &&
+                entry['detail'] != savedTaskIncidentDetail) {
+              entry['detail'] = savedTaskIncidentDetail;
+              changed = true;
+            }
+          }
+        }
+        if (changed) {
+          await _prefs.setString(_incidentHistoryKey, jsonEncode(root));
+        }
+      });
+    } catch (_) {
+      // The read path independently hides legacy text. Retry on next launch.
+    }
+  }
+
   Future<void> saveIncidentHistory(
     String profileId,
     Iterable<IncidentHistoryEntry> entries,

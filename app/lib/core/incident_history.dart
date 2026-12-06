@@ -2,6 +2,7 @@ import 'incident_center.dart';
 import 'incident_triage.dart';
 
 const int maxPersistedIncidentHistory = 80;
+const savedTaskIncidentDetail = 'Check Tasks for details.';
 
 const int _maxOccurrenceIdLength = 96;
 const int _maxFingerprintLength = 320;
@@ -11,7 +12,7 @@ const int _maxIdentityLength = 160;
 
 /// A bounded, local-only incident occurrence summary.
 ///
-/// Deliberately excludes task UPIDs and task-log content. Live health remains
+/// Excludes task UPIDs, task logs and raw exit messages. Live health remains
 /// authoritative; these records are historical operator context only.
 class IncidentHistoryEntry {
   const IncidentHistoryEntry({
@@ -82,7 +83,9 @@ class IncidentHistoryEntry {
     'severity': severity.name,
     'source': source.name,
     'title': title,
-    'detail': detail,
+    'detail': source == CockpitIncidentSource.task
+        ? savedTaskIncidentDetail
+        : detail,
     'first_seen': firstSeen.toUtc().toIso8601String(),
     'last_seen': lastSeen.toUtc().toIso8601String(),
     if (reviewedAt != null)
@@ -141,7 +144,9 @@ class IncidentHistoryEntry {
       severity: severity,
       source: source,
       title: title,
-      detail: detail,
+      detail: source == CockpitIncidentSource.task
+          ? savedTaskIncidentDetail
+          : detail,
       firstSeen: firstSeen,
       lastSeen: lastSeen,
       reviewedAt: reviewedAt,
@@ -175,7 +180,7 @@ class IncidentHistoryEntry {
       severity: incident.severity,
       source: incident.source,
       title: _historyText(incident, incident.title, _maxTitleLength),
-      detail: _historyText(incident, incident.detail, _maxDetailLength),
+      detail: _savedIncidentDetail(incident),
       firstSeen: firstSeen,
       lastSeen: record.lastSeen.toUtc(),
       reviewedAt: record.acknowledgedAt?.toUtc() ?? reviewedAt,
@@ -230,7 +235,7 @@ class IncidentHistoryEntry {
       severity: incident.severity,
       source: incident.source,
       title: _historyText(incident, incident.title, _maxTitleLength),
-      detail: _historyText(incident, incident.detail, _maxDetailLength),
+      detail: _savedIncidentDetail(incident),
       firstSeen: record.firstSeen.toUtc(),
       lastSeen: record.lastSeen.toUtc(),
       reviewedAt: record.acknowledgedAt?.toUtc(),
@@ -268,6 +273,11 @@ String incidentHistoryFingerprint(CockpitIncident incident) {
   };
   return _bounded(value, _maxFingerprintLength);
 }
+
+String _savedIncidentDetail(CockpitIncident incident) =>
+    incident.source == CockpitIncidentSource.task
+    ? savedTaskIncidentDetail
+    : _historyText(incident, incident.detail, _maxDetailLength);
 
 String _historyText(CockpitIncident incident, String value, int maxLength) {
   final taskUpid = incident.taskUpid;

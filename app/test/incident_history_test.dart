@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/incident_center.dart';
 import 'package:virthelm/core/incident_history.dart';
 import 'package:virthelm/core/incident_triage.dart';
@@ -44,6 +45,8 @@ CockpitIncident _nodeIncident(String node, DateTime observedAt) =>
     );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('durable task history excludes task UPIDs', () {
     final now = DateTime.utc(2026, 11, 12, 1);
     final incident = CockpitIncident(
@@ -74,6 +77,83 @@ void main() {
     expect(history.single.taskTitle, 'Backup VM 101');
     expect(history.single.wasReviewed, isTrue);
   });
+
+  test('new and updated saved task incidents omit raw server errors', () {
+    final now = DateTime.utc(2026, 11, 12, 1);
+    const rawError = 'private fixture message from a remote backup';
+    final task = RecentServerTask.fromApi({
+      'upid': 'UPID:pve1:fixture-task',
+      'type': 'vzdump',
+      'id': '101',
+      'status': 'stopped',
+      'exitstatus': rawError,
+      'endtime': now.millisecondsSinceEpoch ~/ 1000,
+    }, node: 'pve1');
+    final incident = failedServerTaskIncidents([task]).single;
+    expect(incident.detail, contains(rawError));
+
+    final record = _record(incident, now, reviewedAt: now);
+    final created = IncidentHistoryEntry.fromRecord(record, 'occurrence-1');
+    final updated = created.updatedFrom(record);
+    for (final entry in [created, updated]) {
+      expect(entry.detail, savedTaskIncidentDetail);
+      expect(jsonEncode(entry.toJson()), isNot(contains(rawError)));
+      expect(entry.taskTitle, 'Backup guest • 101');
+      expect(entry.firstSeen, now);
+      expect(entry.wasReviewed, isTrue);
+      expect(entry.occurrenceId, 'occurrence-1');
+    }
+  });
+
+  test(
+    'startup rewrites legacy details without changing other history',
+    () async {
+      const key = 'incident_history_v1';
+      final now = DateTime.utc(2026, 11, 12, 1);
+      final node = IncidentHistoryEntry.fromRecord(
+        _record(_nodeIncident('pve1', now), now),
+        'node-1',
+      ).toJson();
+      final legacy = {
+        ...node,
+        'occurrence_id': 'task-1',
+        'source': 'task',
+        'title': 'Task failed: Backup guest',
+        'detail': 'private fixture text',
+        'reviewed_at': now.toIso8601String(),
+      };
+      SharedPreferences.setMockInitialValues({
+        key: jsonEncode({
+          'one': [legacy, node],
+          'two': [
+            {...legacy, 'detail': 'second private fixture'},
+          ],
+        }),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final repository = ProfileRepository(prefs, _EmptyVault());
+      final before = repository.readIncidentHistory('one');
+      expect(
+        before
+            .firstWhere((item) => item.source == CockpitIncidentSource.task)
+            .detail,
+        savedTaskIncidentDetail,
+      );
+      final controller = AppController(repository: repository);
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      // A later operation on the same repository drains the scheduled upgrade.
+      await repository.saveIncidentHistory('missing', const []);
+      final expected = {...legacy, 'detail': savedTaskIncidentDetail};
+      expect(jsonDecode(prefs.getString(key)!), {
+        'one': [expected, node],
+        'two': [expected],
+      });
+      final taskEntry = repository.readIncidentHistory('two').single;
+      expect(taskEntry.wasReviewed, isTrue);
+      expect(taskEntry.occurrenceId, 'task-1');
+    },
+  );
 
   test('partial evidence cannot close history and reappearance is new', () {
     final t0 = DateTime.utc(2026, 11, 12, 1);
