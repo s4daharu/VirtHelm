@@ -1,0 +1,402 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:virthelm/core/app_controller.dart';
+import 'package:virthelm/core/models.dart';
+import 'package:virthelm/core/profile_repository.dart';
+import 'package:virthelm/core/pve_api.dart';
+
+const _version = '/version';
+const _resources = '/cluster/resources';
+const _mainStorage = '/nodes/lab-a/storage';
+const _mainTasks = '/nodes/lab-a/tasks';
+const _peerStorage = '/nodes/lab-b/storage';
+const _peerTasks = '/nodes/lab-b/tasks';
+const _api = '/api2/json';
+const _startTime = 1760000000;
+
+typedef _Reply = (int, Object?);
+
+final class _Vault implements CredentialVault {
+  final _tokens = <String, ApiCredentials>{};
+
+  @override
+  Future<ApiCredentials?> retrieve(String id) async => _tokens[id];
+
+  @override
+  Future<void> store(String id, ApiCredentials credentials) async {
+    _tokens[id] = credentials;
+  }
+
+  @override
+  Future<void> remove(String id) async {
+    _tokens.remove(id);
+  }
+}
+
+/// A socket-free allowlist at the wire boundary, after Dio assembles requests.
+final class _Site implements HttpClientAdapter {
+  _Site(this.family, {required this.restricted});
+
+  final String family;
+  final bool restricted;
+  late final profile = ConnectionProfile(
+    id: family,
+    name: 'Synthetic $family',
+    endpoint: 'https://lab-${family.replaceAll('.', '-')}.invalid:8006',
+  );
+  late final credentials = ApiCredentials(
+    tokenId: 'fixture@pve!pve-$family',
+    secret: 'not-a-real-token-$family',
+  );
+  final requests = <String>[];
+  final unexpected = <String>[];
+  bool revoked = false;
+  bool closed = false;
+  Completer<void>? storageStarted;
+  Completer<void>? tasksStarted;
+  Completer<void>? releaseStorage;
+
+  List<Object?> get resources => [
+    if (restricted) {'type': 'node', 'node': 'lab-b', 'status': 'online'},
+    {'type': 'node', 'node': 'lab-a', 'status': 'online'},
+    {
+      'type': 'lxc',
+      'node': 'lab-a',
+      'vmid': 102,
+      'status': 'stopped',
+      'template': 0,
+    },
+    {
+      'type': 'qemu',
+      'node': 'lab-a',
+      'vmid': 101,
+      'name': 'VM fixture $family',
+      'status': 'running',
+      'cpu': 0.25,
+      'mem': 536870912,
+      'maxmem': 1073741824,
+      'uptime': 90,
+    },
+  ];
+
+  List<Object?> get storage => [
+    {
+      'storage': 'fixture-$family',
+      'type': 'dir',
+      'active': 1,
+      'content': 'images,rootdir',
+      'used': 256,
+      'total': 1024,
+      'avail': 768,
+    },
+    if (restricted) {'type': 'dir'},
+  ];
+
+  List<Object?> get tasks => [
+    {
+      'upid': 'UPID:lab-a:00000001:00000002:68E77800:qmstart:101:fixture@pve:',
+      'type': 'qmstart',
+      'id': '101',
+      'user': 'fixture@pve',
+      'status': restricted ? 'stopped' : 'OK',
+      if (restricted) 'exitstatus': 'OK',
+      'starttime': _startTime,
+      'endtime': _startTime + (restricted ? 2 : 1),
+    },
+  ];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions request,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final uri = request.uri;
+    final rawPath = uri.path;
+    final path = rawPath.startsWith(_api) ? rawPath.substring(_api.length) : '';
+    final query = uri.queryParametersAll;
+    final expectedQuery = path.endsWith('/tasks')
+        ? query.length == 2 &&
+              _singleValue(query['limit'], '20') &&
+              _singleValue(query['source'], 'all')
+        : query.isEmpty;
+    if (closed ||
+        request.method != 'GET' ||
+        uri.origin != Uri.parse(profile.endpoint).origin ||
+        path.isEmpty ||
+        request.headers['Authorization'] != credentials.header ||
+        request.headers.containsKey('cookie') ||
+        request.headers.containsKey('csrfpreventiontoken') ||
+        request.followRedirects ||
+        request.maxRedirects != 0 ||
+        request.data != null ||
+        !expectedQuery) {
+      unexpected.add('Rejected synthetic request for $path');
+      throw StateError(unexpected.last);
+    }
+    requests.add(path);
+    final _Reply reply;
+    switch (path) {
+      case _version:
+        reply = (200, {'version': '$family.0'});
+      case _resources:
+        reply = revoked ? (401, null) : (200, resources);
+      case _mainStorage:
+        storageStarted?.complete();
+        // Deliberately late completion even if the old client was closed.
+        await releaseStorage?.future;
+        reply = (200, storage);
+      case _mainTasks:
+        tasksStarted?.complete();
+        reply = (200, tasks);
+      case _peerStorage || _peerTasks when restricted:
+        reply = (403, null);
+      default:
+        unexpected.add('Unlisted synthetic route $path');
+        throw StateError(unexpected.last);
+    }
+    return ResponseBody.fromString(
+      jsonEncode({'data': reply.$2}),
+      reply.$1,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  static bool _singleValue(List<String>? values, String expected) =>
+      values != null && values.length == 1 && values.single == expected;
+
+  @override
+  void close({bool force = false}) {
+    closed = true;
+  }
+}
+
+Future<AppController> _controller(
+  List<_Site> sites, {
+  bool seedOfflineOnRefresh = false,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  final repository = ProfileRepository(prefs, _Vault());
+  for (final site in sites) {
+    await repository.save(site.profile, site.credentials);
+    if (seedOfflineOnRefresh) {
+      await repository.setOfflineOverviewEnabled(site.profile.id, true);
+      await repository.setOfflineInventoryEnabled(site.profile.id, true);
+    }
+  }
+  final controller = AppController(
+    repository: repository,
+    gatewayFactory: (profile, credentials) {
+      final site = sites.singleWhere((site) => site.profile.id == profile.id);
+      return DioPveGateway(
+        profile,
+        credentials,
+        http: Dio()..httpClientAdapter = site,
+        retryWait: (_) async {},
+      );
+    },
+  );
+  addTearDown(() {
+    controller.dispose();
+    for (final site in sites) {
+      expect(site.unexpected, isEmpty);
+    }
+  });
+  return controller;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final family in ['8.4', '9.2']) {
+    for (final restricted in [false, true]) {
+      final visibility = restricted ? 'restricted' : 'visible';
+      test(
+        'synthetic $family $visibility inventory preserves identity, units and ACL state',
+        () async {
+          final site = _Site(family, restricted: restricted);
+          final controller = await _controller([site]);
+          final before = DateTime.now();
+          await controller.activate(site.profile);
+          final inventory = controller.inventory!;
+          expect(controller.active?.lastServerVersion, '$family.0');
+          expect(controller.isInventoryFresh, isTrue);
+          expect(inventory.fetchedAt.isBefore(before), isFalse);
+          expect(inventory.fetchedAt.isAfter(DateTime.now()), isFalse);
+          expect(inventory.malformedGuestRecords, 0);
+          expect(inventory.guests.map((g) => (g.kind, g.node, g.vmid)), [
+            ('qemu', 'lab-a', 101),
+            ('lxc', 'lab-a', 102),
+          ]);
+          final vm = inventory.guests.first;
+          expect(
+            (vm.cpu, vm.mem, vm.maxMem, vm.uptime),
+            (0.25, 536870912, 1073741824, 90),
+          );
+          final ct = inventory.guests.last;
+          expect((ct.status, ct.mem, ct.cpu), ('stopped', null, null));
+          final pool = controller.storages.single;
+          expect(
+            (pool.id, pool.used, pool.available, pool.usageFraction),
+            ('fixture-$family', 256, 768, 0.25),
+          );
+          final task = controller.serverTasks.single;
+          expect(task.stateLabel, 'succeeded');
+          expect(
+            task.startedAt?.toUtc(),
+            DateTime.fromMillisecondsSinceEpoch(_startTime * 1000, isUtc: true),
+          );
+          if (site.restricted) {
+            expect(
+              controller.storageMessage,
+              contains('1 node(s) denied access'),
+            );
+            expect(
+              controller.storageMessage,
+              contains('1 malformed record(s) ignored'),
+            );
+            expect(
+              controller.serverTaskMessage,
+              contains('1 node(s) denied access'),
+            );
+          } else {
+            expect(controller.storageMessage, isNull);
+            expect(controller.serverTaskMessage, isNull);
+          }
+          expect(controller.message, isNull);
+          expect(
+            site.requests,
+            unorderedEquals([
+              _version,
+              _resources,
+              _mainStorage,
+              _mainTasks,
+              if (site.restricted) ...[_peerStorage, _peerTasks],
+            ]),
+          );
+        },
+      );
+    }
+  }
+
+  test(
+    'a delayed 8.4 response cannot overwrite a 9.2 session with the same node and VMID',
+    () async {
+      final first = _Site('8.4', restricted: false)
+        ..storageStarted = Completer<void>()
+        ..tasksStarted = Completer<void>()
+        ..releaseStorage = Completer<void>();
+      final second = _Site('9.2', restricted: true);
+      final controller = await _controller([first, second]);
+      final oldActivation = controller.activate(first.profile);
+      try {
+        await Future.wait([
+          first.storageStarted!.future,
+          first.tasksStarted!.future,
+        ]).timeout(const Duration(seconds: 5));
+        expect(controller.inventory!.guests.first.name, 'VM fixture 8.4');
+        final switchProfile = controller.activate(second.profile);
+        expect(controller.inventory, isNull);
+        expect(controller.storages, isEmpty);
+        expect(controller.serverTasks, isEmpty);
+        await switchProfile;
+        final current = controller.inventory;
+        expect(current!.guests.first.name, 'VM fixture 9.2');
+        expect(first.closed, isTrue);
+        first.releaseStorage!.complete();
+        await oldActivation;
+        expect(controller.inventory, same(current));
+        expect(controller.active?.id, second.profile.id);
+        expect(controller.storages.single.id, 'fixture-9.2');
+        expect(
+          controller.serverTasks.single.endedAt?.millisecondsSinceEpoch,
+          (_startTime + 2) * 1000,
+        );
+        expect(controller.message, isNull);
+        expect(
+          first.requests,
+          unorderedEquals([_version, _resources, _mainStorage, _mainTasks]),
+        );
+        expect(
+          second.requests,
+          unorderedEquals([
+            _version,
+            _resources,
+            _mainStorage,
+            _mainTasks,
+            _peerStorage,
+            _peerTasks,
+          ]),
+        );
+      } finally {
+        if (!first.releaseStorage!.isCompleted) {
+          first.releaseStorage!.complete();
+        }
+        await oldActivation;
+      }
+    },
+  );
+
+  test(
+    '401 cannot pass as fresh inventory or trigger supplemental reads or retries',
+    () async {
+      final other = _Site('8.4', restricted: false);
+      final site = _Site('9.2', restricted: true);
+      final controller = await _controller([
+        other,
+        site,
+      ], seedOfflineOnRefresh: true);
+      await controller.activate(other.profile);
+      await controller.activate(site.profile);
+      final repository = controller.repository;
+      expect(repository.readOfflineOverview(site.profile.id), isNotNull);
+      expect(repository.readOfflineInventory(site.profile.id), isNotNull);
+      expect(repository.readOfflineOverview(other.profile.id), isNotNull);
+      expect(repository.readOfflineInventory(other.profile.id), isNotNull);
+      expect(controller.isInventoryFresh, isTrue);
+      final previous = controller.inventory;
+      site.requests.clear();
+      site.revoked = true;
+
+      await controller.refreshManually();
+
+      expect(site.requests, [_resources]);
+      expect(controller.message, isNotNull);
+      expect(controller.isInventoryFresh, isFalse);
+      expect(controller.inventory, same(previous));
+      expect(controller.cachedInventory, isNull);
+      expect(controller.cachedOverview, isNull);
+      expect(repository.readOfflineOverview(site.profile.id), isNull);
+      expect(repository.readOfflineInventory(site.profile.id), isNull);
+      expect(repository.readOfflineOverview(other.profile.id), isNotNull);
+      expect(repository.readOfflineInventory(other.profile.id), isNotNull);
+
+      site.revoked = false;
+      site.requests.clear();
+      await controller.refreshManually();
+      expect(controller.isInventoryFresh, isTrue);
+      expect(controller.inventory, isNot(same(previous)));
+      expect(repository.readOfflineOverview(site.profile.id), isNotNull);
+      expect(repository.readOfflineInventory(site.profile.id), isNotNull);
+      expect(controller.message, isNull);
+      expect(
+        site.requests,
+        unorderedEquals([
+          _resources,
+          _mainStorage,
+          _mainTasks,
+          _peerStorage,
+          _peerTasks,
+        ]),
+      );
+    },
+  );
+}

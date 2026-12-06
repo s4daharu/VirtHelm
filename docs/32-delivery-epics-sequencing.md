@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.157 scope review
+## Open acceptance after the 0.1.158 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -48,6 +48,8 @@ Status here refers to the app source, not to a production certification.
 | PBS and cross-site | Partial / not started | Session-only PBS preview exists. Saved trusted PBS profiles and live ACL checks remain open. PDM and unified view are not started. |
 | Console, ticket/MFA and Android app lock/widgets | Gated / proposed | Separate security, credential lifecycle and physical accessibility evidence before console or lock; widgets require explicit data freshness and exposure design. |
 | Release promotion | Blocked on acceptance | Signed prereleases are not stable certification. Apply the live dual-version, Android accessibility, fault and independent review gates in [33](33-test-acceptance-release-gates.md). |
+
+A [socket-free inventory acceptance suite](201-validation-synthetic-inventory-acceptance.md) advances AC-02/03 with both version labels, but is not live ACL or compatibility evidence.
 
 ## Dependencies and critical path
 SEC-01 -> CORE-01/05 -> CORE-02/03 -> UX-02/03/04 -> GUEST-01 -> REL staging. Ticket/MFA -> console; backup read -> backup execution -> restore; guest config read -> create/clone -> migrate; network/quorum observation -> HA/SDN changes; PDM/PBS adapter versions -> cross-site operations; relay auth/infrastructure -> remote push alerts.

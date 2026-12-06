@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.158 adds [offline acceptance tests](docs/201-validation-synthetic-inventory-acceptance.md) for inventory, restricted visibility and profile switching.
+
 VirtHelm 0.1.157 adds [reported guest firewall settings](docs/200-implementation-guest-firewall.md) for VMs and containers, without changing rules.
 
 VirtHelm 0.1.152 adds a separate [200-guest Android performance benchmark](docs/195-implementation-guest-benchmark.md) that needs no Proxmox server or credentials.
