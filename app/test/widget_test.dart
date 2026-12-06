@@ -219,6 +219,34 @@ class _GuestSnapshotController extends AppController {
   }
 
   @override
+  GuestSnapshotScope? guestSnapshotScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    final observation = inventory;
+    if (profileId != active?.id ||
+        generation != connectionGeneration ||
+        observation == null) {
+      return null;
+    }
+    final guests = observation.guests.where((row) => row.vmid == guest.vmid);
+    if (guests.length != 1) return null;
+    return (
+      session: (
+        profileId: profileId,
+        generation: generation,
+        networkEpoch: 0,
+        authEpoch: 0,
+        configuration: _archiveConfiguration,
+      ),
+      observation: observation,
+      guest: guests.single,
+      foregroundEpoch: 0,
+    );
+  }
+
+  @override
   Future<GuestSnapshotInventory?> inspectGuestSnapshots({
     required String profileId,
     required int generation,

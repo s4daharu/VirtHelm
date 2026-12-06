@@ -111,11 +111,7 @@ class _GuestPageState extends State<GuestPage> {
   Inventory? comparisonInventory;
   bool comparisonLoading = false;
   String? comparisonError;
-  bool loadingSnapshots = false;
-  GuestSnapshotInventory? snapshotInventory;
-  String? snapshotError;
-  DateTime? snapshotsLoadedAt;
-  SnapshotAncestryScope? _loadedSnapshotAncestryScope;
+  final _snapshots = _GuestRead<GuestSnapshotInventory>();
   bool loadingBackupArchives = false;
   ReadConnectionSession? _archiveSession;
   int _archiveSequence = 0;
@@ -154,6 +150,7 @@ class _GuestPageState extends State<GuestPage> {
         oldWidget.guest.node != widget.guest.node ||
         oldWidget.guest.kind != widget.guest.kind) {
       _clearHistory();
+      _snapshots.clear();
       _clearArchiveRead();
     }
     _expireGuestReads();
@@ -607,7 +604,10 @@ class _GuestPageState extends State<GuestPage> {
     final clearArchive =
         _archiveSession != null &&
         _archiveSession != _backupArchiveSession(selectedBackupArchiveStorage);
-    if (!clearHistory &&
+    final clearSnapshots =
+        _snapshots.scope != null && _snapshots.scope != _currentSnapshotScope();
+    if (!clearSnapshots &&
+        !clearHistory &&
         !clearArchive &&
         configScope == null &&
         accessScope == null) {
@@ -618,12 +618,17 @@ class _GuestPageState extends State<GuestPage> {
         configScope != null && configScope != _currentConfigurationScope(guest);
     final clearPermissions =
         accessScope != null && accessScope != _currentPermissionsScope(guest);
-    if (!clearHistory && !clearArchive && !clearConfig && !clearPermissions) {
+    if (!clearSnapshots &&
+        !clearHistory &&
+        !clearArchive &&
+        !clearConfig &&
+        !clearPermissions) {
       return;
     }
     if (clearConfig) _configurationSearch.clear();
     setState(() {
       if (clearHistory) _clearHistory();
+      if (clearSnapshots) _snapshots.clear();
       if (clearArchive) _clearArchiveRead();
       if (clearConfig) _configuration.clear();
       if (clearPermissions) {
@@ -687,55 +692,24 @@ class _GuestPageState extends State<GuestPage> {
     errorMessage: 'Could not load guest permission hints.',
   );
 
-  Future<void> loadSnapshots() async {
-    final guest = currentGuest();
-    final scope = widget.controller.snapshotAncestryScope;
-    if (loadingSnapshots || !_currentSession || guest == null) return;
-    setState(() {
-      loadingSnapshots = true;
-      snapshotError = null;
-    });
-    try {
-      final result = await widget.controller.inspectGuestSnapshots(
+  GuestSnapshotScope? _currentSnapshotScope() =>
+      widget.controller.guestSnapshotScope(
         profileId: widget.profileId,
         generation: widget.generation,
-        guest: guest,
+        guest: widget.guest,
       );
-      if (!mounted || !_currentSession) return;
-      setState(() {
-        snapshotInventory = result;
-        _loadedSnapshotAncestryScope =
-            result != null &&
-                scope != null &&
-                scope == widget.controller.snapshotAncestryScope
-            ? scope
-            : null;
-        snapshotsLoadedAt = result == null ? null : DateTime.now();
-        if (result == null) {
-          snapshotError =
-              'Snapshot inventory is no longer current. Refresh and reopen this guest.';
-        }
-      });
-    } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
-      setState(() {
-        snapshotInventory = null;
-        snapshotsLoadedAt = null;
-        snapshotError = error.message;
-      });
-    } catch (_) {
-      if (!mounted || !_currentSession) return;
-      setState(() {
-        snapshotInventory = null;
-        snapshotsLoadedAt = null;
-        snapshotError = 'Could not load guest snapshots.';
-      });
-    } finally {
-      if (mounted && _currentSession) {
-        setState(() => loadingSnapshots = false);
-      }
-    }
-  }
+
+  Future<void> loadSnapshots() => _readGuestReport(
+    state: _snapshots,
+    currentScope: (_) => _currentSnapshotScope(),
+    read: (scope) => widget.controller.inspectGuestSnapshots(
+      profileId: scope.session.profileId,
+      generation: scope.session.generation,
+      guest: scope.guest,
+    ),
+    emptyMessage: 'Snapshot inventory is no longer current. Load it again.',
+    errorMessage: 'Could not load guest snapshots.',
+  );
 
   Future<void> loadBackupArchives() async {
     final guest = currentGuest();
@@ -893,9 +867,7 @@ class _GuestPageState extends State<GuestPage> {
       );
       if (!mounted || !_currentSession) return;
       setState(() {
-        snapshotInventory = null;
-        snapshotsLoadedAt = null;
-        snapshotError = null;
+        _snapshots.clear();
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -957,8 +929,20 @@ class _GuestPageState extends State<GuestPage> {
 
   Future<void> _openSnapshotActions(Guest guest, GuestSnapshot snapshot) async {
     final reviewedInventory = widget.controller.inventory;
-    if (reviewedInventory == null) return;
+    final scope = _snapshots.scope;
+    final reviewedSnapshots = _snapshots.value;
+    final sequence = _snapshots.sequence;
+    if (reviewedInventory == null ||
+        scope == null ||
+        reviewedSnapshots == null) {
+      return;
+    }
     bool isReviewCurrent() =>
+        mounted &&
+        scope == _currentSnapshotScope() &&
+        scope == _snapshots.scope &&
+        sequence == _snapshots.sequence &&
+        identical(reviewedSnapshots, _snapshots.value) &&
         identical(widget.controller.inventory, reviewedInventory) &&
         identical(currentGuest(), guest);
     if (snapshot.isCurrent || !isReviewCurrent() || submitting) return;
@@ -1072,7 +1056,13 @@ class _GuestPageState extends State<GuestPage> {
       ),
     );
     if (!mounted || !isReviewCurrent() || action == null) return;
-    await _openSnapshotConfirmation(guest, snapshot, action, reviewedInventory);
+    await _openSnapshotConfirmation(
+      guest,
+      snapshot,
+      action,
+      reviewedInventory,
+      isReviewCurrent,
+    );
   }
 
   Future<void> _openSnapshotConfirmation(
@@ -1080,6 +1070,7 @@ class _GuestPageState extends State<GuestPage> {
     GuestSnapshot snapshot,
     GuestSnapshotAction action,
     Inventory reviewedInventory,
+    bool Function() isReviewCurrent,
   ) async {
     final initialBlocked = _snapshotMutationBlockedReason(
       guest,
@@ -1101,6 +1092,9 @@ class _GuestPageState extends State<GuestPage> {
       if (!identical(widget.controller.inventory, reviewedInventory) ||
           !identical(current, guest)) {
         return 'Inventory changed. Review the snapshot again.';
+      }
+      if (!isReviewCurrent()) {
+        return 'Snapshot review expired. Load snapshots again.';
       }
       return _snapshotMutationBlockedReason(current, snapshot, action);
     }
@@ -1145,9 +1139,7 @@ class _GuestPageState extends State<GuestPage> {
       }
       if (!mounted || !_currentSession) return;
       setState(() {
-        snapshotInventory = null;
-        snapshotsLoadedAt = null;
-        snapshotError = null;
+        _snapshots.clear();
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -3582,24 +3574,20 @@ class _GuestPageState extends State<GuestPage> {
 
   bool _canOpenSnapshotAncestry(
     GuestSnapshotInventory snapshots,
-    SnapshotAncestryScope scope,
+    GuestSnapshotScope scope,
   ) =>
       mounted &&
       _currentSession &&
-      !loadingSnapshots &&
+      !_snapshots.loading &&
       !submitting &&
       currentGuest() != null &&
-      identical(snapshotInventory, snapshots) &&
-      scope == _loadedSnapshotAncestryScope &&
-      scope == widget.controller.snapshotAncestryScope &&
-      scope.observation.guests
-              .where((guest) => guest.vmid == widget.guest.vmid)
-              .length ==
-          1;
+      identical(_snapshots.value, snapshots) &&
+      scope == _snapshots.scope &&
+      scope == _currentSnapshotScope();
 
   void _openSnapshotAncestry(
     GuestSnapshotInventory snapshots,
-    SnapshotAncestryScope scope,
+    GuestSnapshotScope scope,
   ) {
     if (!_canOpenSnapshotAncestry(snapshots, scope)) return;
     final ancestry = SnapshotAncestry.fromInventory(snapshots);
@@ -3608,7 +3596,6 @@ class _GuestPageState extends State<GuestPage> {
         MaterialPageRoute<void>(
           builder: (_) => SnapshotAncestryPage(
             controller: widget.controller,
-            scope: scope,
             ancestry: ancestry,
             isStillLoaded: () => _canOpenSnapshotAncestry(snapshots, scope),
           ),
@@ -3618,8 +3605,14 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   List<Widget> _recoverySnapshots(Guest? guest) {
-    final visibleSnapshots = guest == null ? null : snapshotInventory;
-    final ancestryScope = _loadedSnapshotAncestryScope;
+    final currentScope = _currentSnapshotScope();
+    final ancestryScope = _snapshots.scope;
+    final visibleSnapshots =
+        !_snapshots.loading &&
+            currentScope != null &&
+            currentScope == ancestryScope
+        ? _snapshots.value
+        : null;
     final snapshots = visibleSnapshots?.snapshots ?? const <GuestSnapshot>[];
     final recoveryPoints = snapshots.where((item) => !item.isCurrent).length;
     final scheme = Theme.of(context).colorScheme;
@@ -3630,7 +3623,7 @@ class _GuestPageState extends State<GuestPage> {
         widget.controller.isInventoryWriteSafe &&
         !widget.controller.refreshing &&
         !widget.controller.isGuestActionBlocked(guest) &&
-        !loadingSnapshots &&
+        !_snapshots.loading &&
         !submitting;
     return [
       Text('Guest snapshots', style: Theme.of(context).textTheme.titleLarge),
@@ -3649,17 +3642,17 @@ class _GuestPageState extends State<GuestPage> {
           children: [
             FilledButton.tonalIcon(
               key: const Key('guest-load-snapshots'),
-              onPressed: guest == null || loadingSnapshots
+              onPressed: currentScope == null || _snapshots.loading
                   ? null
                   : loadSnapshots,
-              icon: loadingSnapshots
+              icon: _snapshots.loading
                   ? const SizedBox.square(
                       dimension: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.restore_rounded),
               label: Text(
-                snapshotInventory == null
+                visibleSnapshots == null
                     ? 'Load snapshots'
                     : 'Refresh snapshots',
               ),
@@ -3675,9 +3668,11 @@ class _GuestPageState extends State<GuestPage> {
           ],
         ),
       ),
-      if (guest != null && snapshotError != null) ...[
+      if (currentScope != null &&
+          currentScope == ancestryScope &&
+          _snapshots.error != null) ...[
         const SizedBox(height: 10),
-        Text(snapshotError!, style: TextStyle(color: scheme.error)),
+        Text(_snapshots.error!, style: TextStyle(color: scheme.error)),
       ],
       if (visibleSnapshots != null && guest != null) ...[
         const SizedBox(height: 10),
@@ -3695,18 +3690,11 @@ class _GuestPageState extends State<GuestPage> {
               label: const Text('View ancestry'),
             ),
           ),
-        if (snapshots.isNotEmpty &&
-            (ancestryScope == null ||
-                !_canOpenSnapshotAncestry(visibleSnapshots, ancestryScope)))
-          Text(
-            'Refresh inventory and reload snapshots to view ancestry.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
         Text(
           '$recoveryPoints snapshot${recoveryPoints == 1 ? '' : 's'}'
           '${visibleSnapshots.malformedRecords > 0 ? ' • ${visibleSnapshots.malformedRecords} malformed ignored' : ''}'
           '${visibleSnapshots.truncated ? ' • response truncated locally' : ''}'
-          '${snapshotsLoadedAt != null ? ' • loaded ${formatAge(snapshotsLoadedAt!)}' : ''}',
+          '${_snapshots.loadedAt != null ? ' • loaded ${formatAge(_snapshots.loadedAt!)}' : ''}',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),

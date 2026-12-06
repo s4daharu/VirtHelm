@@ -1618,6 +1618,50 @@ void main() {
     expect(gateway.guestSnapshotCalls, 1);
   });
 
+  test('snapshot listing discards late data and 401s after recovery', () async {
+    for (final stale401 in [false, true]) {
+      final (controller, gateway) = await _auditController();
+      final profileId = controller.active!.id;
+      final generation = controller.connectionGeneration;
+      final guest = controller.inventory!.guests.single;
+      Future<GuestSnapshotInventory?> load() =>
+          controller.inspectGuestSnapshots(
+            profileId: profileId,
+            generation: generation,
+            guest: guest,
+          );
+      final gate = Completer<GuestSnapshotInventory>();
+      gateway.guestSnapshotGate = gate;
+      final pending = load();
+      expect(gateway.guestSnapshotCalls, 1);
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      expect(await load(), isNull);
+      controller.setDeviceNetworkState(DeviceNetworkState.available);
+      await controller.refresh();
+      gateway.guestSnapshotGate = null;
+      expect(await load(), same(gateway.guestSnapshotResult));
+      if (stale401) {
+        gate.completeError(
+          const PveFailure('Old token rejection', status: 401),
+        );
+      } else {
+        gate.complete(gateway.guestSnapshotResult);
+      }
+      expect(await pending, isNull);
+      expect(controller.isInventoryWriteSafe, isTrue);
+
+      final observed = controller.inventory!;
+      controller.inventory = Inventory(
+        nodes: observed.nodes,
+        guests: [guest, guest],
+        fetchedAt: observed.fetchedAt,
+      );
+      expect(await load(), isNull);
+      expect(gateway.guestSnapshotCalls, 2);
+      expect(gateway.submissions, 0);
+    }
+  });
+
   test(
     'guest configuration inspection is read-only and session isolated',
     () async {
@@ -4438,6 +4482,22 @@ void main() {
       expect(gateway.snapshotCreateSubmissions, 0);
       expect(gateway.snapshotRollbackSubmissions, 0);
       expect(gateway.snapshotDeleteSubmissions, 0);
+      controller.setDeviceNetworkState(DeviceNetworkState.available);
+      await controller.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('Reported parent: branch-b'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('guest-snapshot-branch-b')), findsNothing);
+      expect(gateway.guestSnapshotCalls, 1);
+      await tester.scrollUntilVisible(
+        load.hitTestable(),
+        -100,
+        scrollable: recoveryList,
+      );
+      await tester.tap(load);
+      await tester.pumpAndSettle();
+      expect(gateway.guestSnapshotCalls, 2);
       controller.setForeground(false);
     },
   );

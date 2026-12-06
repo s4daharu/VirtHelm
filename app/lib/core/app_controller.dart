@@ -88,14 +88,7 @@ typedef GuestConfigObservation = ({
 typedef GuestNotesScope = GuestConfigObservation;
 typedef GuestFirewallScope = GuestConfigObservation;
 
-typedef SnapshotAncestryScope = ({
-  String profileId,
-  int generation,
-  int networkEpoch,
-  int authEpoch,
-  Inventory observation,
-  Object configuration,
-});
+typedef GuestSnapshotScope = GuestConfigObservation;
 
 typedef BackupScheduleSession = ({
   String profileId,
@@ -1201,64 +1194,41 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  SnapshotAncestryScope? get snapshotAncestryScope {
-    final profileId = active?.id;
-    final observation = inventory;
-    final configuration = _offlineCacheScope;
-    if (_disposed ||
-        !_gatewayValidated ||
-        refreshing ||
-        !isInventoryFresh ||
-        profileId == null ||
-        observation == null ||
-        configuration == null ||
-        !identical(configuration, repository.offlineCacheScope(profileId))) {
-      return null;
-    }
-    return (
-      profileId: profileId,
-      generation: _generation,
-      networkEpoch: _networkEpoch,
-      authEpoch: _offlineAuthEpoch,
-      observation: observation,
-      configuration: configuration,
-    );
-  }
+  GuestSnapshotScope? guestSnapshotScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) => _guestConfigObservation(
+    profileId: profileId,
+    generation: generation,
+    guest: guest,
+    supported: _gateway != null,
+    eligible: (target) => target.kind == 'qemu' || target.kind == 'lxc',
+  );
 
   Future<GuestSnapshotInventory?> inspectGuestSnapshots({
     required String profileId,
     required int generation,
     required Guest guest,
   }) async {
+    GuestSnapshotScope? scope() => guestSnapshotScope(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+    );
+    final observation = scope();
     final gateway = _gateway;
-    bool current() =>
-        !_disposed && generation == _generation && active?.id == profileId;
-    Guest? currentGuest() {
-      final matches = inventory?.guests.where(
-        (item) =>
-            item.node == guest.node &&
-            item.kind == guest.kind &&
-            item.vmid == guest.vmid,
-      );
-      if (matches == null || matches.length != 1) return null;
-      return matches.single;
-    }
+    if (gateway == null || observation == null) return null;
 
-    if (!current() ||
-        gateway == null ||
-        deviceNetworkState == DeviceNetworkState.unavailable) {
-      return null;
-    }
-    final target = currentGuest();
-    if (target == null) return null;
-
+    bool current() => identical(gateway, _gateway) && scope() == observation;
     try {
-      final result = await gateway.guestSnapshots(target);
-      if (!current() || currentGuest() == null) return null;
-      return result;
+      final result = await gateway.guestSnapshots(observation.guest);
+      return current() ? result : null;
     } on PveFailure catch (error) {
-      if (error.status == 401 && current()) {
+      if (!current()) return null;
+      if (error.status == 401) {
         await _recordAuthenticatedReadLoss(generation, error.message);
+        return null;
       }
       rethrow;
     }

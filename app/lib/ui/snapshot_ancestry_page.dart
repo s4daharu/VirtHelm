@@ -8,13 +8,11 @@ class SnapshotAncestryPage extends StatelessWidget {
   const SnapshotAncestryPage({
     super.key,
     required this.controller,
-    required this.scope,
     required this.ancestry,
     required this.isStillLoaded,
   });
 
   final AppController controller;
-  final SnapshotAncestryScope scope;
   final SnapshotAncestry ancestry;
   final bool Function() isStillLoaded;
 
@@ -22,8 +20,7 @@ class SnapshotAncestryPage extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: controller,
     builder: (context, _) {
-      final current =
-          controller.snapshotAncestryScope == scope && isStillLoaded();
+      final current = isStillLoaded();
       final compactTitle = MediaQuery.textScalerOf(context).scale(20) >= 30;
       return Scaffold(
         appBar: AppBar(

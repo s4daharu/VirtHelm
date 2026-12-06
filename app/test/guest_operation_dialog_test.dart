@@ -94,6 +94,34 @@ class _Controller extends AppController {
   int snapshotMutations = 0;
 
   @override
+  GuestSnapshotScope? guestSnapshotScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    final observation = inventory;
+    if (profileId != active?.id ||
+        generation != connectionGeneration ||
+        observation == null) {
+      return null;
+    }
+    final guests = observation.guests.where((row) => row.vmid == guest.vmid);
+    if (guests.length != 1) return null;
+    return (
+      session: (
+        profileId: profileId,
+        generation: generation,
+        networkEpoch: 0,
+        authEpoch: 0,
+        configuration: _archiveConfiguration,
+      ),
+      observation: observation,
+      guest: guests.single,
+      foregroundEpoch: 0,
+    );
+  }
+
+  @override
   Future<GuestSnapshotInventory?> inspectGuestSnapshots({
     required String profileId,
     required int generation,
@@ -936,6 +964,11 @@ void main() {
     expect(find.text('Snapshot actions expired'), findsOneWidget);
     expect(remove, findsNothing);
     await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(snapshot, findsNothing);
+    await tester.scrollUntilVisible(load, -150, scrollable: scroll);
+    await tester.ensureVisible(load);
+    await tester.tap(load);
     await tester.pumpAndSettle();
     await openSnapshotActions();
 
