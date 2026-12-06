@@ -554,25 +554,33 @@ class RecentServerTask {
     if (upid == null || !upid.startsWith('UPID:')) {
       throw const FormatException('Task record is missing a valid UPID.');
     }
-    final rawStatus = asText(json['status'])?.trim();
-    final running = rawStatus?.toUpperCase() == 'RUNNING';
-    final explicitExitStatus = asText(json['exitstatus'])?.trim();
-    // PVE task lists can report their terminal result in `status` (e.g.
-    // `OK`), while other task shapes use `status: stopped` plus a distinct
-    // `exitstatus`. A bare `stopped` is NOT proof of success or failure.
-    final stopped = rawStatus?.toLowerCase() == 'stopped';
+    final rawStatus = json['status'];
+    final reportedStatus = rawStatus is String ? rawStatus.trim() : '';
+    final statusKind = reportedStatus.toLowerCase();
+    final running = statusKind == 'running';
     final terminal =
-        rawStatus != null &&
-        rawStatus.isNotEmpty &&
-        !running &&
-        rawStatus.toLowerCase() != 'unknown';
-    final exitStatus = !terminal
-        ? null
-        : explicitExitStatus != null && explicitExitStatus.isNotEmpty
-        ? explicitExitStatus
-        : stopped
-        ? null
-        : rawStatus;
+        reportedStatus.isNotEmpty && !running && statusKind != 'unknown';
+
+    // Archived lists can carry the result in status; stopped rows need a
+    // separate exit status. Never let one result override another.
+    final rawExit = json['exitstatus'];
+    final explicitExit = rawExit is String ? rawExit.trim() : '';
+    final candidate = explicitExit.isNotEmpty ? explicitExit : reportedStatus;
+    final candidateKind = candidate.toLowerCase();
+    final agrees =
+        statusKind == 'stopped' ||
+        explicitExit.isEmpty ||
+        reportedStatus == explicitExit ||
+        (statusKind == 'ok' && candidateKind == 'ok');
+    final exitStatus =
+        terminal &&
+            (rawExit == null || rawExit is String) &&
+            agrees &&
+            candidateKind != 'stopped' &&
+            candidateKind != 'running' &&
+            candidateKind != 'unknown'
+        ? (candidateKind == 'ok' ? 'OK' : candidate)
+        : null;
     return RecentServerTask(
       upid: upid,
       node: asText(json['node']) ?? node,

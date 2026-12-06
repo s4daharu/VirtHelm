@@ -49,6 +49,12 @@ internal data class ScheduledTaskEvidence(val failed: Boolean, val endTimeSecond
                 is String -> rawExitStatus.trim().takeIf { it.isNotEmpty() }
                 else -> return null
             }
+            if (explicitExit != null && !status.equals("stopped", ignoreCase = true) &&
+                status != explicitExit &&
+                !(status.equals("OK", ignoreCase = true) && explicitExit.equals("OK", ignoreCase = true))
+            ) {
+                return null
+            }
             val exit = explicitExit ?: status
             if (exit.equals("stopped", ignoreCase = true) ||
                 exit.equals("running", ignoreCase = true) ||

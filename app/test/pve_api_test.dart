@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:virthelm/core/incident_center.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/pve_api.dart';
 
@@ -650,6 +651,67 @@ void main() {
       expect(result.values.first.stateLabel, 'running');
       expect(result.values.last.stateLabel, 'succeeded');
       expect(result.values.last.exitStatus, 'OK');
+    },
+  );
+
+  test(
+    'conflicting results stay unknown in task, incident and backup views',
+    () async {
+      final reports = <(String, Object?, String)>[
+        ('OK', 'error', 'unknown'),
+        ('error', 'OK', 'unknown'),
+        ('error', 'different error', 'unknown'),
+        ('stopped', 'unknown', 'unknown'),
+        ('stopped', 'RUNNING', 'unknown'),
+        ('OK', true, 'unknown'),
+        ('stopped', 'error', 'failed'),
+        ('error', 'error', 'failed'),
+        ('ok', 'OK', 'succeeded'),
+        ('stopped', null, 'unknown'),
+        ('running', 'OK', 'running'),
+      ];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'data': [
+                    for (final (index, (status, exit, _)) in reports.indexed)
+                      {
+                        'upid':
+                            'UPID:pve1:1:2:${index.toRadixString(16)}:vzdump:101:user@pve:',
+                        'type': 'vzdump',
+                        'id': '101',
+                        'status': status,
+                        'exitstatus': exit,
+                        'starttime': 1700000050 - index,
+                        'endtime': 1700000060 - index,
+                      },
+                  ],
+                },
+              ),
+            );
+          },
+        ),
+      );
+      final gateway = DioPveGateway(profile, credentials, http: dio);
+      addTearDown(gateway.close);
+      final history = (await gateway.recentTasks(['pve1'])).values;
+      expect(history.map((task) => task.stateLabel), reports.map((r) => r.$3));
+      expect(failedServerTaskIncidents(history).map((i) => i.taskUpid), [
+        history[6].upid,
+        history[7].upid,
+      ]);
+      final backup = GuestBackupValidationAssessment.evaluate(
+        archives: null,
+        backupTasks: history,
+      );
+      expect(backup.latestBackupTask?.upid, history.first.upid);
+      expect(backup.taskEvidence, BackupTaskEvidence.unknown);
     },
   );
 

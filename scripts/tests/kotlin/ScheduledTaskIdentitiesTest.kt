@@ -47,4 +47,10 @@ private fun checkTaskEvidence() {
     check(parse("error", null, null) == null)
     check(parse("stopped", "unknown", now) == null)
     check(parse("stopped", true, now) == null)
+    check(parse("OK", "error", now) == null)
+    check(parse("error", "OK", now) == null)
+    check(parse("error", "different error", now) == null)
+    check(parse("stopped", "RUNNING", now) == null)
+    check(parse("error", "error", now) == ScheduledTaskEvidence(true, now))
+    check(parse("ok", "OK", now) == ScheduledTaskEvidence(false, now))
 }
