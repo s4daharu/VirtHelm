@@ -2206,8 +2206,6 @@ internal object BackgroundCheckCoordinator {
         }
         var incident = false
         var newIncident = false
-        var correlationComplete = true
-        var newCorrelationComplete = true
         val incidentTaskIds = linkedSetOf<String>()
         val newIncidentTaskIds = linkedSetOf<String>()
         var watermarkSeconds = previousWatermarkSeconds
@@ -2223,7 +2221,7 @@ internal object BackgroundCheckCoordinator {
             }
             val url = URL(
                 secret.endpoint.trimEnd('/') +
-                    "/api2/json/nodes/$node/tasks?limit=20&source=all",
+                    "/api2/json/nodes/$node/tasks?limit=${ScheduledTaskIdentities.MAX_ROWS}&source=all",
             )
             val connection = url.openConnection() as HttpsURLConnection
             connection.requestMethod = "GET"
@@ -2267,7 +2265,7 @@ internal object BackgroundCheckCoordinator {
                 val body = connection.inputStream.use { readLimited(it) }
                 val root = JSONObject(body)
                 val data = root.opt("data")
-                if (data !is JSONArray) {
+                if (data !is JSONArray || data.length() > ScheduledTaskIdentities.MAX_ROWS) {
                     return FailedTaskReadResult(
                         outcome = "task_incomplete",
                         complete = false,
@@ -2276,6 +2274,7 @@ internal object BackgroundCheckCoordinator {
                         watermarkSeconds = previousWatermarkSeconds,
                     )
                 }
+                val identities = ScheduledTaskIdentities(node)
                 for (index in 0 until data.length()) {
                     val item = data.optJSONObject(index)
                         ?: return FailedTaskReadResult(
@@ -2285,6 +2284,16 @@ internal object BackgroundCheckCoordinator {
                             newIncident = false,
                             watermarkSeconds = previousWatermarkSeconds,
                         )
+                    val taskId = identities.claim(
+                        item.opt("upid"),
+                        if (item.isNull("node")) null else item.opt("node"),
+                    ) ?: return FailedTaskReadResult(
+                        outcome = "task_incomplete",
+                        complete = false,
+                        incident = false,
+                        newIncident = false,
+                        watermarkSeconds = previousWatermarkSeconds,
+                    )
                     val rawStatus = item.optString("status").trim()
                     if (rawStatus.isEmpty()) {
                         return FailedTaskReadResult(
@@ -2326,19 +2335,10 @@ internal object BackgroundCheckCoordinator {
                             )
                         }
                         incident = true
-                        val taskId = item.optString("upid").trim()
-                        if (isSafeCorrelationIdentity(taskId, 1024)) {
-                            incidentTaskIds.add(taskId)
-                        } else {
-                            correlationComplete = false
-                        }
+                        incidentTaskIds.add(taskId)
                         if (endTimeSeconds > previousWatermarkSeconds) {
                             newIncident = true
-                            if (isSafeCorrelationIdentity(taskId, 1024)) {
-                                newIncidentTaskIds.add(taskId)
-                            } else {
-                                newCorrelationComplete = false
-                            }
+                            newIncidentTaskIds.add(taskId)
                         }
                     }
                 }
@@ -2352,9 +2352,8 @@ internal object BackgroundCheckCoordinator {
             incident = incident,
             newIncident = newIncident,
             watermarkSeconds = watermarkSeconds,
-            correlationComplete = correlationComplete,
+            correlationComplete = true,
             incidentTaskIds = incidentTaskIds.toList(),
-            newCorrelationComplete = newCorrelationComplete,
             newIncidentTaskIds = newIncidentTaskIds.toList(),
         )
     }

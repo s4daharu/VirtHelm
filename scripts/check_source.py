@@ -66,6 +66,7 @@ required = [
   'scripts/bootstrap_android.sh','scripts/harden_android.py',
   'scripts/check_android_generated.py','scripts/android/BackgroundIncidentWorker.kt',
   'scripts/android/ScheduledThresholdSamples.kt','scripts/tests/kotlin/ScheduledThresholdSamplesTest.kt',
+  'scripts/android/ScheduledTaskIdentities.kt','scripts/tests/kotlin/ScheduledTaskIdentitiesTest.kt',
   'scripts/android/MainActivity.kt',
   'scripts/android/launcher/drawable/virthelm_icon_background.xml',
   'scripts/android/launcher/drawable/virthelm_icon_foreground.xml',
@@ -630,7 +631,11 @@ assert 'MAX_BACKGROUND_TASK_NODES = 16' in worker
 assert 'var usableNodes = 0' in worker
 assert 'taskNodesComplete' in worker
 assert 'value != "."' in worker and 'value != ".."' in worker
-assert '/tasks?limit=20&source=all' in worker
+assert '/tasks?limit=${ScheduledTaskIdentities.MAX_ROWS}&source=all' in worker
+task_read = worker.split('private fun readFailedTaskState(', 1)[1].split('private fun readLimited(', 1)[0]
+assert 'data.length() > ScheduledTaskIdentities.MAX_ROWS' in task_read
+assert task_read.index('identities.claim(') < task_read.index('val rawStatus') < task_read.index('maxOf(watermarkSeconds')
+assert 'const val MAX_ROWS = 20' in files['scripts/android/ScheduledTaskIdentities.kt']
 assert 'task-incident-active:' in worker
 assert 'task-watermark:' in worker
 assert 'endTimeSeconds > previousWatermarkSeconds' in worker
@@ -681,7 +686,7 @@ assert 'MAX_CORRELATION_CANDIDATES = 128' in worker
 assert 'incident-correlation:' in worker
 assert 'fun correlateIncidents(' in worker
 assert 'correlationHash(' in worker
-assert 'item.optString("upid")' in worker
+assert 'item.opt("upid")' in task_read
 correlation_storage = worker.split('private fun updateCorrelationEvidence', 1)[1].split('fun correlateIncidents', 1)[0]
 assert '.put("observedAtMs"' in correlation_storage
 assert '.put("hashes"' in correlation_storage

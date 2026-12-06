@@ -84,10 +84,11 @@ worker_template = root / 'scripts/android/BackgroundIncidentWorker.kt'
 if worker_template.is_file():
     worker = activity.parent / 'BackgroundIncidentWorker.kt'
     worker.write_text(worker_template.read_text(encoding='utf-8'), encoding='utf-8')
-    sample_policy = worker_template.with_name('ScheduledThresholdSamples.kt')
-    if not sample_policy.is_file():
-        raise SystemExit('Scheduled threshold sample policy missing.')
-    shutil.copy2(sample_policy, activity.parent / sample_policy.name)
+    for filename in ('ScheduledThresholdSamples.kt', 'ScheduledTaskIdentities.kt'):
+        policy = worker_template.with_name(filename)
+        if not policy.is_file():
+            raise SystemExit(f'Scheduled worker policy missing: {filename}')
+        shutil.copy2(policy, activity.parent / filename)
 
 local_security_template = root / 'scripts/android/LocalSecurityBridge.kt'
 if not local_security_template.is_file():

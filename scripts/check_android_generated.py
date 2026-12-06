@@ -72,8 +72,10 @@ if worker_template.is_file():
     assert worker.is_file()
     worker_text = worker.read_text(encoding='utf-8')
     assert worker_text == worker_template.read_text(encoding='utf-8')
-    sample_policy = worker_template.with_name('ScheduledThresholdSamples.kt')
-    assert worker.with_name(sample_policy.name).read_bytes() == sample_policy.read_bytes()
+    for filename in ('ScheduledThresholdSamples.kt', 'ScheduledTaskIdentities.kt'):
+        policy = worker_template.with_name(filename)
+        assert worker.with_name(filename).read_bytes() == policy.read_bytes()
+    assert 'val identities = ScheduledTaskIdentities(node)' in worker_text
     for method in ('nodeCpu', 'guestCpu', 'storageUsage'):
         assert worker_text.count(f'ScheduledThresholdSamples.{method}(') == 1
     assert worker_text.count('ScheduledThresholdProgress.advance(') == 3
@@ -118,7 +120,7 @@ if worker_template.is_file():
     assert 'failedTaskChecksEnabled' in worker_text
     assert 'MAX_BACKGROUND_TASK_NODES = 16' in worker_text
     assert 'value != "."' in worker_text and 'value != ".."' in worker_text
-    assert '/tasks?limit=20&source=all' in worker_text
+    assert '/tasks?limit=${ScheduledTaskIdentities.MAX_ROWS}&source=all' in worker_text
     assert 'task-incident-active:' in worker_text
     assert 'task-watermark:' in worker_text
     assert 'endTimeSeconds > previousWatermarkSeconds' in worker_text

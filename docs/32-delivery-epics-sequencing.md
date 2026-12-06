@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.190 scope review
+## Open acceptance after the 0.1.191 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -58,6 +58,9 @@ hostname and trust checks for AC-01. It does not close physical Android
 or independent security acceptance.
 
 A [socket-free inventory acceptance suite](201-validation-synthetic-inventory-acceptance.md) advances AC-02/03 with both version labels, but is not live ACL or compatibility evidence.
+
+[Scheduled failed-task checks](234-fix-scheduled-task-identities.md)
+keep prior evidence without advancing the watermark on ambiguous input.
 
 [Foreground confirmation](233-fix-foreground-threshold-clock.md)
 restarts its pending window after a backward clock step, matching the

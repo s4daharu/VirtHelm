@@ -48,7 +48,8 @@ class DeliveryTests(unittest.TestCase):
         template.parent.mkdir(parents=True)
         shutil.copy2(ROOT / 'scripts/android/MainActivity.kt', template)
         shutil.copy2(ROOT / 'scripts/android/BackgroundIncidentWorker.kt', template.parent)
-        shutil.copy2(ROOT / 'scripts/android/ScheduledThresholdSamples.kt', template.parent)
+        for filename in ('ScheduledThresholdSamples.kt', 'ScheduledTaskIdentities.kt'):
+            shutil.copy2(ROOT / 'scripts/android' / filename, template.parent)
         shutil.copy2(ROOT / 'scripts/android/LocalSecurityBridge.kt', template.parent)
         launcher = self.root / 'scripts/android/launcher'
         shutil.copytree(ROOT / 'scripts/android/launcher', launcher)

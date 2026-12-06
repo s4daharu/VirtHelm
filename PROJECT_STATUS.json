@@ -156,6 +156,7 @@
     ],
     "full_premium_scope_complete": false,
     "current_flutter_tests_defined": 704,
+    "scheduled_task_identity": "docs/234-fix-scheduled-task-identities.md",
     "foreground_threshold_clock": "docs/233-fix-foreground-threshold-clock.md",
     "server_task_row_identity": "docs/232-fix-task-history-row-identity.md",
     "task_inspection_session": "docs/231-fix-task-inspection-session.md",
