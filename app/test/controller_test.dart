@@ -9,6 +9,7 @@ import 'package:virthelm/core/app_preferences.dart';
 import 'package:virthelm/core/ceph_inventory.dart';
 import 'package:virthelm/core/ceph_status.dart';
 import 'package:virthelm/core/cluster_status.dart';
+import 'package:virthelm/core/datacenter_firewall.dart';
 import 'package:virthelm/core/ha_status.dart';
 import 'package:virthelm/core/connection_audit.dart';
 import 'package:virthelm/core/device_connectivity.dart';
@@ -262,6 +263,25 @@ class _NodeFirewallGateway extends _BackupScanGateway
       throw const PveFailure('not allowed', status: 403);
     }
     return lateFirewall.future;
+  }
+}
+
+class _DatacenterFirewallGateway extends _NodeFirewallGateway
+    implements DatacenterFirewallGateway {
+  int datacenterReads = 0;
+  final first = Completer<DatacenterFirewall>();
+  final last = Completer<DatacenterFirewall>();
+
+  @override
+  Future<DatacenterFirewall> datacenterFirewall() async {
+    switch (++datacenterReads) {
+      case 1:
+        return first.future;
+      case 2:
+        throw const PveFailure('fixture permission denial', status: 403);
+      default:
+        return last.future;
+    }
   }
 }
 
@@ -4952,6 +4972,98 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Datacenter firewall is explicit and independent of node settings',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final gateway = _DatacenterFirewallGateway();
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.single;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _selectNodeInspector(tester, 'open-node-firewall');
+      expect(gateway.datacenterReads, 0);
+      expect(gateway.firewallReads, [node.name]);
+      expect(find.text('Enabled'), findsOneWidget);
+      final scroll = find.byType(Scrollable);
+      final read = find.text('Read datacenter settings');
+      await tester.scrollUntilVisible(
+        read.hitTestable(),
+        100,
+        scrollable: scroll,
+      );
+      await tester.tap(read);
+      await tester.pump();
+      expect(gateway.datacenterReads, 1);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is LinearProgressIndicator &&
+              w.semanticsLabel == 'Reading datacenter firewall settings',
+        ),
+        findsOneWidget,
+      );
+      gateway.first.complete(
+        DatacenterFirewall.fromOptions({
+          'enable': 1730000000,
+          'policy_in': 'DROP',
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Temporary enable reported'), findsOneWidget);
+      final reload = find.text('Reload datacenter settings');
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Datacenter permission denied'),
+        findsOneWidget,
+      );
+      expect(find.text('Temporary enable reported'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Enabled').hitTestable(),
+        -120,
+        scrollable: scroll,
+      );
+      expect(find.text('Enabled'), findsOneWidget);
+      expect(gateway.firewallReads, [node.name]);
+      await tester.scrollUntilVisible(
+        reload.hitTestable(),
+        120,
+        scrollable: scroll,
+      );
+      await tester.tap(reload);
+      await tester.pump();
+      controller.setForeground(false);
+      gateway.last.complete(DatacenterFirewall.fromOptions({'enable': 0}));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('This node is no longer current.'),
+        findsOneWidget,
+      );
+      expect(find.text('Disabled'), findsNothing);
+      expect(gateway.datacenterReads, 3);
+      expect(gateway.submissions, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('Node firewall reports settings without claiming enforcement', (
     tester,
   ) async {
@@ -4985,7 +5097,7 @@ void main() {
     expect(find.text('Enabled'), findsOneWidget);
     expect(find.text('Unrecognized value'), findsOneWidget);
     expect(find.text('Not reported'), findsWidgets);
-    final reload = find.byTooltip('Reload firewall settings');
+    final reload = find.byTooltip('Reload node firewall settings');
     await tester.tap(reload);
     await tester.pumpAndSettle();
     expect(find.textContaining('Sys.Audit'), findsOneWidget);

@@ -8,6 +8,7 @@ import 'backup_schedule.dart';
 import 'ceph_inventory.dart';
 import 'ceph_status.dart';
 import 'cluster_status.dart';
+import 'datacenter_firewall.dart';
 import 'guest_network.dart';
 import 'guest_notes.dart';
 import 'ha_status.dart';
@@ -50,6 +51,10 @@ abstract class StorageContentGateway {
     StoragePool storage,
     StorageContentKind kind,
   );
+}
+
+abstract class DatacenterFirewallGateway {
+  Future<DatacenterFirewall> datacenterFirewall();
 }
 
 abstract class NodeFirewallGateway {
@@ -209,6 +214,7 @@ class DioPveGateway
         NodeInterfacesGateway,
         NodeVersionsGateway,
         NodeFirewallGateway,
+        DatacenterFirewallGateway,
         StorageContentGateway,
         SdnInventoryGateway,
         ZfsPoolGateway,
@@ -547,6 +553,17 @@ class DioPveGateway
       );
     }
     return StorageContent.fromRows(response, storage: storage.id, kind: kind);
+  }
+
+  @override
+  Future<DatacenterFirewall> datacenterFirewall() async {
+    final response = await _request('/cluster/firewall/options');
+    if (response is! Map<String, dynamic>) {
+      throw const PveFailure(
+        'Proxmox returned invalid datacenter firewall settings.',
+      );
+    }
+    return DatacenterFirewall.fromOptions(response);
   }
 
   @override

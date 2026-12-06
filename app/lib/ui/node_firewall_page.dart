@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
+import '../core/datacenter_firewall.dart';
 import '../core/models.dart';
 import '../core/node_firewall.dart';
 import 'components.dart';
@@ -26,6 +27,9 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
   String? _error;
   bool _loading = false;
   bool _expired = false;
+  DatacenterFirewall? _datacenter;
+  String? _datacenterError;
+  bool _readingDatacenter = false;
 
   bool get _current =>
       !_expired &&
@@ -48,6 +52,9 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
     if (_expired || _current) return;
     setState(() {
       _expired = true;
+      _datacenter = null;
+      _datacenterError = null;
+      _readingDatacenter = false;
       _result = null;
       _error = null;
       _loading = false;
@@ -82,6 +89,53 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
     });
   }
 
+  Future<void> _readDatacenter() async {
+    if (!_current ||
+        _readingDatacenter ||
+        !widget.controller.canInspectDatacenterFirewall(widget.scope)) {
+      return;
+    }
+    setState(() {
+      _datacenter = null;
+      _datacenterError = null;
+      _readingDatacenter = true;
+    });
+    DatacenterFirewall? result;
+    String? message;
+    try {
+      result = await widget.controller.inspectDatacenterFirewall(widget.scope);
+      if (result == null) message = 'No current datacenter result.';
+    } on PveFailure catch (error) {
+      message = error.status == 403
+          ? 'Datacenter permission denied. Proxmox checks Sys.Audit at /.'
+          : 'Could not read datacenter firewall settings.';
+    } catch (_) {
+      message = 'Could not read datacenter firewall settings.';
+    }
+    if (!mounted || !_current) return;
+    setState(() {
+      _datacenter = result;
+      _datacenterError = message;
+      _readingDatacenter = false;
+    });
+  }
+
+  String _datacenterState(DatacenterFirewallState value) => switch (value) {
+    DatacenterFirewallState.enabled => 'Enabled',
+    DatacenterFirewallState.disabled => 'Disabled',
+    DatacenterFirewallState.temporary => 'Temporary enable reported',
+    DatacenterFirewallState.notReported => 'Not reported',
+    DatacenterFirewallState.unrecognized => 'Unrecognized value',
+  };
+
+  String _policy(DatacenterFirewallPolicy value) => switch (value) {
+    DatacenterFirewallPolicy.accept => 'Accept',
+    DatacenterFirewallPolicy.drop => 'Drop',
+    DatacenterFirewallPolicy.reject => 'Reject',
+    DatacenterFirewallPolicy.notReported => 'Not reported',
+    DatacenterFirewallPolicy.unrecognized => 'Unrecognized value',
+  };
+
   String _label(FirewallSetting setting) => switch (setting) {
     FirewallSetting.enabled => 'Enabled',
     FirewallSetting.disabled => 'Disabled',
@@ -102,7 +156,7 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Reload firewall settings',
+            tooltip: 'Reload node firewall settings',
             icon: const Icon(Icons.refresh_rounded),
             onPressed: current && !_loading ? () => unawaited(_read()) : null,
           ),
@@ -141,6 +195,57 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
                     ],
                   ),
                 ),
+              if (widget.controller.canInspectDatacenterFirewall(
+                widget.scope,
+              )) ...[
+                const SizedBox(height: 16),
+                const SectionHeading(title: 'Datacenter'),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.manage_search_outlined),
+                    label: Text(
+                      _datacenter == null && _datacenterError == null
+                          ? 'Read datacenter settings'
+                          : 'Reload datacenter settings',
+                    ),
+                    onPressed: _readingDatacenter
+                        ? null
+                        : () => unawaited(_readDatacenter()),
+                  ),
+                ),
+                if (_readingDatacenter)
+                  const LinearProgressIndicator(
+                    semanticsLabel: 'Reading datacenter firewall settings',
+                  )
+                else ...[
+                  if (_datacenterError case final error?)
+                    MessageCard(text: error),
+                  if (_datacenter case final data?)
+                    Card(
+                      child: Column(
+                        children: [
+                          ListTile(
+                            title: const Text('Datacenter firewall'),
+                            subtitle: Text(_datacenterState(data.state)),
+                          ),
+                          ListTile(
+                            title: const Text('Input policy'),
+                            subtitle: Text(_policy(data.input)),
+                          ),
+                          ListTile(
+                            title: const Text('Output policy'),
+                            subtitle: Text(_policy(data.output)),
+                          ),
+                          ListTile(
+                            title: const Text('Forward policy'),
+                            subtitle: Text(_policy(data.forward)),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ],
             ],
           ],
         ),

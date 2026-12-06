@@ -11,6 +11,7 @@ import 'background_checks.dart';
 import 'ceph_inventory.dart';
 import 'ceph_status.dart';
 import 'cluster_status.dart';
+import 'datacenter_firewall.dart';
 import 'ha_status.dart';
 import 'connection_audit.dart';
 import 'device_connectivity.dart';
@@ -924,6 +925,18 @@ class AppController extends ChangeNotifier {
         read: () =>
             (_gateway as NodeInterfacesGateway).nodeInterfaces(scope.node),
       );
+
+  bool canInspectDatacenterFirewall(NodeObservationScope scope) =>
+      _gateway is DatacenterFirewallGateway &&
+      nodeFirewallScope(scope.node) == scope;
+
+  Future<DatacenterFirewall?> inspectDatacenterFirewall(
+    NodeObservationScope scope,
+  ) => _inspectNodeObservation(
+    scope,
+    currentScope: (_) => canInspectDatacenterFirewall(scope) ? scope : null,
+    read: () => (_gateway as DatacenterFirewallGateway).datacenterFirewall(),
+  );
 
   Future<NodeFirewall?> inspectNodeFirewall(NodeObservationScope scope) =>
       _inspectNodeObservation(

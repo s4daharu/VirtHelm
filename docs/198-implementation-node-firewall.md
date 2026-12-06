@@ -30,3 +30,6 @@ Synthetic checks cover exact request and ACL denial, field projection,
 late-response rejection and the route at 320 dp / 200% text. Actual node
 ACLs, both PVE version families and Android/TalkBack remain unverified.
 Rule browsing and any edits remain outside this slice.
+
+See [datacenter firewall settings](199-implementation-datacenter-firewall.md)
+for the separate opt-in datacenter read added in 0.1.156.
