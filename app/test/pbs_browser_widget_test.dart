@@ -11,6 +11,8 @@ typedef _Session = ({String version, PbsRows<String> stores});
 class _Browser implements PbsBrowserGateway {
   final calls = <String>[];
   Completer<_Session>? pendingOpen;
+  Completer<PbsRows<PbsSnapshot>>? pendingSnapshots;
+  int cancellations = 0;
   bool closed = false;
 
   @override
@@ -39,10 +41,14 @@ class _Browser implements PbsBrowserGateway {
     PbsGroup group,
   ) async {
     calls.add('snapshots/$store/$ns/${group.type}/${group.id}');
-    return PbsRows(
-      items: [(time: DateTime.utc(2026, 12, 5, 12), protected: true)],
-    );
+    return pendingSnapshots?.future ??
+        PbsRows(
+          items: [(time: DateTime.utc(2026, 12, 5, 12), protected: true)],
+        );
   }
+
+  @override
+  void cancelPendingRead() => cancellations++;
 
   @override
   void close() => closed = true;
@@ -142,6 +148,67 @@ void main() {
     expect(find.byKey(const Key('pbs-address')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final systemBack in [true, false]) {
+    final action = systemBack ? 'System Back' : 'Up one level';
+    testWidgets('$action supersedes slow PBS snapshots without disconnecting', (
+      tester,
+    ) async {
+      final late = Completer<PbsRows<PbsSnapshot>>();
+      final browser = _Browser()..pendingSnapshots = late;
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      for (final (label, list) in [
+        ('lab-vault', 'pbs-stores'),
+        ('tenant/books', 'pbs-namespaces'),
+        ('ct/101', 'pbs-groups'),
+      ]) {
+        final row = find.text(label);
+        await _bring(tester, row, list);
+        await tester.tap(row);
+        if (list != 'pbs-groups') await tester.pumpAndSettle();
+      }
+      await tester.pump();
+      expect(find.byKey(const ValueKey('pbs-snapshots')), findsOneWidget);
+      expect(browser.calls.last, 'snapshots/lab-vault/tenant/books/ct/101');
+      if (systemBack) {
+        await tester.binding.handlePopRoute();
+      } else {
+        final up = find.byKey(const Key('pbs-up'));
+        await tester.scrollUntilVisible(
+          up.hitTestable(),
+          120,
+          scrollable: _scroll('pbs-snapshots'),
+        );
+        await tester.tap(up);
+      }
+      await tester.pumpAndSettle();
+      expect(browser.cancellations, 1);
+      expect(browser.closed, isFalse);
+      expect(browser.calls, [
+        'open',
+        'namespace/lab-vault',
+        'groups/lab-vault/tenant/books',
+        'snapshots/lab-vault/tenant/books/ct/101',
+        'groups/lab-vault/tenant/books',
+      ]);
+
+      if (systemBack) {
+        late.complete(
+          PbsRows(items: [(time: DateTime.utc(2026, 12, 5), protected: true)]),
+        );
+      } else {
+        late.completeError(const PbsFailure(PbsFailureKind.unavailable));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('ct/101'), findsOneWidget);
+      expect(find.text('2026-12-05 00:00:00 UTC'), findsNothing);
+      expect(find.textContaining('PBS did not return'), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets(
     'backgrounding closes a pending connection and discards its rows',

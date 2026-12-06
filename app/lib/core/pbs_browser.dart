@@ -135,6 +135,7 @@ abstract interface class PbsBrowserGateway {
     String namespace,
     PbsGroup group,
   );
+  void cancelPendingRead();
   void close();
 }
 
@@ -151,13 +152,14 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
   final Uri _origin;
   final Dio _http;
   String? _auth;
-  final _cancel = CancelToken();
+  CancelToken _cancel = CancelToken();
   bool _ready = false;
 
   @override
   Future<({String version, PbsRows<String> stores})> open() async {
     _ready = false;
-    final data = await _get(['version'], authenticated: false);
+    final cancel = _cancel;
+    final data = await _get(['version'], authenticated: false, token: cancel);
     final version = data is Map ? data['version'] : null;
     if (version is! String ||
         version.length > 32 ||
@@ -165,7 +167,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
       throw const PbsFailure(PbsFailureKind.unsupported);
     }
     final stores = _rows(
-      await _get(['admin', 'datastore']),
+      await _get(['admin', 'datastore'], token: cancel),
       (row) => _safeId(row['store'], 32),
       (store) => store,
     );
@@ -257,9 +259,11 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
     List<String> path, {
     Map<String, String>? query,
     bool authenticated = true,
+    CancelToken? token,
   }) async {
+    final cancel = token ?? _cancel;
     final authorization = _auth;
-    if (authorization == null || _cancel.isCancelled) {
+    if (authorization == null || cancel.isCancelled) {
       throw const PbsFailure(PbsFailureKind.expired);
     }
     final uri = _origin.replace(
@@ -269,7 +273,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
     try {
       final response = await _http.getUri<ResponseBody>(
         uri,
-        cancelToken: _cancel,
+        cancelToken: cancel,
         options: Options(
           responseType: ResponseType.stream,
           followRedirects: false,
@@ -297,7 +301,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
         }
         buffer.add(bytes);
       }
-      if (_cancel.isCancelled) throw const PbsFailure(PbsFailureKind.expired);
+      if (cancel.isCancelled) throw const PbsFailure(PbsFailureKind.expired);
       final decoded = jsonDecode(utf8.decode(buffer.takeBytes()));
       if (decoded is! Map || !decoded.containsKey('data')) {
         throw const PbsFailure(PbsFailureKind.invalid);
@@ -306,7 +310,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
     } on DioException catch (e) {
       final status = e.response?.statusCode;
       throw PbsFailure(
-        _cancel.isCancelled
+        cancel.isCancelled
             ? PbsFailureKind.expired
             : e.type == DioExceptionType.badCertificate ||
                   e.error is TlsException
@@ -328,6 +332,14 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
     } on SocketException {
       throw const PbsFailure(PbsFailureKind.unavailable);
     }
+  }
+
+  @override
+  void cancelPendingRead() {
+    if (_auth == null) return;
+    final previous = _cancel;
+    _cancel = CancelToken();
+    previous.cancel();
   }
 
   @override

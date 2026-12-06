@@ -259,9 +259,15 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   }
 
   void _up() {
-    if (_busy || _level == _PbsLevel.stores) return;
+    final gateway = _gateway;
+    if (gateway == null || _level == _PbsLevel.stores) return;
+    if (_busy) {
+      _sequence++;
+      gateway.cancelPendingRead();
+    }
     final previous = _PbsLevel.values[_level.index - 1];
     setState(() {
+      _busy = false;
       _level = previous;
       if (previous.index < _PbsLevel.snapshots.index) _group = null;
       if (previous.index < _PbsLevel.groups.index) _namespace = null;
@@ -372,7 +378,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           if (_level != _PbsLevel.stores)
             OutlinedButton.icon(
               key: const Key('pbs-up'),
-              onPressed: _busy ? null : _up,
+              onPressed: _up,
               icon: const Icon(Icons.arrow_upward_rounded),
               label: const Text('Up one level'),
             ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -27,7 +28,8 @@ ResponseBody _response(
 
 class _Adapter implements HttpClientAdapter {
   _Adapter(this.reply);
-  final ResponseBody Function(RequestOptions) reply;
+  final FutureOr<ResponseBody> Function(RequestOptions) reply;
+  final cancellations = <Future<void>?>[];
   final requests = <RequestOptions>[];
   bool closed = false;
 
@@ -38,6 +40,7 @@ class _Adapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
+    cancellations.add(cancelFuture);
     return reply(options);
   }
 
@@ -159,6 +162,85 @@ void main() {
       });
     },
   );
+
+  test('cancels a pending PBS read without closing the next read', () async {
+    final started = Completer<void>();
+    final late = Completer<ResponseBody>();
+    final adapter = _Adapter(
+      (request) => switch (request.uri.path) {
+        '/api2/json/version' => _response({'version': '4.2'}),
+        '/api2/json/admin/datastore' => _response([
+          {'store': 'vault'},
+        ]),
+        '/api2/json/admin/datastore/vault/namespace' => _response([
+          {'ns': 'tenant/books'},
+        ]),
+        '/api2/json/admin/datastore/vault/groups' => (() {
+          started.complete();
+          return late.future;
+        })(),
+        _ => throw StateError('Unexpected request'),
+      },
+    );
+    final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+    addTearDown(browser.close);
+    await browser.open();
+    final discarded = expectLater(
+      browser.groups('vault', 'tenant/books'),
+      throwsA(_kind(PbsFailureKind.expired)),
+    );
+    await started.future;
+    final cancelled = adapter.cancellations.last!;
+    browser.cancelPendingRead();
+    await cancelled;
+    await discarded;
+    expect(adapter.closed, isFalse);
+    expect((await browser.namespaces('vault')).items, ['tenant/books']);
+    expect(adapter.cancellations.last, isNot(same(cancelled)));
+    expect(
+      _auth(adapter.requests.last),
+      'PBSAPIToken audit@pbs!virt:fixture-secret',
+    );
+    expect(adapter.requests.map((r) => r.method), everyElement('GET'));
+    late.complete(_response([]));
+  });
+
+  test('back navigation can stop reading a partial response body', () async {
+    final listening = Completer<void>();
+    final cancelled = Completer<void>();
+    final body = StreamController<Uint8List>(
+      onListen: listening.complete,
+      onCancel: cancelled.complete,
+    );
+    addTearDown(body.close);
+    final adapter = _Adapter(
+      (request) => switch (request.uri.path) {
+        '/api2/json/version' => _response({'version': '4.2'}),
+        '/api2/json/admin/datastore' => _response([
+          {'store': 'vault'},
+        ]),
+        '/api2/json/admin/datastore/vault/namespace' => ResponseBody(
+          body.stream,
+          200,
+        ),
+        _ => throw StateError('Unexpected request'),
+      },
+    );
+    final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+    addTearDown(browser.close);
+    await browser.open();
+    final abandoned = expectLater(
+      browser.namespaces('vault'),
+      throwsA(_kind(PbsFailureKind.expired)),
+    );
+    await listening.future;
+    body.add(Uint8List.fromList(utf8.encode('{"data": [')));
+    await Future<void>.delayed(Duration.zero);
+    browser.cancelPendingRead();
+    await abandoned;
+    await cancelled.future;
+    expect(adapter.closed, isFalse);
+  });
 
   test(
     'rejects a blocked, redirected or unsupported probe without sending credentials',

@@ -29,6 +29,9 @@ protection does not prove integrity or recoverability.
   namespace list, groups and snapshots filtered by exact namespace and
   group. It does not fetch backup contents, edit, verify, prune or restore.
 
+[Back or Up cancels a pending child read](205-fix-pbs-pending-navigation.md)
+and reloads the immediate parent without reconnecting.
+
 ## Coverage and limits
 
 Server ACLs determine what is visible. VirtHelm distinguishes an empty
