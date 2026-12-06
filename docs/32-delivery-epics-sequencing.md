@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.217 scope review
+## Open acceptance after the 0.1.218 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -63,6 +63,7 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [Maintenance membership evidence](253-fix-maintenance-membership-evidence.md) omits contradictory node identities without changing mutation or quorum policy. [HA status](259-fix-ha-status-identity-conflicts.md) also withholds conflicting manager, fencing and service records. [Ceph inventory](260-fix-ceph-inventory-identity-conflicts.md) withholds disputed pool and OSD readings.
 
 [Scheduled node evidence](254-fix-scheduled-node-evidence.md) prevents malformed or duplicate node samples from replacing an earlier observation.
+[Authentication loss](261-fix-auth-loss-publish-before-cache-cleanup.md) invalidates open observations before waiting for cache erasure.
 [Scheduled settings scope](255-fix-scheduled-settings-configuration-scope.md) prevents a stale policy from being reused after token replacement.
 [Scheduled guest CPU identity checks](256-fix-scheduled-guest-cpu-identity.md)
 reject malformed inventory without clearing prior CPU incidents.

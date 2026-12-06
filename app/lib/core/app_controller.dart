@@ -2991,10 +2991,19 @@ class AppController extends ChangeNotifier {
     }
     cachedOverview = null;
     cachedInventory = null;
-    if (profileId == null) return;
+    if (profileId == null) {
+      _notify();
+      return;
+    }
     final scope = _offlineCacheScope ?? repository.offlineCacheScope(profileId);
+    // Queue the erasure before notifying so any new observation still follows
+    // it, but hide the rejected session without waiting for preference I/O.
+    final cleanup = Future<void>.sync(
+      () => repository.clearOfflineCaches(profileId, scope: scope),
+    );
+    _notify();
     try {
-      await repository.clearOfflineCaches(profileId, scope: scope);
+      await cleanup;
     } catch (_) {
       // In-memory snapshots are already invalidated even if local I/O fails.
     }
@@ -3007,8 +3016,6 @@ class AppController extends ChangeNotifier {
     if (_disposed || generation != _generation) return;
     message = errorMessage;
     await _clearOfflineAfterAuth(generation);
-    if (_disposed || generation != _generation) return;
-    _notify();
   }
 
   Future<ConnectionCheckResult> verifyConnectionConfiguration({
@@ -3467,12 +3474,13 @@ class AppController extends ChangeNotifier {
         cachedInventory = canUseOffline
             ? repository.readOfflineInventory(profile.id)
             : null;
-        if (e is PveFailure && e.status == 401) {
-          await _clearOfflineAfterAuth(generation);
-        }
         if (generation != _generation || _disposed) return;
         message = e is PveFailure ? e.message : 'Could not open connection.';
-        _notify();
+        if (e is PveFailure && e.status == 401) {
+          await _clearOfflineAfterAuth(generation);
+        } else {
+          _notify();
+        }
       }
     }
   }

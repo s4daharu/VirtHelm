@@ -40,15 +40,27 @@ final class _Vault implements CredentialVault {
 }
 
 final class _FixtureRepository extends ProfileRepository {
-  _FixtureRepository(super.prefs, super.vault, this.authCacheCleared);
+  _FixtureRepository(
+    super.prefs,
+    super.vault,
+    this.authCacheCleared,
+    this.authCacheClearStarted,
+    this.releaseAuthCacheClear,
+  );
 
   final Completer<void>? authCacheCleared;
+  final Completer<void>? authCacheClearStarted;
+  final Completer<void>? releaseAuthCacheClear;
 
   @override
   Future<void> clearOfflineCaches(
     String profileId, {
     required Object scope,
   }) async {
+    if (authCacheClearStarted?.isCompleted == false) {
+      authCacheClearStarted!.complete();
+    }
+    await releaseAuthCacheClear?.future;
     await super.clearOfflineCaches(profileId, scope: scope);
     if (authCacheCleared?.isCompleted == false) authCacheCleared!.complete();
   }
@@ -207,10 +219,18 @@ Future<AppController> _controller(
   List<_Site> sites, {
   bool seedOfflineOnRefresh = false,
   Completer<void>? authCacheCleared,
+  Completer<void>? authCacheClearStarted,
+  Completer<void>? releaseAuthCacheClear,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
-  final repository = _FixtureRepository(prefs, _Vault(), authCacheCleared);
+  final repository = _FixtureRepository(
+    prefs,
+    _Vault(),
+    authCacheCleared,
+    authCacheClearStarted,
+    releaseAuthCacheClear,
+  );
   for (final site in sites) {
     await repository.save(site.profile, site.credentials);
     if (seedOfflineOnRefresh) {
@@ -423,6 +443,51 @@ void main() {
           _peerTasks,
         ]),
       );
+    },
+  );
+
+  test(
+    'a 401 notifies listeners before offline cache erasure finishes',
+    () async {
+      final site = _Site('9.2', restricted: false);
+      final cleanupStarted = Completer<void>();
+      final releaseCleanup = Completer<void>();
+      final controller = await _controller(
+        [site],
+        seedOfflineOnRefresh: true,
+        authCacheClearStarted: cleanupStarted,
+        releaseAuthCacheClear: releaseCleanup,
+      );
+      await controller.activate(site.profile);
+      final profileId = site.profile.id;
+      expect(controller.isInventoryFresh, isTrue);
+      expect(controller.repository.readOfflineInventory(profileId), isNotNull);
+      var observedRejection = false;
+      controller.addListener(() {
+        if (controller.message?.contains('Authentication failed') == true) {
+          expect(controller.isInventoryFresh, isFalse);
+          expect(controller.isInventoryWriteSafe, isFalse);
+          expect(controller.cachedInventory, isNull);
+          expect(controller.cachedOverview, isNull);
+          observedRejection = true;
+        }
+      });
+
+      site.revoked = true;
+      final refresh = controller.refreshManually();
+      try {
+        await cleanupStarted.future.timeout(const Duration(seconds: 5));
+        expect(observedRejection, isTrue);
+        expect(
+          controller.repository.readOfflineInventory(profileId),
+          isNotNull,
+        );
+      } finally {
+        releaseCleanup.complete();
+        await refresh;
+      }
+      expect(controller.repository.readOfflineInventory(profileId), isNull);
+      expect(controller.repository.readOfflineOverview(profileId), isNull);
     },
   );
 
