@@ -121,6 +121,78 @@ void main() {
   );
 
   test(
+    'LXC discovery withholds conflicting pools and template identities',
+    () async {
+      Map<String, Object> pool(String id, {String? node}) => {
+        'storage': id,
+        'node': ?node,
+        'enabled': 1,
+        'active': 1,
+        'content': 'rootdir,vztmpl',
+      };
+      final storageRows = [
+        pool('local'),
+        pool('duplicate'),
+        pool('duplicate', node: 'pve2'),
+        pool('wrong-node', node: 'pve2'),
+      ];
+      final templateRows = [
+        {'volid': 'local:vztmpl/good.tar.zst', 'content': 'vztmpl'},
+        {'volid': 'local:vztmpl/duplicate.tar.zst', 'size': 1024},
+        {'volid': 'local:vztmpl/duplicate.tar.zst', 'size': 2048},
+        {'volid': 'local:vztmpl/padded.tar.zst'},
+        {'volid': ' local:vztmpl/padded.tar.zst'},
+        {'volid': 'local:vztmpl/wrong-node.tar.zst', 'node': 'pve2'},
+        {'volid': 'local:vztmpl/wrong-content.tar.zst', 'content': 'iso'},
+        {'volid': 'other:vztmpl/wrong-pool.tar.zst'},
+      ];
+      final paths = <String>[];
+      var reverse = false;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            expect(request.method, 'GET');
+            paths.add(request.path);
+            final rows = switch (request.path) {
+              '/nodes/pve1/storage' => storageRows,
+              '/nodes/pve1/storage/local/content' => templateRows,
+              _ => throw StateError('Unexpected request: ${request.path}'),
+            };
+            if (identical(rows, templateRows)) {
+              expect(request.queryParameters, {'content': 'vztmpl'});
+            }
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: request,
+                statusCode: 200,
+                data: {'data': reverse ? rows.reversed.toList() : rows},
+              ),
+            );
+          },
+        ),
+      );
+      final gateway = DioPveGateway(_profile, _credentials, http: dio);
+      addTearDown(gateway.close);
+
+      for (final reversed in [false, true]) {
+        reverse = reversed;
+        paths.clear();
+        final options = await gateway.lxcCreateOptions('pve1');
+        expect(options.incomplete, isTrue);
+        expect(options.rootfsStorages, ['local']);
+        expect(options.templates.map((item) => item.volid), [
+          'local:vztmpl/good.tar.zst',
+        ]);
+        expect(paths, [
+          '/nodes/pve1/storage',
+          '/nodes/pve1/storage/local/content',
+        ]);
+      }
+    },
+  );
+
+  test(
     'LXC create sends only the reviewed fields and validates vzcreate UPID',
     () async {
       final dio = Dio();

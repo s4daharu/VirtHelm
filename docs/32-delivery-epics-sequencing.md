@@ -80,6 +80,7 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 
 [Synthetic migration lifecycle](298-validation-migration-wire-acceptance.md) checks the existing guarded source/destination, single submission and inventory reconciliation; live write acceptance remains separate.
 [Backup storage preflight identity](299-fix-backup-preflight-storage-identity.md) rejects duplicated or wrong-node pools without discarding independent valid pools.
+[LXC discovery identity](300-fix-lxc-discovery-identity.md) withholds ambiguous pools and template volumes; incomplete discovery cannot authorize creation.
 
 [Guest snapshot scope](251-fix-guest-snapshot-read-scope.md) keeps listings, ancestry and reviews tied to current guest evidence.
 [Snapshot identity coverage](252-fix-snapshot-inventory-identities.md) omits ambiguous names and keeps incomplete lists read-only.

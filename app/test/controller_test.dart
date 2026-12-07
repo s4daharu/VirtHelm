@@ -9236,6 +9236,31 @@ void main() {
       );
       expect(options?.supports(request), isTrue);
 
+      gateway.lxcCreateOptionsResult = LxcCreateOptions(
+        rootfsStorages: options!.rootfsStorages,
+        templates: options.templates,
+        incomplete: true,
+      );
+      await expectLater(
+        ctl.runLxcCreate(
+          request,
+          profileId: ctl.active!.id,
+          generation: ctl.connectionGeneration,
+        ),
+        throwsA(
+          isA<PveFailure>().having(
+            (error) => error.message,
+            'message',
+            contains('could not be cleanly revalidated'),
+          ),
+        ),
+      );
+      expect(gateway.clonePermissionVmids, isEmpty);
+      expect(gateway.permissionPaths, isEmpty);
+      expect(gateway.lxcCreateSubmissions, 0);
+      expect(ctl.tasks, isEmpty);
+      gateway.lxcCreateOptionsResult = options;
+
       await ctl.runLxcCreate(
         request,
         profileId: ctl.active!.id,

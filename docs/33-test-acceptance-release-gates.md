@@ -62,6 +62,7 @@ extends local task tracking, no-replay and state revalidation evidence to
 the existing guarded migration. It does not run a live write.
 
 [Backup storage preflight identity](299-fix-backup-preflight-storage-identity.md) rejects duplicated or wrong-node pools without discarding independent valid pools.
+[LXC discovery identity](300-fix-lxc-discovery-identity.md) withholds ambiguous pools and template volumes; incomplete discovery cannot authorize creation.
 
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution

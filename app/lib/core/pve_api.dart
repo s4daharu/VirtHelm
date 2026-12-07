@@ -1811,28 +1811,15 @@ class DioPveGateway
 
     final rootfsStorages = <String>[];
     final templateStorages = <String>[];
-    var incomplete = false;
-    for (final entry in raw) {
-      if (entry is! Map) {
-        incomplete = true;
-        continue;
+    final rows = _nodeStorageRows(raw, normalizedNode);
+    var incomplete = rows.malformedRecords != 0;
+    for (final storage in rows.values) {
+      if (storage.enabled != true || storage.active != true) continue;
+      if (storage.contentTypes.contains('rootdir')) {
+        rootfsStorages.add(storage.id);
       }
-      try {
-        final storage = StoragePool.fromApi(
-          Map<String, dynamic>.from(entry),
-          node: normalizedNode,
-        );
-        if (storage.enabled != true || storage.active != true) continue;
-        if (storage.contentTypes.contains('rootdir')) {
-          rootfsStorages.add(storage.id);
-        }
-        if (storage.contentTypes.contains('vztmpl')) {
-          templateStorages.add(storage.id);
-        }
-      } on FormatException {
-        incomplete = true;
-      } on TypeError {
-        incomplete = true;
+      if (storage.contentTypes.contains('vztmpl')) {
+        templateStorages.add(storage.id);
       }
     }
 
@@ -1848,18 +1835,31 @@ class DioPveGateway
           incomplete = true;
           continue;
         }
+        final byVolid = <String, LxcTemplate>{};
+        final seen = <String>{};
         for (final entry in content) {
-          if (entry is! Map) {
+          final rawVolid = entry is Map ? entry['volid'] : null;
+          final volid = rawVolid is String ? rawVolid.trim() : '';
+          if (entry is! Map || volid.isEmpty) {
+            incomplete = true;
+            continue;
+          }
+          if (!seen.add(volid)) {
+            byVolid.remove(volid);
+            incomplete = true;
+            continue;
+          }
+          if (rawVolid != volid ||
+              (entry['node'] != null && entry['node'] != normalizedNode) ||
+              (entry['content'] != null && entry['content'] != 'vztmpl')) {
             incomplete = true;
             continue;
           }
           try {
-            templates.add(
-              LxcTemplate.fromApi(
-                Map<String, dynamic>.from(entry),
-                node: normalizedNode,
-                storage: storage,
-              ),
+            byVolid[volid] = LxcTemplate.fromApi(
+              Map<String, dynamic>.from(entry),
+              node: normalizedNode,
+              storage: storage,
             );
           } on FormatException {
             incomplete = true;
@@ -1867,6 +1867,7 @@ class DioPveGateway
             incomplete = true;
           }
         }
+        templates.addAll(byVolid.values);
       } on PveFailure catch (error) {
         if (error.status == 401) rethrow;
         incomplete = true;
