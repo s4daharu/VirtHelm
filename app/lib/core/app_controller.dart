@@ -51,12 +51,13 @@ typedef ReadConnectionSession = ({
   Object configuration,
 });
 
-typedef ClusterObservationSession = ({
+typedef ForegroundReadSession = ({
   ReadConnectionSession connection,
   int foregroundEpoch,
 });
 
-typedef ConnectionAuditSession = ReadConnectionSession;
+typedef ClusterObservationSession = ForegroundReadSession;
+typedef ConnectionAuditSession = ForegroundReadSession;
 
 typedef _InventoryObservation = ({
   int generation,
@@ -670,9 +671,9 @@ class AppController extends ChangeNotifier {
   }
 
   ConnectionAuditSession? get connectionAuditSession =>
-      _gateway is PathPermissionGateway ? _validatedReadSession : null;
+      _gateway is PathPermissionGateway ? _foregroundReadSession : null;
 
-  ClusterObservationSession? get _clusterObservationSession {
+  ForegroundReadSession? get _foregroundReadSession {
     if (!_foreground) return null;
     final connection = _validatedReadSession;
     return connection == null
@@ -681,7 +682,7 @@ class AppController extends ChangeNotifier {
   }
 
   ClusterObservationSession? get clusterStatusSession =>
-      _gateway is ClusterStatusGateway ? _clusterObservationSession : null;
+      _gateway is ClusterStatusGateway ? _foregroundReadSession : null;
 
   Future<ClusterStatusObservation?> inspectClusterStatus(
     ClusterObservationSession session,
@@ -707,7 +708,7 @@ class AppController extends ChangeNotifier {
   }
 
   ClusterObservationSession? get haStatusSession =>
-      _gateway is HaStatusGateway ? _clusterObservationSession : null;
+      _gateway is HaStatusGateway ? _foregroundReadSession : null;
 
   Future<HaStatusObservation?> inspectHaStatus(
     ClusterObservationSession session,
@@ -733,7 +734,7 @@ class AppController extends ChangeNotifier {
   }
 
   ClusterObservationSession? get cephStatusSession =>
-      _gateway is CephStatusGateway ? _clusterObservationSession : null;
+      _gateway is CephStatusGateway ? _foregroundReadSession : null;
 
   Future<CephStatusObservation?> inspectCephStatus(
     ClusterObservationSession session,
@@ -759,7 +760,7 @@ class AppController extends ChangeNotifier {
   }
 
   ClusterObservationSession? get sdnInventorySession =>
-      _gateway is SdnInventoryGateway ? _clusterObservationSession : null;
+      _gateway is SdnInventoryGateway ? _foregroundReadSession : null;
 
   Future<SdnInventoryList?> inspectSdnInventoryList(
     ClusterObservationSession session,
@@ -790,7 +791,7 @@ class AppController extends ChangeNotifier {
   }
 
   ClusterObservationSession? maintenanceReviewSession(String node) {
-    final session = _clusterObservationSession;
+    final session = _foregroundReadSession;
     final snapshot = inventory;
     if (session == null ||
         snapshot == null ||
@@ -1068,7 +1069,10 @@ class AppController extends ChangeNotifier {
     } on PveFailure catch (failure) {
       if (!current()) return null;
       if (failure.status == 401) {
-        await _recordAuthenticatedReadLoss(session.generation, failure.message);
+        await _recordAuthenticatedReadLoss(
+          session.connection.generation,
+          failure.message,
+        );
         return null;
       }
       rethrow;

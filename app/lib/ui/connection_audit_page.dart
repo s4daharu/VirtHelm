@@ -118,7 +118,7 @@ class _ConnectionAuditPageState extends State<ConnectionAuditPage> {
         builder: (_, _) {
           if (!_current) {
             return SimpleDialog(
-              title: const Text('Connection changed'),
+              title: const Text('Read access expired'),
               children: [
                 SimpleDialogOption(
                   onPressed: () => Navigator.of(dialogContext).pop(),
@@ -190,7 +190,7 @@ class _ConnectionAuditPageState extends State<ConnectionAuditPage> {
             if (!current)
               const MessageCard(
                 text:
-                    'The connection changed. Reopen Read access for the active connection.',
+                    'This report is no longer current. Reopen Read access to check again.',
               )
             else ...[
               Text(

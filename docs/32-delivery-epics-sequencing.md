@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.222 scope review
+## Open acceptance after the 0.1.223 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -105,6 +105,7 @@ The 200-guest benchmark now has [per-run frame summaries](203-validation-guest-f
 [Rejected offline snapshots](262-fix-auth-loss-queued-cache-read-guard.md) stay hidden during same-profile reselection while erasure is queued.
 [ZFS pool readings](264-fix-zfs-foreground-observation-scope.md) expire with the foreground node observation and require reopening after resume.
 [Cluster, HA, Ceph and SDN readings](265-fix-cluster-foreground-observation-scope.md) also expire on background; resume does not reopen them.
+[Connection Read access reports](266-fix-connection-audit-foreground-scope.md) also clear when the app backgrounds and require a fresh explicit check.
 
 ## Dependencies and critical path
 SEC-01 -> CORE-01/05 -> CORE-02/03 -> UX-02/03/04 -> GUEST-01 -> REL staging. Ticket/MFA -> console; backup read -> backup execution -> restore; guest config read -> create/clone -> migrate; network/quorum observation -> HA/SDN changes; PDM/PBS adapter versions -> cross-site operations; relay auth/infrastructure -> remote push alerts.

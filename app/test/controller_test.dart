@@ -33,6 +33,7 @@ import 'package:virthelm/core/zfs_pools.dart';
 import 'package:virthelm/ui/node_page.dart';
 import 'package:virthelm/ui/cluster_status_page.dart';
 import 'package:virthelm/ui/connections_page.dart';
+import 'package:virthelm/ui/connection_audit_page.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/shell.dart';
 import 'package:virthelm/ui/storage_page.dart';
@@ -4608,6 +4609,79 @@ void main() {
       expect(find.text('Datastore.Audit'), findsNothing);
       expect(find.textContaining('Reopen Read access'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+
+  testWidgets('Read access report expires on background without auto-read', (
+    tester,
+  ) async {
+    final gateway = _ReadAccessGateway();
+    final controller = await _backupScanController(gateway);
+    final old = controller.connectionAuditSession!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ConnectionAuditPage(controller: controller, session: old),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Audit grant reported'), findsOneWidget);
+    expect(gateway.paths, ['/']);
+
+    controller.setForeground(false);
+    await tester.pump();
+    expect(find.text('Audit grant reported'), findsNothing);
+
+    controller.setForeground(true);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Reopen Read access'), findsOneWidget);
+    expect(find.byKey(const Key('reload-connection-audit')), findsNothing);
+    expect(gateway.paths, ['/']);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ConnectionAuditPage(
+          key: const Key('read-access-reopened'),
+          controller: controller,
+          session: controller.connectionAuditSession!,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Audit grant reported'), findsOneWidget);
+    expect(gateway.paths, ['/', '/']);
+    controller.setForeground(false);
+  });
+
+  test(
+    'late read-access denial cannot invalidate the resumed session',
+    () async {
+      final reply = Completer<GuestPermissionSnapshot>();
+      final gateway = _ReadAccessGateway()..audit = (_) => reply.future;
+      final controller = await _backupScanController(gateway);
+      final stale = controller.connectionAuditSession!;
+      final read = controller.inspectConnectionAudit(
+        stale,
+        ConnectionAuditTarget.cluster,
+      );
+      controller.setForeground(false);
+      controller.setForeground(true);
+      final current = controller.connectionAuditSession;
+      reply.completeError(
+        const PveFailure('Obsolete audit denial.', status: 401),
+      );
+      expect(await read, isNull);
+      expect(current, isNotNull);
+      expect(controller.connectionAuditSession, current);
+      expect(controller.connectionAuditTargets(stale).nodes.values, isEmpty);
+      expect(
+        await controller.inspectConnectionAudit(
+          stale,
+          ConnectionAuditTarget.cluster,
+        ),
+        isNull,
+      );
+      expect(gateway.paths, ['/']);
       controller.setForeground(false);
     },
   );
