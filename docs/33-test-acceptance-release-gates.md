@@ -70,6 +70,7 @@ cover interrupted archive and preflight reads. [Restore ACL evidence](279-fix-re
 checks denied permission reads and still requires live restricted-ACL
 acceptance. No live rollback, deletion or restore was tested.
 The [socket-free restore suite](280-validation-restore-read-contract.md) also checks the exact GET-only sequence and denied paths for both guest kinds.
+The [socket-free snapshot lifecycle matrix](291-validation-snapshot-wire-acceptance.md) exercises preflight, exact submission and inventory reconciliation without a running server.
 
 [Scheduled check timing](268-fix-scheduled-check-timing-copy.md) adds AC-11
 UI evidence for the pre-opt-in warning and the requested interval. Physical
