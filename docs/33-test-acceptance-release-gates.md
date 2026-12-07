@@ -58,6 +58,10 @@ The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution
 and reconciliation remain open.
 
+[Local snapshot confirmation checks](267-validation-snapshot-confirmation.md)
+cover the snapshot review portion of AC-08 for QEMU and LXC. Backup
+restore remains a read-only plan; no live rollback or deletion was tested.
+
 The [offline signed APK verifier](224-validation-signed-apk-verifier.md)
 checks exact downloaded files against trusted digests, the expected
 certificate and Android package identity. It supplements, not replaces,

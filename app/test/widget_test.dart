@@ -2215,6 +2215,143 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final kind in ['qemu', 'lxc']) {
+    for (final action in GuestSnapshotAction.values) {
+      testWidgets(
+        'AC-08 $kind ${action.name} requires a current named review',
+        (tester) async {
+          SharedPreferences.setMockInitialValues({});
+          final controller = _GuestSnapshotController(
+            ProfileRepository(
+              await SharedPreferences.getInstance(),
+              _EmptyVault(),
+            ),
+          );
+          addTearDown(controller.dispose);
+          controller.active = const ConnectionProfile(
+            id: 'fixture',
+            name: 'Test cluster',
+            endpoint: 'https://fixture.example',
+          );
+          final vmid = kind == 'qemu' ? 101 : 202;
+          controller.inventory = Inventory.fromResources([
+            {
+              'type': kind,
+              'node': 'pve1',
+              'vmid': vmid,
+              'name': 'Test guest',
+              'status': 'stopped',
+            },
+          ]);
+          const target = GuestSnapshot(name: 'before-upgrade');
+          final prefix = 'snapshot-${action.name}';
+          String? blocked;
+          final decisions = <bool?>[];
+          const entry = Key('ac08-open-review');
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: FilledButton(
+                    key: entry,
+                    onPressed: () async => decisions.add(
+                      await showDialog<bool>(
+                        context: context,
+                        builder: (_) => GuestSnapshotActionDialog(
+                          controller: controller,
+                          isCurrent: () => true,
+                          blockedReason: () => blocked,
+                          guest: controller.inventory!.guests.single,
+                          snapshot: target,
+                          action: action,
+                        ),
+                      ),
+                    ),
+                    child: const Text('Open snapshot review'),
+                  ),
+                ),
+              ),
+            ),
+          );
+          Future<void> openReview() async {
+            await tester.tap(find.byKey(entry));
+            await tester.pumpAndSettle();
+          }
+
+          final submit = find.byKey(Key('$prefix-submit'));
+          final field = find.byKey(Key('$prefix-confirm-name'));
+          bool enabled() =>
+              tester.widget<FilledButton>(submit).onPressed != null;
+          Future<void> typeName(String value) async {
+            await tester.ensureVisible(field);
+            await tester.enterText(field, value);
+            await tester.pump();
+          }
+
+          await openReview();
+          expect(find.text('Snapshot: before-upgrade'), findsOneWidget);
+          expect(
+            find.text('${kind.toUpperCase()} $vmid • pve1 • Test guest'),
+            findsOneWidget,
+          );
+          expect(find.text('Connection: Test cluster'), findsOneWidget);
+          final rollback = action == GuestSnapshotAction.rollback;
+          expect(
+            find.text(
+              rollback ? 'Changes will be lost.' : 'Deletion is permanent.',
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining(
+              rollback ? 'Snapshots are not backups.' : 'does not roll back',
+            ),
+            findsOneWidget,
+          );
+          expect(enabled(), isFalse);
+          await typeName('before-upgrad');
+          expect(enabled(), isFalse);
+          await typeName('Before-upgrade');
+          expect(enabled(), isFalse);
+          await typeName('before-upgrade');
+          expect(enabled(), isTrue);
+
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          expect(decisions, [false]);
+          await openReview();
+          await typeName('before-upgrade');
+          expect(enabled(), isTrue);
+
+          // Live evidence can expire after the button builds, before a tap.
+          blocked = 'The snapshot observation changed.';
+          await tester.tap(submit);
+          await tester.pumpAndSettle();
+          expect(decisions, [false]);
+          expect(find.text('Confirmation expired'), findsOneWidget);
+          expect(find.text(blocked), findsOneWidget);
+
+          blocked = null;
+          controller.notifyListeners();
+          await tester.pumpAndSettle();
+          expect(submit, findsNothing);
+          await tester.tap(find.text('Cancel'));
+          await tester.pumpAndSettle();
+          expect(decisions, [false, null]);
+
+          await openReview();
+          await typeName('before-upgrade');
+          await tester.tap(submit);
+          await tester.pumpAndSettle();
+          expect(decisions, [false, null, true]);
+          expect(controller.deletedSnapshots, isEmpty);
+          expect(controller.rolledBackSnapshots, isEmpty);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   testWidgets('Home capacity opens current resources and rejects stale taps', (
     tester,
   ) async {
