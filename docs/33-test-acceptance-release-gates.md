@@ -65,6 +65,7 @@ the existing guarded migration. It does not run a live write.
 [LXC discovery identity](300-fix-lxc-discovery-identity.md) withholds ambiguous pools and template volumes; incomplete discovery cannot authorize creation.
 [Synthetic backup lifecycle](301-validation-backup-wire-acceptance.md) checks exact reads, one submission, task reconciliation and no replay. Live backup and recovery gates remain open.
 [Clone task identity](302-fix-clone-task-identity.md) tracks only the exact source-scoped worker and checks reservation reconciliation with a synthetic gateway.
+[Synthetic stopped-guest removal](303-validation-guest-removal-wire-acceptance.md) checks exact preflight, one request, task reconciliation and no replay. Live destructive acceptance remains separate.
 
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution

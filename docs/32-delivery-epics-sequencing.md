@@ -83,6 +83,7 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [LXC discovery identity](300-fix-lxc-discovery-identity.md) withholds ambiguous pools and template volumes; incomplete discovery cannot authorize creation.
 [Synthetic backup lifecycle](301-validation-backup-wire-acceptance.md) checks exact reads, one submission, task reconciliation and no replay. Live backup and recovery gates remain open.
 [Clone task identity](302-fix-clone-task-identity.md) tracks only the exact source-scoped worker and checks reservation reconciliation with a synthetic gateway.
+[Synthetic stopped-guest removal](303-validation-guest-removal-wire-acceptance.md) checks exact preflight, one request, task reconciliation and no replay. Live destructive acceptance remains separate.
 
 [Guest snapshot scope](251-fix-guest-snapshot-read-scope.md) keeps listings, ancestry and reviews tied to current guest evidence.
 [Snapshot identity coverage](252-fix-snapshot-inventory-identities.md) omits ambiguous names and keeps incomplete lists read-only.
