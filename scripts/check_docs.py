@@ -84,7 +84,8 @@ required=['README.md','SECURITY.md','CONTRIBUTING.md',
             'docs/122-implementation-operation-review-accessibility.md',
             'docs/123-implementation-compact-phone-layouts.md',
             'docs/124-implementation-guest-browsing-controls.md',
-            'docs/125-implementation-guest-action-footer.md']
+            'docs/125-implementation-guest-action-footer.md',
+            'docs/278-release-acceptance-handoff.md']
 missing=[p for p in required if not (root/p).is_file()]
 assert not missing, f'Missing required docs: {missing}'
 with (root/'docs/api-endpoint-index.csv').open(newline='',encoding='utf-8') as f:

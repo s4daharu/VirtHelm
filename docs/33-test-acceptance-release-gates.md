@@ -98,6 +98,8 @@ a reference phone and record measured evidence before closing the gate.
 ## Severity and release blocking
 P0 Blocker: credential leakage, unapproved/global/silent TLS bypass, wrong-cluster write, accidental delete/restore, impossible-to-recover HA/SDN change, misleading task completion, unknown write auto-retry. The explicit per-profile exception must meet the policy above and undergo security review. P1 Blocker for advertised capability: missing ACL/permission tests, incorrect units/stale states, console broken with supported MFA, localization/accessibility of dangerous action. Lower-priority visual quirks can enter documented bug queue.
 
+Use the [release acceptance handoff](278-release-acceptance-handoff.md) to prepare device and lab runs, record per-case evidence, and keep blocked or inconclusive results distinct from passes.
+
 ## Evidence register entry
 ```yaml
 feature_id: GUEST-POWER
