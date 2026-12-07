@@ -179,6 +179,7 @@
     "backup_job_gap_archive_drilldown": "docs/289-implementation-backup-gap-archive-drilldown.md",
     "backup_job_inclusion_archive_drilldown": "docs/290-implementation-backup-inclusion-archive-drilldown.md",
     "snapshot_wire_acceptance": "docs/291-validation-snapshot-wire-acceptance.md",
+    "release_ndk_preflight": "docs/305-fix-release-ndk-preflight.md",
     "provisioning_create_wire_acceptance": "docs/304-validation-provisioning-create-wire.md",
     "guest_removal_wire_acceptance": "docs/303-validation-guest-removal-wire-acceptance.md",
     "clone_task_identity": "docs/302-fix-clone-task-identity.md",

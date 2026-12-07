@@ -131,6 +131,10 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "build_number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare pinned Android NDK
+        timeout-minutes: 12
+        run: python3 ../scripts/prepare_release_ndk.py
+
       - name: Restore required release keystore
         shell: bash
         env:
