@@ -114,6 +114,7 @@ rejects unknown results and future completion times. [Conflicting task results](
 [Incident review confirmations](292-fix-incident-review-occurrence.md) apply only to a continuously observed signal in the same active review session.
 [Notification focus](293-fix-incident-notification-focus-scope.md) is discarded when its original active session or matched occurrence is replaced.
 [Incident detail links](295-fix-incident-detail-entry.md) recheck the current foreground occurrence and exact resource before opening.
+[Node workload links](297-fix-node-workload-entry-scope.md) reject taps from replaced inventory or access sessions.
 [Foreground confirmation](233-fix-foreground-threshold-clock.md)
 restarts its pending window after a backward clock step, matching the
 scheduled rule behavior without changing alert delivery.

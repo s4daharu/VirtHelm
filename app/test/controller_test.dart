@@ -5860,7 +5860,7 @@ void main() {
           },
         ];
       final controller = await _backupScanController(gateway);
-      final before = gateway.inventoryCalls;
+      var before = gateway.inventoryCalls;
       final node = controller.inventory!.nodes.firstWhere(
         (n) => n.name == 'pve1',
       );
@@ -5890,6 +5890,14 @@ void main() {
           matching: find.byType(Scrollable),
         ),
       );
+      final priorEntry = tester.widget<OutlinedButton>(entry).onPressed!;
+      final priorObservation = controller.inventory;
+      await controller.refresh();
+      expect(controller.inventory, isNot(same(priorObservation)));
+      priorEntry();
+      await tester.pumpAndSettle();
+      expect(find.text('Node workloads'), findsNothing);
+      before++;
       await tester.tap(entry);
       await tester.pumpAndSettle();
       expect(find.text('2 visible workloads'), findsOneWidget);

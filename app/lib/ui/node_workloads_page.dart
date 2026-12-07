@@ -31,16 +31,14 @@ class _NodeWorkloadsPageState extends State<NodeWorkloadsPage> {
   String _query = '';
   GuestKindFilter _kind = GuestKindFilter.all;
 
-  Inventory? get _current => widget.controller.nodeWorkloadInventory(
+  NodeObservationScope? get _current => widget.controller.nodeWorkloadScope(
     profileId: widget.profileId,
     generation: widget.generation,
     node: widget.node,
   );
 
-  void _open(Inventory observation, Guest guest) {
-    // The row was built from this exact observation, not from the new location
-    // of a guest with a matching VMID.
-    if (!identical(_current, observation)) return;
+  void _open(NodeObservationScope scope, Guest guest) {
+    if (!mounted || _current != scope) return;
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => GuestPage(
@@ -59,7 +57,8 @@ class _NodeWorkloadsPageState extends State<NodeWorkloadsPage> {
     body: AnimatedBuilder(
       animation: widget.controller,
       builder: (context, _) {
-        final inventory = _current;
+        final current = _current;
+        final inventory = current?.observation;
         if (!identical(inventory, _indexed)) {
           _indexed = inventory;
           _index = null;
@@ -74,7 +73,7 @@ class _NodeWorkloadsPageState extends State<NodeWorkloadsPage> {
             _index = GuestListIndex(workloads, isFavorite: (_) => false);
           }
         }
-        if (inventory == null) {
+        if (current == null) {
           return const Padding(
             padding: EdgeInsets.all(16),
             child: MessageCard(
@@ -155,7 +154,7 @@ class _NodeWorkloadsPageState extends State<NodeWorkloadsPage> {
                           '${guest.kind == 'qemu' ? 'VM' : 'Container'} ${guest.vmid}'
                           ' · Reported ${guest.status}',
                         ),
-                        onTap: () => _open(inventory, guest),
+                        onTap: () => _open(current, guest),
                       ),
                     );
                   },

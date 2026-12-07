@@ -533,39 +533,9 @@ class _NodePageState extends State<NodePage> {
           subtitle: Text(formatUptime(node?.uptime)),
         ),
       ),
-      if (node != null &&
-          widget.controller.nodeWorkloadInventory(
-                profileId: widget.profileId,
-                generation: widget.generation,
-                node: node.name,
-              ) !=
-              null) ...[
+      if (_workloadEntry(node) case final Widget entry) ...[
         const SizedBox(height: 12),
-        OutlinedButton.icon(
-          key: const Key('open-node-workloads'),
-          icon: const Icon(Icons.view_list_outlined),
-          label: const Text('Browse workloads'),
-          onPressed: () {
-            if (widget.controller.nodeWorkloadInventory(
-                  profileId: widget.profileId,
-                  generation: widget.generation,
-                  node: node.name,
-                ) ==
-                null) {
-              return;
-            }
-            Navigator.of(context).push<void>(
-              MaterialPageRoute<void>(
-                builder: (_) => NodeWorkloadsPage(
-                  controller: widget.controller,
-                  profileId: widget.profileId,
-                  generation: widget.generation,
-                  node: node.name,
-                ),
-              ),
-            );
-          },
-        ),
+        entry,
       ],
       if (node != null) ...[
         const SizedBox(height: 12),
@@ -583,6 +553,42 @@ class _NodePageState extends State<NodePage> {
       ],
     ],
   );
+
+  Widget? _workloadEntry(Node? node) {
+    if (node == null) return null;
+    final controller = widget.controller;
+    final profileId = widget.profileId;
+    final generation = widget.generation;
+    NodeObservationScope? readScope() => controller.nodeWorkloadScope(
+      profileId: profileId,
+      generation: generation,
+      node: node.name,
+    );
+    final scope = readScope();
+    if (scope == null) return null;
+    return OutlinedButton.icon(
+      key: const Key('open-node-workloads'),
+      icon: const Icon(Icons.view_list_outlined),
+      label: const Text('Browse workloads'),
+      onPressed: () {
+        if (!mounted ||
+            widget.controller != controller ||
+            readScope() != scope) {
+          return;
+        }
+        Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => NodeWorkloadsPage(
+              controller: controller,
+              profileId: profileId,
+              generation: generation,
+              node: node.name,
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   Widget? _inspectionTile<S extends Object>({
     required String id,

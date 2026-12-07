@@ -2485,24 +2485,36 @@ class AppController extends ChangeNotifier {
     return GuestPowerReviewFinding.reportedMatch;
   }
 
-  Inventory? nodeWorkloadInventory({
+  NodeObservationScope? nodeWorkloadScope({
     required String profileId,
     required int generation,
     required String node,
   }) {
+    final session = _foregroundReadSession;
     final observation = inventory;
-    if (!_foreground ||
+    if (session == null ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
         refreshing ||
-        active?.id != profileId ||
-        _generation != generation ||
         !isInventoryFresh ||
         inventoryWarning != null ||
         observation == null ||
-        observation.nodes.where((row) => row.name == node).take(2).length !=
-            1) {
+        observation.malformedGuestRecords != 0 ||
+        node.isEmpty ||
+        node.trim() != node) {
       return null;
     }
-    return observation;
+    final matches = observation.nodes
+        .where((row) => row.name.trim() == node)
+        .take(2);
+    return matches.length == 1 && matches.single.name == node
+        ? (
+            session: session.connection,
+            observation: observation,
+            node: node,
+            foregroundEpoch: session.foregroundEpoch,
+          )
+        : null;
   }
 
   StorageContentScope? storageContentScope(
