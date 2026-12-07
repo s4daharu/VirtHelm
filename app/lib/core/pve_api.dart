@@ -1038,10 +1038,24 @@ class DioPveGateway
     if (raw is! List) {
       throw const PveFailure('Unexpected task log response.');
     }
+    if (raw.length > 100) {
+      throw const PveFailure('The server returned more than 100 log lines.');
+    }
+    // Count identifiers before parsing text so a malformed duplicate
+    // cannot leave its otherwise valid counterpart looking authoritative.
+    final occurrences = <int, int>{};
+    for (final row in raw) {
+      if (row is Map && row['n'] is int) {
+        final number = row['n'] as int;
+        if (number > start && number <= start + 100) {
+          occurrences.update(number, (count) => count + 1, ifAbsent: () => 1);
+        }
+      }
+    }
     final entries = <TaskLogEntry>[];
     var malformed = 0;
-    for (final row in raw.take(100)) {
-      if (row is! Map) {
+    for (final row in raw) {
+      if (row is! Map || row['n'] is! int || occurrences[row['n']] != 1) {
         malformed++;
         continue;
       }

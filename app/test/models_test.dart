@@ -446,10 +446,12 @@ void main() {
     expect(row.number, 8);
     expect(row.text.length, 501);
     expect(row.text.endsWith('…'), isTrue);
-    expect(
-      () => TaskLogEntry.fromApi({'n': -1, 't': 'bad'}),
-      throwsFormatException,
-    );
+    for (final invalid in [-1, 0, 1.5, 1.0, '1', null]) {
+      expect(
+        () => TaskLogEntry.fromApi({'n': invalid, 't': 'bad'}),
+        throwsFormatException,
+      );
+    }
     expect(
       () => TaskLogEntry.fromApi({'n': 1, 't': 42}),
       throwsFormatException,

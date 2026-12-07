@@ -642,9 +642,9 @@ class TaskLogEntry {
   final String text;
 
   factory TaskLogEntry.fromApi(Map<String, dynamic> json) {
-    final number = asInteger(json['n']);
+    final number = json['n'];
     final raw = json['t'];
-    if (number == null || number < 0 || raw is! String) {
+    if (number is! int || number < 1 || raw is! String) {
       throw const FormatException('Malformed task log entry.');
     }
     // Prevent a malicious or broken endpoint from allocating huge UI strings.

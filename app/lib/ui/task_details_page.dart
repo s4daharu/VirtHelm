@@ -302,15 +302,17 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                     tone: MessageTone.warning,
                   ),
                 ],
-                if (detail.log != null && entries.isEmpty) ...[
+                if (detail.log?.malformedRecords == 0 && entries.isEmpty) ...[
                   const SizedBox(height: 8),
                   const MessageCard(text: 'No task log lines available.'),
                 ],
                 if ((detail.log?.malformedRecords ?? 0) > 0) ...[
                   const SizedBox(height: 8),
                   MessageCard(
-                    text:
-                        'Ignored ${detail.log!.malformedRecords} malformed log lines.',
+                    title: 'Log page is incomplete',
+                    text: entries.isEmpty
+                        ? 'No reliable lines were returned for this page.'
+                        : 'Some duplicate or invalid lines were omitted.',
                     tone: MessageTone.warning,
                   ),
                 ],

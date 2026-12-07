@@ -236,6 +236,35 @@ void main() {
       expect(find.text('Connection changed.'), findsOneWidget);
     },
   );
+  testWidgets('unreliable log rows do not look like an empty log', (
+    tester,
+  ) async {
+    final controller = await _controller();
+    await tester.pumpWidget(_workspace(controller, 'preview-1'));
+    controller.replies.single.complete(
+      const TaskInspection(
+        log: TaskLogResult(malformedRecords: 2, entries: []),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Log page is incomplete'), findsOneWidget);
+    expect(
+      find.text('No reliable lines were returned for this page.'),
+      findsOneWidget,
+    );
+    expect(find.text('No task log lines available.'), findsNothing);
+    expect(controller.reads, [(upid: 'preview-1', start: 0)]);
+    await tester.tap(find.byKey(const Key('task-detail-refresh')));
+    controller.replies.last.complete(
+      const TaskInspection(
+        log: TaskLogResult(malformedRecords: 0, entries: []),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Log page is incomplete'), findsNothing);
+    expect(find.text('No task log lines available.'), findsOneWidget);
+  });
+
   testWidgets(
     'a failed status read does not hide the available first log page',
     (tester) async {

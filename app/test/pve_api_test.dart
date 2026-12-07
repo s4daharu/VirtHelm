@@ -573,6 +573,85 @@ void main() {
     },
   );
 
+  test(
+    'task log keeps only unique exact lines from the requested page',
+    () async {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'data': [
+                    {'n': 201, 't': 'next page'},
+                    {'n': 100, 't': 'previous page'},
+                    {'n': 101, 't': 'valid-looking duplicate'},
+                    {'n': 101, 't': false},
+                    {'n': 102, 't': 'duplicate A'},
+                    {'n': 102, 't': 'duplicate B'},
+                    {'n': 103.4, 't': 'fractional'},
+                    {'n': '104', 't': 'string'},
+                    {'n': 200, 't': 'last requested line'},
+                    {'n': 103, 't': 'first reliable line'},
+                  ],
+                },
+              ),
+            );
+          },
+        ),
+      );
+      final gateway = DioPveGateway(profile, credentials, http: dio);
+      addTearDown(gateway.close);
+      final log = await gateway.taskLog(
+        'pve1',
+        'UPID:pve1:1:2:3:qmstart:101:user@pve:',
+        start: 100,
+      );
+      expect(log.entries.map((line) => line.number), [103, 200]);
+      expect(log.malformedRecords, 8);
+    },
+  );
+
+  test(
+    'task log rejects oversized pages instead of silently truncating them',
+    () async {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'data': List.generate(
+                    101,
+                    (index) => {'n': index + 1, 't': 'line'},
+                  ),
+                },
+              ),
+            );
+          },
+        ),
+      );
+      final gateway = DioPveGateway(profile, credentials, http: dio);
+      addTearDown(gateway.close);
+      await expectLater(
+        gateway.taskLog('pve1', 'UPID:pve1:1:2:3:qmstart:101:user@pve:'),
+        throwsA(
+          isA<PveFailure>().having(
+            (error) => error.message,
+            'message',
+            contains('more than 100'),
+          ),
+        ),
+      );
+    },
+  );
+
   test('task log paging rejects invalid offsets before network I/O', () async {
     final dio = Dio();
     var requests = 0;
