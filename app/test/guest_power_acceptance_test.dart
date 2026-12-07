@@ -56,18 +56,22 @@ final class _PowerServer implements HttpClientAdapter {
   final String version;
   final requests = <String>[];
   final unexpected = <String>[];
+  final preflightStarted = Completer<void>();
+  final releasePreflight = Completer<void>();
   final statusStarted = Completer<void>();
   final releaseStatus = Completer<void>();
   final reconciliationStarted = Completer<void>();
   final releaseReconciliation = Completer<void>();
   bool timeoutPost = false;
   bool denyPreflight = false;
+  bool holdPreflight = false;
   bool holdTaskStatus = false;
   bool holdReconciliation = false;
   bool closed = false;
   bool allowPower = false;
   String currentGuestStatus = 'running';
   String inventoryGuestStatus = 'running';
+  String inventoryGuestNode = 'lab-a';
   final extraInventoryRows = <Map<String, Object>>[];
 
   int get posts => requests.where((r) => r.startsWith('POST ')).length;
@@ -81,7 +85,11 @@ final class _PowerServer implements HttpClientAdapter {
     final uri = request.uri;
     final route = '/${uri.pathSegments.join('/')}';
     final key = '${request.method} $route';
-    final expectedQuery = route == '/api2/json/nodes/lab-a/tasks'
+    final expectedQuery =
+        const {
+          '/api2/json/nodes/lab-a/tasks',
+          '/api2/json/nodes/lab-b/tasks',
+        }.contains(route)
         ? uri.queryParametersAll.length == 2 &&
               listEquals(uri.queryParametersAll['limit'], const ['20']) &&
               listEquals(uri.queryParametersAll['source'], const ['all'])
@@ -117,9 +125,11 @@ final class _PowerServer implements HttpClientAdapter {
         }
         data = [
           {'type': 'node', 'node': 'lab-a', 'status': 'online'},
+          if (inventoryGuestNode == 'lab-b')
+            {'type': 'node', 'node': 'lab-b', 'status': 'online'},
           {
             'type': guest.name,
-            'node': 'lab-a',
+            'node': inventoryGuestNode,
             'vmid': 101,
             'name': guest.label,
             'status': inventoryGuestStatus,
@@ -128,8 +138,14 @@ final class _PowerServer implements HttpClientAdapter {
         ];
       case 'GET /api2/json/nodes/lab-a/storage':
       case 'GET /api2/json/nodes/lab-a/tasks':
+      case 'GET /api2/json/nodes/lab-b/storage':
+      case 'GET /api2/json/nodes/lab-b/tasks':
         data = const [];
       case _ when allowPower && key == 'GET ${guest.statusPath}/current':
+        if (holdPreflight) {
+          if (!preflightStarted.isCompleted) preflightStarted.complete();
+          await releasePreflight.future;
+        }
         if (denyPreflight) {
           status = 403;
         } else {
@@ -200,6 +216,9 @@ Future<({AppController controller, void Function() stop})> _connect(
 
   addTearDown(() {
     stop();
+    if (!server.releasePreflight.isCompleted) {
+      server.releasePreflight.complete();
+    }
     if (!server.releaseStatus.isCompleted) server.releaseStatus.complete();
     if (!server.releaseReconciliation.isCompleted) {
       server.releaseReconciliation.complete();
@@ -433,6 +452,70 @@ void main() {
         expect(controller.tasks, isEmpty);
         expect(server.posts, 0);
       });
+
+      test(
+        '$label: a node move invalidates the old target before and during verification',
+        () async {
+          final server = _PowerServer(guest: guest, version: version)
+            ..allowPower = true
+            ..holdPreflight = true;
+          final (:controller, stop: _) = await _connect(
+            await _repository(),
+            server,
+          );
+          final old = controller.inventory!.guests.single;
+          final pending = expectLater(
+            controller.runAction(
+              old,
+              GuestAction.shutdown,
+              profileId: _profile.id,
+            ),
+            throwsA(
+              isA<PveFailure>().having(
+                (error) => error.message,
+                'warning',
+                contains('Inventory changed during verification'),
+              ),
+            ),
+          );
+          await server.preflightStarted.future.timeout(
+            const Duration(seconds: 2),
+          );
+          server.inventoryGuestNode = 'lab-b';
+          await controller.refresh();
+          final moved = controller.inventory!.guests.single;
+          expect(controller.isInventoryWriteSafe, isTrue);
+          expect(moved.vmid, old.vmid);
+          expect(moved.kind, old.kind);
+          expect(moved.status, old.status);
+          expect(moved.node, 'lab-b');
+          server.releasePreflight.complete();
+          await pending;
+
+          final afterMove = List<String>.of(server.requests);
+          await expectLater(
+            controller.runAction(
+              old,
+              GuestAction.shutdown,
+              profileId: _profile.id,
+            ),
+            throwsA(
+              isA<PveFailure>().having(
+                (error) => error.message,
+                'warning',
+                contains('Guest inventory changed'),
+              ),
+            ),
+          );
+          expect(server.requests, afterMove);
+          expect(server.requests.where((r) => r.endsWith('/status/current')), [
+            'GET ${guest.statusPath}/current',
+          ]);
+          expect(server.posts, 0);
+          expect(controller.tasks, isEmpty);
+          expect(controller.isGuestActionBlocked(moved), isFalse);
+        },
+      );
 
       test(
         '$label: a denied live preflight does not submit shutdown',

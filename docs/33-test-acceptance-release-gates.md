@@ -51,7 +51,8 @@ Android acceptance is separate.
 
 The [socket-free QEMU/LXC shutdown matrix](263-validation-guest-power-version-matrix.md)
 covers AC-04/05/06 for both synthetic version labels, including a
-denied live preflight. Live writes, physical Android process death and
+denied live preflight and relocation while the original preflight is pending.
+Live writes, physical Android process death and
 backend and ACL differences remain open.
 
 The [guest power review](197-implementation-guest-power-review.md) covers
