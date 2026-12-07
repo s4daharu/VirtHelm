@@ -79,6 +79,7 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [Release acceptance handoff](278-release-acceptance-handoff.md) lists manual Android and dual-version read-only lab cases with an evidence template. It records no completed gates.
 
 [Synthetic migration lifecycle](298-validation-migration-wire-acceptance.md) checks the existing guarded source/destination, single submission and inventory reconciliation; live write acceptance remains separate.
+[Backup storage preflight identity](299-fix-backup-preflight-storage-identity.md) rejects duplicated or wrong-node pools without discarding independent valid pools.
 
 [Guest snapshot scope](251-fix-guest-snapshot-read-scope.md) keeps listings, ancestry and reviews tied to current guest evidence.
 [Snapshot identity coverage](252-fix-snapshot-inventory-identities.md) omits ambiguous names and keeps incomplete lists read-only.

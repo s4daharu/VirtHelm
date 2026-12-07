@@ -796,6 +796,47 @@ class DioPveGateway
     return Inventory.fromResources(value);
   }
 
+  static ReadCollection<StoragePool> _nodeStorageRows(
+    List<dynamic> raw,
+    String node,
+  ) {
+    var malformed = 0;
+    final byId = <String, StoragePool>{};
+    final seen = <String>{};
+    for (final entry in raw) {
+      final rawId = entry is Map ? entry['storage'] : null;
+      final id = rawId is String ? rawId.trim() : '';
+      if (entry is! Map || id.isEmpty) {
+        malformed++;
+        continue;
+      }
+      // Claim recognizable IDs even on malformed peers; keeping one
+      // copy would make an ambiguous pool look uniquely observed.
+      if (!seen.add(id)) {
+        malformed += byId.remove(id) == null ? 1 : 2;
+        continue;
+      }
+      if (rawId != id || (entry['node'] != null && entry['node'] != node)) {
+        malformed++;
+        continue;
+      }
+      try {
+        byId[id] = StoragePool.fromApi(
+          Map<String, dynamic>.from(entry),
+          node: node,
+        );
+      } on FormatException {
+        malformed++;
+      } on TypeError {
+        malformed++;
+      }
+    }
+    return ReadCollection(
+      values: byId.values.toList(),
+      malformedRecords: malformed,
+    );
+  }
+
   @override
   Future<ReadCollection<StoragePool>> storageOverview(
     List<String> nodes,
@@ -811,37 +852,9 @@ class DioPveGateway
           failed++;
           continue;
         }
-        final byId = <String, StoragePool>{};
-        final seen = <String>{};
-        for (final entry in raw) {
-          final rawId = entry is Map ? entry['storage'] : null;
-          final id = rawId is String ? rawId.trim() : '';
-          if (entry is! Map || id.isEmpty) {
-            malformed++;
-            continue;
-          }
-          // Claim recognizable IDs even on malformed peers; keeping one
-          // copy would make an ambiguous pool look uniquely observed.
-          if (!seen.add(id)) {
-            malformed += byId.remove(id) == null ? 1 : 2;
-            continue;
-          }
-          if (rawId != id || (entry['node'] != null && entry['node'] != node)) {
-            malformed++;
-            continue;
-          }
-          try {
-            byId[id] = StoragePool.fromApi(
-              Map<String, dynamic>.from(entry),
-              node: node,
-            );
-          } on FormatException {
-            malformed++;
-          } on TypeError {
-            malformed++;
-          }
-        }
-        values.addAll(byId.values);
+        final rows = _nodeStorageRows(raw, node);
+        values.addAll(rows.values);
+        malformed += rows.malformedRecords;
       } on PveFailure catch (error) {
         if (error.status == 401) rethrow;
         if (error.status == 403) {
@@ -1167,26 +1180,17 @@ class DioPveGateway
       throw const PveFailure('Unexpected storage response.');
     }
 
-    final storages = <String>{};
-    for (final entry in raw) {
-      if (entry is! Map) continue;
-      try {
-        final storage = StoragePool.fromApi(
-          Map<String, dynamic>.from(entry),
-          node: normalizedNode,
-        );
-        if (storage.enabled == true &&
-            storage.active == true &&
-            storage.contentTypes.contains('backup')) {
-          storages.add(storage.id);
-        }
-      } on FormatException {
-        continue;
-      } on TypeError {
-        continue;
-      }
-    }
-    final result = storages.toList()..sort();
+    final result =
+        _nodeStorageRows(raw, normalizedNode).values
+            .where(
+              (pool) =>
+                  pool.enabled == true &&
+                  pool.active == true &&
+                  pool.contentTypes.contains('backup'),
+            )
+            .map((pool) => pool.id)
+            .toList()
+          ..sort();
     return List<String>.unmodifiable(result);
   }
 

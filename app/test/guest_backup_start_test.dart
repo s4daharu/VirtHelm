@@ -66,6 +66,53 @@ void main() {
     },
   );
 
+  test('backup preflight excludes conflicting and other-node pools', () async {
+    Map<String, Object> pool(String id, {String? node, int active = 1}) => {
+      'storage': id,
+      'type': 'dir',
+      'enabled': 1,
+      'active': active,
+      'content': 'backup',
+      'node': ?node,
+    };
+    final rows = [
+      pool('unique', node: 'pve1'),
+      pool('implicit-scope'),
+      pool('wrong-node', node: 'pve2'),
+      pool('active-conflict'),
+      pool('active-conflict', active: 0),
+      pool('cross-node-conflict', node: 'pve2'),
+      pool('cross-node-conflict', node: 'pve1'),
+      pool('padded'),
+      pool(' padded '),
+      pool('same-row'),
+      pool('same-row'),
+    ];
+    var reverse = false;
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (request, handler) {
+          expect(request.method, 'GET');
+          expect(request.path, '/nodes/pve1/storage');
+          handler.resolve(
+            Response<dynamic>(
+              requestOptions: request,
+              statusCode: 200,
+              data: {'data': reverse ? rows.reversed.toList() : rows},
+            ),
+          );
+        },
+      ),
+    );
+    final gateway = DioPveGateway(profile, credentials, http: dio);
+    addTearDown(gateway.close);
+
+    expect(await gateway.backupStorages('pve1'), ['implicit-scope', 'unique']);
+    reverse = true;
+    expect(await gateway.backupStorages('pve1'), ['implicit-scope', 'unique']);
+  });
+
   test('backup archive listing is exact-guest scoped and newest first', () async {
     const guest = Guest(
       node: 'pve1',
