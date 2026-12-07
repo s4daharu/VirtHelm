@@ -66,6 +66,7 @@ the existing guarded migration. It does not run a live write.
 [Synthetic backup lifecycle](301-validation-backup-wire-acceptance.md) checks exact reads, one submission, task reconciliation and no replay. Live backup and recovery gates remain open.
 [Clone task identity](302-fix-clone-task-identity.md) tracks only the exact source-scoped worker and checks reservation reconciliation with a synthetic gateway.
 [Synthetic stopped-guest removal](303-validation-guest-removal-wire-acceptance.md) checks exact preflight, one request, task reconciliation and no replay. Live destructive acceptance remains separate.
+[Synthetic provisioning create lifecycle](304-validation-provisioning-create-wire.md) checks exact discovery, permissions, one request, task reconciliation and no replay. No live provisioning was performed.
 
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution
