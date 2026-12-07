@@ -351,7 +351,7 @@ assert 'inspectGuestMetrics' in files['app/lib/core/app_controller.dart']
 controller = files['app/lib/core/app_controller.dart']
 task_inspection = controller.split('Future<TaskInspection?> inspectTask', 1)[1].split('Future<GuestMetricSeries?> inspectGuestMetrics', 1)[0]
 assert 'taskInspectionSession == session' in task_inspection
-assert 'get taskInspectionSession => _validatedReadSession' in controller
+assert 'get taskInspectionSession => _foregroundReadSession' in controller
 assert '_recordAuthenticatedReadLoss' in controller
 assert 'Performance history' in files['app/lib/ui/guest_page.dart']
 assert 'class GuestSnapshot' in files['app/lib/core/models.dart']

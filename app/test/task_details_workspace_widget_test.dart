@@ -31,16 +31,28 @@ class _LogController extends AppController {
   final replies = <Completer<TaskInspection?>>[];
 
   int inspectionEpoch = 0;
+  int foregroundEpoch = 0;
+  bool foreground = true;
+
+  void changeForeground(bool visible) {
+    foreground = visible;
+    foregroundEpoch++;
+    notifyListeners();
+  }
 
   @override
-  ReadConnectionSession? get taskInspectionSession => active == null
+  ForegroundReadSession? get taskInspectionSession =>
+      active == null || !foreground
       ? null
       : (
-          profileId: active!.id,
-          generation: connectionGeneration,
-          authEpoch: inspectionEpoch,
-          networkEpoch: 0,
-          configuration: active!,
+          foregroundEpoch: foregroundEpoch,
+          connection: (
+            profileId: active!.id,
+            generation: connectionGeneration,
+            authEpoch: inspectionEpoch,
+            networkEpoch: 0,
+            configuration: active!,
+          ),
         );
 
   @override
@@ -122,7 +134,7 @@ void main() {
       controller.inspectionEpoch++;
       controller.notifyListeners();
       await tester.pumpAndSettle();
-      expect(find.text('Connection changed.'), findsOneWidget);
+      expect(find.text('Task details expired.'), findsOneWidget);
       expect(find.textContaining('Log line'), findsNothing);
       expect(
         tester
@@ -138,11 +150,45 @@ void main() {
       controller.notifyListeners();
       controller.replies.last.complete(_page(100));
       await tester.pumpAndSettle();
-      expect(find.text('Connection changed.'), findsOneWidget);
+      expect(find.text('Task details expired.'), findsOneWidget);
       expect(find.textContaining('Log line'), findsNothing);
       expect(controller.reads.length, 2);
     },
   );
+
+  testWidgets('task logs stay cleared on resume until the task is reopened', (
+    tester,
+  ) async {
+    final controller = await _controller();
+    await tester.pumpWidget(_workspace(controller, 'preview-1'));
+    controller.replies.single.complete(
+      const TaskInspection(
+        log: TaskLogResult(
+          malformedRecords: 0,
+          entries: [TaskLogEntry(number: 1, text: 'Foreground evidence')],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Foreground evidence'), findsOneWidget);
+
+    controller.changeForeground(false);
+    await tester.pump();
+    expect(find.textContaining('Foreground evidence'), findsNothing);
+    controller.changeForeground(true);
+    await tester.pumpAndSettle();
+    expect(find.text('Task details expired.'), findsOneWidget);
+    expect(find.textContaining('Foreground evidence'), findsNothing);
+    expect(controller.reads.length, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(_workspace(controller, 'preview-1'));
+    expect(controller.reads.length, 2);
+    controller.replies.last.complete(const TaskInspection());
+    await tester.pumpAndSettle();
+    expect(find.text('Task details expired.'), findsNothing);
+    expect(find.textContaining('Foreground evidence'), findsNothing);
+  });
 
   testWidgets(
     'pager stays in reach at 320dp and 200% text; capped at five pages',
@@ -233,7 +279,7 @@ void main() {
       await tester.pump();
       expect(find.byType(SelectableText), findsNothing);
       expect(find.byKey(const Key('task-log-pager')), findsNothing);
-      expect(find.text('Connection changed.'), findsOneWidget);
+      expect(find.text('Task details expired.'), findsOneWidget);
     },
   );
   testWidgets('unreliable log rows do not look like an empty log', (
@@ -375,7 +421,7 @@ void main() {
       controller.notifyListeners();
       await tester.pump();
       expect(find.byKey(const Key('task-audit-evidence')), findsNothing);
-      expect(find.text('Connection changed.'), findsOneWidget);
+      expect(find.text('Task details expired.'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

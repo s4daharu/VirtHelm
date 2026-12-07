@@ -1121,7 +1121,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  ReadConnectionSession? get taskInspectionSession => _validatedReadSession;
+  ForegroundReadSession? get taskInspectionSession => _foregroundReadSession;
 
   Future<TaskInspection?> inspectTask({
     required String profileId,
@@ -1134,8 +1134,8 @@ class AppController extends ChangeNotifier {
     final session = taskInspectionSession;
     bool current() => taskInspectionSession == session;
     if (session == null ||
-        session.profileId != profileId ||
-        session.generation != generation ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
         gateway == null ||
         !tasks.any((task) => task.node == node && task.upid == upid) &&
             !serverTasks.any(

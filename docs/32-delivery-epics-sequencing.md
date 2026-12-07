@@ -70,6 +70,7 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [Archive refresh evidence](273-fix-backup-refresh-evidence.md) clears the previous list and confidence while a new read is pending.
 
 [Task log page evidence](274-fix-task-log-page-evidence.md) keeps conflicting or wrong-page lines out of Task Details and distinguishes incomplete from empty. Live task-log ACL and device checks remain open.
+[Task details foreground scope](275-fix-task-log-foreground-scope.md) clears open log pages and discards outstanding reads when the app leaves foreground.
 
 [Guest snapshot scope](251-fix-guest-snapshot-read-scope.md) keeps listings, ancestry and reviews tied to current guest evidence.
 [Snapshot identity coverage](252-fix-snapshot-inventory-identities.md) omits ambiguous names and keeps incomplete lists read-only.

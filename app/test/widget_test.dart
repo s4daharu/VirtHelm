@@ -41,14 +41,17 @@ class _TaskInspectionController extends AppController {
   int inspectionEpoch = 0;
 
   @override
-  ReadConnectionSession? get taskInspectionSession => active == null
+  ForegroundReadSession? get taskInspectionSession => active == null
       ? null
       : (
-          profileId: active!.id,
-          generation: connectionGeneration,
-          authEpoch: inspectionEpoch,
-          networkEpoch: 0,
-          configuration: active!,
+          foregroundEpoch: 0,
+          connection: (
+            profileId: active!.id,
+            generation: connectionGeneration,
+            authEpoch: inspectionEpoch,
+            networkEpoch: 0,
+            configuration: active!,
+          ),
         );
 
   @override
@@ -2522,7 +2525,7 @@ void main() {
     controller.notifyListeners();
     await tester.pump();
     expect(find.textContaining('Read-only log entry'), findsNothing);
-    expect(find.textContaining('Connection changed.'), findsOneWidget);
+    expect(find.textContaining('Task details expired.'), findsOneWidget);
   });
 
   testWidgets('task log pages and refresh remain explicit bounded reads', (
@@ -2573,7 +2576,7 @@ void main() {
     controller.notifyListeners();
     await tester.pump();
     expect(find.textContaining('Read-only log entry'), findsNothing);
-    expect(find.textContaining('Connection changed.'), findsOneWidget);
+    expect(find.textContaining('Task details expired.'), findsOneWidget);
   });
 
   testWidgets(

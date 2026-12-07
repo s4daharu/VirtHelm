@@ -33,7 +33,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   static const _pageSize = 100;
   static const _limit = 500;
 
-  ReadConnectionSession? _session;
+  ForegroundReadSession? _session;
   Future<TaskInspection?>? _inspection;
   int _pageStart = 0;
 
@@ -43,8 +43,8 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   void _openInspection() {
     final session = widget.controller.taskInspectionSession;
     _session =
-        session?.profileId == widget.profileId &&
-            session?.generation == widget.generation
+        session?.connection.profileId == widget.profileId &&
+            session?.connection.generation == widget.generation
         ? session
         : null;
     _pageStart = 0;
@@ -140,8 +140,8 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
         return _scaffold(
           body: const EmptyState(
             icon: Icons.link_off_rounded,
-            title: 'Connection changed.',
-            body: 'Return to Tasks to open details for the active connection.',
+            title: 'Task details expired.',
+            body: 'Go back and reopen the task to load its log again.',
           ),
           canRefresh: false,
         );

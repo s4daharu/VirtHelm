@@ -2435,6 +2435,68 @@ void main() {
     },
   );
 
+  test('task inspection expires across background and resume', () async {
+    for (final readingStatus in [true, false]) {
+      final prefs = await SharedPreferences.getInstance();
+      late _Gateway gateway;
+      final ctl = AppController(
+        repository: ProfileRepository(prefs, _Vault()),
+        gatewayFactory: (profile, credentials) => gateway = _Gateway(),
+      );
+      addTearDown(ctl.dispose);
+      await ctl.connect(
+        name: 'Lab',
+        address: 'https://pve.local',
+        tokenId: 'me@pve!test',
+        secret: 'test',
+      );
+      final generation = ctl.connectionGeneration;
+      final task = ctl.serverTasks.single;
+      Future<TaskInspection?> inspect() => ctl.inspectTask(
+        profileId: ctl.active!.id,
+        generation: generation,
+        node: task.node,
+        upid: task.upid,
+      );
+      final firstSession = ctl.taskInspectionSession;
+      expect(firstSession, isNotNull);
+      if (readingStatus) {
+        gateway.taskGate = Completer<ServerTaskStatus>();
+      } else {
+        gateway.logGate = Completer<TaskLogResult>();
+      }
+      final pending = inspect();
+      await Future<void>.delayed(Duration.zero);
+      expect(gateway.taskLogCalls, readingStatus ? 0 : 1);
+
+      ctl.setForeground(false);
+      expect(ctl.taskInspectionSession, isNull);
+      expect(await inspect(), isNull);
+      ctl.setForeground(true);
+      expect(ctl.connectionGeneration, generation);
+      expect(ctl.taskInspectionSession, isNotNull);
+      expect(ctl.taskInspectionSession, isNot(firstSession));
+
+      // An expired 401 must not invalidate the newly resumed scope.
+      if (readingStatus) {
+        gateway.taskGate!.completeError(
+          const PveFailure('Expired', status: 401),
+        );
+        gateway.taskGate = null;
+      } else {
+        gateway.logGate!.complete(gateway.logResult);
+        gateway.logGate = null;
+      }
+      expect(await pending, isNull);
+      expect(ctl.taskInspectionSession, isNotNull);
+      expect(gateway.taskLogCalls, readingStatus ? 0 : 1);
+
+      expect((await inspect())?.log?.entries.single.text, 'Task started');
+      expect(gateway.taskLogCalls, readingStatus ? 1 : 2);
+      expect(gateway.submissions, 0);
+    }
+  });
+
   test('task status and log completions expire after network loss', () async {
     for (final readingStatus in [true, false]) {
       final prefs = await SharedPreferences.getInstance();
