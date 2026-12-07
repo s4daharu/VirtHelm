@@ -2511,6 +2511,8 @@ class AppController extends ChangeNotifier {
     if (session == null ||
         session.profileId != profileId ||
         session.generation != generation ||
+        !isInventoryFresh ||
+        !_hasCurrentStorageRows ||
         _storageHistoryTarget(storage) == null) {
       return null;
     }
@@ -2531,9 +2533,13 @@ class AppController extends ChangeNotifier {
     final session = scope();
     final gateway = _gateway;
     final target = _storageHistoryTarget(storage);
+    final observation = _storageObservation;
     if (session == null || gateway == null || target == null) return null;
 
-    bool current() => identical(gateway, _gateway) && scope() == session;
+    bool current() =>
+        identical(gateway, _gateway) &&
+        _storageObservation == observation &&
+        scope() == session;
     try {
       final result = await gateway.storageMetrics(target, timeframe);
       return current() ? result : null;

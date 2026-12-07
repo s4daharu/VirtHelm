@@ -2179,6 +2179,121 @@ void main() {
   );
 
   test(
+    'storage history invalidates retained storage and replies from older overviews',
+    () async {
+      for (final staleAuthorizationFailure in [false, true]) {
+        final (controller, gateway) = await _auditController();
+        final profileId = controller.active!.id;
+        final generation = controller.connectionGeneration;
+        final storage = controller.storages.first;
+        ReadConnectionSession? session() => controller.storageHistorySession(
+          profileId: profileId,
+          generation: generation,
+          storage: storage,
+        );
+        Future<StorageMetricSeries?> load() => controller.inspectStorageMetrics(
+          profileId: profileId,
+          generation: generation,
+          storage: storage,
+          timeframe: StorageMetricTimeframe.day,
+        );
+
+        final pending = Completer<StorageMetricSeries>();
+        gateway.storageMetricGate = pending;
+        expect(session(), isNotNull);
+        final oldRead = load();
+        expect(gateway.storageMetricCalls, 1);
+        gateway.storageFailure = const PveFailure(
+          'Storage denied',
+          status: 403,
+        );
+        await controller.refresh();
+        expect(controller.storages, contains(storage));
+        expect(controller.isInventoryFresh, isTrue);
+        expect(session(), isNull);
+        expect(await load(), isNull);
+        expect(gateway.storageMetricCalls, 1);
+
+        gateway.storageFailure = null;
+        gateway.storageResult = ReadCollection(
+          values: [storage],
+          failedNodes: 1,
+        );
+        await controller.refresh();
+        expect(controller.connectionGeneration, generation);
+        expect(session(), isNotNull);
+        if (staleAuthorizationFailure) {
+          pending.completeError(const PveFailure('Old rejection', status: 401));
+        } else {
+          pending.complete(gateway.storageMetricResult);
+        }
+        expect(await oldRead, isNull);
+        expect(session(), isNotNull);
+        expect(controller.message, isNull);
+        gateway.storageMetricGate = null;
+        expect(await load(), same(gateway.storageMetricResult));
+        expect(gateway.storageMetricCalls, 2);
+        expect(gateway.submissions, 0);
+      }
+    },
+  );
+
+  testWidgets(
+    'capacity history stays on a successful refresh but clears on overview loss',
+    (tester) async {
+      final (controller, gateway) = await _auditController();
+      final storage = controller.storages.first;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StoragePage(
+            controller: controller,
+            storage: storage,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('storage-capacity-tab')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Load history'));
+      await tester.pumpAndSettle();
+      expect(find.text('Refresh history'), findsOneWidget);
+
+      await controller.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('Refresh history'), findsOneWidget);
+      expect(gateway.storageMetricCalls, 1);
+
+      gateway.storageFailure = const PveFailure('Storage denied', status: 403);
+      await controller.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('Refresh history'), findsNothing);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Load history'),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(find.byKey(const Key('storage-history-coverage')), findsNothing);
+
+      gateway.storageFailure = null;
+      await controller.refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('Refresh history'), findsNothing);
+      expect(gateway.storageMetricCalls, 1);
+      await tester.tap(find.text('Load history'));
+      await tester.pumpAndSettle();
+      expect(find.text('Refresh history'), findsOneWidget);
+      expect(gateway.storageMetricCalls, 2);
+      expect(gateway.submissions, 0);
+      controller.setForeground(false);
+    },
+  );
+
+  test(
     'on-demand reads short-circuit while Android network is unavailable',
     () async {
       final prefs = await SharedPreferences.getInstance();
