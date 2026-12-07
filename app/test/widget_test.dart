@@ -2537,6 +2537,120 @@ void main() {
     expect(find.textContaining('Task details expired.'), findsOneWidget);
   });
 
+  for (final recent in [false, true]) {
+    testWidgets(
+      'task row cannot follow a changed connection (recent: $recent)',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 1250);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        SharedPreferences.setMockInitialValues({});
+        final controller = _TaskInspectionController(
+          ProfileRepository(
+            await SharedPreferences.getInstance(),
+            _EmptyVault(),
+          ),
+        );
+        addTearDown(controller.dispose);
+        controller.active = const ConnectionProfile(
+          id: 'site-a',
+          name: 'Site A',
+          endpoint: 'https://a.example',
+        );
+        const upid = 'UPID:pve1:1:2:3:qmstart:101:user@pve:';
+        void showRows(String title) {
+          controller.tasks.clear();
+          controller.serverTasks = recent
+              ? [
+                  RecentServerTask(
+                    node: 'pve1',
+                    upid: upid,
+                    operation: 'qmstart',
+                    resourceId: '101',
+                    status: 'OK',
+                  ),
+                ]
+              : [];
+          if (!recent) {
+            controller.tasks.add(
+              TrackedTask(
+                node: 'pve1',
+                upid: upid,
+                title: title,
+                startedAt: DateTime.utc(2026, 12, 7),
+                outcome: OperationOutcome.unknown,
+              ),
+            );
+          }
+        }
+
+        showRows('Site A task');
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) => ShellPage(controller: controller),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Tasks'));
+        await tester.pumpAndSettle();
+        VoidCallback callback() => recent
+            ? tester
+                  .widget<InkWell>(
+                    find
+                        .ancestor(
+                          of: find.text('Start VM • 101'),
+                          matching: find.byType(InkWell),
+                        )
+                        .first,
+                  )
+                  .onTap!
+            : tester
+                  .widget<TextButton>(
+                    find.widgetWithText(TextButton, 'View details'),
+                  )
+                  .onPressed!;
+
+        final oldTap = callback();
+        controller.active = const ConnectionProfile(
+          id: 'site-b',
+          name: 'Site B',
+          endpoint: 'https://b.example',
+        );
+        showRows(
+          'Site B task',
+        ); // Deliberately repeat the same task identifier.
+        controller.notifyListeners();
+        oldTap();
+        await tester.pumpAndSettle();
+        expect(find.byType(TaskDetailsPage), findsNothing);
+        expect(controller.requestedStarts, isEmpty);
+
+        final beforeRecovery = callback();
+        controller.inspectionEpoch++;
+        controller.notifyListeners();
+        beforeRecovery();
+        await tester.pumpAndSettle();
+        expect(find.byType(TaskDetailsPage), findsNothing);
+        expect(controller.requestedStarts, isEmpty);
+
+        final beforeRefresh = callback();
+        showRows('Fresh site B task');
+        controller.notifyListeners();
+        beforeRefresh();
+        await tester.pumpAndSettle();
+        expect(find.byType(TaskDetailsPage), findsNothing);
+        expect(controller.requestedStarts, isEmpty);
+
+        callback()();
+        await tester.pumpAndSettle();
+        expect(find.byType(TaskDetailsPage), findsOneWidget);
+        expect(controller.requestedStarts, [0]);
+      },
+    );
+  }
+
   testWidgets('task log pages and refresh remain explicit bounded reads', (
     tester,
   ) async {
@@ -2555,8 +2669,7 @@ void main() {
       MaterialApp(
         home: TaskDetailsPage(
           controller: controller,
-          profileId: 'a',
-          generation: controller.connectionGeneration,
+          entrySession: controller.taskInspectionSession!,
           node: 'pve1',
           upid: 'UPID:pve1:1:2:3:qmstart:101:user@pve:',
           title: 'Task',
@@ -2617,7 +2730,12 @@ void main() {
       ];
 
       await tester.pumpWidget(
-        MaterialApp(home: ShellPage(controller: controller)),
+        MaterialApp(
+          home: ListenableBuilder(
+            listenable: controller,
+            builder: (_, _) => ShellPage(controller: controller),
+          ),
+        ),
       );
       expect(find.text('Incidents'), findsOneWidget);
       await tester.tap(find.text('Incidents'));
@@ -2641,6 +2759,19 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('UPID:'), findsNothing);
+
+      final incident = find.text('Task failed: Shut down container • 202');
+      final previousTap = tester
+          .widget<ListTile>(
+            find.ancestor(of: incident, matching: find.byType(ListTile)),
+          )
+          .onTap!;
+      controller.inspectionEpoch++;
+      controller.notifyListeners();
+      previousTap();
+      await tester.pumpAndSettle();
+      expect(find.byType(TaskDetailsPage), findsNothing);
+      expect(controller.requestedStarts, isEmpty);
 
       await tester.tap(find.text('Task failed: Shut down container • 202'));
       await tester.pumpAndSettle();

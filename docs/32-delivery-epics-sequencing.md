@@ -110,6 +110,8 @@ rejects unknown results and future completion times. [Conflicting task results](
 restarts its pending window after a backward clock step, matching the
 scheduled rule behavior without changing alert delivery.
 
+[Task detail entry](285-fix-task-detail-entry-session.md) keeps opening a task tied to the row and read session that displayed it.
+
 [Performance history](283-fix-history-foreground-scope.md) also expires on background for guest, node and storage charts. Resume never reloads history automatically.
 
 [Task details](231-fix-task-inspection-session.md) now clear loaded logs

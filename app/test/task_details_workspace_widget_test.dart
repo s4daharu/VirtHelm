@@ -90,8 +90,7 @@ Widget _workspace(_LogController controller, String upid, {double scale = 1}) =>
       ),
       home: TaskDetailsPage(
         controller: controller,
-        profileId: _profile.id,
-        generation: controller.connectionGeneration,
+        entrySession: controller.taskInspectionSession!,
         node: 'pve-lab',
         upid: upid,
         title: 'Backup task',
@@ -155,6 +154,18 @@ void main() {
       expect(controller.reads.length, 2);
     },
   );
+
+  testWidgets('route mounted after session changes never starts a read', (
+    tester,
+  ) async {
+    final controller = await _controller();
+    final pendingRoute = _workspace(controller, 'queued');
+    controller.inspectionEpoch++;
+    await tester.pumpWidget(pendingRoute);
+    await tester.pumpAndSettle();
+    expect(find.text('Task details expired.'), findsOneWidget);
+    expect(controller.reads, isEmpty);
+  });
 
   testWidgets('task logs stay cleared on resume until the task is reopened', (
     tester,

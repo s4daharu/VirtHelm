@@ -2225,19 +2225,23 @@ bool _isExactCapacityTarget<T>(Iterable<T> matches, T target) {
 void _openTaskDetails(
   BuildContext context,
   AppController controller, {
+  required ForegroundReadSession? session,
+  required bool Function() containsRow,
   required String node,
   required String upid,
   required String title,
 }) {
-  final profileId = controller.active?.id;
-  if (profileId == null) return;
-  final generation = controller.connectionGeneration;
+  if (!context.mounted ||
+      session == null ||
+      controller.taskInspectionSession != session ||
+      !containsRow()) {
+    return;
+  }
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => TaskDetailsPage(
         controller: controller,
-        profileId: profileId,
-        generation: generation,
+        entrySession: session,
         node: node,
         upid: upid,
         title: title,
@@ -2360,6 +2364,7 @@ class _TasksTabState extends State<_TasksTab> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final inspectionSession = controller.taskInspectionSession;
     final sessionTasks = controller.tasks;
     final serverTasks = controller.serverTasks;
     final audit = TaskAuditIndex(sessionTasks, serverTasks);
@@ -2461,6 +2466,7 @@ class _TasksTabState extends State<_TasksTab> {
                     child: _SessionTaskCard(
                       task: sessionTasks[index],
                       controller: controller,
+                      inspectionSession: inspectionSession,
                     ),
                   ),
                 ),
@@ -2640,6 +2646,7 @@ class _TasksTabState extends State<_TasksTab> {
                     child: _ServerTaskCard(
                       task: visible[index],
                       controller: controller,
+                      inspectionSession: inspectionSession,
                       matchesSession: audit.hasMatch(
                         visible[index].node,
                         visible[index].upid,
@@ -2750,9 +2757,14 @@ class _TaskCount extends StatelessWidget {
 }
 
 class _SessionTaskCard extends StatelessWidget {
-  const _SessionTaskCard({required this.task, required this.controller});
+  const _SessionTaskCard({
+    required this.task,
+    required this.controller,
+    required this.inspectionSession,
+  });
   final TrackedTask task;
   final AppController controller;
+  final ForegroundReadSession? inspectionSession;
 
   @override
   Widget build(BuildContext context) {
@@ -2793,13 +2805,18 @@ class _SessionTaskCard extends StatelessWidget {
             ],
             const SizedBox(height: 8),
             TextButton.icon(
-              onPressed: () => _openTaskDetails(
-                context,
-                controller,
-                node: task.node,
-                upid: task.upid,
-                title: task.title,
-              ),
+              onPressed: inspectionSession == null
+                  ? null
+                  : () => _openTaskDetails(
+                      context,
+                      controller,
+                      session: inspectionSession,
+                      containsRow: () =>
+                          controller.tasks.any((row) => identical(row, task)),
+                      node: task.node,
+                      upid: task.upid,
+                      title: task.title,
+                    ),
               icon: const Icon(Icons.list_alt_outlined),
               label: const Text('View details'),
             ),
@@ -2815,10 +2832,12 @@ class _ServerTaskCard extends StatelessWidget {
     required this.task,
     required this.controller,
     required this.matchesSession,
+    required this.inspectionSession,
   });
   final RecentServerTask task;
   final AppController controller;
   final bool matchesSession;
+  final ForegroundReadSession? inspectionSession;
 
   IconData get _stateIcon => switch (task.stateLabel) {
     'running' => Icons.sync_rounded,
@@ -2837,6 +2856,9 @@ class _ServerTaskCard extends StatelessWidget {
     void openDetails() => _openTaskDetails(
       context,
       controller,
+      session: inspectionSession,
+      containsRow: () =>
+          controller.serverTasks.any((row) => identical(row, task)),
       node: task.node,
       upid: task.upid,
       title: task.operationLabel,
@@ -2844,7 +2866,7 @@ class _ServerTaskCard extends StatelessWidget {
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: openDetails,
+        onTap: inspectionSession == null ? null : openDetails,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
           child: Row(

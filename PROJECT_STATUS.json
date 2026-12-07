@@ -155,7 +155,7 @@
       "GET-only smoke testing against one PVE 9.2.26 server exercised HTTP schemas and actual gateway parsers, including server-side free/occupied VMID checks. No mutations were attempted; 8.4, restricted ACL, backend variants, physical-device and production gates remain open."
     ],
     "full_premium_scope_complete": false,
-    "current_flutter_tests_defined": 774,
+    "current_flutter_tests_defined": 776,
     "backup_archive_read_session": "docs/250-fix-backup-archive-read-session.md",
     "guest_snapshot_read_scope": "docs/251-fix-guest-snapshot-read-scope.md",
     "snapshot_identity_coverage": "docs/252-fix-snapshot-inventory-identities.md",
@@ -172,6 +172,7 @@
     "task_log_foreground_scope": "docs/275-fix-task-log-foreground-scope.md",
     "storage_content_identity_limit": "docs/276-fix-storage-content-identity-limit.md",
     "android_version_marker_comparison": "docs/284-validation-android-version-markers.md",
+    "task_detail_entry_session": "docs/285-fix-task-detail-entry-session.md",
     "history_foreground_scope": "docs/283-fix-history-foreground-scope.md",
     "storage_history_current_overview": "docs/277-fix-storage-history-current-overview.md",
     "release_native_elf_header_validation": "scripts/apk_component_inventory.py checks the class and machine of native libraries in each signed APK split, without claiming loader or device acceptance.",

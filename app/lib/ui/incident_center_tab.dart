@@ -209,10 +209,19 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     }
   }
 
-  void _openIncident(BuildContext context, CockpitIncident incident) {
-    final profileId = widget.controller.active?.id;
-    if (profileId == null) return;
-    final generation = widget.controller.connectionGeneration;
+  void _openIncident(
+    BuildContext context,
+    CockpitIncident incident, {
+    required String? profileId,
+    required int generation,
+    required ForegroundReadSession? taskSession,
+  }) {
+    if (!context.mounted ||
+        profileId == null ||
+        widget.controller.active?.id != profileId ||
+        widget.controller.connectionGeneration != generation) {
+      return;
+    }
     final upid = incident.taskUpid;
     final nodeName = incident.node;
     final guestVmid = incident.guestVmid;
@@ -260,6 +269,10 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     }
 
     if (upid != null && nodeName != null) {
+      if (taskSession == null ||
+          widget.controller.taskInspectionSession != taskSession) {
+        return;
+      }
       final known =
           widget.controller.tasks.any(
             (task) => task.node == nodeName && task.upid == upid,
@@ -272,8 +285,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
         MaterialPageRoute<void>(
           builder: (_) => TaskDetailsPage(
             controller: widget.controller,
-            profileId: profileId,
-            generation: generation,
+            entrySession: taskSession,
             node: nodeName,
             upid: upid,
             title: incident.taskTitle ?? incident.title,
@@ -305,6 +317,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     final controller = widget.controller;
     final renderingProfileId = controller.active?.id;
     final renderingGeneration = controller.connectionGeneration;
+    final renderingTaskSession = controller.taskInspectionSession;
     final incidents = controller.incidents;
     final incidentNodeContexts = buildCurrentIncidentNodeContexts(incidents);
     final current = controller.currentIncidentTriage;
@@ -745,7 +758,13 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                   incident: record.incident,
                   nodeContext: incidentNodeContexts[record.incident.key],
                   acknowledged: record.isAcknowledged,
-                  onTap: () => _openIncident(context, record.incident),
+                  onTap: () => _openIncident(
+                    context,
+                    record.incident,
+                    profileId: renderingProfileId,
+                    generation: renderingGeneration,
+                    taskSession: renderingTaskSession,
+                  ),
                   onAcknowledge: () {
                     if (renderingProfileId == null) return;
                     controller.setIncidentAcknowledged(

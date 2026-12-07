@@ -11,16 +11,14 @@ class TaskDetailsPage extends StatefulWidget {
   const TaskDetailsPage({
     super.key,
     required this.controller,
-    required this.profileId,
-    required this.generation,
+    required this.entrySession,
     required this.node,
     required this.upid,
     required this.title,
   });
 
   final AppController controller;
-  final String profileId;
-  final int generation;
+  final ForegroundReadSession entrySession;
   final String node;
   final String upid;
   final String title;
@@ -41,11 +39,9 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
       _session != null && widget.controller.taskInspectionSession == _session;
 
   void _openInspection() {
-    final session = widget.controller.taskInspectionSession;
-    _session =
-        session?.connection.profileId == widget.profileId &&
-            session?.connection.generation == widget.generation
-        ? session
+    final entrySession = widget.entrySession;
+    _session = widget.controller.taskInspectionSession == entrySession
+        ? entrySession
         : null;
     _pageStart = 0;
     _inspection = _current ? _readPage(0) : null;
@@ -60,13 +56,13 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     });
   }
 
-  (String, int, String, String) _identity(TaskDetailsPage page) =>
-      (page.profileId, page.generation, page.node, page.upid);
+  (ForegroundReadSession, String, String) _identity(TaskDetailsPage page) =>
+      (page.entrySession, page.node, page.upid);
 
   Future<TaskInspection?> _readPage(int start) => _current
       ? widget.controller.inspectTask(
-          profileId: widget.profileId,
-          generation: widget.generation,
+          profileId: widget.entrySession.connection.profileId,
+          generation: widget.entrySession.connection.generation,
           node: widget.node,
           upid: widget.upid,
           logStart: start,
