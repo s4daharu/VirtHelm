@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.229 scope review
+## Open acceptance after the 0.1.230 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -66,6 +66,8 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [Backup comparison](271-fix-backup-comparison-storage-freshness.md) uses only storage rows from the current inventory refresh, including usable partial responses.
 
 [Incomplete archive evidence](272-fix-backup-incomplete-evidence.md) is distinguished from a successful empty read.
+
+[Archive refresh evidence](273-fix-backup-refresh-evidence.md) clears the previous list and confidence while a new read is pending.
 
 [Guest snapshot scope](251-fix-guest-snapshot-read-scope.md) keeps listings, ancestry and reviews tied to current guest evidence.
 [Snapshot identity coverage](252-fix-snapshot-inventory-identities.md) omits ambiguous names and keeps incomplete lists read-only.

@@ -53,6 +53,7 @@ class _Controller extends AppController {
   final restoreRequests = <GuestRestorePlanRequest>[];
   bool includeOlderArchive = false;
   GuestBackupArchiveInventory? archiveOverride;
+  Completer<GuestBackupArchiveInventory?>? archiveGate;
   int migrations = 0;
 
   @override
@@ -182,28 +183,31 @@ class _Controller extends AppController {
     required int generation,
     required Guest guest,
     required String storage,
-  }) async =>
-      archiveOverride ??
-      GuestBackupArchiveInventory(
-        storage: storage,
-        archives: [
-          GuestBackupArchive(
-            node: guest.node,
-            storage: storage,
-            volid: '$storage:backup/vzdump-qemu-101-synthetic.vma.zst',
-            kind: guest.kind,
-            vmid: guest.vmid,
-          ),
-          if (includeOlderArchive)
+  }) async {
+    final gate = archiveGate;
+    if (gate != null) return gate.future;
+    return archiveOverride ??
+        GuestBackupArchiveInventory(
+          storage: storage,
+          archives: [
             GuestBackupArchive(
               node: guest.node,
               storage: storage,
-              volid: '$storage:backup/vzdump-qemu-101-older.vma.zst',
+              volid: '$storage:backup/vzdump-qemu-101-synthetic.vma.zst',
               kind: guest.kind,
               vmid: guest.vmid,
             ),
-        ],
-      );
+            if (includeOlderArchive)
+              GuestBackupArchive(
+                node: guest.node,
+                storage: storage,
+                volid: '$storage:backup/vzdump-qemu-101-older.vma.zst',
+                kind: guest.kind,
+                vmid: guest.vmid,
+              ),
+          ],
+        );
+  }
 
   @override
   Future<GuestRestorePlanPreflight?> inspectGuestRestorePlan({
@@ -1327,6 +1331,43 @@ void main() {
     expect(find.byKey(const ValueKey('guest-plan-restore-0')), findsNothing);
     expect(controller.restoreRequests, isEmpty);
   });
+
+  testWidgets(
+    'archive refresh withdraws old rows and evidence until finished',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      await _openDialog(tester, 'archives');
+      final oldArchive = find.textContaining(
+        'vzdump-qemu-101-synthetic.vma.zst',
+      );
+      final load = find.byKey(const Key('guest-load-backup-archives'));
+      expect(oldArchive, findsOneWidget);
+      expect(find.text('Refresh archives'), findsOneWidget);
+      final pending = controller.archiveGate =
+          Completer<GuestBackupArchiveInventory?>();
+      await tester.tap(load);
+      await tester.pump();
+      expect(oldArchive, findsNothing);
+      expect(find.text('Checking archives…'), findsOneWidget);
+
+      final picker = find.byKey(const Key('guest-recovery-sections'));
+      await tester.tap(picker);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.tap(find.byKey(const ValueKey('guest-recovery-evidence')));
+      await tester.pumpAndSettle();
+      expect(find.text('Partial evidence'), findsNothing);
+      expect(find.text('Checking archives…'), findsOneWidget);
+
+      pending.complete(
+        const GuestBackupArchiveInventory(storage: 'backup', archives: []),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Checking archives…'), findsNothing);
+      expect(find.text('Insufficient evidence'), findsOneWidget);
+      expect(controller.restoreRequests, isEmpty);
+    },
+  );
 
   testWidgets('refreshing archives discards an in-flight restore plan result', (
     tester,

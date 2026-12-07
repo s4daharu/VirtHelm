@@ -739,6 +739,8 @@ class _GuestPageState extends State<GuestPage> {
       _archiveSession = session;
       loadingBackupArchives = true;
       selectedBackupArchiveStorage = storage;
+      backupArchiveInventory = null;
+      backupArchivesLoadedAt = null;
       backupArchiveError = null;
       _clearRestorePlan();
     });
@@ -3880,7 +3882,9 @@ class _GuestPageState extends State<GuestPage> {
                     )
                   : const Icon(Icons.inventory_2_outlined),
               label: Text(
-                visibleBackupArchives == null
+                loadingBackupArchives
+                    ? 'Checking archives…'
+                    : visibleBackupArchives == null
                     ? 'Load archives'
                     : 'Refresh archives',
               ),
@@ -4031,10 +4035,15 @@ class _GuestPageState extends State<GuestPage> {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 2),
-                        Text(
-                          backupValidation.headline,
-                          key: const Key('guest-backup-validation-headline'),
-                          style: Theme.of(context).textTheme.labelLarge,
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            loadingBackupArchives
+                                ? 'Checking archives…'
+                                : backupValidation.headline,
+                            key: const Key('guest-backup-validation-headline'),
+                            style: Theme.of(context).textTheme.labelLarge,
+                          ),
                         ),
                       ],
                     ),
@@ -4050,7 +4059,9 @@ class _GuestPageState extends State<GuestPage> {
                 BackupValidationConfidence.insufficient =>
                   'The selected storage reported no matching archive. Recent task success cannot upgrade this result.',
                 BackupValidationConfidence.notAssessed =>
-                  'Archive visibility has not been loaded for the selected storage.',
+                  loadingBackupArchives
+                      ? 'Waiting for the current storage response.'
+                      : 'Archive visibility has not been loaded for the selected storage.',
               }, style: Theme.of(context).textTheme.bodySmall),
               const Divider(height: 24),
               ListTile(
@@ -4058,7 +4069,11 @@ class _GuestPageState extends State<GuestPage> {
                 dense: true,
                 leading: const Icon(Icons.inventory_2_outlined),
                 title: const Text('Archive visibility and identity'),
-                subtitle: Text(_backupValidationArchiveText(backupValidation)),
+                subtitle: Text(
+                  loadingBackupArchives
+                      ? 'Previous archive evidence is hidden while checking.'
+                      : _backupValidationArchiveText(backupValidation),
+                ),
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
