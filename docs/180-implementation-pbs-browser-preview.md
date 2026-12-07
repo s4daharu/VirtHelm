@@ -39,7 +39,9 @@ response from missing permissions or unreadable data, and does not invent
 a root namespace for a token limited to a child namespace, or substitute a
 root group with the same ID. An explicitly mismatched namespace in returned
 group or snapshot metadata is ignored. Responses are
-capped at 1 MiB and the preview considers at most 250 rows per response.
+capped at 1 MiB and the preview displays at most 250 rows per response.
+[Bounded identity checks](281-fix-pbs-preview-conflicts.md) include later rows
+before reporting counts or snapshot metadata.
 **Show more** pages through the bounded local result; it does not imply
 the server exposes a pagination cursor or a complete audit inventory.
 

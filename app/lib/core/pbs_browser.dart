@@ -14,6 +14,7 @@ final _identifier = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.-]*$');
 final _reviewedVersion = RegExp(r'^4\.2(?:\.\d+)?(?:-\d+)?$');
 const pbsMaxResponseBytes = 1024 * 1024;
 const pbsMaxVisibleRows = 250;
+const _pbsMaxScannedRows = 4096;
 
 class PbsConnection {
   PbsConnection({
@@ -449,9 +450,13 @@ PbsRows<T> _rows<T>(
   T Function(T)? onDuplicate,
 }) {
   if (data is! List) throw const PbsFailure(PbsFailureKind.invalid);
+  if (data.length > _pbsMaxScannedRows) {
+    throw const PbsFailure(PbsFailureKind.oversized);
+  }
   final values = <Object, T>{};
   var malformed = 0;
-  for (final entry in data.take(pbsMaxVisibleRows)) {
+  for (var index = 0; index < data.length; index++) {
+    final entry = data[index];
     final value = entry is Map ? parse(entry) : null;
     if (value == null) {
       malformed++;
@@ -461,7 +466,9 @@ PbsRows<T> _rows<T>(
     if (values.containsKey(id)) {
       malformed++;
       if (onDuplicate != null) values[id] = onDuplicate(value);
-    } else {
+    } else if (index < pbsMaxVisibleRows) {
+      // Keep the existing preview bounds, but check every bounded row for
+      // conflicting metadata on visible groups and snapshots.
       values[id] = value;
     }
   }

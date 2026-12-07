@@ -268,6 +268,97 @@ void main() {
     },
   );
 
+  test('later PBS rows invalidate conflicting visible metadata', () async {
+    Map<String, Object> group(int id, int count) => {
+      'backup-type': 'ct',
+      'backup-id': '$id',
+      'backup-count': count,
+    };
+    Map<String, Object> snap(int time, {bool protected = true}) => {
+      'backup-type': 'ct',
+      'backup-id': '101',
+      'backup-time': time,
+      'size': 42,
+      'protected': protected,
+      'verification': {
+        'upid': 'UPID:fixture:valid:',
+        'state': protected ? 'ok' : 'failed',
+      },
+    };
+    final adapter = _Adapter(
+      (request) => switch (request.uri.path) {
+        '/api2/json/version' => _response({'version': '4.2.11'}),
+        '/api2/json/admin/datastore' => _response([
+          {'store': 'vault'},
+        ]),
+        '/api2/json/admin/datastore/vault/groups' => _response([
+          for (var i = 0; i < pbsMaxVisibleRows; i++) group(101 + i, 2),
+          {...group(102, 5), 'ns': 'different'},
+          group(101, 3),
+        ]),
+        '/api2/json/admin/datastore/vault/snapshots' => _response([
+          for (var i = 0; i < pbsMaxVisibleRows; i++) snap(1000 + i),
+          {...snap(1001, protected: false), 'backup-id': '102'},
+          snap(1000, protected: false),
+        ]),
+        _ => throw StateError('Unexpected request'),
+      },
+    );
+    final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+    addTearDown(browser.close);
+    await browser.open();
+
+    final groups = await browser.groups('vault', '');
+    expect(groups.truncated, isTrue);
+    expect(groups.malformed, 2);
+    expect(groups.items.length, pbsMaxVisibleRows);
+    expect(groups.items.first, (type: 'ct', id: '101', count: null));
+    expect(groups.items[1].count, 2);
+    final snapshots = await browser.snapshots('vault', '', groups.items.first);
+    expect(snapshots.truncated, isTrue);
+    expect(snapshots.malformed, 2);
+    expect(snapshots.items.length, pbsMaxVisibleRows);
+    final ambiguous = snapshots.items.last;
+    expect(ambiguous.time.millisecondsSinceEpoch, 1000000);
+    expect(ambiguous.reportedSizeBytes, isNull);
+    expect(ambiguous.protected, isNull);
+    expect(ambiguous.verification, PbsVerification.unrecognized);
+    final neighbor = snapshots.items[snapshots.items.length - 2];
+    expect(neighbor.verification, PbsVerification.passed);
+    expect(neighbor.protected, isTrue);
+    expect(neighbor.reportedSizeBytes, 42);
+  });
+
+  test('rejects a PBS list larger than the identity scan limit', () async {
+    var rowCount = 4096;
+    final adapter = _Adapter(
+      (request) => switch (request.uri.path) {
+        '/api2/json/version' => _response({'version': '4.2.11'}),
+        '/api2/json/admin/datastore' => _response([
+          {'store': 'vault'},
+        ]),
+        '/api2/json/admin/datastore/vault/groups' => _response(
+          List.generate(
+            rowCount,
+            (i) => {'backup-type': 'vm', 'backup-id': '$i'},
+          ),
+        ),
+        _ => throw StateError('Unexpected request'),
+      },
+    );
+    final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+    addTearDown(browser.close);
+    await browser.open();
+    final bounded = await browser.groups('vault', '');
+    expect(bounded.items.length, pbsMaxVisibleRows);
+    expect(bounded.truncated, isTrue);
+    rowCount++;
+    await expectLater(
+      browser.groups('vault', ''),
+      throwsA(_kind(PbsFailureKind.oversized)),
+    );
+  });
+
   test(
     'uses an unauthenticated version probe and four exact GET paths',
     () async {
