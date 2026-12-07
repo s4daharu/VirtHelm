@@ -172,6 +172,7 @@
     "task_log_foreground_scope": "docs/275-fix-task-log-foreground-scope.md",
     "storage_content_identity_limit": "docs/276-fix-storage-content-identity-limit.md",
     "storage_history_current_overview": "docs/277-fix-storage-history-current-overview.md",
+    "release_native_elf_header_validation": "scripts/apk_component_inventory.py checks the class and machine of native libraries in each signed APK split, without claiming loader or device acceptance.",
     "release_acceptance_handoff": "docs/278-release-acceptance-handoff.md",
     "backup_incomplete_evidence": "docs/272-fix-backup-incomplete-evidence.md",
     "backup_comparison_storage_freshness": "docs/271-fix-backup-comparison-storage-freshness.md",

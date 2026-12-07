@@ -9,6 +9,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import verify_release_apk as verifier
+from test_apk_component_inventory import elf_fixture
 
 VERSION = "0.1.181"
 ABI = "arm64-v8a"
@@ -41,13 +42,13 @@ class VerifyReleaseApkTests(unittest.TestCase):
         self.manifest = Path(directory.name) / "SHA256SUMS.txt"
         self.make_apk()
 
-    def make_apk(self, abi=ABI, *, include_flutter=True):
+    def make_apk(self, abi=ABI, *, include_flutter=True, mislabeled=False):
         with ZipFile(self.apk, "w") as apk:
             apk.writestr("AndroidManifest.xml", "fixture")
             apk.writestr("classes.dex", "fixture")
-            apk.writestr(f"lib/{abi}/libapp.so", "fixture")
+            apk.writestr(f"lib/{abi}/libapp.so", elf_fixture("armeabi-v7a" if mislabeled else abi))
             if include_flutter:
-                apk.writestr(f"lib/{abi}/libflutter.so", "fixture")
+                apk.writestr(f"lib/{abi}/libflutter.so", elf_fixture(abi))
         self.apk_sha = sha(self.apk.read_bytes())
         self.manifest_text = f"{self.apk_sha}  {APK}\n{'b' * 64}  {OTHER}\n"
         self.set_manifest(self.manifest_text)
@@ -112,6 +113,9 @@ class VerifyReleaseApkTests(unittest.TestCase):
         with patch.object(verifier, "_tool") as tool:
             self.make_apk("armeabi-v7a")
             with self.assertRaisesRegex(ValueError, "ABI layout"):
+                self.verify()
+            self.make_apk(mislabeled=True)
+            with self.assertRaisesRegex(ValueError, "ELF header"):
                 self.verify()
             self.make_apk(include_flutter=False)
             with self.assertRaisesRegex(ValueError, "Flutter native libraries"):

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import sys
 import zipfile
 import zlib
@@ -29,6 +30,20 @@ def digest(stream, limit):
             raise ValueError("File exceeds inventory byte limit")
         sha.update(block)
     return size, sha.hexdigest()
+
+
+def check_native_header(component, abi):
+    """Check the ELF class and machine, not just the ZIP directory label."""
+    elf_class, machine, size, size_offset = {
+        "arm64-v8a": (2, 183, 64, 52),  # ELFCLASS64, EM_AARCH64
+        "armeabi-v7a": (1, 40, 52, 40),  # ELFCLASS32, EM_ARM
+    }[abi]
+    header = component.read(size)
+    if (len(header) != size
+            or header[:7] != b"\x7fELF" + bytes((elf_class, 1, 1))
+            or struct.unpack_from("<HHI", header, 16) != (3, machine, 1)
+            or struct.unpack_from("<H", header, size_offset)[0] != size):
+        raise ValueError("APK native ELF header does not match the expected ABI")
 
 
 def inventory(apk, expected_sha, expected_abi):
@@ -81,6 +96,9 @@ def inventory(apk, expected_sha, expected_abi):
             components = []
             for entry, kind in sorted(selected, key=lambda pair: pair[0].filename):
                 with archive.open(entry) as component:
+                    if kind == "native":
+                        check_native_header(component, expected_abi)
+                        component.seek(0)
                     size, sha = digest(component, entry.file_size)
                 if size != entry.file_size:
                     raise ValueError("APK component length does not match the archive")

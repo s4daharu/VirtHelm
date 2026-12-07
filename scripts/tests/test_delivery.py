@@ -10,6 +10,8 @@ import textwrap
 import unittest
 from zipfile import ZipFile
 
+from test_apk_component_inventory import elf_fixture
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -191,7 +193,7 @@ android {
                 self.assertIn("          java-version: '17'\n", match.group(2))
                 self.assertIn("          problem-matcher: true\n", match.group(2))
 
-    def verify_apks(self, *, extra_abi=None, missing_library=False, unsafe_abi=None):
+    def verify_apks(self, *, extra_abi=None, missing_library=False, unsafe_abi=None, mislabeled_abi=None):
         """Execute the real ABI check against ZIP fixtures and synthetic signers."""
         output = self.root / 'output.txt'
         build_tools = self.root / 'sdk/build-tools/36.0.0'
@@ -226,9 +228,10 @@ REPORT
         for abi in ('arm64-v8a', 'armeabi-v7a'):
             path = apks / f'app-{abi}-release.apk'
             with ZipFile(path, 'w') as apk:
-                apk.writestr(f'lib/{abi}/libflutter.so', b'synthetic')
+                apk.writestr(f'lib/{abi}/libflutter.so', elf_fixture(abi))
                 if not missing_library or abi != 'arm64-v8a':
-                    apk.writestr(f'lib/{abi}/libapp.so', b'synthetic')
+                    payload_abi = 'armeabi-v7a' if abi == 'arm64-v8a' else 'arm64-v8a'
+                    apk.writestr(f'lib/{abi}/libapp.so', elf_fixture(payload_abi if mislabeled_abi == abi else abi))
                 if extra_abi and abi == 'arm64-v8a':
                     apk.writestr(f'lib/{extra_abi}/libextra.so', b'synthetic')
         script = release_script('Verify APK set, signatures, and ABIs')
@@ -261,6 +264,17 @@ REPORT
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('missing required Flutter native libraries', result.stderr)
         self.assertFalse((self.root / 'output.txt').exists())
+
+    def test_release_rejects_wrong_native_machine_in_either_labeled_split(self):
+        for abi in ('arm64-v8a', 'armeabi-v7a'):
+            with self.subTest(abi=abi):
+                result = self.verify_apks(mislabeled_abi=abi)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'{abi}: native ELF check failed', result.stderr)
+                self.assertFalse((self.root / 'output.txt').exists())
+                self.assertFalse(
+                    (self.root / 'app/build/app/outputs/flutter-apk/SHA256SUMS.txt').exists(),
+                )
 
     def test_release_policy_rejects_either_split_before_publication(self):
         for abi in ('arm64-v8a', 'armeabi-v7a'):

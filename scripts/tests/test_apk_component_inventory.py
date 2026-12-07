@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import tempfile
 import unittest
@@ -16,8 +17,18 @@ sys.path.insert(0, str(SCRIPTS))
 import apk_component_inventory as report
 
 ABI = "arm64-v8a"
+def elf_fixture(abi):
+    arm64 = abi == "arm64-v8a"
+    size = 64 if arm64 else 52
+    header = bytearray(size)
+    header[:7] = b"\x7fELF" + bytes((2 if arm64 else 1, 1, 1))
+    struct.pack_into("<HHI", header, 16, 3, 183 if arm64 else 40, 1)
+    struct.pack_into("<H", header, 52 if arm64 else 40, size)
+    return bytes(header) + b"synthetic payload"
+
+
 ROWS = [
-    ("lib/arm64-v8a/libapp.so", b"synthetic native bytes"),
+    ("lib/arm64-v8a/libapp.so", elf_fixture(ABI)),
     ("classes2.dex", b"synthetic secondary dex"),
     ("AndroidManifest.xml", b"synthetic manifest"),
     ("assets/private-note.txt", b"excluded fixture"),
@@ -79,6 +90,23 @@ class ApkInventoryTests(unittest.TestCase):
             with self.subTest(message=message):
                 with self.assertRaisesRegex(ValueError, message):
                     report.inventory(self.apk, self.fixture(rows), ABI)
+
+    def test_rejects_mislabeled_or_invalid_native_bytes_for_each_split(self):
+        for abi, other in [(ABI, "armeabi-v7a"), ("armeabi-v7a", ABI)]:
+            name = f"lib/{abi}/libapp.so"
+            good = elf_fixture(abi)
+            sha = self.fixture([(name, good), *ROWS[1:]])
+            self.assertEqual(report.inventory(self.apk, sha, abi)["apk"]["abi"], abi)
+            for bad in (
+                b"not ELF", good[:20], elf_fixture(other),
+                good[:5] + b"\x02" + good[6:],  # Big-endian EI_DATA.
+                good[:16] + b"\x02" + good[17:],  # ET_EXEC rather than ET_DYN.
+                good[:18] + b"\x3e\x00" + good[20:],  # EM_X86_64.
+            ):
+                with self.subTest(abi=abi, header=bad[:20]):
+                    sha = self.fixture([(name, bad), *ROWS[1:]])
+                    with self.assertRaisesRegex(ValueError, "ELF header"):
+                        report.inventory(self.apk, sha, abi)
 
     def test_enforces_archive_entry_and_executable_byte_limits(self):
         sha = self.fixture()

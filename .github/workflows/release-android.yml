@@ -263,6 +263,7 @@ jobs:
           from zipfile import ZipFile
 
           sys.path.insert(0, str(Path("../scripts").resolve()))
+          from apk_component_inventory import check_native_header
           from verify_release_apk import check_packaged_policy
 
           build_tools = Path(sys.argv[1])
@@ -278,6 +279,13 @@ jobs:
               required = {f'lib/{expected}/lib{lib}.so' for lib in ('app', 'flutter')}
               if not required.issubset(libraries):
                   raise SystemExit(f'{path}: missing required Flutter native libraries')
+              try:
+                  with ZipFile(path) as apk:
+                      for library in sorted(libraries):
+                          with apk.open(library) as component:
+                              check_native_header(component, expected)
+              except (OSError, ValueError) as exc:
+                  raise SystemExit(f'{expected}: native ELF check failed: {exc}')
               try:
                   check_packaged_policy(Path(path), build_tools)
               except (OSError, ValueError, subprocess.SubprocessError) as exc:

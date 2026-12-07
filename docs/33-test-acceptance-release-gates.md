@@ -73,7 +73,7 @@ Android scheduling and notification delivery remain unverified.
 
 The [offline signed APK verifier](224-validation-signed-apk-verifier.md)
 checks exact downloaded files against trusted digests, the expected
-certificate and Android package identity. It supplements, not replaces,
+certificate, Android package identity, and native ELF class/machine. It supplements, not replaces,
 the hosted build, exact release tag and device gates.
 
 The [compiled APK policy check](237-validation-compiled-apk-policy.md)

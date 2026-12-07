@@ -16,8 +16,11 @@ names the exact APK digest, size and selected split and lists each packaged
 DEX file and native library by archive path, uncompressed size and SHA-256.
 The tool does not install, execute or extract anything from the APK. It
 rejects an unexpected APK digest, mismatched native layout, duplicate ZIP
-names, unreadable components, and files over its inventory limits. It checks
-the native **archive paths**, not ELF machine types. If a command fails,
+names, unreadable components, and files over its inventory limits.
+Beginning in 0.1.237, it checks both native **archive paths** and the
+little-endian ELF shared-object class and machine. ARM64 must be
+ELF64/AArch64; ARMv7 must be ELF32/ARM. This is a header check, not loader,
+instruction-set, or runtime compatibility validation. If a command fails,
 discard its output rather than treating it as an empty inventory.
 
 Compare component digests for the *same ABI* across releases to distinguish
@@ -26,8 +29,9 @@ digests without changing dependencies, and DEX can combine many libraries
 into a single file. This report complements the
 [Flutter source dependency inventory](207-validation-flutter-dependency-inventory.md);
 it is not a full APK SBOM, Maven dependency graph, binary provenance,
-signature validation, license list, or vulnerability scan. The app, signing,
-and publish workflows do not use this command or gain any permissions.
+signature validation, license list, or vulnerability scan. The signed
+release workflow reuses the ELF header check before publication without
+adding any permissions.
 
 ## Verified baseline
 
