@@ -151,8 +151,28 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     await _load();
   }
 
-  void _setRows<T>(PbsRows<T> result, _Row Function(T) make) {
-    _rows = result.items.map(make).toList(growable: false);
+  void _setRows<T>(
+    PbsRows<T> result,
+    _Row Function(T) make,
+    bool Function() isCurrent,
+  ) {
+    _rows = result.items
+        .map((value) {
+          final row = make(value);
+          final open = row.open;
+          return (
+            title: row.title,
+            subtitle: row.subtitle,
+            // A queued tap must not reuse a row with a different parent, a
+            // refreshed list, or a newly connected PBS session.
+            open: open == null
+                ? null
+                : () {
+                    if (isCurrent()) open();
+                  },
+          );
+        })
+        .toList(growable: false);
     _partial = result.truncated || result.malformed != 0;
   }
 
@@ -184,6 +204,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 subtitle: null,
                 open: () => _open(_PbsLevel.namespaces, store: value),
               ),
+              current,
             );
           });
         case _PbsLevel.namespaces:
@@ -197,6 +218,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 subtitle: null,
                 open: () => _open(_PbsLevel.groups, namespace: value),
               ),
+              current,
             ),
           );
         case _PbsLevel.groups:
@@ -212,6 +234,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     : '${value.count} reported snapshots',
                 open: () => _open(_PbsLevel.snapshots, group: value),
               ),
+              current,
             ),
           );
         case _PbsLevel.snapshots:
@@ -226,6 +249,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 subtitle: _snapshotSubtitle(value),
                 open: null,
               ),
+              current,
             ),
           );
       }
@@ -257,7 +281,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     String? namespace,
     PbsGroup? group,
   }) {
-    if (_busy || _gateway == null || _version == null) return;
+    if (_busy ||
+        _gateway == null ||
+        _version == null ||
+        level.index != _level.index + 1) {
+      return;
+    }
     FocusScope.of(context).unfocus();
     _parentPositions.add((query: _filter.text, visible: _visible));
     _filter.clear();

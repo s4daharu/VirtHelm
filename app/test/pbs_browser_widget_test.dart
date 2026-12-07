@@ -301,6 +301,50 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('an old PBS row cannot open under a different parent', (
+    tester,
+  ) async {
+    final browser = _Browser()
+      ..stores = const PbsRows(items: ['lab-vault', 'other-vault']);
+    await _mount(tester, browser);
+    await _fill(tester);
+    await tester.pumpAndSettle();
+    final lab = find.text('lab-vault');
+    await _bring(tester, lab, 'pbs-stores');
+    await tester.tap(lab);
+    await tester.pumpAndSettle();
+
+    final oldTile = find.widgetWithText(ListTile, 'tenant/books');
+    await _bring(tester, oldTile, 'pbs-namespaces');
+    final oldTap = tester.widget<ListTile>(oldTile).onTap!;
+    final up = find.byKey(const Key('pbs-up'));
+    await tester.scrollUntilVisible(
+      up.hitTestable(),
+      -150,
+      scrollable: _scroll('pbs-namespaces'),
+    );
+    await tester.tap(up);
+    await tester.pumpAndSettle();
+
+    browser.namespaceRows = const PbsRows(items: ['new/current']);
+    final other = find.text('other-vault');
+    await _bring(tester, other, 'pbs-stores');
+    await tester.tap(other);
+    await tester.pumpAndSettle();
+    final current = find.widgetWithText(ListTile, 'new/current');
+    await _bring(tester, current, 'pbs-namespaces');
+    final prior = browser.calls.toList();
+    oldTap();
+    await tester.pumpAndSettle();
+    expect(browser.calls, prior);
+    expect(find.text('new/current'), findsOneWidget);
+
+    await tester.tap(current.hitTestable());
+    await tester.pumpAndSettle();
+    expect(browser.calls.last, 'groups/other-vault/new/current');
+    expect(tester.takeException(), isNull);
+  });
+
   for (final systemBack in [true, false]) {
     final action = systemBack ? 'System Back' : 'Up one level';
     testWidgets('$action supersedes slow PBS snapshots without disconnecting', (
