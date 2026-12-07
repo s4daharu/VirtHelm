@@ -1323,6 +1323,35 @@ void main() {
     expect(controller.tasks, isEmpty);
   });
 
+  test('backgrounding discards an old restore preflight 401', () async {
+    final (controller, gateway) = await _auditController();
+    addTearDown(controller.dispose);
+    final waitForVmid = gateway.availabilityGate = Completer<void>();
+    final pending = _auditRestorePlan(controller, gateway);
+    final discarded = expectLater(pending, completion(isNull));
+    await Future<void>.delayed(Duration.zero);
+    expect(gateway.assertedCloneVmids, [901]);
+
+    controller.setForeground(false);
+    waitForVmid.completeError(
+      const PveFailure('Obsolete restore preflight rejection', status: 401),
+    );
+    await discarded;
+    expect(controller.message, isNull);
+    expect(gateway.clonePermissionVmids, isEmpty);
+
+    controller.setForeground(true);
+    await controller.refresh();
+    expect(controller.isInventoryWriteSafe, isTrue);
+    gateway.availabilityGate = null;
+    expect(
+      (await _auditRestorePlan(controller, gateway))?.preflightComplete,
+      isTrue,
+    );
+    expect(gateway.qemuCreateSubmissions + gateway.backupSubmissions, 0);
+    expect(controller.tasks, isEmpty);
+  });
+
   test('restore plan uses freshly read archive metadata', () async {
     final (controller, gateway) = await _auditController();
     addTearDown(controller.dispose);
@@ -7455,13 +7484,57 @@ void main() {
     },
   );
 
+  test('archive reads expire across background and resume', () async {
+    final (controller, gateway) = await _auditController();
+    addTearDown(controller.dispose);
+    final profileId = controller.active!.id;
+    final generation = controller.connectionGeneration;
+    final guest = controller.inventory!.guests.single;
+    final gate = gateway.backupArchiveGate =
+        Completer<GuestBackupArchiveInventory>();
+    final before = controller.guestBackupArchiveSession(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+      storage: 'backup',
+    );
+    Future<GuestBackupArchiveInventory?> read() =>
+        controller.inspectGuestBackupArchives(
+          profileId: profileId,
+          generation: generation,
+          guest: guest,
+          storage: 'backup',
+        );
+    final old = read();
+    final discarded = expectLater(old, completion(isNull));
+    expect(gateway.backupArchiveCalls, 1);
+    controller.setForeground(false);
+    controller.setForeground(true);
+    await controller.refresh();
+    gate.complete(gateway.backupArchiveResult);
+    await discarded;
+    final after = controller.guestBackupArchiveSession(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+      storage: 'backup',
+    );
+    expect(before, isNotNull);
+    expect(after, isNotNull);
+    expect(after, isNot(equals(before)));
+    expect(gateway.backupArchiveCalls, 1);
+    gateway.backupArchiveGate = null;
+    expect(await read(), same(gateway.backupArchiveResult));
+    expect(gateway.backupArchiveCalls, 2);
+  });
+
   test('backup archive replies expire across network recovery', () async {
     for (final failWith401 in [false, true]) {
       final (controller, gateway) = await _auditController();
       final profileId = controller.active!.id;
       final generation = controller.connectionGeneration;
       final guest = controller.inventory!.guests.single;
-      ReadConnectionSession? scope() => controller.guestBackupArchiveSession(
+      ForegroundReadSession? scope() => controller.guestBackupArchiveSession(
         profileId: profileId,
         generation: generation,
         guest: guest,

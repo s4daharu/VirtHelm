@@ -1375,17 +1375,17 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  ReadConnectionSession? guestBackupArchiveSession({
+  ForegroundReadSession? guestBackupArchiveSession({
     required String profileId,
     required int generation,
     required Guest guest,
     required String storage,
   }) {
-    final session = _validatedReadSession;
+    final session = _foregroundReadSession;
     final target = _guestHistoryTarget(guest);
     if (session == null ||
-        session.profileId != profileId ||
-        session.generation != generation ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
         !isInventoryFresh ||
         !_hasCurrentStorageRows ||
         target == null ||
@@ -1411,7 +1411,7 @@ class AppController extends ChangeNotifier {
     required Guest guest,
     required String storage,
   }) async {
-    ReadConnectionSession? scope() => guestBackupArchiveSession(
+    ForegroundReadSession? scope() => guestBackupArchiveSession(
       profileId: profileId,
       generation: generation,
       guest: guest,
@@ -1443,16 +1443,13 @@ class AppController extends ChangeNotifier {
     required GuestRestorePlanRequest request,
   }) async {
     final gateway = _gateway;
-    final networkEpoch = _networkEpoch;
+    final session = _foregroundReadSession;
     final GuestBackupGateway? backupGateway = gateway is GuestBackupGateway
         ? gateway as GuestBackupGateway
         : null;
     final GuestCreateGateway? createGateway = gateway is GuestCreateGateway
         ? gateway as GuestCreateGateway
         : null;
-
-    bool current() =>
-        !_disposed && generation == _generation && active?.id == profileId;
 
     Guest? currentGuest() {
       final matches = inventory?.guests.where(
@@ -1465,11 +1462,12 @@ class AppController extends ChangeNotifier {
       return matches.single;
     }
 
-    if (!current() ||
+    if (session == null ||
+        session.connection.generation != generation ||
+        session.connection.profileId != profileId ||
         gateway == null ||
         backupGateway == null ||
-        createGateway == null ||
-        deviceNetworkState == DeviceNetworkState.unavailable) {
+        createGateway == null) {
       return null;
     }
 
@@ -1505,18 +1503,21 @@ class AppController extends ChangeNotifier {
 
     final inventorySnapshot = inventory;
     bool stillCurrent() =>
-        current() &&
-        _foreground &&
-        networkEpoch == _networkEpoch &&
-        deviceNetworkState != DeviceNetworkState.unavailable &&
+        _foregroundReadSession == session &&
+        identical(gateway, _gateway) &&
         identical(inventorySnapshot, inventory) &&
         currentGuest() != null;
 
-    Future<T> authenticatedRead<T>(Future<T> Function() read) async {
+    Future<T?> authenticatedRead<T extends Object>(
+      Future<T> Function() read,
+    ) async {
+      if (!stillCurrent()) return null;
       try {
-        return await read();
+        final result = await read();
+        return stillCurrent() ? result : null;
       } on PveFailure catch (error) {
-        if (error.status == 401 && current()) {
+        if (!stillCurrent()) return null;
+        if (error.status == 401) {
           await _recordAuthenticatedReadLoss(generation, error.message);
         }
         rethrow;
@@ -1524,7 +1525,7 @@ class AppController extends ChangeNotifier {
     }
 
     final live = await authenticatedRead(gateway.inventory);
-    if (!stillCurrent()) return null;
+    if (live == null || !stillCurrent()) return null;
     if (live.malformedGuestRecords != 0) {
       throw const PveFailure(
         'Live inventory verification is incomplete. Restore planning was stopped.',
@@ -1549,7 +1550,7 @@ class AppController extends ChangeNotifier {
     final freshArchives = await authenticatedRead(
       () => gateway.guestBackupArchives(liveSource, archive.storage),
     );
-    if (!stillCurrent()) return null;
+    if (freshArchives == null || !stillCurrent()) return null;
     final matchingArchives = freshArchives.archives.where(
       (item) =>
           item.node == source.node &&
@@ -1566,7 +1567,7 @@ class AppController extends ChangeNotifier {
     final storageRead = await authenticatedRead(
       () => gateway.storageOverview([normalized.targetNode]),
     );
-    if (!stillCurrent()) return null;
+    if (storageRead == null || !stillCurrent()) return null;
 
     final targetNodes = live.nodes.where(
       (item) => item.name == normalized.targetNode,
@@ -1581,9 +1582,11 @@ class AppController extends ChangeNotifier {
       // Cluster resources are ACL-filtered. Absence there cannot prove that a
       // VMID is free; nextid checks the server's cluster-wide namespace.
       try {
-        await authenticatedRead(
-          () => createGateway.assertVmidAvailable(normalized.targetVmid),
-        );
+        final checked = await authenticatedRead(() async {
+          await createGateway.assertVmidAvailable(normalized.targetVmid);
+          return true;
+        });
+        if (checked == null) return null;
       } on PveFailure catch (error) {
         if (error.status == 401) rethrow;
         targetVmidAvailable = false;
@@ -1632,13 +1635,13 @@ class AppController extends ChangeNotifier {
     final vmPermissions = await authenticatedRead(
       () => createGateway.permissionsForVmid(normalized.targetVmid),
     );
-    if (!stillCurrent()) return null;
+    if (vmPermissions == null || !stillCurrent()) return null;
     final storagePermissions = await authenticatedRead(
       () => backupGateway.permissionsForPath(
         '/storage/${normalized.targetStorage}',
       ),
     );
-    if (!stillCurrent()) return null;
+    if (storagePermissions == null || !stillCurrent()) return null;
 
     final vmAllocateAvailable = vmPermissions.has('VM.Allocate');
     final datastoreAllocateSpaceAvailable = storagePermissions.has(

@@ -113,7 +113,7 @@ class _GuestPageState extends State<GuestPage> {
   String? comparisonError;
   final _snapshots = _GuestRead<GuestSnapshotInventory>();
   bool loadingBackupArchives = false;
-  ReadConnectionSession? _archiveSession;
+  ForegroundReadSession? _archiveSession;
   int _archiveSequence = 0;
   GuestBackupArchiveInventory? backupArchiveInventory;
   String? backupArchiveError;
@@ -204,7 +204,7 @@ class _GuestPageState extends State<GuestPage> {
     ),
   );
 
-  ReadConnectionSession? _backupArchiveSession(String? storage) =>
+  ForegroundReadSession? _backupArchiveSession(String? storage) =>
       storage == null
       ? null
       : widget.controller.guestBackupArchiveSession(

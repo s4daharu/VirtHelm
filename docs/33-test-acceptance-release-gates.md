@@ -62,7 +62,9 @@ and reconciliation remain open.
 cover the snapshot review portion of AC-08 for QEMU and LXC. Backup
 restore remains a read-only plan. [Restore preflight evidence](269-fix-restore-preflight-evidence-copy.md)
 checks that a complete or blocked result does not imply recoverability.
-No live rollback, deletion or restore was tested.
+The [backup foreground scope checks](270-fix-backup-foreground-read-scope.md)
+cover interrupted archive and preflight reads. No live rollback, deletion
+or restore was tested.
 
 [Scheduled check timing](268-fix-scheduled-check-timing-copy.md) adds AC-11
 UI evidence for the pre-opt-in warning and the requested interval. Physical

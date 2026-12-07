@@ -152,7 +152,7 @@ class _Controller extends AppController {
   final Object _archiveConfiguration = Object();
 
   @override
-  ReadConnectionSession? guestBackupArchiveSession({
+  ForegroundReadSession? guestBackupArchiveSession({
     required String profileId,
     required int generation,
     required Guest guest,
@@ -164,11 +164,14 @@ class _Controller extends AppController {
       return null;
     }
     return (
-      profileId: profileId,
-      generation: generation,
-      networkEpoch: _archiveEpoch,
-      authEpoch: 0,
-      configuration: _archiveConfiguration,
+      foregroundEpoch: 0,
+      connection: (
+        profileId: profileId,
+        generation: generation,
+        networkEpoch: _archiveEpoch,
+        authEpoch: 0,
+        configuration: _archiveConfiguration,
+      ),
     );
   }
 
