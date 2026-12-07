@@ -171,6 +171,7 @@
     "task_log_page_evidence": "docs/274-fix-task-log-page-evidence.md",
     "task_log_foreground_scope": "docs/275-fix-task-log-foreground-scope.md",
     "storage_content_identity_limit": "docs/276-fix-storage-content-identity-limit.md",
+    "android_version_marker_comparison": "docs/284-validation-android-version-markers.md",
     "history_foreground_scope": "docs/283-fix-history-foreground-scope.md",
     "storage_history_current_overview": "docs/277-fix-storage-history-current-overview.md",
     "release_native_elf_header_validation": "scripts/apk_component_inventory.py checks the class and machine of native libraries in each signed APK split, without claiming loader or device acceptance.",

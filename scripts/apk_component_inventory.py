@@ -20,6 +20,32 @@ ABIS = ("arm64-v8a", "armeabi-v7a")
 DEX = re.compile(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex")
 NATIVE = re.compile(r"lib/([^/]+)/([A-Za-z0-9_.+-]+\.so)")
 
+VERSION_MARKER_LIMIT = 512
+VERSION_MARKER = re.compile(
+    r"META-INF/(?:androidx(?:\.[a-z0-9]+)+|kotlinx_coroutines)_[a-z0-9][a-z0-9.-]*\.version"
+)
+VERSION_VALUE = re.compile(rb"[0-9]+(?:\.[0-9]+){1,3}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?(?:\r?\n)?")
+
+
+def version_markers(archive, entries):
+    """Read approved metadata only; never include arbitrary APK file contents."""
+    result = {}
+    for entry in entries:
+        if entry.is_dir() or not VERSION_MARKER.fullmatch(entry.filename):
+            continue
+        if len(result) >= VERSION_MARKER_LIMIT:
+            raise ValueError("APK exceeds the Android version marker count limit")
+        if len(entry.filename) > 192:
+            raise ValueError("APK exceeds the Android version marker name limit")
+        value = None
+        if 0 < entry.file_size <= 96:
+            with archive.open(entry) as marker:
+                raw = marker.read(97)
+            if len(raw) == entry.file_size and VERSION_VALUE.fullmatch(raw):
+                value = raw.rstrip(b"\r\n").decode("ascii")
+        result[entry.filename] = value
+    return result
+
 
 def digest(stream, limit):
     sha = hashlib.sha256()
@@ -46,7 +72,7 @@ def check_native_header(component, abi):
         raise ValueError("APK native ELF header does not match the expected ABI")
 
 
-def inventory(apk, expected_sha, expected_abi):
+def inventory(apk, expected_sha, expected_abi, *, include_version_markers=False):
     if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
         raise ValueError("Expected SHA-256 must be 64 lowercase hex digits")
     if expected_abi not in ABIS:
@@ -103,17 +129,22 @@ def inventory(apk, expected_sha, expected_abi):
                 if size != entry.file_size:
                     raise ValueError("APK component length does not match the archive")
                 components.append(dict(path=entry.filename, kind=kind, size_bytes=size, sha256=sha))
+            if include_version_markers:
+                markers = version_markers(archive, entries)
         after = os.fstat(source.fileno())
         if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
                 after.st_size, after.st_mtime_ns, after.st_ctime_ns):
             raise ValueError("APK changed during inventory")
 
-    return {
+    report = {
         "schema_version": 1,
         "scope": "packaged_dex_and_native_components",
         "apk": {"sha256": apk_sha, "size_bytes": apk_size, "abi": expected_abi},
         "components": components,
     }
+    if include_version_markers:
+        report["android_version_markers"] = markers
+    return report
 
 
 def main():

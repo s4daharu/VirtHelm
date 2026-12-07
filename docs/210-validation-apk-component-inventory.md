@@ -33,6 +33,9 @@ signature validation, license list, or vulnerability scan. The signed
 release workflow reuses the ELF header check before publication without
 adding any permissions.
 
+For version strings shipped by selected libraries, see the [Android
+version marker comparison](284-validation-android-version-markers.md).
+
 ## Verified baseline
 
 Both APKs from [0.1.166 build 634](https://github.com/s4daharu/VirtHelm/releases/tag/v0.1.166-build-634)
