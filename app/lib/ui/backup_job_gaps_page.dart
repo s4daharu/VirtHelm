@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/app_controller.dart';
 import '../core/backup_schedule.dart';
 import '../core/models.dart';
+import 'backup_report_archive_links.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
 
@@ -25,9 +26,7 @@ class BackupJobGapsPage extends StatefulWidget {
 
 class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
   BackupJobGapReport? _report;
-  Inventory? _linkedInventory;
-  List<StoragePool>? _linkedStorages;
-  Map<BackupJobGapGuest, Guest> _linkedGuests = const {};
+  BackupReportArchiveLinks? _archiveLinks;
   String _query = '';
   String? _error;
   bool _loading = false;
@@ -53,15 +52,15 @@ class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
   void _checkSession() {
     if (_invalidated || !mounted) return;
     if (_current) {
-      if (_linkedGuests.isNotEmpty && !_linksCurrent) {
-        setState(_clearLinks);
+      if (_archiveLinks?.isCurrent == false) {
+        setState(() => _archiveLinks = null);
       }
       return;
     }
     setState(() {
       _invalidated = true;
       _report = null;
-      _clearLinks();
+      _archiveLinks = null;
       _query = '';
       _error = null;
       _loading = false;
@@ -70,17 +69,14 @@ class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
 
   Future<void> _read() async {
     if (!_current || _loading) return;
-    final controller = widget.controller;
-    final inventory =
-        controller.isInventoryFresh &&
-            !controller.refreshing &&
-            controller.inventoryWarning == null
-        ? controller.inventory
-        : null;
+    final links = BackupReportArchiveLinks.capture(
+      widget.controller,
+      widget.session,
+    );
     setState(() {
       _loading = true;
       _report = null;
-      _clearLinks();
+      _archiveLinks = links;
       _query = '';
       _error = null;
     });
@@ -100,75 +96,28 @@ class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
     if (!mounted || !_current) return;
     setState(() {
       _report = result;
-      _linkedGuests = _eligibleGuests(result, inventory);
-      _linkedInventory = inventory;
-      _linkedStorages = controller.storages;
+      _archiveLinks =
+          result != null &&
+              !result.truncated &&
+              result.skipped == 0 &&
+              identical(_archiveLinks, links) &&
+              links?.isCurrent == true
+          ? links
+          : null;
       _error =
           error ?? (result == null ? 'No current report is available.' : null);
       _loading = false;
     });
   }
 
-  void _clearLinks() {
-    _linkedGuests = const {};
-    _linkedInventory = null;
-    _linkedStorages = null;
-  }
-
-  bool get _linksCurrent {
-    final controller = widget.controller;
-    return _current &&
-        controller.isInventoryFresh &&
-        !controller.refreshing &&
-        identical(controller.inventory, _linkedInventory) &&
-        identical(controller.storages, _linkedStorages);
-  }
-
-  Map<BackupJobGapGuest, Guest> _eligibleGuests(
-    BackupJobGapReport? report,
-    Inventory? inventory,
-  ) {
-    final controller = widget.controller;
-    if (report == null ||
-        report.truncated ||
-        report.skipped != 0 ||
-        inventory == null ||
-        !identical(controller.inventory, inventory)) {
-      return const {};
-    }
-    final byId = <int, Guest>{};
-    final duplicateIds = <int>{};
-    for (final guest in inventory.guests) {
-      if (byId.containsKey(guest.vmid)) duplicateIds.add(guest.vmid);
-      byId[guest.vmid] = guest;
-    }
-    return {
-      for (final row in report.guests)
-        if (!duplicateIds.contains(row.vmid))
-          if (byId[row.vmid] case final guest? when guest.kind == row.kind)
-            row: guest,
-    };
-  }
-
-  GuestBackupScanScope? _scopeFor(BackupJobGapGuest row) {
-    if (!_linksCurrent) return null;
-    final guest = _linkedGuests[row];
-    if (guest == null) return null;
-    final connection = widget.session.connection;
-    return widget.controller.guestBackupScanScope(
-      profileId: connection.profileId,
-      generation: connection.generation,
-      guest: guest,
-    );
-  }
-
   void _openBackupComparison(
-    BackupJobGapGuest row,
+    BackupReportArchiveLinks links,
     GuestBackupScanScope scope,
   ) {
     if (!mounted ||
-        !_linksCurrent ||
-        !identical(_linkedGuests[row], scope.guest) ||
+        !_current ||
+        !identical(_archiveLinks, links) ||
+        !links.isCurrent ||
         !widget.controller.isGuestBackupScanCurrent(scope)) {
       return;
     }
@@ -292,7 +241,8 @@ class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
                     itemCount: visible.length,
                     itemBuilder: (context, index) {
                       final guest = visible[index];
-                      final scope = _scopeFor(guest);
+                      final links = _archiveLinks;
+                      final scope = links?.scopeFor(guest.kind, guest.vmid);
                       return Card(
                         child: ListTile(
                           title: Text(
@@ -307,7 +257,7 @@ class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
                               : const Icon(Icons.chevron_right_rounded),
                           onTap: scope == null
                               ? null
-                              : () => _openBackupComparison(guest, scope),
+                              : () => _openBackupComparison(links!, scope),
                         ),
                       );
                     },

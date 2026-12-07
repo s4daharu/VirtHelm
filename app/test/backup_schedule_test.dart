@@ -835,6 +835,94 @@ void main() {
     },
   );
   testWidgets(
+    'job inclusion links only complete current rows to on-demand archives',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final reads = <(String, String, int, String)>[];
+      final delayed = Completer<BackupScheduleCoverage>();
+      final complete = BackupScheduleCoverage.fromRows([
+        {'id': 101, 'type': 'qemu'},
+        {'id': 102, 'type': 'lxc'},
+      ]);
+      var reportReads = 0;
+      final controller = await openController(
+        () => (200, [_job]),
+        coverage: (_) => switch (++reportReads) {
+          1 || 2 => complete,
+          3 => BackupScheduleCoverage.fromRows([
+            {'id': 101, 'type': 'qemu'},
+            {'id': 'unreadable', 'type': 'qemu'},
+          ]),
+          _ => delayed.future,
+        },
+        guests: () => [
+          {'type': 'qemu', 'node': 'node-a', 'vmid': 101, 'status': 'running'},
+          {'type': 'qemu', 'node': 'node-a', 'vmid': 102, 'status': 'running'},
+        ],
+        storage: () => ReadCollection(
+          values: const [
+            StoragePool(
+              node: 'node-a',
+              id: 'archive',
+              type: 'dir',
+              enabled: true,
+              active: true,
+              contentTypes: ['backup'],
+            ),
+          ],
+        ),
+        archives: (guest, pool) =>
+            reads.add((guest.node, guest.kind, guest.vmid, pool)),
+      );
+      await tester.pumpWidget(shell(controller));
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      final inspect = find.byKey(
+        const ValueKey('inspect-backup-inclusion-nightly-job'),
+      );
+      await scrollReport(tester, 'backup-schedule-list', inspect);
+      await tester.tap(inspect);
+      await tester.pumpAndSettle();
+      final action = find.widgetWithText(TextButton, 'Check visible backups');
+      await scrollReport(tester, 'backup-coverage-list', action);
+      expect(action, findsOneWidget);
+      expect(reads, isEmpty);
+      final expiredTap = tester.widget<TextButton>(action).onPressed!;
+
+      final reload = find.byTooltip('Reload backup inclusion');
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      expiredTap();
+      await tester.pumpAndSettle();
+      expect(reads, isEmpty);
+      await scrollReport(tester, 'backup-coverage-list', action);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.text('VM 101 on node-a'), findsOneWidget);
+      expect(reads, [('node-a', 'qemu', 101, 'archive')]);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('unreadable guest entries'), findsOneWidget);
+      expect(action, findsNothing);
+
+      await tester.tap(reload);
+      await tester.pump();
+      await controller.refresh();
+      delayed.complete(complete);
+      await tester.pumpAndSettle();
+      expect(find.text('VM 101'), findsOneWidget);
+      expect(action, findsNothing);
+      expect(reads, hasLength(1));
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+  testWidgets(
     'job gaps load on demand, filter by VMID, and redact after reconnect',
     (tester) async {
       tester.view.physicalSize = const Size(320, 850);

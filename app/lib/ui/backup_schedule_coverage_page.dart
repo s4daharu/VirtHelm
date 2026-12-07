@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/backup_schedule.dart';
 import '../core/models.dart';
+import 'backup_report_archive_links.dart';
 import 'components.dart';
+import 'guest_backup_overview_page.dart';
 
 class BackupScheduleCoveragePage extends StatefulWidget {
   const BackupScheduleCoveragePage({
@@ -27,6 +29,7 @@ class BackupScheduleCoveragePage extends StatefulWidget {
 class _BackupScheduleCoveragePageState
     extends State<BackupScheduleCoveragePage> {
   BackupScheduleCoverage? _coverage;
+  BackupReportArchiveLinks? _archiveLinks;
   String? _error;
   bool _closed = false;
   bool _loading = false;
@@ -48,19 +51,31 @@ class _BackupScheduleCoveragePageState
   }
 
   void _checkSession() {
-    if (_current || _closed || !mounted) return;
+    if (_closed || !mounted) return;
+    if (_current) {
+      if (_archiveLinks?.isCurrent == false) {
+        setState(() => _archiveLinks = null);
+      }
+      return;
+    }
     setState(() {
       _closed = true;
       _loading = false;
       _coverage = null;
+      _archiveLinks = null;
       _error = null;
     });
   }
 
   Future<void> _load() async {
     if (!_current || _loading) return;
+    final links = BackupReportArchiveLinks.capture(
+      widget.controller,
+      widget.session,
+    );
     setState(() {
       _coverage = null;
+      _archiveLinks = links;
       _error = null;
       _loading = true;
     });
@@ -83,10 +98,39 @@ class _BackupScheduleCoveragePageState
     if (!mounted || !_current) return;
     setState(() {
       _coverage = result;
+      _archiveLinks =
+          result != null &&
+              !result.truncated &&
+              result.skipped == 0 &&
+              identical(_archiveLinks, links) &&
+              links?.isCurrent == true
+          ? links
+          : null;
       _error =
           error ?? (result == null ? 'No current result is available.' : null);
       _loading = false;
     });
+  }
+
+  void _openBackupComparison(
+    BackupReportArchiveLinks links,
+    GuestBackupScanScope scope,
+  ) {
+    if (!mounted ||
+        !_current ||
+        !identical(_archiveLinks, links) ||
+        !links.isCurrent ||
+        !widget.controller.isGuestBackupScanCurrent(scope)) {
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => GuestBackupOverviewPage(
+          controller: widget.controller,
+          scope: scope,
+        ),
+      ),
+    );
   }
 
   @override
@@ -171,8 +215,17 @@ class _BackupScheduleCoveragePageState
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                   sliver: SliverList.builder(
                     itemCount: coverage.guests.length,
-                    itemBuilder: (context, index) =>
-                        _CoverageGuestCard(guest: coverage.guests[index]),
+                    itemBuilder: (context, index) {
+                      final guest = coverage.guests[index];
+                      final links = _archiveLinks;
+                      final scope = links?.scopeFor(guest.kind, guest.vmid);
+                      return _CoverageGuestCard(
+                        guest: guest,
+                        onCheckArchives: scope == null
+                            ? null
+                            : () => _openBackupComparison(links!, scope),
+                      );
+                    },
                   ),
                 ),
             ],
@@ -184,9 +237,10 @@ class _BackupScheduleCoveragePageState
 }
 
 class _CoverageGuestCard extends StatelessWidget {
-  const _CoverageGuestCard({required this.guest});
+  const _CoverageGuestCard({required this.guest, this.onCheckArchives});
 
   final BackupCoverageGuest guest;
+  final VoidCallback? onCheckArchives;
 
   @override
   Widget build(BuildContext context) {
@@ -222,6 +276,13 @@ class _CoverageGuestCard extends StatelessWidget {
                 const Text(
                   'Only the first ${BackupCoverageGuest.maxVolumes} volume entries were checked.',
                 ),
+            ],
+            if (onCheckArchives != null) ...[
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: onCheckArchives,
+                child: const Text('Check visible backups'),
+              ),
             ],
           ],
         ),
