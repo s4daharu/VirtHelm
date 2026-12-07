@@ -78,6 +78,8 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [Storage history current overview](277-fix-storage-history-current-overview.md) prevents retained storage from opening history after overview access is lost.
 [Release acceptance handoff](278-release-acceptance-handoff.md) lists manual Android and dual-version read-only lab cases with an evidence template. It records no completed gates.
 
+[Synthetic migration lifecycle](298-validation-migration-wire-acceptance.md) checks the existing guarded source/destination, single submission and inventory reconciliation; live write acceptance remains separate.
+
 [Guest snapshot scope](251-fix-guest-snapshot-read-scope.md) keeps listings, ancestry and reviews tied to current guest evidence.
 [Snapshot identity coverage](252-fix-snapshot-inventory-identities.md) omits ambiguous names and keeps incomplete lists read-only.
 [Local snapshot confirmation checks](267-validation-snapshot-confirmation.md) cover the named snapshot, loss warning and expired-review behavior for both guest kinds.

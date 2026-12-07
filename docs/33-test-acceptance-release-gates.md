@@ -57,6 +57,10 @@ denied live preflight and relocation while the original preflight is pending.
 Live writes, physical Android process death and
 backend and ACL differences remain open.
 
+The [synthetic migration matrix](298-validation-migration-wire-acceptance.md)
+extends local task tracking, no-replay and state revalidation evidence to
+the existing guarded migration. It does not run a live write.
+
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution
 and reconciliation remain open.
