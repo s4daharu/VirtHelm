@@ -1575,15 +1575,6 @@ class AppController extends ChangeNotifier {
       }
       if (!stillCurrent()) return null;
     }
-    if (isProvisioningTargetBlocked(
-      source.kind,
-      normalized.targetNode,
-      normalized.targetVmid,
-    )) {
-      targetVmidAvailable = false;
-      vmidVerificationError =
-          'Target VMID has a pending or uncertain operation in this session.';
-    }
     final sourceStorageMatches = storageRead.values.where(
       (item) =>
           item.node == source.node &&
@@ -1611,21 +1602,43 @@ class AppController extends ChangeNotifier {
         targetStorage.active == true &&
         targetStorage.contentTypes.contains(requiredTargetContent);
 
-    final vmPermissions = await authenticatedRead(
+    // Keep independently verified observations when either ACL endpoint is
+    // denied. Null from authenticatedRead still means the session expired.
+    Future<({GuestPermissionSnapshot? snapshot})?> permissionEvidence(
+      Future<GuestPermissionSnapshot> Function() read,
+    ) => authenticatedRead(() async {
+      try {
+        return (snapshot: await read());
+      } on PveFailure catch (error) {
+        if (error.status != 403) rethrow;
+        return (snapshot: null);
+      }
+    });
+
+    final vmPermissions = await permissionEvidence(
       () => createGateway.permissionsForVmid(normalized.targetVmid),
     );
     if (vmPermissions == null || !stillCurrent()) return null;
-    final storagePermissions = await authenticatedRead(
+    final storagePermissions = await permissionEvidence(
       () => backupGateway.permissionsForPath(
         '/storage/${normalized.targetStorage}',
       ),
     );
     if (storagePermissions == null || !stillCurrent()) return null;
 
-    final vmAllocateAvailable = vmPermissions.has('VM.Allocate');
-    final datastoreAllocateSpaceAvailable = storagePermissions.has(
-      'Datastore.AllocateSpace',
-    );
+    if (isProvisioningTargetBlocked(
+      source.kind,
+      normalized.targetNode,
+      normalized.targetVmid,
+    )) {
+      targetVmidAvailable = false;
+      vmidVerificationError =
+          'Target VMID has a pending or uncertain operation in this session.';
+    }
+    final vmAllocateAvailable =
+        vmPermissions.snapshot?.has('VM.Allocate') ?? false;
+    final datastoreAllocateSpaceAvailable =
+        storagePermissions.snapshot?.has('Datastore.AllocateSpace') ?? false;
 
     final blockers = <String>[];
     if (!sourceArchiveVisible) {
@@ -1661,12 +1674,16 @@ class AppController extends ChangeNotifier {
     }
     if (!vmAllocateAvailable) {
       blockers.add(
-        'The active token does not report VM.Allocate on target VMID ${normalized.targetVmid}.',
+        vmPermissions.snapshot == null
+            ? 'Permission check denied for target VMID ${normalized.targetVmid}; VM.Allocate could not be confirmed.'
+            : 'The active token does not report VM.Allocate on target VMID ${normalized.targetVmid}.',
       );
     }
     if (!datastoreAllocateSpaceAvailable) {
       blockers.add(
-        'The active token does not report Datastore.AllocateSpace on target storage "${normalized.targetStorage}".',
+        storagePermissions.snapshot == null
+            ? 'Permission check denied for target storage "${normalized.targetStorage}"; Datastore.AllocateSpace could not be confirmed.'
+            : 'The active token does not report Datastore.AllocateSpace on target storage "${normalized.targetStorage}".',
       );
     }
 

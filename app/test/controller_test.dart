@@ -572,6 +572,7 @@ class _Gateway
   final List<int> clonePermissionVmids = [];
   final List<int> assertedCloneVmids = [];
   final Map<int, GuestPermissionSnapshot> clonePermissionResults = {};
+  PveFailure? vmidPermissionFailure;
   int cloneSubmissions = 0;
   PveFailure? cloneAvailabilityFailure;
   PveFailure? cloneSubmissionFailure;
@@ -595,6 +596,7 @@ class _Gateway
   int lxcCreateSubmissions = 0;
   LxcCreateRequest? lastLxcCreateRequest;
   final Map<String, GuestPermissionSnapshot> pathPermissionResults = {};
+  PveFailure? pathPermissionFailure;
   LxcCreateOptions lxcCreateOptionsResult = const LxcCreateOptions(
     rootfsStorages: ['local-lvm'],
     templates: [
@@ -902,6 +904,7 @@ class _Gateway
   @override
   Future<GuestPermissionSnapshot> permissionsForVmid(int vmid) async {
     clonePermissionVmids.add(vmid);
+    if (vmidPermissionFailure case final failure?) throw failure;
     if (provisioningPermissionGate != null) {
       return provisioningPermissionGate!.future;
     }
@@ -967,6 +970,7 @@ class _Gateway
   @override
   Future<GuestPermissionSnapshot> permissionsForPath(String path) async {
     permissionPaths.add(path);
+    if (pathPermissionFailure case final failure?) throw failure;
     return pathPermissionResults[path] ??
         const GuestPermissionSnapshot(privileges: <String>{});
   }
@@ -8036,6 +8040,85 @@ void main() {
     expect(gateway.backupSubmissions, 0);
     expect(gateway.qemuCreateSubmissions, 0);
     expect(ctl.tasks, isEmpty);
+  });
+
+  for (final denyVmid in [true, false]) {
+    test('restore preflight preserves independent evidence when '
+        '${denyVmid ? 'VMID' : 'storage'} permission read is denied', () async {
+      final (controller, gateway) = await _auditController();
+      const denied = PveFailure('Synthetic ACL refusal', status: 403);
+      if (denyVmid) {
+        gateway.vmidPermissionFailure = denied;
+      } else {
+        gateway.pathPermissionFailure = denied;
+      }
+
+      final result = (await _auditRestorePlan(controller, gateway))!;
+
+      expect(result.status, GuestRestorePlanStatus.blocked);
+      expect(result.sourceArchiveVisible, isTrue);
+      expect(result.targetVmidAvailable, isTrue);
+      expect(result.targetStorageUsable, isTrue);
+      expect(result.vmAllocateAvailable, !denyVmid);
+      expect(result.datastoreAllocateSpaceAvailable, denyVmid);
+      expect(
+        result.blockers.single,
+        contains(
+          denyVmid
+              ? 'Permission check denied for target VMID 901'
+              : 'Permission check denied for target storage "local-lvm"',
+        ),
+      );
+      expect(gateway.clonePermissionVmids, [901]);
+      expect(gateway.permissionPaths, ['/storage/local-lvm']);
+      expect(controller.isInventoryWriteSafe, isTrue);
+      expect(controller.tasks, isEmpty);
+      expect(gateway.backupSubmissions, 0);
+    });
+  }
+
+  test('restore preflight revokes access on a later ACL 401', () async {
+    final (controller, gateway) = await _auditController();
+    gateway.vmidPermissionFailure = const PveFailure('Denied', status: 403);
+    gateway.pathPermissionFailure = const PveFailure(
+      'Authentication failed',
+      status: 401,
+    );
+
+    await expectLater(
+      _auditRestorePlan(controller, gateway),
+      throwsA(isA<PveFailure>().having((error) => error.status, 'status', 401)),
+    );
+    expect(controller.isInventoryWriteSafe, isFalse);
+    expect(controller.tasks, isEmpty);
+  });
+
+  test('restore preflight refuses a conflicting source VMID', () async {
+    final (controller, gateway) = await _auditController();
+    gateway.inventoryResources = [
+      ...gateway.inventoryResources!,
+      {
+        'type': 'lxc',
+        'vmid': 101,
+        'node': 'pve2',
+        'name': 'Conflicting source',
+        'status': 'stopped',
+      },
+    ];
+
+    await expectLater(
+      _auditRestorePlan(controller, gateway),
+      throwsA(
+        isA<PveFailure>().having(
+          (error) => error.message,
+          'message',
+          contains('Live inventory verification is incomplete'),
+        ),
+      ),
+    );
+    expect(gateway.backupArchiveCalls, 0);
+    expect(gateway.assertedCloneVmids, isEmpty);
+    expect(controller.tasks, isEmpty);
   });
 
   test('restore preflight 401 invalidates live write safety', () async {
