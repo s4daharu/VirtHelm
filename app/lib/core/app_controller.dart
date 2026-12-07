@@ -106,26 +106,18 @@ final class GuestBackupScanScope {
     required this.guest,
     required this.eligibleStorageIds,
     required this.discoveryLimited,
-    required this._profileId,
-    required this._generation,
-    required this._networkEpoch,
-    required this._authEpoch,
+    required this._session,
     required this._inventory,
     required this._storages,
-    required this._configuration,
     required this._storageMessage,
   });
 
   final Guest guest;
   final List<String> eligibleStorageIds;
   final bool discoveryLimited;
-  final String _profileId;
-  final int _generation;
-  final int _networkEpoch;
-  final int _authEpoch;
+  final ForegroundReadSession _session;
   final Inventory _inventory;
   final List<StoragePool> _storages;
-  final Object _configuration;
   final String? _storageMessage;
 }
 
@@ -1244,17 +1236,14 @@ class AppController extends ChangeNotifier {
     required Guest guest,
   }) {
     final observation = inventory;
-    final configuration = _offlineCacheScope;
-    if (_disposed ||
-        !_foreground ||
-        !_gatewayValidated ||
+    final session = _foregroundReadSession;
+    if (session == null ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
         !isInventoryFresh ||
         refreshing ||
-        active?.id != profileId ||
-        generation != _generation ||
-        observation == null ||
-        configuration == null ||
-        !identical(configuration, repository.offlineCacheScope(profileId))) {
+        !_hasCurrentStorageRows ||
+        observation == null) {
       return null;
     }
     final matches = observation.guests.where((item) => item.vmid == guest.vmid);
@@ -1297,34 +1286,21 @@ class AppController extends ChangeNotifier {
       guest: target,
       eligibleStorageIds: List.unmodifiable(ids),
       discoveryLimited: limited,
-      profileId: profileId,
-      generation: generation,
-      networkEpoch: _networkEpoch,
-      authEpoch: _offlineAuthEpoch,
+      session: session,
       inventory: observation,
       storages: storages,
-      configuration: configuration,
       storageMessage: storageMessage,
     );
   }
 
   bool isGuestBackupScanCurrent(GuestBackupScanScope scope) =>
-      !_disposed &&
-      _foreground &&
-      _gatewayValidated &&
+      _foregroundReadSession == scope._session &&
       !refreshing &&
       isInventoryFresh &&
-      active?.id == scope._profileId &&
-      _generation == scope._generation &&
-      _networkEpoch == scope._networkEpoch &&
-      _offlineAuthEpoch == scope._authEpoch &&
+      _hasCurrentStorageRows &&
       identical(inventory, scope._inventory) &&
       identical(storages, scope._storages) &&
-      storageMessage == scope._storageMessage &&
-      identical(
-        scope._configuration,
-        repository.offlineCacheScope(scope._profileId),
-      );
+      storageMessage == scope._storageMessage;
 
   Future<GuestBackupOverview?> inspectGuestBackupOverview(
     GuestBackupScanScope scope,
@@ -1346,7 +1322,10 @@ class AppController extends ChangeNotifier {
         );
       } on PveFailure catch (error) {
         if (error.status == 401 && isGuestBackupScanCurrent(scope)) {
-          await _recordAuthenticatedReadLoss(scope._generation, error.message);
+          await _recordAuthenticatedReadLoss(
+            scope._session.connection.generation,
+            error.message,
+          );
         }
         return BackupStorageCheck(
           storage: storage,

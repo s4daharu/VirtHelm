@@ -4302,6 +4302,51 @@ void main() {
   );
 
   test(
+    'backup comparison uses fresh partial storage but not retained stale rows',
+    () async {
+      final gateway = _BackupScanGateway()
+        ..storageResult = ReadCollection(
+          values: [_backupScanStorage('old-store')],
+        );
+      final controller = await _backupScanController(gateway);
+      final previous = _scanScope(controller);
+      final scan = await controller.inspectGuestBackupOverview(previous);
+      expect(scan?.partial, isFalse);
+      expect(gateway.checked, ['old-store']);
+
+      GuestBackupScanScope? scope() => controller.guestBackupScanScope(
+        profileId: controller.active!.id,
+        generation: controller.connectionGeneration,
+        guest: controller.inventory!.guests.single,
+      );
+      gateway.storageFailure = const PveFailure(
+        'Storage unavailable',
+        status: 503,
+      );
+      await controller.refresh();
+      expect(controller.storages.single.id, 'old-store');
+      expect(controller.isGuestBackupScanCurrent(previous), isFalse);
+      expect(scope(), isNull);
+      expect(await controller.inspectGuestBackupOverview(previous), isNull);
+      expect(gateway.checked, ['old-store']);
+
+      gateway.storageFailure = null;
+      gateway.storageResult = ReadCollection(
+        values: [_backupScanStorage('new-store')],
+        failedNodes: 1,
+      );
+      await controller.refresh();
+      final recovered = scope()!;
+      expect(recovered.eligibleStorageIds, ['new-store']);
+      final result = await controller.inspectGuestBackupOverview(recovered);
+      expect(result?.partial, isTrue);
+      expect(result?.discoveryLimited, isTrue);
+      expect(gateway.checked, ['old-store', 'new-store']);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+    },
+  );
+
+  test(
     'network loss discards the in-flight pair and prevents later storage reads',
     () async {
       final gateway = _BackupScanGateway()

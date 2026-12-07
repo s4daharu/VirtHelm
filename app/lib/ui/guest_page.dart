@@ -4123,7 +4123,7 @@ class _GuestPageState extends State<GuestPage> {
         ),
       if (guest != null && scanScope == null)
         Text(
-          'Needs a fresh guest inventory and visible backup storage.',
+          'Needs fresh guest and backup storage readings.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       const SizedBox(height: 22),
