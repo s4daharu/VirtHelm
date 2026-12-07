@@ -62,6 +62,10 @@ and reconciliation remain open.
 cover the snapshot review portion of AC-08 for QEMU and LXC. Backup
 restore remains a read-only plan; no live rollback or deletion was tested.
 
+[Scheduled check timing](268-fix-scheduled-check-timing-copy.md) adds AC-11
+UI evidence for the pre-opt-in warning and the requested interval. Physical
+Android scheduling and notification delivery remain unverified.
+
 The [offline signed APK verifier](224-validation-signed-apk-verifier.md)
 checks exact downloaded files against trusted digests, the expected
 certificate and Android package identity. It supplements, not replaces,

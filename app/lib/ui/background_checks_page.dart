@@ -297,8 +297,6 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
   List<int> _intervalOptions(int current) =>
       ({15, 30, 60, 120, 240, current}.toList()..sort());
 
-  String _intervalLabel(int minutes) => 'Every ${_cooldownLabel(minutes)}';
-
   Widget _evidence() {
     final theme = Theme.of(context);
     final status = _status;
@@ -409,6 +407,10 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
               _section(
                 title: 'Schedule',
                 children: [
+                  const Text(
+                    'Not exact. Battery settings, network and VPN can delay checks.',
+                  ),
+                  const SizedBox(height: 8),
                   if (_status == null)
                     const Text('Settings will appear once status is loaded.')
                   else
@@ -443,7 +445,7 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
                           .map(
                             (minutes) => DropdownMenuItem<int>(
                               value: minutes,
-                              child: Text(_intervalLabel(minutes)),
+                              child: Text(_cooldownLabel(minutes)),
                             ),
                           )
                           .toList(),
@@ -460,8 +462,7 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
                             },
                     ),
                     const Text(
-                      'Android may run later than requested. A missing run is '
-                      'reported as missing evidence, never continuous coverage.',
+                      'A missing run is missing evidence, not continuous coverage.',
                     ),
                   ],
                 ],
@@ -636,13 +637,12 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
               ],
               const SizedBox(height: 12),
               ExpansionTile(
-                title: const Text('Privacy and scheduling limits'),
+                title: const Text('Background access and privacy'),
                 children: [
                   const Padding(
                     padding: EdgeInsets.fromLTRB(14, 0, 14, 8),
                     child: Text(
-                      'Android may run read-only checks while VirtHelm is closed. '
-                      'Battery policy, network and VPN can delay checks; there is no guaranteed cadence.',
+                      'Android may run read-only checks while VirtHelm is closed.',
                     ),
                   ),
                   MessageCard(

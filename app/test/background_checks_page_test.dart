@@ -192,6 +192,51 @@ void main() {
   );
 
   testWidgets(
+    'schedule explains delay before opt-in and persists a requested interval',
+    (tester) async {
+      final controller = await _controller();
+      final scheduler = _Scheduler(const BackgroundCheckStatus());
+      await tester.pumpWidget(_page(controller, scheduler));
+      await tester.pumpAndSettle();
+      final enable = find.byKey(const Key('periodic-incident-checks'));
+      final interval = find.byKey(const Key('periodic-check-interval'));
+      final timing = find.text(
+        'Not exact. Battery settings, network and VPN can delay checks.',
+      );
+      await _see(tester, enable);
+      expect(timing.hitTestable(), findsOneWidget);
+      expect(
+        tester.getBottomLeft(timing).dy,
+        lessThan(tester.getTopLeft(enable).dy),
+      );
+      expect(interval, findsNothing);
+      expect(scheduler.writes, isEmpty);
+
+      await tester.tap(enable);
+      await tester.pumpAndSettle();
+      await _see(tester, interval);
+      expect(find.text('Requested interval').hitTestable(), findsOneWidget);
+      expect(
+        find.textContaining('A missing run is missing evidence').hitTestable(),
+        findsOneWidget,
+      );
+      await tester.tap(interval);
+      await tester.pumpAndSettle();
+      final minimum = find.text('15 minutes').hitTestable();
+      expect(minimum, findsOneWidget);
+      await tester.tap(minimum);
+      await tester.pumpAndSettle();
+      expect(scheduler.snapshot.policy.enabled, isTrue);
+      expect(scheduler.snapshot.policy.intervalMinutes, 15);
+      expect(scheduler.writes, hasLength(2));
+      expect(
+        scheduler.writes.map((write) => write.profile),
+        everyElement('selected'),
+      );
+    },
+  );
+
+  testWidgets(
     'large text separates last attempt, last complete run, and configuration',
     (tester) async {
       tester.view.physicalSize = const Size(320, 750);
@@ -222,7 +267,7 @@ void main() {
       expect(find.text('Last scheduled notification: Never'), findsOneWidget);
       final interval = find.byKey(const Key('periodic-check-interval'));
       await _see(tester, interval);
-      expect(find.text('Every 45 minutes').hitTestable(), findsOneWidget);
+      expect(find.text('45 minutes').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       expect(scheduler.writes, isEmpty);
     },
