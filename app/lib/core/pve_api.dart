@@ -1592,6 +1592,21 @@ class DioPveGateway
         mayHaveExecuted: true,
       );
     }
+    // Proxmox identifies clone workers by the source VMID, not the new VMID.
+    final parts = value.split(':');
+    final expectedWorker = source.kind == 'lxc' ? 'vzclone' : 'qmclone';
+    if (parts.length != 9 ||
+        parts[1] != source.node ||
+        !parts.skip(2).take(3).every(RegExp(r'^[0-9A-Fa-f]+$').hasMatch) ||
+        parts[5] != expectedWorker ||
+        parts[6] != source.vmid.toString() ||
+        parts[7].trim().isEmpty ||
+        parts[8].isNotEmpty) {
+      throw const PveFailure(
+        'Server returned a mismatched clone task identifier. Check task history.',
+        mayHaveExecuted: true,
+      );
+    }
     return value;
   }
 
