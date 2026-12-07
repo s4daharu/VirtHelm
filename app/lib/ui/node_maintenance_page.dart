@@ -14,13 +14,11 @@ class NodeMaintenancePage extends StatefulWidget {
   const NodeMaintenancePage({
     super.key,
     required this.controller,
-    required this.session,
-    required this.node,
+    required this.scope,
   });
 
   final AppController controller;
-  final ClusterObservationSession session;
-  final String node;
+  final MaintenanceReviewScope scope;
 
   @override
   State<NodeMaintenancePage> createState() => _NodeMaintenancePageState();
@@ -35,7 +33,8 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
 
   bool get _current =>
       !_expired &&
-      widget.controller.maintenanceReviewSession(widget.node) == widget.session;
+      widget.controller.maintenanceReviewScope(widget.scope.node) ==
+          widget.scope;
 
   @override
   void initState() {
@@ -93,12 +92,14 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     });
     final cluster =
         _read(
-          () => widget.controller.inspectClusterStatus(widget.session),
+          () => widget.controller.inspectClusterStatus(widget.scope.session),
         ).then((result) {
           if (mounted && _current) setState(() => _cluster = result);
         });
-    final ha = _read(() => widget.controller.inspectHaStatus(widget.session))
-        .then((result) {
+    final ha =
+        _read(
+          () => widget.controller.inspectHaStatus(widget.scope.session),
+        ).then((result) {
           if (mounted && _current) setState(() => _ha = result);
         });
     await Future.wait([cluster, ha]);
@@ -125,7 +126,9 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   List<String> _quorum() {
     final status = _cluster?.value;
     if (status == null) return [_cluster?.issue ?? 'Not read yet.'];
-    final members = status.nodes.where((entry) => entry.name == widget.node);
+    final members = status.nodes.where(
+      (entry) => entry.name == widget.scope.node,
+    );
     final online = members.firstOrNull?.online;
     return [
       switch (status.quorum) {
@@ -153,7 +156,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
         .where(
           (entry) =>
               entry.kind == HaEntryKind.localManager &&
-              entry.node == widget.node,
+              entry.node == widget.scope.node,
         )
         .firstOrNull;
     String flag(bool? value) => switch (value) {
@@ -176,7 +179,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   @override
   Widget build(BuildContext context) {
     final workload = _current
-        ? widget.controller.maintenanceWorkloads(widget.session, widget.node)
+        ? widget.controller.maintenanceWorkloads(widget.scope)
         : null;
     return Scaffold(
       appBar: AppBar(
@@ -204,11 +207,11 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
               if (workload == null)
                 const MessageCard(
                   text:
-                      'This node is no longer current. Refresh inventory '
-                      'and reopen Maintenance review.',
+                      'This review is no longer current. Return to the node '
+                      'and reopen Maintenance review after inventory is ready.',
                 )
               else ...[
-                SectionHeading(title: widget.node, trailing: 'READ ONLY'),
+                SectionHeading(title: widget.scope.node, trailing: 'READ ONLY'),
                 const SizedBox(height: 8),
                 const Text(
                   'This review does not establish maintenance readiness. '

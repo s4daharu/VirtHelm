@@ -83,6 +83,7 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [Local snapshot confirmation checks](267-validation-snapshot-confirmation.md) cover the named snapshot, loss warning and expired-review behavior for both guest kinds.
 
 [Maintenance membership evidence](253-fix-maintenance-membership-evidence.md) omits contradictory node identities without changing mutation or quorum policy. [HA status](259-fix-ha-status-identity-conflicts.md) also withholds conflicting manager, fencing and service records. [Ceph inventory](260-fix-ceph-inventory-identity-conflicts.md) withholds disputed pool and OSD readings.
+[Maintenance reviews](296-fix-maintenance-review-inventory-scope.md) retire old quorum and HA evidence when its workload inventory is refreshed.
 
 [Scheduled node evidence](254-fix-scheduled-node-evidence.md) prevents malformed or duplicate node samples from replacing an earlier observation.
 [Authentication loss](261-fix-auth-loss-publish-before-cache-cleanup.md) invalidates open observations before waiting for cache erasure.

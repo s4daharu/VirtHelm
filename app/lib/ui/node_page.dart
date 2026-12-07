@@ -671,12 +671,9 @@ class _NodePageState extends State<NodePage> {
                 id: 'open-node-maintenance-review',
                 title: 'Maintenance review',
                 icon: Icons.fact_check_outlined,
-                readScope: () => controller.maintenanceReviewSession(name),
-                page: (session) => NodeMaintenancePage(
-                  controller: controller,
-                  session: session,
-                  node: name,
-                ),
+                readScope: () => controller.maintenanceReviewScope(name),
+                page: (scope) =>
+                    NodeMaintenancePage(controller: controller, scope: scope),
               ),
             ]),
             ..._inspectionSection('Storage', [

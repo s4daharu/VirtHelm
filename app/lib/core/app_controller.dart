@@ -57,6 +57,11 @@ typedef ForegroundReadSession = ({
 });
 
 typedef ClusterObservationSession = ForegroundReadSession;
+typedef MaintenanceReviewScope = ({
+  ForegroundReadSession session,
+  Inventory inventory,
+  String node,
+});
 typedef ConnectionAuditSession = ForegroundReadSession;
 
 typedef IncidentReviewSession = ({
@@ -819,11 +824,12 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  ClusterObservationSession? maintenanceReviewSession(String node) {
+  MaintenanceReviewScope? maintenanceReviewScope(String node) {
     final session = _foregroundReadSession;
     final snapshot = inventory;
     if (session == null ||
         snapshot == null ||
+        refreshing ||
         !isInventoryFresh ||
         inventoryWarning != null ||
         node.isEmpty ||
@@ -835,18 +841,20 @@ class AppController extends ChangeNotifier {
         .where((candidate) => candidate.name.trim() == node)
         .take(2)
         .toList();
-    return matches.length == 1 && matches.single.name == node ? session : null;
+    return matches.length == 1 && matches.single.name == node
+        ? (session: session, inventory: snapshot, node: node)
+        : null;
   }
 
   ({int running, int stopped, int other, DateTime observedAt})?
-  maintenanceWorkloads(ClusterObservationSession session, String node) {
-    if (maintenanceReviewSession(node) != session) return null;
-    final snapshot = inventory!;
+  maintenanceWorkloads(MaintenanceReviewScope scope) {
+    if (maintenanceReviewScope(scope.node) != scope) return null;
+    final snapshot = scope.inventory;
     var running = 0;
     var stopped = 0;
     var other = 0;
     for (final guest in snapshot.guests) {
-      if (guest.node != node || guest.isTemplate) continue;
+      if (guest.node != scope.node || guest.isTemplate) continue;
       switch (guest.status) {
         case 'running':
           running++;

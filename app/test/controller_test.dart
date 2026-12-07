@@ -7020,12 +7020,21 @@ void main() {
       await tester.pump();
       expect(gateway.haReads, 3);
       expect(find.text('Maintenance requested: No'), findsNothing);
-      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      gateway.inventoryResources = [
+        {'type': 'node', 'node': 'pve1', 'status': 'online'},
+        {'type': 'qemu', 'node': 'pve1', 'vmid': 111, 'status': 'stopped'},
+      ];
+      await controller.refresh();
+      expect(controller.maintenanceReviewScope('pve1'), isNotNull);
       late.complete(ha);
       await tester.pumpAndSettle();
       expect(find.text('Maintenance requested: No'), findsNothing);
       expect(
-        find.textContaining('This node is no longer current'),
+        find.text('Running: 0 · Stopped: 1 · Other or unknown: 0'),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('This review is no longer current'),
         findsOneWidget,
       );
       expect(gateway.submissions + gateway.backupSubmissions, 0);
@@ -7034,20 +7043,47 @@ void main() {
   );
 
   test(
+    'Maintenance review cannot combine two fresh inventory snapshots',
+    () async {
+      final gateway = _HaObservationGateway()
+        ..inventoryResources = [
+          {'type': 'node', 'node': 'pve1', 'status': 'online'},
+          {'type': 'qemu', 'node': 'pve1', 'vmid': 111, 'status': 'running'},
+        ];
+      final controller = await _backupScanController(gateway);
+      final first = controller.maintenanceReviewScope('pve1')!;
+      expect(controller.maintenanceWorkloads(first)?.running, 1);
+      gateway.inventoryResources = [
+        {'type': 'node', 'node': 'pve1', 'status': 'online'},
+        {'type': 'qemu', 'node': 'pve1', 'vmid': 111, 'status': 'stopped'},
+      ];
+
+      final refreshing = controller.refresh();
+      expect(controller.maintenanceReviewScope('pve1'), isNull);
+      await refreshing;
+      final next = controller.maintenanceReviewScope('pve1')!;
+      expect(next.session, first.session);
+      expect(controller.maintenanceWorkloads(first), isNull);
+      expect(controller.maintenanceWorkloads(next)?.stopped, 1);
+      expect(gateway.reads + gateway.haReads, 0);
+    },
+  );
+
+  test(
     'Maintenance review rejects ambiguous and invalidated node scopes',
     () async {
       final gateway = _HaObservationGateway();
       final controller = await _backupScanController(gateway);
-      final session = controller.maintenanceReviewSession('pve1');
+      final session = controller.maintenanceReviewScope('pve1');
       expect(session, isNotNull);
-      expect(controller.maintenanceReviewSession('PVE1'), isNull);
-      expect(controller.maintenanceReviewSession(' pve1'), isNull);
+      expect(controller.maintenanceReviewScope('PVE1'), isNull);
+      expect(controller.maintenanceReviewScope(' pve1'), isNull);
       gateway.inventoryResources = [
         {'type': 'node', 'node': 'pve1', 'status': 'online'},
         {'type': 'node', 'node': ' pve1', 'status': 'offline'},
       ];
       await controller.refresh();
-      expect(controller.maintenanceWorkloads(session!, 'pve1'), isNull);
+      expect(controller.maintenanceWorkloads(session!), isNull);
       expect(gateway.reads + gateway.haReads, 0);
     },
   );
