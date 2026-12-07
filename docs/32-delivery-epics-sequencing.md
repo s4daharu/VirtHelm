@@ -35,7 +35,7 @@ console remain on the roadmap. [Chart point inspection](182-implementation-histo
 Compare the first slice against shipped PVE versions before requesting broader
 permissions. The proposed slices do not waive the release gates below.
 
-## Open acceptance after the 0.1.225 scope review
+## Open acceptance after the 0.1.226 scope review
 
 Status here refers to the app source, not to a production certification.
 
@@ -58,6 +58,8 @@ can now be checked in exact signed artifacts without installing them.
 [Backup reporting](229-fix-ambiguous-backup-report-identities.md) now
 omits conflicting job and guest identities even when one duplicate is
 malformed. The views remain read-only, bounded configuration evidence. [Schedule reports](258-fix-backup-schedule-foreground-scope.md) expire when the app leaves the foreground. [Archive identity](249-fix-backup-archive-identity.md) excludes duplicated backup volumes and refuses to confirm a restore source from a truncated list. [Archive read scope](250-fix-backup-archive-read-session.md) clears backup evidence and expires open restore reviews after access loss.
+
+[Restore preflight evidence](269-fix-restore-preflight-evidence-copy.md) distinguishes archive visibility and storage checks from a tested restore, including when preflight completes.
 
 [Guest snapshot scope](251-fix-guest-snapshot-read-scope.md) keeps listings, ancestry and reviews tied to current guest evidence.
 [Snapshot identity coverage](252-fix-snapshot-inventory-identities.md) omits ambiguous names and keeps incomplete lists read-only.

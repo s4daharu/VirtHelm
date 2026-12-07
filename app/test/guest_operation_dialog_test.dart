@@ -1239,6 +1239,15 @@ void main() {
     );
     await tester.scrollUntilVisible(card, 160, scrollable: list);
     expect(find.text('Blocked'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.textContaining(
+          'Archive integrity and recoverability were not tested',
+        ),
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('VMID 901 already exists'), findsOneWidget);
     expect(find.text('Target VMID is free'), findsNothing);
     expect(find.text('Target VMID not confirmed free'), findsOneWidget);

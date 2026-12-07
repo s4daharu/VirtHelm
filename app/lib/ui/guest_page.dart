@@ -3384,7 +3384,7 @@ class _GuestPageState extends State<GuestPage> {
     final checks = [
       (
         plan.sourceArchiveVisible && plan.sourceStorageUsable,
-        'Source archive and storage verified visible',
+        'Source archive visible and source storage usable',
         'Source archive or storage could not be confirmed',
       ),
       (
@@ -3444,7 +3444,7 @@ class _GuestPageState extends State<GuestPage> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'No restore request has been submitted. Results reflect the time of this check.',
+              'No restore request has been submitted. Archive integrity and recoverability were not tested.',
             ),
             const Divider(height: 24),
             Text(

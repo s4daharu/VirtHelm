@@ -60,7 +60,9 @@ and reconciliation remain open.
 
 [Local snapshot confirmation checks](267-validation-snapshot-confirmation.md)
 cover the snapshot review portion of AC-08 for QEMU and LXC. Backup
-restore remains a read-only plan; no live rollback or deletion was tested.
+restore remains a read-only plan. [Restore preflight evidence](269-fix-restore-preflight-evidence-copy.md)
+checks that a complete or blocked result does not imply recoverability.
+No live rollback, deletion or restore was tested.
 
 [Scheduled check timing](268-fix-scheduled-check-timing-copy.md) adds AC-11
 UI evidence for the pre-opt-in warning and the requested interval. Physical

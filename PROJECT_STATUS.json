@@ -167,6 +167,7 @@
     "zfs_foreground_observation_scope": "docs/264-fix-zfs-foreground-observation-scope.md",
     "cluster_foreground_observation_scope": "docs/265-fix-cluster-foreground-observation-scope.md",
     "connection_audit_foreground_scope": "docs/266-fix-connection-audit-foreground-scope.md",
+    "restore_preflight_evidence_copy": "docs/269-fix-restore-preflight-evidence-copy.md",
     "scheduled_check_timing_copy": "docs/268-fix-scheduled-check-timing-copy.md",
     "snapshot_confirmation_acceptance": "docs/267-validation-snapshot-confirmation.md",
     "ceph_inventory_identity_conflicts": "docs/260-fix-ceph-inventory-identity-conflicts.md",

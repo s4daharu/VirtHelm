@@ -1942,10 +1942,27 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Preflight complete'), findsOneWidget);
       expect(find.textContaining('Target VMID is free'), findsOneWidget);
+      final preflight = find.byKey(const Key('guest-restore-plan-preflight'));
+      Finder resultText(String value) =>
+          find.descendant(of: preflight, matching: find.textContaining(value));
       expect(
-        find.textContaining('No restore request has been submitted'),
+        resultText('No restore request has been submitted'),
         findsOneWidget,
       );
+      expect(
+        resultText('Archive integrity and recoverability were not tested'),
+        findsOneWidget,
+      );
+      expect(
+        resultText('Source archive visible and source storage usable'),
+        findsOneWidget,
+      );
+      expect(
+        resultText('not an estimate of the restored disk size'),
+        findsOneWidget,
+      );
+      expect(resultText('Destination: VMID 901'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Restore'), findsNothing);
       await selectRecoverySection(tester, 'evidence');
       await tester.scrollUntilVisible(
         find.byKey(const Key('guest-backup-validation-confidence')),
