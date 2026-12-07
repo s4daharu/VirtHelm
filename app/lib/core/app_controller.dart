@@ -2291,15 +2291,15 @@ class AppController extends ChangeNotifier {
     return row.node == guest.node && row.kind == guest.kind ? row : null;
   }
 
-  ReadConnectionSession? guestHistorySession({
+  ForegroundReadSession? guestHistorySession({
     required String profileId,
     required int generation,
     required Guest guest,
   }) {
-    final session = _validatedReadSession;
+    final session = _foregroundReadSession;
     if (session == null ||
-        session.profileId != profileId ||
-        session.generation != generation ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
         _guestHistoryTarget(guest) == null) {
       return null;
     }
@@ -2312,7 +2312,7 @@ class AppController extends ChangeNotifier {
     required Guest guest,
     required GuestMetricTimeframe timeframe,
   }) async {
-    ReadConnectionSession? scope() => guestHistorySession(
+    ForegroundReadSession? scope() => guestHistorySession(
       profileId: profileId,
       generation: generation,
       guest: guest,
@@ -2335,15 +2335,15 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  ReadConnectionSession? nodeHistorySession({
+  ForegroundReadSession? nodeHistorySession({
     required String profileId,
     required int generation,
     required String node,
   }) {
-    final session = _validatedReadSession;
+    final session = _foregroundReadSession;
     if (session == null ||
-        session.profileId != profileId ||
-        session.generation != generation ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
         inventory?.nodes.where((item) => item.name == node).take(2).length !=
             1) {
       return null;
@@ -2357,7 +2357,7 @@ class AppController extends ChangeNotifier {
     required Node node,
     required NodeMetricTimeframe timeframe,
   }) async {
-    ReadConnectionSession? scope() => nodeHistorySession(
+    ForegroundReadSession? scope() => nodeHistorySession(
       profileId: profileId,
       generation: generation,
       node: node.name,
@@ -2533,15 +2533,15 @@ class AppController extends ChangeNotifier {
     return matches.length == 1 ? matches.single : null;
   }
 
-  ReadConnectionSession? storageHistorySession({
+  ForegroundReadSession? storageHistorySession({
     required String profileId,
     required int generation,
     required StoragePool storage,
   }) {
-    final session = _validatedReadSession;
+    final session = _foregroundReadSession;
     if (session == null ||
-        session.profileId != profileId ||
-        session.generation != generation ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
         !isInventoryFresh ||
         !_hasCurrentStorageRows ||
         _storageHistoryTarget(storage) == null) {
@@ -2556,7 +2556,7 @@ class AppController extends ChangeNotifier {
     required StoragePool storage,
     required StorageMetricTimeframe timeframe,
   }) async {
-    ReadConnectionSession? scope() => storageHistorySession(
+    ForegroundReadSession? scope() => storageHistorySession(
       profileId: profileId,
       generation: generation,
       storage: storage,

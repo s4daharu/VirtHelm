@@ -34,10 +34,10 @@ class _StoragePageState extends State<StoragePage> {
   DateTime? _historyLoadedAt;
   String? metricError;
 
-  ReadConnectionSession? _historySession;
+  ForegroundReadSession? _historySession;
   Object? _historyRequest;
 
-  ReadConnectionSession? get _currentHistorySession =>
+  ForegroundReadSession? get _currentHistorySession =>
       widget.controller.storageHistorySession(
         profileId: widget.profileId,
         generation: widget.generation,

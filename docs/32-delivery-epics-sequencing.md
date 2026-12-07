@@ -110,6 +110,8 @@ rejects unknown results and future completion times. [Conflicting task results](
 restarts its pending window after a backward clock step, matching the
 scheduled rule behavior without changing alert delivery.
 
+[Performance history](283-fix-history-foreground-scope.md) also expires on background for guest, node and storage charts. Resume never reloads history automatically.
+
 [Task details](231-fix-task-inspection-session.md) now clear loaded logs
 and discard pending status/log responses after loss of the read session.
 [Storage history](241-fix-storage-history-read-session.md) now also clears the chart and data table and requires a new explicit read after recovery. [Node performance history](242-fix-node-history-read-session.md) likewise clears the chart, data table, and peer comparison when read access ends. [Guest performance history](243-fix-guest-history-read-session.md) protects both the primary guest and same- or cross-node peer reads.

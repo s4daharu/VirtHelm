@@ -88,7 +88,7 @@ class _GuestMetricController extends AppController {
   final Object _testConfiguration = Object();
 
   @override
-  ReadConnectionSession? guestHistorySession({
+  ForegroundReadSession? guestHistorySession({
     required String profileId,
     required int generation,
     required Guest guest,
@@ -103,11 +103,14 @@ class _GuestMetricController extends AppController {
       return null;
     }
     return (
-      profileId: profileId,
-      generation: generation,
-      networkEpoch: 0,
-      authEpoch: 0,
-      configuration: _testConfiguration,
+      foregroundEpoch: 0,
+      connection: (
+        profileId: profileId,
+        generation: generation,
+        networkEpoch: 0,
+        authEpoch: 0,
+        configuration: _testConfiguration,
+      ),
     );
   }
 
@@ -421,7 +424,7 @@ class _NodeMetricController extends AppController {
   final Object _testConfiguration = Object();
 
   @override
-  ReadConnectionSession? nodeHistorySession({
+  ForegroundReadSession? nodeHistorySession({
     required String profileId,
     required int generation,
     required String node,
@@ -432,11 +435,14 @@ class _NodeMetricController extends AppController {
       return null;
     }
     return (
-      profileId: profileId,
-      generation: generation,
-      networkEpoch: 0,
-      authEpoch: 0,
-      configuration: _testConfiguration,
+      foregroundEpoch: 0,
+      connection: (
+        profileId: profileId,
+        generation: generation,
+        networkEpoch: 0,
+        authEpoch: 0,
+        configuration: _testConfiguration,
+      ),
     );
   }
 
@@ -485,7 +491,7 @@ class _StorageMetricController extends AppController {
   }
 
   @override
-  ReadConnectionSession? storageHistorySession({
+  ForegroundReadSession? storageHistorySession({
     required String profileId,
     required int generation,
     required StoragePool storage,
@@ -502,11 +508,14 @@ class _StorageMetricController extends AppController {
       return null;
     }
     return (
-      profileId: profileId,
-      generation: generation,
-      networkEpoch: _historyEpoch,
-      authEpoch: 0,
-      configuration: _historyConfiguration,
+      foregroundEpoch: 0,
+      connection: (
+        profileId: profileId,
+        generation: generation,
+        networkEpoch: _historyEpoch,
+        authEpoch: 0,
+        configuration: _historyConfiguration,
+      ),
     );
   }
 

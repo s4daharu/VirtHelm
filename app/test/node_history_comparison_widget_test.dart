@@ -36,7 +36,7 @@ class _Controller extends AppController {
   final Object _testConfiguration = Object();
 
   @override
-  ReadConnectionSession? nodeHistorySession({
+  ForegroundReadSession? nodeHistorySession({
     required String profileId,
     required int generation,
     required String node,
@@ -48,11 +48,14 @@ class _Controller extends AppController {
       return null;
     }
     return (
-      profileId: profileId,
-      generation: generation,
-      networkEpoch: readEpoch,
-      authEpoch: 0,
-      configuration: _testConfiguration,
+      foregroundEpoch: 0,
+      connection: (
+        profileId: profileId,
+        generation: generation,
+        networkEpoch: readEpoch,
+        authEpoch: 0,
+        configuration: _testConfiguration,
+      ),
     );
   }
 

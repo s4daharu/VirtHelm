@@ -49,10 +49,10 @@ class _NodePageState extends State<NodePage> {
   bool comparisonLoading = false;
   String? comparisonError;
 
-  ReadConnectionSession? _historySession;
+  ForegroundReadSession? _historySession;
   int _historyEpoch = 0;
 
-  ReadConnectionSession? get _currentHistorySession =>
+  ForegroundReadSession? get _currentHistorySession =>
       widget.controller.nodeHistorySession(
         profileId: widget.profileId,
         generation: widget.generation,

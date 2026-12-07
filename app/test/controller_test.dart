@@ -2004,7 +2004,7 @@ void main() {
         final profileId = controller.active!.id;
         final generation = controller.connectionGeneration;
         final guest = controller.inventory!.guests.first;
-        ReadConnectionSession? scope() => controller.guestHistorySession(
+        ForegroundReadSession? scope() => controller.guestHistorySession(
           profileId: profileId,
           generation: generation,
           guest: guest,
@@ -2069,7 +2069,7 @@ void main() {
         final profileId = controller.active!.id;
         final generation = controller.connectionGeneration;
         final node = controller.inventory!.nodes.first;
-        ReadConnectionSession? scope() => controller.nodeHistorySession(
+        ForegroundReadSession? scope() => controller.nodeHistorySession(
           profileId: profileId,
           generation: generation,
           node: node.name,
@@ -2106,6 +2106,145 @@ void main() {
         expect(gateway.nodeMetricCalls, 2);
         expect(gateway.submissions, 0);
       }
+    },
+  );
+
+  for (final lateAuthFailure in [false, true]) {
+    test(
+      'all history reads expire across foreground changes (late 401: $lateAuthFailure)',
+      () async {
+        final (controller, gateway) = await _auditController();
+        addTearDown(controller.dispose);
+        final id = controller.active!.id;
+        final generation = controller.connectionGeneration;
+        final guest = controller.inventory!.guests.single;
+        final node = controller.inventory!.nodes.first;
+        final storage = controller.storages.first;
+        Future<List<Object?>> read() => Future.wait<Object?>([
+          controller.inspectGuestMetrics(
+            profileId: id,
+            generation: generation,
+            guest: guest,
+            timeframe: GuestMetricTimeframe.hour,
+          ),
+          controller.inspectNodeMetrics(
+            profileId: id,
+            generation: generation,
+            node: node,
+            timeframe: NodeMetricTimeframe.hour,
+          ),
+          controller.inspectStorageMetrics(
+            profileId: id,
+            generation: generation,
+            storage: storage,
+            timeframe: StorageMetricTimeframe.hour,
+          ),
+        ]);
+        List<int> calls() => [
+          gateway.guestMetricCalls,
+          gateway.nodeMetricCalls,
+          gateway.storageMetricCalls,
+        ];
+
+        final guestGate = Completer<GuestMetricSeries>();
+        final nodeGate = Completer<NodeMetricSeries>();
+        final storageGate = Completer<StorageMetricSeries>();
+        gateway
+          ..guestMetricGate = guestGate
+          ..nodeMetricGate = nodeGate
+          ..storageMetricGate = storageGate;
+        final pending = read();
+        expect(calls(), [1, 1, 1]);
+
+        controller.setForeground(false);
+        final backgroundBlocked = read();
+        // These futures must settle without waiting for any gateway result.
+        expect(calls(), [1, 1, 1]);
+        expect(await backgroundBlocked, [null, null, null]);
+
+        controller.setForeground(true);
+        await controller.refresh();
+        expect(calls(), [1, 1, 1]);
+
+        if (lateAuthFailure) {
+          const denied = PveFailure('Obsolete read rejection', status: 401);
+          guestGate.completeError(denied);
+          nodeGate.completeError(denied);
+          storageGate.completeError(denied);
+        } else {
+          guestGate.complete(gateway.guestMetricResult);
+          nodeGate.complete(gateway.nodeMetricResult);
+          storageGate.complete(gateway.storageMetricResult);
+        }
+        expect(await pending, [null, null, null]);
+        expect(controller.isInventoryWriteSafe, isTrue);
+
+        gateway
+          ..guestMetricGate = null
+          ..nodeMetricGate = null
+          ..storageMetricGate = null;
+        expect(await read(), [
+          same(gateway.guestMetricResult),
+          same(gateway.nodeMetricResult),
+          same(gateway.storageMetricResult),
+        ]);
+        expect(calls(), [2, 2, 2]);
+        expect(gateway.submissions, 0);
+      },
+    );
+  }
+
+  testWidgets(
+    'open capacity samples clear on background and require a fresh read',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final (controller, gateway) = await _auditController();
+      addTearDown(controller.dispose);
+      final storage = controller.storages.first;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StoragePage(
+            controller: controller,
+            storage: storage,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('storage-capacity-tab')));
+      await tester.pumpAndSettle();
+      expect(gateway.storageMetricCalls, 0);
+      await tester.tap(find.text('Load history'));
+      await tester.pumpAndSettle();
+      final table = find.byKey(const ValueKey('sparkline-table-Storage usage'));
+      await tester.ensureVisible(table);
+      await tester.pumpAndSettle();
+      await tester.tap(table);
+      await tester.pumpAndSettle();
+      final rows = find.byKey(const ValueKey('sparkline-data-Storage usage'));
+      expect(rows, findsOneWidget);
+
+      controller.setForeground(false);
+      await tester.pumpAndSettle();
+      expect(rows, findsNothing);
+      expect(find.text('History no longer available'), findsOneWidget);
+      controller.setForeground(true);
+      await tester.pumpAndSettle();
+      expect(rows, findsNothing);
+      expect(gateway.storageMetricCalls, 1);
+      await tester.tap(find.byTooltip('Close data table'));
+      await tester.pumpAndSettle();
+      expect(table, findsNothing);
+
+      await tester.tap(find.text('Load history'));
+      await tester.pumpAndSettle();
+      expect(table, findsOneWidget);
+      expect(gateway.storageMetricCalls, 2);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
     },
   );
 
@@ -2158,7 +2297,7 @@ void main() {
         final profileId = ctl.active!.id;
         final generation = ctl.connectionGeneration;
         final storage = ctl.storages.first;
-        ReadConnectionSession? session() => ctl.storageHistorySession(
+        ForegroundReadSession? session() => ctl.storageHistorySession(
           profileId: profileId,
           generation: generation,
           storage: storage,
@@ -2204,7 +2343,7 @@ void main() {
         final profileId = controller.active!.id;
         final generation = controller.connectionGeneration;
         final storage = controller.storages.first;
-        ReadConnectionSession? session() => controller.storageHistorySession(
+        ForegroundReadSession? session() => controller.storageHistorySession(
           profileId: profileId,
           generation: generation,
           storage: storage,

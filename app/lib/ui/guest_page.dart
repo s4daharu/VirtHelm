@@ -75,10 +75,10 @@ class _GuestPageState extends State<GuestPage> {
   bool loadingMetrics = false;
   GuestMetricTimeframe metricTimeframe = GuestMetricTimeframe.hour;
   GuestMetricSeries? metricSeries;
-  ReadConnectionSession? _historySession;
+  ForegroundReadSession? _historySession;
   int _historyEpoch = 0;
 
-  ReadConnectionSession? get _currentHistorySession =>
+  ForegroundReadSession? get _currentHistorySession =>
       widget.controller.guestHistorySession(
         profileId: widget.profileId,
         generation: widget.generation,
