@@ -49,6 +49,7 @@ The [socket-free cross-service suite](206-validation-cross-service-isolation.md)
 The [foreground alert freshness suite](216-fix-foreground-alert-evidence.md)
 checks delayed or interrupted evidence for AC-10. Scheduled and physical
 Android acceptance is separate.
+The [foreground alert wire matrix](288-validation-foreground-alert-wire.md) additionally exercises bounded HTTP retries, denied storage reads and incident recovery with the real controller and gateway.
 
 The [socket-free QEMU/LXC shutdown matrix](263-validation-guest-power-version-matrix.md)
 covers AC-04/05/06 for both synthetic version labels, including a

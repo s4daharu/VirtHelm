@@ -107,6 +107,7 @@ keep prior evidence without advancing the watermark on ambiguous input.
 [Completion evidence](239-fix-scheduled-task-completion-evidence.md) also
 rejects unknown results and future completion times. [Conflicting task results](240-fix-conflicting-task-results.md) no longer imply success or failure in either foreground or scheduled checks.
 
+[Foreground alert wire acceptance](288-validation-foreground-alert-wire.md) verifies incomplete and recovered read evidence without a running PVE server.
 [Foreground confirmation](233-fix-foreground-threshold-clock.md)
 restarts its pending window after a backward clock step, matching the
 scheduled rule behavior without changing alert delivery.

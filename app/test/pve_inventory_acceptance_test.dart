@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:virthelm/core/alert_rules.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/models.dart';
@@ -95,6 +96,10 @@ final class _Site implements HttpClientAdapter {
   final requests = <String>[];
   final unexpected = <String>[];
   bool revoked = false;
+  int inventoryResponseStatus = 200;
+  int storageResponseStatus = 200;
+  double? guestCpu = 0.25;
+  int storageUsed = 256;
   bool storageAuthRejected = false;
   bool priorTaskFailed = false;
   bool omitTasks = false;
@@ -120,7 +125,7 @@ final class _Site implements HttpClientAdapter {
       'vmid': 101,
       'name': 'VM fixture $family',
       'status': 'running',
-      'cpu': 0.25,
+      'cpu': ?guestCpu,
       'mem': 536870912,
       'maxmem': 1073741824,
       'uptime': 90,
@@ -134,9 +139,9 @@ final class _Site implements HttpClientAdapter {
       'active': 1,
       'enabled': 1,
       'content': 'images,rootdir,iso',
-      'used': 256,
+      'used': storageUsed,
       'total': 1024,
-      'avail': 768,
+      'avail': 1024 - storageUsed,
     },
     if (restricted) {'type': 'dir'},
   ];
@@ -207,12 +212,20 @@ final class _Site implements HttpClientAdapter {
       case _version:
         reply = (200, {'version': '$family.0'});
       case _resources:
-        reply = revoked ? (401, null) : (200, resources);
+        reply = revoked
+            ? (401, null)
+            : inventoryResponseStatus != 200
+            ? (inventoryResponseStatus, null)
+            : (200, resources);
       case _mainStorage:
         storageStarted?.complete();
         // Deliberately late completion even if the old client was closed.
         await releaseStorage?.future;
-        reply = storageAuthRejected ? (401, null) : (200, storage);
+        reply = storageAuthRejected
+            ? (401, null)
+            : storageResponseStatus != 200
+            ? (storageResponseStatus, null)
+            : (200, storage);
       case _mainTasks:
         tasksStarted?.complete();
         await releaseTasks?.future;
@@ -284,6 +297,7 @@ final class _Site implements HttpClientAdapter {
 Future<AppController> _controller(
   List<_Site> sites, {
   bool seedOfflineOnRefresh = false,
+  bool seedThresholdRules = false,
   Completer<void>? authCacheCleared,
   Completer<void>? authCacheClearStarted,
   Completer<void>? releaseAuthCacheClear,
@@ -299,6 +313,33 @@ Future<AppController> _controller(
   );
   for (final site in sites) {
     await repository.save(site.profile, site.credentials);
+    if (seedThresholdRules) {
+      await repository.saveThresholdAlertRule(
+        site.profile.id,
+        const ForegroundThresholdAlertRule(
+          id: 'fixture-cpu',
+          metric: ForegroundThresholdMetric.guestCpu,
+          node: 'lab-a',
+          guestKind: 'qemu',
+          guestVmid: 101,
+          displayName: 'Fixture guest',
+          thresholdPercent: 80,
+          severity: ForegroundAlertSeverity.warning,
+        ),
+      );
+      await repository.saveThresholdAlertRule(
+        site.profile.id,
+        ForegroundThresholdAlertRule(
+          id: 'fixture-storage',
+          metric: ForegroundThresholdMetric.storageUsage,
+          node: 'lab-a',
+          storageId: 'fixture-${site.family}',
+          displayName: 'Fixture storage',
+          thresholdPercent: 80,
+          severity: ForegroundAlertSeverity.warning,
+        ),
+      );
+    }
     if (seedOfflineOnRefresh) {
       await repository.setOfflineOverviewEnabled(site.profile.id, true);
       await repository.setOfflineInventoryEnabled(site.profile.id, true);
@@ -397,6 +438,93 @@ void main() {
         },
       );
     }
+  }
+
+  for (final family in ['8.4', '9.2']) {
+    test(
+      'synthetic $family AC-10 clears only with fresh valid readings',
+      () async {
+        final site = _Site(family, restricted: false)
+          ..guestCpu = 0.95
+          ..storageUsed = 950;
+        final controller = await _controller([site], seedThresholdRules: true);
+        await controller.activate(site.profile);
+        Set<String> activeRules() => controller.incidents
+            .map((incident) => incident.key)
+            .where((key) => key.startsWith('rule:'))
+            .toSet();
+        Set<String> openRuleHistory() => controller.incidentHistory
+            .where((entry) => entry.isOpen && entry.ruleId != null)
+            .map((entry) => entry.ruleId!)
+            .toSet();
+
+        const both = {'rule:fixture-cpu', 'rule:fixture-storage'};
+        expect(activeRules(), both);
+        expect(openRuleHistory(), {'fixture-cpu', 'fixture-storage'});
+
+        site
+          ..requests.clear()
+          ..inventoryResponseStatus = 503
+          ..guestCpu = 0.25
+          ..storageUsed = 256;
+        await controller.refresh();
+        expect(site.requests, [_resources, _resources, _resources]);
+        expect(controller.isInventoryFresh, isFalse);
+        expect(activeRules(), both);
+        expect(openRuleHistory(), {'fixture-cpu', 'fixture-storage'});
+
+        site
+          ..requests.clear()
+          ..inventoryResponseStatus = 200
+          ..guestCpu = null
+          ..storageUsed = 1200;
+        await controller.refresh();
+        expect(controller.isInventoryFresh, isTrue);
+        expect(activeRules(), both);
+        expect(openRuleHistory(), {'fixture-cpu', 'fixture-storage'});
+        expect(
+          site.requests,
+          unorderedEquals([_resources, _mainStorage, _mainTasks]),
+        );
+
+        site
+          ..requests.clear()
+          ..guestCpu = 0.25
+          ..storageResponseStatus = 403;
+        await controller.refresh();
+        expect(
+          site.requests,
+          unorderedEquals([_resources, _mainStorage, _mainTasks]),
+        );
+        expect(controller.storageMessage, contains('denied access'));
+        expect(activeRules(), {'rule:fixture-storage'});
+        expect(openRuleHistory(), {'fixture-cpu', 'fixture-storage'});
+
+        site
+          ..requests.clear()
+          ..storageResponseStatus = 200
+          ..storageUsed = 256;
+        await controller.refresh();
+        expect(
+          site.requests,
+          unorderedEquals([_resources, _mainStorage, _mainTasks]),
+        );
+        expect(controller.storageMessage, isNull);
+        expect(activeRules(), isEmpty);
+        expect(openRuleHistory(), isEmpty);
+        final rules = controller.incidentHistory.where(
+          (entry) => entry.ruleId != null,
+        );
+        expect(
+          rules.map((entry) => entry.ruleId),
+          unorderedEquals(['fixture-cpu', 'fixture-storage']),
+        );
+        expect(
+          rules.every((entry) => entry.noLongerObservedAt != null),
+          isTrue,
+        );
+      },
+    );
   }
 
   for (final family in ['8.4', '9.2']) {
