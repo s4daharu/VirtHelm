@@ -91,7 +91,8 @@ For a pass, describe what was observed and include an evidence reference
 for that device or lab, not merely a CI link. A fail should include the
 reproduction and whether it blocks the advertised capability. Retest
 affected cases on the final candidate and record the exact new artifact
-instead of carrying forward a pass automatically.
+instead of carrying forward a pass automatically. For AND-H01 PASS,
+attach the exact [verified upgrade predecessor](294-validation-private-acceptance-record.md#android-install-and-upgrade-baseline) so a clean install alone cannot close the case.
 
 For automated completeness checks on a private copy, use the
 [offline record checker](294-validation-private-acceptance-record.md).

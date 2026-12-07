@@ -34,6 +34,30 @@ and a `results` array. Each result has:
   `android_version`. For a PVE PASS or FAIL: `disposable_lab: true`,
   `pve_build` (for example 8.4.2), and sanitized `topology_and_acl`.
 
+### Android install and upgrade baseline
+
+A PASS for AND-H01 covers both clean install and in-place upgrade.
+In the private row, add an `upgrade_from` object with the preceding
+verified split’s `app_commit`, `release_tag`, `abi`, `apk_sha256`, and
+integer `version_code`. Add these options to the command above:
+
+```sh
+--upgrade-from-commit "$PREVIOUS_EXACT_SHA" --upgrade-from-tag "$PREVIOUS_EXACT_TAG" --upgrade-from-apk-proof previous-arm64-proof.json
+```
+
+Verify the previous tag-to-commit association independently and use
+the verifier output from its actual APK. The predecessor must use the
+same ABI and signing certificate, have a distinct digest and have a
+strictly lower Android version code. This does not certify that the
+upgrade was performed; describe the install and retained test state in
+the private observation. If only clean install ran, record INCONCLUSIVE
+with a reason. A clean install failure may still be recorded as FAIL
+without predecessor evidence.
+
+A lower-code APK is not an in-place rollback plan. A recovery build
+requires separate review and a version code above the installed build;
+the checker does not install anything or authorize recovery.
+
 The output only includes the public candidate identity, statuses and counts;
 it does not echo reviewer, observations or evidence IDs. Keep private
 inputs out of the repo. Exit 1 indicates invalid input; exit 2 with

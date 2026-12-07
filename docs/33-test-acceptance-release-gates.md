@@ -105,6 +105,7 @@ P0 Blocker: credential leakage, unapproved/global/silent TLS bypass, wrong-clust
 
 Use the [release acceptance handoff](278-release-acceptance-handoff.md) to prepare device and lab runs, record per-case evidence, and keep blocked or inconclusive results distinct from passes.
 The [offline record checker](294-validation-private-acceptance-record.md) validates exact candidate bindings and reports missing handoff cases without making any release decision.
+AND-H01 PASS also requires separately verified [predecessor metadata](294-validation-private-acceptance-record.md#android-install-and-upgrade-baseline); actual installation and preservation tests remain physical-device work.
 
 ## Evidence register entry
 ```yaml

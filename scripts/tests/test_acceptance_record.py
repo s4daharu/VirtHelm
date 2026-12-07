@@ -53,13 +53,45 @@ def result(track="android", case="AND-H01", artifact=None):
     return row
 
 
+PRIOR_COMMIT = "7" * 40
+PRIOR_TAG = "v0.1.255-build-723"
+
+
+def previous(abi="arm64-v8a"):
+    base = proof(abi)
+    return {
+        **base,
+        "version_name": "0.1.255",
+        "version_code": base["version_code"] - 1,
+        "apk_sha256": ("1" if abi == "arm64-v8a" else "2") * 64,
+        "manifest_sha256": "3" * 64,
+    }
+
+
+def upgrade_row(artifact=None):
+    artifact = proof() if artifact is None else artifact
+    before = previous(artifact["abi"])
+    return {
+        **result(artifact=artifact),
+        "upgrade_from": {
+            "app_commit": PRIOR_COMMIT,
+            "release_tag": PRIOR_TAG,
+            **{name: before[name] for name in ("abi", "apk_sha256", "version_code")},
+        },
+    }
+
+
+
 def record(*rows):
     return {"schema_version": 1, "app_commit": COMMIT, "release_tag": TAG, "results": list(rows)}
 
 
 class AcceptanceRecordTest(unittest.TestCase):
     def check(self, *rows):
-        return checker.check_acceptance(COMMIT, TAG, [proof()], record(*rows))
+        return checker.check_acceptance(
+            COMMIT, TAG, [proof()], record(*rows),
+            upgrade_from=(PRIOR_COMMIT, PRIOR_TAG, previous()),
+        )
 
     def test_absent_cases_stay_not_run(self):
         summary = self.check()
@@ -75,7 +107,10 @@ class AcceptanceRecordTest(unittest.TestCase):
         self.assertNotIn("PRIVATE", json.dumps(summary))
 
     def test_full_checklist_is_not_a_release_approval(self):
-        summary = self.check(*(result(track, case) for track, case in checker.CHECKLIST))
+        summary = self.check(*(
+            upgrade_row() if case == "AND-H01" else result(track, case)
+            for track, case in checker.CHECKLIST
+        ))
         self.assertTrue(summary["all_handoff_cases_reported_pass"])
         self.assertEqual(summary["case_counts"]["PASS"], 15)
         self.assertFalse(summary["release_approval"])
@@ -91,7 +126,7 @@ class AcceptanceRecordTest(unittest.TestCase):
 
     def test_unknown_and_duplicate_result_rows_are_rejected(self):
         for rows in (
-            [result(), result()],
+            [upgrade_row(), upgrade_row()],
             [result(case="AND-H07")],
             [result(track="android", case="PVE-H01")],
             [{**result(), "status": "passed"}],
@@ -141,8 +176,11 @@ class AcceptanceRecordTest(unittest.TestCase):
 
     def test_multiple_splits_require_agreement_and_per_row_binding(self):
         secondary = proof("armeabi-v7a")
-        android_row = result(artifact=secondary)
-        summary = checker.check_acceptance(COMMIT, TAG, [proof(), secondary], record(android_row))
+        android_row = upgrade_row(artifact=secondary)
+        summary = checker.check_acceptance(
+            COMMIT, TAG, [proof(), secondary], record(android_row),
+            upgrade_from=(PRIOR_COMMIT, PRIOR_TAG, previous("armeabi-v7a")),
+        )
         self.assertEqual(summary["case_counts"]["PASS"], 1)
         for change in (
             {"signer_sha256": "f" * 64},
@@ -154,6 +192,43 @@ class AcceptanceRecordTest(unittest.TestCase):
             other.update(change)
             with self.subTest(change=change), self.assertRaises(checker.RecordError):
                 checker.check_acceptance(COMMIT, TAG, [proof(), other], record(android_row))
+
+    def test_install_only_cannot_count_as_upgrade_pass(self):
+        with self.assertRaisesRegex(checker.RecordError, "predecessor input"):
+            checker.check_acceptance(COMMIT, TAG, [proof()], record(upgrade_row()))
+        with self.assertRaisesRegex(checker.RecordError, "bind"):
+            self.check(result())
+        failed_install = {**result(), "status": "FAIL"}
+        self.assertEqual(checker.check_acceptance(
+            COMMIT, TAG, [proof()], record(failed_install),
+        )["case_counts"]["FAIL"], 1)
+
+    def test_upgrade_rejects_wrong_or_unusable_baseline(self):
+        for change in (
+            {"signer_sha256": "a" * 64},
+            {"apk_sha256": proof()["apk_sha256"]},
+            {"version_code": proof()["version_code"]},
+            {"version_code": proof()["version_code"] + 1},
+        ):
+            with self.subTest(change=change), self.assertRaisesRegex(checker.RecordError, "same ABI and signer"):
+                checker.check_acceptance(
+                    COMMIT, TAG, [proof()], record(upgrade_row()),
+                    upgrade_from=(PRIOR_COMMIT, PRIOR_TAG, {**previous(), **change}),
+                )
+        with self.assertRaisesRegex(checker.RecordError, "same ABI and signer"):
+            checker.check_acceptance(
+                COMMIT, TAG, [proof()], record(upgrade_row()),
+                upgrade_from=(PRIOR_COMMIT, PRIOR_TAG, previous("armeabi-v7a")),
+            )
+        with self.assertRaisesRegex(checker.RecordError, "distinct release tag"):
+            checker.check_acceptance(
+                COMMIT, TAG, [proof()], record(upgrade_row()),
+                upgrade_from=(PRIOR_COMMIT, TAG, previous()),
+            )
+        row = upgrade_row()
+        row["upgrade_from"]["release_tag"] = "v0.1.255-build-111"
+        with self.assertRaisesRegex(checker.RecordError, "bind"):
+            self.check(row)
 
     def test_cli_with_incomplete_record_and_duplicate_key(self):
         with tempfile.TemporaryDirectory() as temp:

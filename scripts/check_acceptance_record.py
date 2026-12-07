@@ -152,12 +152,46 @@ def _verify_result(row, track, proofs):
             raise RecordError("PVE result needs the matching exact lab version and ACL notes")
 
 
-def check_acceptance(commit, tag, proofs, record):
+def _verify_upgrade(row, candidate, baseline):
+    if baseline is None:
+        raise RecordError("Install and upgrade pass needs a verified predecessor input")
+    commit, tag, previous = baseline
+    if (
+        previous["abi"] != candidate["abi"]
+        or previous["signer_sha256"] != candidate["signer_sha256"]
+        or previous["apk_sha256"] == candidate["apk_sha256"]
+        or previous["version_code"] >= candidate["version_code"]
+    ):
+        raise RecordError("Upgrade needs a distinct lower-code APK of the same ABI and signer")
+    wanted = {
+        "app_commit": commit,
+        "release_tag": tag,
+        "abi": previous["abi"],
+        "apk_sha256": previous["apk_sha256"],
+        "version_code": previous["version_code"],
+    }
+    actual = row.get("upgrade_from")
+    if not isinstance(actual, dict) or type(actual.get("version_code")) is not int or actual != wanted:
+        raise RecordError("Upgrade result does not bind to the supplied predecessor proof")
+
+
+def check_acceptance(commit, tag, proofs, record, *, upgrade_from=None):
     """Check structural evidence only; never infer a release approval."""
     tag_match = TAG.fullmatch(tag)
     if not _matches(COMMIT, commit) or tag_match is None:
         raise RecordError("Use the full commit SHA and exact prerelease tag")
     artifacts = _index_proofs(proofs, tag_match.group(1))
+    baseline = None
+    if upgrade_from is not None:
+        prior_commit, prior_tag, prior_proof = upgrade_from
+        if (
+            not _matches(COMMIT, prior_commit)
+            or not _matches(TAG, prior_tag)
+            or prior_tag == tag
+        ):
+            raise RecordError("Upgrade needs an exact predecessor commit and a distinct release tag")
+        previous = _index_proofs([prior_proof], TAG.fullmatch(prior_tag).group(1))
+        baseline = (prior_commit, prior_tag, next(iter(previous.values())))
     if (
         not isinstance(record, dict)
         or type(record.get("schema_version")) is not int
@@ -181,6 +215,8 @@ def check_acceptance(commit, tag, proofs, record):
             raise RecordError("Unknown case, status or duplicate case/track")
         try:
             _verify_result(row, track, artifacts)
+            if key == ("android", "AND-H01") and status == "PASS":
+                _verify_upgrade(row, artifacts[row["abi"]], baseline)
         except RecordError as exc:
             raise RecordError(f"{track}/{case_id}: {exc}") from exc
         statuses[key] = status
@@ -207,16 +243,24 @@ def main(argv=None):
     parser.add_argument("--tag", required=True)
     parser.add_argument("--apk-proof", required=True, action="append", type=Path)
     parser.add_argument("--record", required=True, type=Path)
+    parser.add_argument("--upgrade-from-commit")
+    parser.add_argument("--upgrade-from-tag")
+    parser.add_argument("--upgrade-from-apk-proof", type=Path)
     parser.add_argument("--require-all-reported-pass", action="store_true")
     options = parser.parse_args(argv)
     try:
         if len(options.apk_proof) > len(ABIS):
             raise RecordError("Provide at most one proof per supported ABI")
+        supplied = (options.upgrade_from_commit, options.upgrade_from_tag, options.upgrade_from_apk_proof)
+        if any(value is not None for value in supplied) and not all(value is not None for value in supplied):
+            raise RecordError("Supply predecessor commit, tag and proof together")
+        baseline = None if supplied[2] is None else (supplied[0], supplied[1], _read_json(supplied[2]))
         result = check_acceptance(
             options.commit,
             options.tag,
             [_read_json(path) for path in options.apk_proof],
             _read_json(options.record),
+            upgrade_from=baseline,
         )
     except RecordError as exc:
         print(f"Acceptance record rejected: {exc}", file=sys.stderr)
