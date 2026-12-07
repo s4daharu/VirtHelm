@@ -21,22 +21,28 @@ typedef NodeService = ({
 });
 
 final class NodeServices {
-  const NodeServices._(this.rows, this.partial);
+  const NodeServices._(this.rows, this.partial, {this.overLimit = false});
 
   static const maxRows = 128;
+  static const maxScanRows = 1024;
   static final _serviceId = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,95}$');
   static final _nodeName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
 
   final List<NodeService> rows;
   final bool partial;
+  final bool overLimit;
 
   static bool isNodeName(String value) => _nodeName.hasMatch(value);
 
   factory NodeServices.fromRows(List<Object?> body) {
+    // A service beyond the display cutoff may contradict a retained row.
+    if (body.length > maxScanRows) {
+      return const NodeServices._([], true, overLimit: true);
+    }
     final rows = <String, NodeService>{};
     final seen = <String>{};
     var partial = body.length > maxRows;
-    for (final row in body.take(maxRows)) {
+    for (final row in body) {
       final id = row is Map ? row['service'] : null;
       if (id is! String || !_serviceId.hasMatch(id) || row is! Map) {
         partial = true;
@@ -82,10 +88,11 @@ final class NodeServices {
     }
     return NodeServices._(
       List.unmodifiable(
-        rows.values.toList()..sort((a, b) {
-          final activity = a.activity.index.compareTo(b.activity.index);
-          return activity != 0 ? activity : a.id.compareTo(b.id);
-        }),
+        (rows.values.toList()..sort((a, b) {
+              final activity = a.activity.index.compareTo(b.activity.index);
+              return activity != 0 ? activity : a.id.compareTo(b.id);
+            }))
+            .take(maxRows),
       ),
       partial,
     );

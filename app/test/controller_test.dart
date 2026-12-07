@@ -399,6 +399,12 @@ class _NodeServicesGateway extends _BackupScanGateway
         {'service': 'pvestatd', 'active-state': 'active', 'state': 'running'},
       ]),
       2 => throw const PveFailure('Synthetic denial', status: 403),
+      3 => NodeServices.fromRows(
+        List.generate(
+          NodeServices.maxScanRows + 1,
+          (i) => {'service': 'unit-$i'},
+        ),
+      ),
       _ => lateServices.future,
     };
   }
@@ -6475,9 +6481,17 @@ void main() {
     expect(find.text('pveproxy'), findsNothing);
     expect(find.textContaining('Permission denied.'), findsOneWidget);
     await tester.tap(reload);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Service list is too large to review safely.'),
+      findsOneWidget,
+    );
+    expect(find.text('No services returned.'), findsNothing);
+    expect(find.text('No readable services.'), findsNothing);
+    await tester.tap(reload);
     await tester.pump();
     await tester.tap(reload);
-    expect(gateway.serviceReads, [node.name, node.name, node.name]);
+    expect(gateway.serviceReads, [node.name, node.name, node.name, node.name]);
     controller.setForeground(false);
     gateway.lateServices.complete(
       NodeServices.fromRows([

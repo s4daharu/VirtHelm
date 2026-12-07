@@ -69,6 +69,40 @@ void main() {
     },
   );
 
+  test('Service list scans beyond the display cap before ranking units', () {
+    final result = NodeServices.fromRows([
+      {'service': 'conflicting', 'active-state': 'failed'},
+      for (var i = 0; i < NodeServices.maxRows; i++)
+        {'service': 'normal-$i', 'active-state': 'active'},
+      {'service': 'late-failure', 'active-state': 'failed'},
+      {'service': 'conflicting'},
+    ]);
+    expect(result.partial, isTrue);
+    expect(result.overLimit, isFalse);
+    expect(result.rows.length, NodeServices.maxRows);
+    expect(result.rows.first.id, 'late-failure');
+    expect(result.rows.any((row) => row.id == 'conflicting'), isFalse);
+  });
+
+  test('Unscannable service results are not a successful empty list', () {
+    final exact = NodeServices.fromRows(
+      List.generate(NodeServices.maxScanRows, (i) => {'service': 'unit-$i'}),
+    );
+    expect(exact.overLimit, isFalse);
+    expect(exact.rows, hasLength(NodeServices.maxRows));
+
+    final oversized = NodeServices.fromRows(
+      List.generate(
+        NodeServices.maxScanRows + 1,
+        (i) => {'service': 'unit-$i'},
+      ),
+    );
+    expect(oversized.rows, isEmpty);
+    expect(oversized.partial, isTrue);
+    expect(oversized.overLimit, isTrue);
+    expect(NodeServices.fromRows([]).overLimit, isFalse);
+  });
+
   test(
     'Service list uses only exact node GET without retry on denial',
     () async {

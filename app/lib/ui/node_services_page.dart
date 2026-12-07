@@ -127,6 +127,10 @@ class _NodeServicesPageState extends State<NodeServicesPage> {
                         )
                       else if (_error case final error?)
                         MessageCard(text: error)
+                      else if (result?.overLimit ?? false)
+                        const MessageCard(
+                          text: 'Service list is too large to review safely.',
+                        )
                       else if (result != null) ...[
                         if (result.rows.isEmpty)
                           MessageCard(

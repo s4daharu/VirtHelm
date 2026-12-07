@@ -18,7 +18,9 @@ Both service-list handlers check `Sys.Audit` on `/nodes/{node}`:
 [9.2.26 handler and schema](https://github.com/proxmox/pve-manager/blob/41a0e2e09b9e6f9da5a19b580a38db2b45ece97b/PVE/API2/Services.pm#L140-L259).
 
 The app allowlists node and unit identifiers and recognized state values,
-inspects at most 128 rows, and removes duplicate identities. Provider
+removes duplicate identities across a bounded response, and shows at most
+128 rows after sorting failures first. As of 0.1.238, responses above
+1,024 rows are reported as too large instead of trusting a prefix. Provider
 descriptions, arbitrary fields and raw failures are not displayed or stored.
 Empty, partial, denied and unavailable results are distinct.
 Responses are bound to the exact online node, current validated foreground
