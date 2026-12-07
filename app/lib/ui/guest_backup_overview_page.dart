@@ -97,7 +97,7 @@ class _GuestBackupOverviewPageState extends State<GuestBackupOverviewPage> {
             if (!current)
               const MessageCard(
                 text:
-                    'The live guest or storage observation changed. Return to Backup evidence and reopen the comparison.',
+                    'The live guest or storage observation changed. Go back and reopen the comparison.',
               )
             else ...[
               Text(

@@ -55,6 +55,7 @@ can now be checked in exact signed artifacts without installing them.
 
 [Scheduled check timing](268-fix-scheduled-check-timing-copy.md) is explained before opt-in; physical WorkManager acceptance remains open.
 
+[Backup job gap drill-down](289-implementation-backup-gap-archive-drilldown.md) opens read-only archive evidence for an exact current guest without treating job membership as backup status.
 [Backup reporting](229-fix-ambiguous-backup-report-identities.md) now
 omits conflicting job and guest identities even when one duplicate is
 malformed. The views remain read-only, bounded configuration evidence. [Schedule reports](258-fix-backup-schedule-foreground-scope.md) expire when the app leaves the foreground. [Archive identity](249-fix-backup-archive-identity.md) excludes duplicated backup volumes and refuses to confirm a restore source from a truncated list. [Archive read scope](250-fix-backup-archive-read-session.md) clears backup evidence and expires open restore reviews after access loss.

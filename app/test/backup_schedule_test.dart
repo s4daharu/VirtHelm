@@ -65,12 +65,21 @@ class _Vault implements CredentialVault {
 }
 
 class _UiGateway implements PveGateway, BackupScheduleGateway {
-  _UiGateway(this.schedules, {this.coverage, this.gaps, this.storage});
+  _UiGateway(
+    this.schedules, {
+    this.coverage,
+    this.gaps,
+    this.storage,
+    this.guests,
+    this.archives,
+  });
 
   final FutureOr<(int, Object?)> Function() schedules;
   final FutureOr<BackupScheduleCoverage> Function(BackupSchedule job)? coverage;
   final FutureOr<BackupJobGapReport> Function()? gaps;
   final FutureOr<ReadCollection<StoragePool>> Function()? storage;
+  final List<Map<String, Object>> Function()? guests;
+  final void Function(Guest, String)? archives;
 
   @override
   Future<String> version() async => '9.2.0';
@@ -78,6 +87,7 @@ class _UiGateway implements PveGateway, BackupScheduleGateway {
   @override
   Future<Inventory> inventory() async => Inventory.fromResources([
     {'type': 'node', 'node': 'node-a', 'status': 'online'},
+    ...?guests?.call(),
   ]);
 
   @override
@@ -112,6 +122,15 @@ class _UiGateway implements PveGateway, BackupScheduleGateway {
 
   @override
   Future<BackupJobGapReport> backupJobGaps() async => gaps!();
+
+  @override
+  Future<GuestBackupArchiveInventory> guestBackupArchives(
+    Guest guest,
+    String storage,
+  ) async {
+    archives!(guest, storage);
+    return GuestBackupArchiveInventory(storage: storage, archives: const []);
+  }
 
   @override
   void close() {}
@@ -495,6 +514,8 @@ void main() {
     FutureOr<BackupScheduleCoverage> Function(BackupSchedule job)? coverage,
     FutureOr<BackupJobGapReport> Function()? gaps,
     FutureOr<ReadCollection<StoragePool>> Function()? storage,
+    List<Map<String, Object>> Function()? guests,
+    void Function(Guest, String)? archives,
   }) async {
     final repo = ProfileRepository(
       await SharedPreferences.getInstance(),
@@ -508,6 +529,8 @@ void main() {
         coverage: coverage,
         gaps: gaps,
         storage: storage,
+        guests: guests,
+        archives: archives,
       ),
     );
     addTearDown(controller.dispose);
@@ -881,6 +904,83 @@ void main() {
       controller.setForeground(false);
     },
   );
+  testWidgets(
+    'job gaps open backup evidence only for the exact current guest',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final reads = <(String, String, int, String)>[];
+      var inventoryHasDuplicate = false;
+      var reportReads = 0;
+      const storage = StoragePool(
+        node: 'node-a',
+        id: 'archive',
+        type: 'dir',
+        enabled: true,
+        active: true,
+        contentTypes: ['backup'],
+      );
+      final report = BackupJobGapReport.fromRows([
+        {'type': 'qemu', 'vmid': 101},
+        {'type': 'lxc', 'vmid': 102},
+      ]);
+      final controller = await openController(
+        () => (200, [_job]),
+        gaps: () {
+          reportReads++;
+          return report;
+        },
+        guests: () => [
+          {'type': 'qemu', 'node': 'node-a', 'vmid': 101, 'status': 'running'},
+          {'type': 'qemu', 'node': 'node-a', 'vmid': 102, 'status': 'running'},
+          if (inventoryHasDuplicate)
+            {'type': 'lxc', 'node': 'node-b', 'vmid': 101, 'status': 'stopped'},
+        ],
+        storage: () => ReadCollection(values: const [storage]),
+        archives: (guest, pool) =>
+            reads.add((guest.node, guest.kind, guest.vmid, pool)),
+      );
+      await tester.pumpWidget(shell(controller));
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('open-backup-job-gaps')));
+      await tester.pumpAndSettle();
+      final button = find.text('Check visible backups');
+      await scrollReport(tester, 'backup-job-gap-list', button);
+      expect(button, findsOneWidget);
+      expect(reads, isEmpty);
+      final oldTap = tester
+          .widget<ListTile>(
+            find.ancestor(of: button, matching: find.byType(ListTile)),
+          )
+          .onTap!;
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('VM 101 on node-a'), findsOneWidget);
+      expect(reads, [('node-a', 'qemu', 101, 'archive')]);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      inventoryHasDuplicate = true;
+      await controller.refresh();
+      await tester.pumpAndSettle();
+      oldTap();
+      await tester.pumpAndSettle();
+      expect(button, findsNothing);
+      expect(find.text('Job gaps'), findsOneWidget);
+      expect(reads, hasLength(1));
+
+      await tester.tap(find.byTooltip('Reload job gaps'));
+      await tester.pumpAndSettle();
+      expect(reportReads, 2);
+      expect(button, findsNothing);
+      expect(reads, hasLength(1));
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+
   testWidgets(
     'destination view uses fresh exact storage and drops carried rows after a failed read',
     (tester) async {
