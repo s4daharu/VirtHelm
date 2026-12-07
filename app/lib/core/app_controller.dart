@@ -1160,6 +1160,9 @@ class AppController extends ChangeNotifier {
 
   ForegroundReadSession? get taskInspectionSession => _foregroundReadSession;
 
+  /// Current connection for a user-selected incident detail link.
+  ForegroundReadSession? get incidentDetailSession => _foregroundReadSession;
+
   Future<TaskInspection?> inspectTask({
     required String profileId,
     required int generation,

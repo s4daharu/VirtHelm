@@ -41,6 +41,9 @@ class _TaskInspectionController extends AppController {
   int inspectionEpoch = 0;
 
   @override
+  ForegroundReadSession? get incidentDetailSession => taskInspectionSession;
+
+  @override
   ForegroundReadSession? get taskInspectionSession => active == null
       ? null
       : (

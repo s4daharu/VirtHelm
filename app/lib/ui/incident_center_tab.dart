@@ -225,115 +225,135 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     );
   }
 
-  void _openIncident(
-    BuildContext context,
-    CockpitIncident incident, {
-    required String? profileId,
-    required int generation,
-    required ForegroundReadSession? taskSession,
-  }) {
-    if (!context.mounted ||
-        profileId == null ||
-        widget.controller.active?.id != profileId ||
-        widget.controller.connectionGeneration != generation) {
-      return;
-    }
+  Object? _incidentTarget(
+    AppController controller,
+    CockpitIncident incident,
+    ForegroundReadSession session,
+  ) {
+    final node = incident.node;
+    if (node == null) return null;
     final upid = incident.taskUpid;
-    final nodeName = incident.node;
-    final guestVmid = incident.guestVmid;
-    final guestKind = incident.guestKind;
-    if (guestVmid != null && guestKind != null && nodeName != null) {
-      final inventory = widget.controller.inventory;
-      if (inventory == null) return;
-      final matches = inventory.guests.where(
-        (guest) =>
-            guest.node == nodeName &&
-            guest.kind == guestKind &&
-            guest.vmid == guestVmid,
-      );
-      if (matches.length != 1) return;
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => GuestPage(
-            controller: widget.controller,
-            guest: matches.single,
-            profileId: profileId,
-            generation: generation,
-          ),
-        ),
-      );
-      return;
+    if (upid != null) {
+      final known =
+          controller.tasks.any(
+            (task) => task.node == node && task.upid == upid,
+          ) ||
+          controller.serverTasks.any(
+            (task) => task.node == node && task.upid == upid,
+          );
+      return known ? (node: node, upid: upid) : null;
     }
 
+    final inventory = controller.inventory;
+    if (inventory == null ||
+        !controller.isInventoryFresh ||
+        controller.refreshing) {
+      return null;
+    }
+    final vmid = incident.guestVmid;
+    if (vmid != null) {
+      final guest = _only(inventory.guests.where((row) => row.vmid == vmid));
+      return guest?.node == node && guest?.kind == incident.guestKind
+          ? guest
+          : null;
+    }
     final storageId = incident.storageId;
-    if (storageId != null && nodeName != null) {
-      final matches = widget.controller.storages.where(
-        (storage) => storage.node == nodeName && storage.id == storageId,
-      );
-      if (matches.length != 1) return;
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => StoragePage(
-            controller: widget.controller,
-            storage: matches.single,
-            profileId: profileId,
-            generation: generation,
-          ),
+    if (storageId != null) {
+      final storage = _only(
+        controller.storages.where(
+          (row) => row.node == node && row.id == storageId,
         ),
       );
-      return;
+      if (storage == null ||
+          controller.storageHistorySession(
+                profileId: session.connection.profileId,
+                generation: session.connection.generation,
+                storage: storage,
+              ) !=
+              session) {
+        return null;
+      }
+      return storage;
     }
+    return _only(inventory.nodes.where((row) => row.name == node));
+  }
 
-    if (upid != null && nodeName != null) {
-      if (taskSession == null ||
-          widget.controller.taskInspectionSession != taskSession) {
+  T? _only<T>(Iterable<T> rows) {
+    final matches = rows.take(2).toList(growable: false);
+    return matches.length == 1 ? matches.single : null;
+  }
+
+  VoidCallback? _incidentDetailAction(
+    AppController controller,
+    IncidentTriageRecord record,
+    ForegroundReadSession? session,
+  ) {
+    final token = record.occurrenceToken;
+    if (session == null || token == null) return null;
+    final incident = record.incident;
+    final target = _incidentTarget(controller, incident, session);
+    if (target == null) return null;
+    return () {
+      if (!mounted ||
+          widget.controller != controller ||
+          controller.incidentDetailSession != session) {
         return;
       }
-      final known =
-          widget.controller.tasks.any(
-            (task) => task.node == nodeName && task.upid == upid,
-          ) ||
-          widget.controller.serverTasks.any(
-            (task) => task.node == nodeName && task.upid == upid,
-          );
-      if (!known) return;
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => TaskDetailsPage(
-            controller: widget.controller,
-            entrySession: taskSession,
-            node: nodeName,
-            upid: upid,
-            title: incident.taskTitle ?? incident.title,
-          ),
+      final currentRecord = _only(
+        controller.currentIncidentTriage.where(
+          (current) => identical(current.occurrenceToken, token),
         ),
       );
-      return;
-    }
-
-    if (nodeName == null) return;
-    final inventory = widget.controller.inventory;
-    if (inventory == null) return;
-    final matches = inventory.nodes.where((node) => node.name == nodeName);
-    if (matches.length != 1) return;
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => NodePage(
-          controller: widget.controller,
-          node: matches.single,
+      if (currentRecord == null) return;
+      final current = _incidentTarget(
+        controller,
+        currentRecord.incident,
+        session,
+      );
+      if (target is ({String node, String upid})
+          ? current != target
+          : !identical(current, target)) {
+        return;
+      }
+      final profileId = session.connection.profileId;
+      final generation = session.connection.generation;
+      final page = switch (target) {
+        final Guest guest => GuestPage(
+          controller: controller,
+          guest: guest,
           profileId: profileId,
           generation: generation,
         ),
-      ),
-    );
+        final StoragePool storage => StoragePage(
+          controller: controller,
+          storage: storage,
+          profileId: profileId,
+          generation: generation,
+        ),
+        final Node node => NodePage(
+          controller: controller,
+          node: node,
+          profileId: profileId,
+          generation: generation,
+        ),
+        final ({String node, String upid}) task => TaskDetailsPage(
+          controller: controller,
+          entrySession: session,
+          node: task.node,
+          upid: task.upid,
+          title: incident.taskTitle ?? incident.title,
+        ),
+        _ => null,
+      };
+      if (page == null) return;
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    };
   }
 
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final renderingProfileId = controller.active?.id;
-    final renderingGeneration = controller.connectionGeneration;
-    final renderingTaskSession = controller.taskInspectionSession;
+    final detailSession = controller.incidentDetailSession;
     final renderingReviewSession = controller.incidentReviewSession;
     final incidents = controller.incidents;
     final incidentNodeContexts = buildCurrentIncidentNodeContexts(incidents);
@@ -789,12 +809,10 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                   incident: record.incident,
                   nodeContext: incidentNodeContexts[record.incident.key],
                   acknowledged: record.isAcknowledged,
-                  onTap: () => _openIncident(
-                    context,
-                    record.incident,
-                    profileId: renderingProfileId,
-                    generation: renderingGeneration,
-                    taskSession: renderingTaskSession,
+                  onTap: _incidentDetailAction(
+                    controller,
+                    record,
+                    detailSession,
                   ),
                   onAcknowledge: renderingReviewSession == null
                       ? null
@@ -1003,7 +1021,7 @@ class _IncidentCard extends StatelessWidget {
   });
 
   final CockpitIncident incident;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final VoidCallback? onAcknowledge;
   final bool acknowledged;
   final IncidentNodeContext? nodeContext;
@@ -1068,7 +1086,9 @@ class _IncidentCard extends StatelessWidget {
                 ],
               ),
             ),
-            trailing: Icon(Icons.chevron_right_rounded, color: color),
+            trailing: onTap == null
+                ? null
+                : Icon(Icons.chevron_right_rounded, color: color),
             onTap: onTap,
           ),
           Padding(
