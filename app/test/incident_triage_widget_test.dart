@@ -164,6 +164,52 @@ void main() {
     expect(find.text('No matching signals'), findsOneWidget);
   });
 
+  testWidgets(
+    'bulk confirmation opened before backgrounding cannot acknowledge',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final controller = AppController(
+        repository: ProfileRepository(
+          await SharedPreferences.getInstance(),
+          _EmptyVault(),
+        ),
+      );
+      addTearDown(controller.dispose);
+      controller.active = const ConnectionProfile(
+        id: 'a',
+        name: 'Fixture',
+        endpoint: 'https://fixture.invalid',
+      );
+      controller.inventory = Inventory.fromResources([
+        {'type': 'node', 'node': 'pve1', 'status': 'offline'},
+      ]);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (context, _) =>
+                Scaffold(body: IncidentCenterTab(controller: controller)),
+          ),
+        ),
+      );
+      final open = find.byKey(const Key('incident-bulk-acknowledge'));
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      final confirm = find.byKey(const Key('incident-bulk-confirm'));
+      expect(confirm, findsOneWidget);
+      controller.setForeground(false);
+      controller.setForeground(true);
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(controller.currentIncidentTriage.single.isAcknowledged, isFalse);
+      expect(find.textContaining('No signals changed'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+
   testWidgets('320dp mobile inbox supports 200% text and readable severity', (
     tester,
   ) async {

@@ -60,6 +60,22 @@ void main() {
     expect(ledger.earlier, isEmpty);
   });
 
+  test('recurring signal is a different occurrence even at the same time', () {
+    final ledger = IncidentTriageLedger();
+    final now = DateTime.utc(2026, 11, 11);
+    final incident = signal('node:pve1');
+    ledger.observe([incident], now: now);
+    final old = ledger.current.single;
+    ledger.observe([incident], now: now);
+    expect(ledger.isCurrentOccurrence(old), isTrue);
+    ledger.observe([], complete: true, now: now);
+    expect(ledger.isCurrentOccurrence(old), isFalse);
+    ledger.observe([incident], now: now);
+    expect(ledger.current.single.firstSeen, old.firstSeen);
+    expect(ledger.isCurrentOccurrence(old), isFalse);
+    expect(ledger.isCurrentOccurrence(ledger.current.single), isTrue);
+  });
+
   test('task departures are not described as successfully recovered', () {
     final ledger = IncidentTriageLedger();
     ledger.observe([signal('task:1', source: CockpitIncidentSource.task)]);

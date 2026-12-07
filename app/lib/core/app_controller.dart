@@ -59,6 +59,14 @@ typedef ForegroundReadSession = ({
 typedef ClusterObservationSession = ForegroundReadSession;
 typedef ConnectionAuditSession = ForegroundReadSession;
 
+typedef IncidentReviewSession = ({
+  String profileId,
+  int generation,
+  int foregroundEpoch,
+  int networkEpoch,
+  int authEpoch,
+});
+
 typedef _InventoryObservation = ({
   int generation,
   int revision,
@@ -352,21 +360,37 @@ class AppController extends ChangeNotifier {
   List<IncidentTriageRecord> get earlierIncidentTriage =>
       _incidentTriage.earlier;
 
+  IncidentReviewSession? get incidentReviewSession {
+    final profile = active;
+    if (_disposed || !_foreground || profile == null) return null;
+    return (
+      profileId: profile.id,
+      generation: _generation,
+      foregroundEpoch: _foregroundEpoch,
+      networkEpoch: _networkEpoch,
+      authEpoch: _offlineAuthEpoch,
+    );
+  }
+
   /// Acknowledgement is a session-local annotation, never remediation.
   bool setIncidentAcknowledged(
-    String key,
+    IncidentTriageRecord selected,
     bool acknowledged, {
-    required String expectedProfileId,
-    required int expectedGeneration,
+    required IncidentReviewSession expectedSession,
   }) {
-    if (_disposed ||
-        active?.id != expectedProfileId ||
-        expectedGeneration != _generation ||
-        !incidents.any((incident) => incident.key == key)) {
+    if (incidentReviewSession != expectedSession) return false;
+    final visible = currentIncidentTriage.any(
+      (record) =>
+          record.incident.key == selected.incident.key &&
+          record.isAcknowledged == selected.isAcknowledged,
+    );
+    if (!visible || !_incidentTriage.isCurrentOccurrence(selected)) {
       return false;
     }
-    _incidentTriage.observe(incidents);
-    final changed = _incidentTriage.setAcknowledged(key, acknowledged);
+    final changed = _incidentTriage.setAcknowledged(
+      selected.incident.key,
+      acknowledged,
+    );
     if (changed) {
       _captureIncidentHistory(complete: false);
       _notify();
@@ -374,23 +398,23 @@ class AppController extends ChangeNotifier {
     return changed;
   }
 
-  /// The rendering profile/generation and current incident keys are checked
-  /// again after any UI confirmation; no server health is changed.
+  /// Recheck the session and selected occurrences after UI confirmation.
   int acknowledgeIncidents(
-    Iterable<String> keys, {
-    required String expectedProfileId,
-    required int expectedGeneration,
+    Iterable<IncidentTriageRecord> selected, {
+    required IncidentReviewSession expectedSession,
   }) {
-    if (_disposed ||
-        active?.id != expectedProfileId ||
-        expectedGeneration != _generation) {
-      return 0;
-    }
-    final observed = incidents;
-    _incidentTriage.observe(observed);
-    final visible = observed.map((incident) => incident.key).toSet();
+    if (incidentReviewSession != expectedSession) return 0;
+    final visible = currentIncidentTriage
+        .map((record) => record.incident.key)
+        .toSet();
     final changed = _incidentTriage.acknowledgeCurrentKeys(
-      keys.toSet().where(visible.contains),
+      selected
+          .where(
+            (record) =>
+                visible.contains(record.incident.key) &&
+                _incidentTriage.isCurrentOccurrence(record),
+          )
+          .map((record) => record.incident.key),
     );
     if (changed > 0) {
       _captureIncidentHistory(complete: false);

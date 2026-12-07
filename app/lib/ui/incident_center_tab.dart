@@ -167,15 +167,15 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
 
   Future<void> _acknowledgeVisible(
     List<IncidentTriageRecord> records,
-    String? profileId,
-    int generation,
+    IncidentReviewSession session,
   ) async {
-    if (profileId == null || records.isEmpty) return;
-    final keys = records.map((record) => record.incident.key).toList();
+    if (widget.controller.incidentReviewSession != session || records.isEmpty) {
+      return;
+    }
     final approved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('Acknowledge ${keys.length} shown signals?'),
+        title: Text('Acknowledge ${records.length} shown signals?'),
         content: const Text(
           'Only the currently filtered signals will be marked reviewed '
           'in this connection session. This does not dismiss alerts, '
@@ -196,17 +196,19 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     );
     if (!mounted || approved != true) return;
     final changed = widget.controller.acknowledgeIncidents(
-      keys,
-      expectedProfileId: profileId,
-      expectedGeneration: generation,
+      records,
+      expectedSession: session,
     );
-    if (changed > 0 && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Acknowledged $changed signals for this session'),
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          changed > 0
+              ? 'Acknowledged $changed signals for this session'
+              : 'No signals changed. Review the current list to try again.',
         ),
-      );
-    }
+      ),
+    );
   }
 
   void _openIncident(
@@ -318,6 +320,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     final renderingProfileId = controller.active?.id;
     final renderingGeneration = controller.connectionGeneration;
     final renderingTaskSession = controller.taskInspectionSession;
+    final renderingReviewSession = controller.incidentReviewSession;
     final incidents = controller.incidents;
     final incidentNodeContexts = buildCurrentIncidentNodeContexts(incidents);
     final current = controller.currentIncidentTriage;
@@ -645,17 +648,14 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             ),
           if (view == _IncidentTriageView.needsReview &&
               selected.isNotEmpty &&
-              controller.active != null) ...[
+              renderingReviewSession != null) ...[
             const SizedBox(height: 14),
             Align(
               alignment: Alignment.centerLeft,
               child: FilledButton.tonalIcon(
                 key: const Key('incident-bulk-acknowledge'),
-                onPressed: () => _acknowledgeVisible(
-                  selected,
-                  renderingProfileId,
-                  renderingGeneration,
-                ),
+                onPressed: () =>
+                    _acknowledgeVisible(selected, renderingReviewSession),
                 icon: const Icon(Icons.done_all_rounded),
                 label: Text('Acknowledge shown (${selected.length})'),
               ),
@@ -765,15 +765,13 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                     generation: renderingGeneration,
                     taskSession: renderingTaskSession,
                   ),
-                  onAcknowledge: () {
-                    if (renderingProfileId == null) return;
-                    controller.setIncidentAcknowledged(
-                      record.incident.key,
-                      !record.isAcknowledged,
-                      expectedProfileId: renderingProfileId,
-                      expectedGeneration: renderingGeneration,
-                    );
-                  },
+                  onAcknowledge: renderingReviewSession == null
+                      ? null
+                      : () => controller.setIncidentAcknowledged(
+                          record,
+                          !record.isAcknowledged,
+                          expectedSession: renderingReviewSession,
+                        ),
                 )
               else
                 _EarlierIncidentCard(record: record),
@@ -975,7 +973,7 @@ class _IncidentCard extends StatelessWidget {
 
   final CockpitIncident incident;
   final VoidCallback onTap;
-  final VoidCallback onAcknowledge;
+  final VoidCallback? onAcknowledge;
   final bool acknowledged;
   final IncidentNodeContext? nodeContext;
 

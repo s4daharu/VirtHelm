@@ -3,73 +3,164 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
+import 'package:virthelm/core/pve_api.dart';
 
-class _EmptyVault implements CredentialVault {
+const _profile = ConnectionProfile(
+  id: 'one',
+  name: 'Fixture',
+  endpoint: 'https://fixture.invalid',
+);
+const _credentials = ApiCredentials(
+  tokenId: 'fixture@pve!offline',
+  secret: 'not-a-real-token',
+);
+
+class _Vault implements CredentialVault {
   @override
   Future<void> store(String id, ApiCredentials credentials) async {}
 
   @override
-  Future<ApiCredentials?> retrieve(String id) async => null;
+  Future<ApiCredentials?> retrieve(String id) async => _credentials;
 
   @override
   Future<void> remove(String id) async {}
 }
 
+class _Gateway implements PveGateway {
+  bool firstOffline = true;
+
+  @override
+  Future<String> version() async => '9.2.0';
+
+  @override
+  Future<Inventory> inventory() async => Inventory.fromResources([
+    {
+      'type': 'node',
+      'node': 'pve1',
+      'status': firstOffline ? 'offline' : 'online',
+    },
+    {'type': 'node', 'node': 'pve2', 'status': 'offline'},
+  ]);
+
+  @override
+  Future<ReadCollection<StoragePool>> storageOverview(
+    List<String> nodes,
+  ) async => ReadCollection(values: const []);
+
+  @override
+  Future<ReadCollection<RecentServerTask>> recentTasks(
+    List<String> nodes,
+  ) async => ReadCollection(values: const []);
+
+  @override
+  void close() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<(AppController, _Gateway)> _open() async {
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
+  final repo = ProfileRepository(prefs, _Vault());
+  await repo.save(_profile, _credentials);
+  await repo.setActive(_profile.id);
+  final gateway = _Gateway();
+  final controller = AppController(
+    repository: repo,
+    gatewayFactory: (_, _) => gateway,
+  );
+  addTearDown(controller.dispose);
+  await controller.initialize();
+  expect(controller.incidents, hasLength(2));
+  return (controller, gateway);
+}
+
 void main() {
-  test('batch review checks generation, profile and active keys', () async {
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final controller = AppController(
-      repository: ProfileRepository(prefs, _EmptyVault()),
-    );
-    addTearDown(controller.dispose);
-    controller.active = const ConnectionProfile(
-      id: 'one',
-      name: 'One',
-      endpoint: 'https://one.invalid',
-    );
-    controller.inventory = Inventory.fromResources([
-      {'type': 'node', 'node': 'pve1', 'status': 'offline'},
-      {'type': 'node', 'node': 'pve2', 'status': 'offline'},
-    ]);
-    final generation = controller.connectionGeneration;
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('batch review accepts only continuous selected occurrences', () async {
+    final (controller, gateway) = await _open();
+    final review = controller.incidentReviewSession!;
+    final shown = controller.currentIncidentTriage;
+    final oldFirst = shown.singleWhere((r) => r.incident.key == 'node:pve1');
+    gateway.firstOffline = false;
+    await controller.refresh();
     expect(
-      controller.acknowledgeIncidents(
-        ['node:pve1', 'node:pve1', 'missing'],
-        expectedProfileId: 'one',
-        expectedGeneration: generation,
+      controller.earlierIncidentTriage.map((r) => r.incident.key),
+      contains('node:pve1'),
+    );
+    gateway.firstOffline = true;
+    await controller.refresh();
+    expect(controller.incidentReviewSession, review);
+    expect(controller.incidents, hasLength(2));
+
+    expect(
+      controller.setIncidentAcknowledged(
+        oldFirst,
+        true,
+        expectedSession: review,
       ),
+      isFalse,
+    );
+    expect(
+      controller.acknowledgeIncidents([
+        ...shown,
+        ...shown,
+      ], expectedSession: review),
       1,
     );
-    expect(controller.incidents, hasLength(2));
     expect(
-      controller.currentIncidentTriage.where((record) => record.isAcknowledged),
-      hasLength(1),
+      controller.currentIncidentTriage
+          .where((r) => r.isAcknowledged)
+          .map((r) => r.incident.key),
+      ['node:pve2'],
+    );
+
+    final current = controller.currentIncidentTriage.singleWhere(
+      (r) => r.incident.key == 'node:pve1',
     );
     expect(
-      controller.acknowledgeIncidents(
-        ['node:pve2'],
-        expectedProfileId: 'one',
-        expectedGeneration: generation + 1,
+      controller.setIncidentAcknowledged(
+        current,
+        true,
+        expectedSession: review,
       ),
-      0,
+      isTrue,
     );
+    expect(
+      controller.setIncidentAcknowledged(
+        current,
+        false,
+        expectedSession: review,
+      ),
+      isFalse,
+    );
+    expect(
+      controller.currentIncidentTriage.every((r) => r.isAcknowledged),
+      isTrue,
+    );
+  });
+
+  test('review expires when the app backgrounds or changes profile', () async {
+    final (controller, _) = await _open();
+    final review = controller.incidentReviewSession!;
+    final shown = controller.currentIncidentTriage;
+    controller.setForeground(false);
+    expect(controller.acknowledgeIncidents(shown, expectedSession: review), 0);
+    controller.setForeground(true);
+    expect(controller.acknowledgeIncidents(shown, expectedSession: review), 0);
+
+    final resumed = controller.incidentReviewSession!;
     controller.active = const ConnectionProfile(
-      id: 'two',
-      name: 'Two',
-      endpoint: 'https://two.invalid',
+      id: 'another',
+      name: 'Other',
+      endpoint: 'https://other.invalid',
     );
+    expect(controller.acknowledgeIncidents(shown, expectedSession: resumed), 0);
     expect(
-      controller.acknowledgeIncidents(
-        ['node:pve2'],
-        expectedProfileId: 'one',
-        expectedGeneration: generation,
-      ),
-      0,
-    );
-    expect(
-      controller.currentIncidentTriage.where((record) => record.isAcknowledged),
-      hasLength(1),
+      controller.currentIncidentTriage.any((r) => r.isAcknowledged),
+      isFalse,
     );
   });
 }

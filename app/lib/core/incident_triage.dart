@@ -8,6 +8,7 @@ class IncidentTriageRecord {
     required this.lastSeen,
     this.acknowledgedAt,
     this.noLongerObservedAt,
+    this.occurrenceToken,
   });
 
   final CockpitIncident incident;
@@ -15,6 +16,7 @@ class IncidentTriageRecord {
   final DateTime lastSeen;
   final DateTime? acknowledgedAt;
   final DateTime? noLongerObservedAt;
+  final Object? occurrenceToken;
 
   bool get isAcknowledged => acknowledgedAt != null;
   bool get isCurrent => noLongerObservedAt == null;
@@ -66,12 +68,14 @@ class IncidentTriageLedger {
         _records[incident.key] = IncidentTriageRecord(
           incident: incident,
           firstSeen: time,
+          occurrenceToken: Object(),
           lastSeen: time,
         );
       } else {
         _records[incident.key] = IncidentTriageRecord(
           incident: incident,
           firstSeen: previous.firstSeen,
+          occurrenceToken: previous.occurrenceToken,
           lastSeen: time,
           acknowledgedAt: previous.acknowledgedAt,
         );
@@ -85,6 +89,7 @@ class IncidentTriageLedger {
         _records[key] = IncidentTriageRecord(
           incident: previous.incident,
           firstSeen: previous.firstSeen,
+          occurrenceToken: previous.occurrenceToken,
           lastSeen: previous.lastSeen,
           acknowledgedAt: previous.acknowledgedAt,
           noLongerObservedAt: time,
@@ -98,6 +103,15 @@ class IncidentTriageLedger {
     for (final record in old.skip(maxEarlierSignals)) {
       _records.remove(record.incident.key);
     }
+  }
+
+  /// Distinguishes a later recurrence, even if the wall clock did not move.
+  bool isCurrentOccurrence(IncidentTriageRecord selected) {
+    final current = _records[selected.incident.key];
+    return selected.isCurrent &&
+        selected.occurrenceToken != null &&
+        current?.isCurrent == true &&
+        identical(current?.occurrenceToken, selected.occurrenceToken);
   }
 
   /// Review only the explicitly selected, still-current session observations.
@@ -116,6 +130,7 @@ class IncidentTriageLedger {
     _records[key] = IncidentTriageRecord(
       incident: previous.incident,
       firstSeen: previous.firstSeen,
+      occurrenceToken: previous.occurrenceToken,
       lastSeen: previous.lastSeen,
       acknowledgedAt: value ? (now ?? DateTime.now()).toUtc() : null,
     );
