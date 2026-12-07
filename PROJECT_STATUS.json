@@ -181,6 +181,7 @@
     "snapshot_wire_acceptance": "docs/291-validation-snapshot-wire-acceptance.md",
     "incident_review_occurrence": "docs/292-fix-incident-review-occurrence.md",
     "incident_notification_focus_scope": "docs/293-fix-incident-notification-focus-scope.md",
+    "private_acceptance_record_checker": "docs/294-validation-private-acceptance-record.md",
     "history_foreground_scope": "docs/283-fix-history-foreground-scope.md",
     "storage_history_current_overview": "docs/277-fix-storage-history-current-overview.md",
     "release_native_elf_header_validation": "scripts/apk_component_inventory.py checks the class and machine of native libraries in each signed APK split, without claiming loader or device acceptance.",

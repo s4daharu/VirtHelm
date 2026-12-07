@@ -92,3 +92,7 @@ for that device or lab, not merely a CI link. A fail should include the
 reproduction and whether it blocks the advertised capability. Retest
 affected cases on the final candidate and record the exact new artifact
 instead of carrying forward a pass automatically.
+
+For automated completeness checks on a private copy, use the
+[offline record checker](294-validation-private-acceptance-record.md).
+It does not submit records or certify their observations.

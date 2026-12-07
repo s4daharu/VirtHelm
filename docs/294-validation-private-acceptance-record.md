@@ -1,0 +1,46 @@
+# Check a private acceptance record for an exact prerelease
+
+The offline checker summarizes the [acceptance handoff](278-release-acceptance-handoff.md):
+five physical Android cases and five read-only cases on **each** designated
+PVE series (8.4 and 9.2). A case on one series never fills the other.
+Absent cases remain NOT_RUN. Ambiguous, duplicate or wrong-candidate rows
+are rejected rather than counted as passes.
+
+Run [the signed APK verifier](224-validation-signed-apk-verifier.md) against each
+split used and save its schema-2 JSON output privately. Then run:
+
+```sh
+python3 scripts/check_acceptance_record.py \
+  --commit "$EXACT_SHA" --tag "$EXACT_TAG" \
+  --apk-proof arm64-proof.json --record private-acceptance.json
+```
+
+Repeat `--apk-proof` to include the other split when needed. Verify the exact
+tag-to-commit association separately. The checker inspects supplied proof
+metadata, not the APK, tag, or signature itself.
+
+Use a JSON object with `schema_version: 1`, `app_commit`, `release_tag`,
+and a `results` array. Each result has:
+
+- `track`: `android`, `pve-8.4`, or `pve-9.2`.
+- `case_id`: AND-H01 through AND-H05 for Android, or PVE-H01 through PVE-H05
+  for either PVE series.
+- `status`: NOT_RUN, BLOCKED, INCONCLUSIVE, FAIL or PASS. Supply a private
+  `reason` for BLOCKED or INCONCLUSIVE.
+- For PASS or FAIL: exact `abi`, `apk_sha256` and numeric `version_code`
+  from the relevant proof; `date_utc` (YYYY-MM-DD), `reviewer`, `observed`,
+  and an opaque `evidence_id` for the supporting private record.
+- For an Android PASS or FAIL: `physical_android: true`, `device_model`, and
+  `android_version`. For a PVE PASS or FAIL: `disposable_lab: true`,
+  `pve_build` (for example 8.4.2), and sanitized `topology_and_acl`.
+
+The output only includes the public candidate identity, statuses and counts;
+it does not echo reviewer, observations or evidence IDs. Keep private
+inputs out of the repo. Exit 1 indicates invalid input; exit 2 with
+`--require-all-reported-pass` indicates at least one case not reported as
+PASS. Otherwise the record is structurally valid.
+
+This does not confirm that the reported tests took place, that the lab or
+hardware is suitable, or that permissions, performance, live writes or
+independent security review passed. `release_approval` is always false.
+No records or passing observations are supplied by this change.
