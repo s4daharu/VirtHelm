@@ -15,3 +15,12 @@ These checks reuse the existing read-only restore plan; no authorization,
 mutation or recovery guarantee is added. Synthetic tests exercise 403
 on each permission path, a later 401 and a conflicting source VMID.
 Live restricted-ACL and physical Android checks remain open.
+
+## Incomplete reports (0.1.241)
+
+An HTTP success is not enough to conclude a privilege is absent. The
+requested path must be present and the reported list must be complete to
+say the token does not report a privilege. A malformed or capped list
+without the privilege remains unknown. An explicit valid grant on the
+exact path remains positive evidence even if unrelated entries were
+unreadable. These are read-only reports, not restore authorization.

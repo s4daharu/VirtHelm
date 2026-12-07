@@ -8077,6 +8077,66 @@ void main() {
     });
   }
 
+  test('restore preflight distinguishes missing VMID ACL evidence', () async {
+    final (controller, gateway) = await _auditController();
+    final cases = <(GuestPermissionSnapshot, String)>[
+      (
+        const GuestPermissionSnapshot(
+          // A grant outside the exact requested path cannot confirm a target.
+          privileges: {'VM.Allocate'},
+          exactPathReported: false,
+        ),
+        'No exact permission report',
+      ),
+      (
+        const GuestPermissionSnapshot(privileges: {}, truncated: true),
+        'Permission report incomplete',
+      ),
+      (
+        const GuestPermissionSnapshot(privileges: {}, malformedPrivileges: 1),
+        'Permission report incomplete',
+      ),
+      (
+        const GuestPermissionSnapshot(privileges: {}),
+        'The active token does not report VM.Allocate',
+      ),
+    ];
+    for (final (report, message) in cases) {
+      gateway.clonePermissionResults[901] = report;
+      final result = (await _auditRestorePlan(controller, gateway))!;
+      expect(result.status, GuestRestorePlanStatus.blocked);
+      expect(result.blockers.single, contains(message));
+      expect(result.vmAllocateAvailable, isFalse);
+      expect(result.datastoreAllocateSpaceAvailable, isTrue);
+    }
+    expect(controller.tasks, isEmpty);
+  });
+
+  test(
+    'restore preflight distinguishes incomplete storage ACL evidence',
+    () async {
+      final (controller, gateway) = await _auditController();
+      gateway.pathPermissionResults['/storage/local-lvm'] =
+          const GuestPermissionSnapshot(privileges: {}, truncated: true);
+
+      final blocked = (await _auditRestorePlan(controller, gateway))!;
+      expect(blocked.preflightComplete, isFalse);
+      expect(blocked.vmAllocateAvailable, isTrue);
+      expect(blocked.datastoreAllocateSpaceAvailable, isFalse);
+      expect(blocked.blockers.single, contains('Permission report incomplete'));
+
+      gateway.pathPermissionResults['/storage/local-lvm'] =
+          const GuestPermissionSnapshot(
+            privileges: {'Datastore.AllocateSpace'},
+            malformedPrivileges: 1,
+          );
+      final reported = (await _auditRestorePlan(controller, gateway))!;
+      expect(reported.preflightComplete, isTrue);
+      expect(reported.datastoreAllocateSpaceAvailable, isTrue);
+      expect(controller.tasks, isEmpty);
+    },
+  );
+
   test('restore preflight revokes access on a later ACL 401', () async {
     final (controller, gateway) = await _auditController();
     gateway.vmidPermissionFailure = const PveFailure('Denied', status: 403);

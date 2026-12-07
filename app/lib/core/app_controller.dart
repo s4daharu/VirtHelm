@@ -1635,10 +1635,34 @@ class AppController extends ChangeNotifier {
       vmidVerificationError =
           'Target VMID has a pending or uncertain operation in this session.';
     }
-    final vmAllocateAvailable =
-        vmPermissions.snapshot?.has('VM.Allocate') ?? false;
-    final datastoreAllocateSpaceAvailable =
-        storagePermissions.snapshot?.has('Datastore.AllocateSpace') ?? false;
+    String? permissionBlocker(
+      GuestPermissionSnapshot? snapshot,
+      String privilege,
+      String target,
+    ) {
+      if (snapshot == null) {
+        return 'Permission check denied for $target; $privilege could not be confirmed.';
+      }
+      if (!snapshot.exactPathReported) {
+        return 'No exact permission report for $target; $privilege could not be confirmed.';
+      }
+      if (snapshot.has(privilege)) return null;
+      if (snapshot.truncated || snapshot.malformedPrivileges != 0) {
+        return 'Permission report incomplete for $target; $privilege could not be confirmed.';
+      }
+      return 'The active token does not report $privilege on $target.';
+    }
+
+    final vmPermissionBlocker = permissionBlocker(
+      vmPermissions.snapshot,
+      'VM.Allocate',
+      'target VMID ${normalized.targetVmid}',
+    );
+    final storagePermissionBlocker = permissionBlocker(
+      storagePermissions.snapshot,
+      'Datastore.AllocateSpace',
+      'target storage "${normalized.targetStorage}"',
+    );
 
     final blockers = <String>[];
     if (!sourceArchiveVisible) {
@@ -1672,19 +1696,9 @@ class AppController extends ChangeNotifier {
         'Target storage "${normalized.targetStorage}" is not uniquely active with $requiredTargetContent content.',
       );
     }
-    if (!vmAllocateAvailable) {
-      blockers.add(
-        vmPermissions.snapshot == null
-            ? 'Permission check denied for target VMID ${normalized.targetVmid}; VM.Allocate could not be confirmed.'
-            : 'The active token does not report VM.Allocate on target VMID ${normalized.targetVmid}.',
-      );
-    }
-    if (!datastoreAllocateSpaceAvailable) {
-      blockers.add(
-        storagePermissions.snapshot == null
-            ? 'Permission check denied for target storage "${normalized.targetStorage}"; Datastore.AllocateSpace could not be confirmed.'
-            : 'The active token does not report Datastore.AllocateSpace on target storage "${normalized.targetStorage}".',
-      );
+    if (vmPermissionBlocker != null) blockers.add(vmPermissionBlocker);
+    if (storagePermissionBlocker != null) {
+      blockers.add(storagePermissionBlocker);
     }
 
     return GuestRestorePlanPreflight(
@@ -1700,8 +1714,8 @@ class AppController extends ChangeNotifier {
       targetNodeOnline: targetNodeOnline,
       targetVmidAvailable: targetVmidAvailable,
       targetStorageUsable: targetStorageUsable,
-      vmAllocateAvailable: vmAllocateAvailable,
-      datastoreAllocateSpaceAvailable: datastoreAllocateSpaceAvailable,
+      vmAllocateAvailable: vmPermissionBlocker == null,
+      datastoreAllocateSpaceAvailable: storagePermissionBlocker == null,
       storageReadComplete: storageRead.complete,
       targetStorageAvailableBytes: targetStorage?.available,
       blockers: List<String>.unmodifiable(blockers),
