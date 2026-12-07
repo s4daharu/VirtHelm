@@ -46,6 +46,7 @@ class ShellPage extends StatefulWidget {
 class _ShellPageState extends State<ShellPage> {
   late int selectedIndex;
   String? _incidentNavigationTargetHash;
+  IncidentReviewSession? _incidentNavigationSession;
   int _incidentNavigationEpoch = 0;
 
   @override
@@ -54,6 +55,9 @@ class _ShellPageState extends State<ShellPage> {
     final request = widget.controller.takeIncidentCenterNavigationRequest();
     selectedIndex = request == null ? 0 : 3;
     _incidentNavigationTargetHash = request?.targetHash;
+    if (_incidentNavigationTargetHash != null) {
+      _incidentNavigationSession = widget.controller.incidentReviewSession;
+    }
     if (request != null) _incidentNavigationEpoch = 1;
     widget.controller.addListener(_handleControllerNavigation);
   }
@@ -74,6 +78,9 @@ class _ShellPageState extends State<ShellPage> {
     setState(() {
       selectedIndex = 3;
       _incidentNavigationTargetHash = request.targetHash;
+      _incidentNavigationSession = request.targetHash != null
+          ? widget.controller.incidentReviewSession
+          : null;
       _incidentNavigationEpoch++;
     });
   }
@@ -259,7 +266,12 @@ class _ShellPageState extends State<ShellPage> {
                     '$_incidentNavigationEpoch',
                   ),
                   controller: controller,
-                  notificationTargetHash: _incidentNavigationTargetHash,
+                  notificationTargetHash:
+                      _incidentNavigationSession != null &&
+                          _incidentNavigationSession ==
+                              controller.incidentReviewSession
+                      ? _incidentNavigationTargetHash
+                      : null,
                 ),
                 SettingsTab(
                   controller: controller,

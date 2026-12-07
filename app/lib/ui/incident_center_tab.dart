@@ -42,7 +42,8 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
   _IncidentTriageView view = _IncidentTriageView.needsReview;
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
-  String? _focusedIncidentKey;
+  IncidentNotificationFocus? _notificationFocus;
+  int _focusAttempt = 0;
 
   @override
   void initState() {
@@ -57,23 +58,36 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
   void didUpdateWidget(covariant IncidentCenterTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     final targetHash = widget.notificationTargetHash;
-    if (targetHash != null && targetHash != oldWidget.notificationTargetHash) {
-      unawaited(_resolveNotificationTarget(targetHash));
+    if (targetHash != oldWidget.notificationTargetHash ||
+        widget.controller != oldWidget.controller) {
+      if (_notificationFocus != null) view = _IncidentTriageView.needsReview;
+      _cancelNotificationFocus();
+      if (targetHash != null) {
+        unawaited(_resolveNotificationTarget(targetHash));
+      }
     }
   }
 
+  void _cancelNotificationFocus() {
+    _focusAttempt++;
+    _notificationFocus = null;
+  }
+
   Future<void> _resolveNotificationTarget(String targetHash) async {
-    final matched = await widget.controller.resolveIncidentNavigationTarget(
-      targetHash,
-    );
+    final attempt = ++_focusAttempt;
+    final controller = widget.controller;
+    final match = await controller.resolveIncidentNavigationTarget(targetHash);
     if (!mounted ||
-        widget.notificationTargetHash != targetHash ||
-        matched == null) {
+        _focusAttempt != attempt ||
+        widget.controller != controller ||
+        match == null ||
+        controller.incidentReviewSession != match.session) {
       return;
     }
-    final records = widget.controller.currentIncidentTriage
-        .where((record) => record.incident.key == matched && record.isCurrent)
-        .toList(growable: false);
+    final records = controller.currentIncidentTriage.where(
+      (record) =>
+          identical(record.occurrenceToken, match.occurrence.occurrenceToken),
+    );
     if (records.length != 1) return;
     _searchController.clear();
     setState(() {
@@ -83,7 +97,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
       view = records.single.isAcknowledged
           ? _IncidentTriageView.acknowledged
           : _IncidentTriageView.needsReview;
-      _focusedIncidentKey = matched;
+      _notificationFocus = match;
     });
   }
 
@@ -93,8 +107,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     super.dispose();
   }
 
-  bool get _hasActiveFilters =>
-      _focusedIncidentKey != null ||
+  bool get _hasManualFilters =>
       filter != _IncidentFilter.all ||
       source != _IncidentSourceFilter.all ||
       _query.trim().isNotEmpty;
@@ -103,7 +116,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     _searchController.clear();
     setState(() {
       _query = '';
-      _focusedIncidentKey = null;
+      _cancelNotificationFocus();
       filter = _IncidentFilter.all;
       source = _IncidentSourceFilter.all;
     });
@@ -113,12 +126,11 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     if (selection == view) return;
     setState(() {
       view = selection;
-      _focusedIncidentKey = null;
+      _cancelNotificationFocus();
     });
   }
 
-  bool _matches(CockpitIncident incident) {
-    final focused = _focusedIncidentKey;
+  bool _matches(CockpitIncident incident, [String? focused]) {
     if (focused != null && incident.key != focused) return false;
     if (filter == _IncidentFilter.critical &&
         incident.severity != CockpitIncidentSeverity.critical) {
@@ -154,10 +166,12 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     return text.contains(query);
   }
 
-  List<IncidentTriageRecord> _visible(List<IncidentTriageRecord> records) =>
-      records
-          .where((record) => _matches(record.incident))
-          .toList(growable: false);
+  List<IncidentTriageRecord> _visible(
+    List<IncidentTriageRecord> records,
+    String? focus,
+  ) => records
+      .where((record) => _matches(record.incident, focus))
+      .toList(growable: false);
 
   List<IncidentHistoryEntry> _visibleHistory(
     List<IncidentHistoryEntry> entries,
@@ -324,6 +338,23 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     final incidents = controller.incidents;
     final incidentNodeContexts = buildCurrentIncidentNodeContexts(incidents);
     final current = controller.currentIncidentTriage;
+    final focus = _notificationFocus;
+    final focusedIncidentKey =
+        focus != null &&
+            renderingReviewSession == focus.session &&
+            current.any(
+              (record) => identical(
+                record.occurrenceToken,
+                focus.occurrence.occurrenceToken,
+              ),
+            )
+        ? focus.occurrence.incident.key
+        : null;
+    if (focus != null && focusedIncidentKey == null) {
+      _notificationFocus = null;
+      view = _IncidentTriageView.needsReview;
+    }
+    final hasActiveFilters = focusedIncidentKey != null || _hasManualFilters;
     final earlier = controller.earlierIncidentTriage;
     final needsReview = current
         .where((record) => !record.isAcknowledged)
@@ -339,7 +370,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             _IncidentTriageView.acknowledged => acknowledged,
             _IncidentTriageView.earlier => earlier,
             _IncidentTriageView.history => const <IncidentTriageRecord>[],
-          });
+          }, focusedIncidentKey);
     final selectedHistory = view == _IncidentTriageView.history
         ? _visibleHistory(history)
         : const <IncidentHistoryEntry>[];
@@ -446,7 +477,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             'Local review only; not continuous monitoring.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
-          if (_focusedIncidentKey != null) ...[
+          if (focusedIncidentKey != null) ...[
             const SizedBox(height: 12),
             MessageCard(
               key: const Key('notification-target-focus'),
@@ -523,7 +554,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             key: const Key('incident-search'),
             controller: _searchController,
             onChanged: (value) => setState(() {
-              _focusedIncidentKey = null;
+              _cancelNotificationFocus();
               _query = value;
             }),
             textInputAction: TextInputAction.search,
@@ -636,7 +667,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                   '${view == _IncidentTriageView.history ? selectedHistory.length : selected.length} SHOWN',
             ),
           ],
-          if (_hasActiveFilters && hasSelected && _focusedIncidentKey == null)
+          if (hasActiveFilters && hasSelected && focusedIncidentKey == null)
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
@@ -668,17 +699,17 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
               title: 'No active connection',
               body: 'Open a connection to evaluate foreground incidents.',
             )
-          else if (!hasSelected && _hasActiveFilters)
+          else if (!hasSelected && hasActiveFilters)
             EmptyState(
               icon: Icons.filter_alt_off_outlined,
-              title: _focusedIncidentKey == null
+              title: focusedIncidentKey == null
                   ? 'No matching signals'
                   : 'Notification signal is not in this view',
-              body: _focusedIncidentKey == null
+              body: focusedIncidentKey == null
                   ? 'Try a different search, severity or source. '
                         'The unfiltered incident count has not changed.'
                   : 'Choose Show all to return to the full list.',
-              action: _focusedIncidentKey != null
+              action: focusedIncidentKey != null
                   ? null
                   : TextButton(
                       key: const Key('incident-reset-filters'),

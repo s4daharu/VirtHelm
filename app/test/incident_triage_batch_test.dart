@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/models.dart';
+import 'package:virthelm/core/notification_navigation.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
 
@@ -59,7 +62,23 @@ class _Gateway implements PveGateway {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<(AppController, _Gateway)> _open() async {
+class _DelayedResolver implements IncidentNavigationTargetResolver {
+  final response = Completer<String?>();
+
+  @override
+  Future<String?> resolveIncidentTarget({
+    required String profileId,
+    required String targetHash,
+    required Iterable<IncidentNavigationCandidate> candidates,
+  }) {
+    expect(candidates.map((candidate) => candidate.key), contains('node:pve1'));
+    return response.future;
+  }
+}
+
+Future<(AppController, _Gateway)> _open({
+  IncidentNavigationTargetResolver? resolver,
+}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final repo = ProfileRepository(prefs, _Vault());
@@ -69,6 +88,7 @@ Future<(AppController, _Gateway)> _open() async {
   final controller = AppController(
     repository: repo,
     gatewayFactory: (_, _) => gateway,
+    incidentNavigationTargetResolver: resolver,
   );
   addTearDown(controller.dispose);
   await controller.initialize();
@@ -141,6 +161,24 @@ void main() {
       isTrue,
     );
   });
+
+  test(
+    'pending notification cannot select a recurrent signal with the same key',
+    () async {
+      final resolver = _DelayedResolver();
+      final (controller, gateway) = await _open(resolver: resolver);
+      final pending = controller.resolveIncidentNavigationTarget(
+        'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+      );
+      gateway.firstOffline = false;
+      await controller.refresh();
+      gateway.firstOffline = true;
+      await controller.refresh();
+      expect(controller.incidents.map((x) => x.key), contains('node:pve1'));
+      resolver.response.complete('node:pve1');
+      expect(await pending, isNull);
+    },
+  );
 
   test('review expires when the app backgrounds or changes profile', () async {
     final (controller, _) = await _open();

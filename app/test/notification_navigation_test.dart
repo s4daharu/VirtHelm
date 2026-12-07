@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +23,7 @@ class _Vault implements CredentialVault {
 
 class _Resolver implements IncidentNavigationTargetResolver {
   String? result;
+  Future<String?>? pending;
   String? profileId;
   String? targetHash;
   List<IncidentNavigationCandidate> candidates = const [];
@@ -34,6 +37,7 @@ class _Resolver implements IncidentNavigationTargetResolver {
     this.profileId = profileId;
     this.targetHash = targetHash;
     this.candidates = candidates.toList(growable: false);
+    if (pending case final deferred?) return deferred;
     return result;
   }
 }
@@ -212,7 +216,9 @@ void main() {
           'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
 
       expect(
-        await controller.resolveIncidentNavigationTarget(targetHash),
+        (await controller.resolveIncidentNavigationTarget(
+          targetHash,
+        ))?.occurrence.incident.key,
         'node:pve-b',
       );
       expect(resolver.profileId, 'lab');
@@ -269,13 +275,113 @@ void main() {
           'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
 
       expect(
-        await controller.resolveIncidentNavigationTarget(targetHash),
+        (await controller.resolveIncidentNavigationTarget(
+          targetHash,
+        ))?.occurrence.incident.key,
         'task:$upid',
       );
       final candidate = resolver.candidates.single;
       expect(candidate.key, 'task:$upid');
       expect(candidate.source, 'task');
       expect(candidate.identity, upid);
+    },
+  );
+
+  test(
+    'delayed notification resolution expires across foreground sessions',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final gate = Completer<String?>();
+      final resolver = _Resolver()..pending = gate.future;
+      final controller = AppController(
+        repository: ProfileRepository(prefs, _Vault()),
+        incidentNavigationTargetResolver: resolver,
+      );
+      addTearDown(controller.dispose);
+      controller.active = const ConnectionProfile(
+        id: 'lab',
+        name: 'Fixture',
+        endpoint: 'https://fixture.invalid',
+      );
+      controller.inventory = Inventory.fromResources([
+        {'type': 'node', 'node': 'pve-a', 'status': 'offline'},
+      ]);
+      const hash =
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      final result = controller.resolveIncidentNavigationTarget(hash);
+      expect(resolver.candidates.single.key, 'node:pve-a');
+      controller.setForeground(false);
+      controller.setForeground(true);
+      gate.complete('node:pve-a');
+      expect(await result, isNull);
+      expect(controller.incidents.single.key, 'node:pve-a');
+      resolver.pending = null;
+      resolver.result = 'node:pve-a';
+      expect(
+        (await controller.resolveIncidentNavigationTarget(
+          hash,
+        ))?.occurrence.incident.key,
+        'node:pve-a',
+      );
+    },
+  );
+
+  testWidgets(
+    'applied notification focus expires and shows other current incidents',
+    (tester) async {
+      final controller = AppController(
+        repository: ProfileRepository(
+          await SharedPreferences.getInstance(),
+          _Vault(),
+        ),
+        incidentNavigationTargetResolver: _Resolver()..result = 'node:pve-b',
+      );
+      addTearDown(controller.dispose);
+      controller.active = const ConnectionProfile(
+        id: 'lab',
+        name: 'Fixture',
+        endpoint: 'https://fixture.invalid',
+      );
+      controller.inventory = Inventory.fromResources([
+        {'type': 'node', 'node': 'pve-a', 'status': 'offline'},
+        {'type': 'node', 'node': 'pve-b', 'status': 'offline'},
+      ]);
+      controller.requestIncidentCenter(
+        const IncidentNavigationRequest(
+          targetHash:
+              'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (context, _) => ShellPage(controller: controller),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final focus = find.byKey(const Key('notification-target-focus'));
+      expect(focus, findsOneWidget);
+
+      controller.setForeground(false);
+      controller.setForeground(true);
+      await tester.pumpAndSettle();
+      expect(focus, findsNothing);
+      final scroll = find
+          .descendant(
+            of: find.byKey(const Key('incident-inbox-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Node pve-a is offline'),
+        170,
+        scrollable: scroll,
+      );
+      expect(find.text('Node pve-a is offline'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
     },
   );
 

@@ -67,6 +67,11 @@ typedef IncidentReviewSession = ({
   int authEpoch,
 });
 
+typedef IncidentNotificationFocus = ({
+  IncidentReviewSession session,
+  IncidentTriageRecord occurrence,
+});
+
 typedef _InventoryObservation = ({
   int generation,
   int revision,
@@ -297,21 +302,27 @@ class AppController extends ChangeNotifier {
     return request;
   }
 
-  Future<String?> resolveIncidentNavigationTarget(String targetHash) async {
-    final profileId = active?.id;
-    if (_disposed || profileId == null) return null;
-    final generation = _generation;
-    final observed = incidents
-        .take(maxIncidentNavigationCandidates)
-        .toList(growable: false);
+  Future<IncidentNotificationFocus?> resolveIncidentNavigationTarget(
+    String targetHash,
+  ) async {
+    final session = incidentReviewSession;
+    if (session == null) return null;
+    final records = {
+      for (final record in currentIncidentTriage) record.incident.key: record,
+    };
     final candidates = <IncidentNavigationCandidate>[];
-    for (final incident in observed) {
+    final offered = <String, IncidentTriageRecord>{};
+    for (final incident in incidents.take(maxIncidentNavigationCandidates)) {
       final identity = switch (incident.source) {
         CockpitIncidentSource.node => incident.node,
         CockpitIncidentSource.task => incident.taskUpid,
         CockpitIncidentSource.rule => incident.ruleId,
       };
-      if (identity == null || identity.trim().isEmpty) continue;
+      final record = records[incident.key];
+      if (identity == null || identity.trim().isEmpty || record == null) {
+        continue;
+      }
+      offered[incident.key] = record;
       candidates.add(
         IncidentNavigationCandidate(
           key: incident.key,
@@ -323,19 +334,21 @@ class AppController extends ChangeNotifier {
     if (candidates.isEmpty) return null;
     final matched = await _incidentNavigationTargetResolver
         .resolveIncidentTarget(
-          profileId: profileId,
+          profileId: session.profileId,
           targetHash: targetHash,
           candidates: candidates,
         );
-    if (_disposed ||
-        active?.id != profileId ||
-        generation != _generation ||
-        matched == null) {
+    final record = offered[matched];
+    if (incidentReviewSession != session ||
+        record == null ||
+        !currentIncidentTriage.any(
+          (current) =>
+              current.incident.key == matched &&
+              _incidentTriage.isCurrentOccurrence(record),
+        )) {
       return null;
     }
-    return incidents.any((incident) => incident.key == matched)
-        ? matched
-        : null;
+    return (session: session, occurrence: record);
   }
 
   List<CockpitIncident> get incidents => buildCockpitIncidents(

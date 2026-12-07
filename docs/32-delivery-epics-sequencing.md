@@ -111,6 +111,7 @@ rejects unknown results and future completion times. [Conflicting task results](
 
 [Foreground alert wire acceptance](288-validation-foreground-alert-wire.md) verifies incomplete and recovered read evidence without a running PVE server.
 [Incident review confirmations](292-fix-incident-review-occurrence.md) apply only to a continuously observed signal in the same active review session.
+[Notification focus](293-fix-incident-notification-focus-scope.md) is discarded when its original active session or matched occurrence is replaced.
 [Foreground confirmation](233-fix-foreground-threshold-clock.md)
 restarts its pending window after a backward clock step, matching the
 scheduled rule behavior without changing alert delivery.
