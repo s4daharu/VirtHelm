@@ -1774,7 +1774,9 @@ class _GuestPageState extends State<GuestPage> {
       return 'Not loaded. Load backup archives for the selected storage.';
     }
     if (archive == null) {
-      return 'No matching backup archive is currently visible.';
+      return assessment.confidence == BackupValidationConfidence.incomplete
+          ? 'Archive list incomplete. A matching backup may have been omitted.'
+          : 'No matching backup archive is currently visible.';
     }
     final parts = <String>[
       '${assessment.visibleArchiveCount} matching archive'
@@ -3907,12 +3909,18 @@ class _GuestPageState extends State<GuestPage> {
         ),
         const SizedBox(height: 8),
         if (backupArchives.isEmpty)
-          const Card(
+          Card(
             child: ListTile(
-              leading: Icon(Icons.inventory_2_outlined),
-              title: Text('No backup archive reported'),
+              leading: const Icon(Icons.inventory_2_outlined),
+              title: Text(
+                visibleBackupArchives.incomplete
+                    ? 'Archive list incomplete'
+                    : 'No backup archive reported',
+              ),
               subtitle: Text(
-                'PVE did not report backup content matching this guest on the selected storage.',
+                visibleBackupArchives.incomplete
+                    ? 'The response does not establish whether a matching backup exists.'
+                    : 'PVE did not report backup content matching this guest on the selected storage.',
               ),
             ),
           ),
@@ -4034,18 +4042,16 @@ class _GuestPageState extends State<GuestPage> {
                 ],
               ),
               const SizedBox(height: 8),
-              Text(
-                backupValidation.confidence ==
-                        BackupValidationConfidence.partial
-                    ? 'VirtHelm has partial operational evidence because a matching archive is visible. '
-                          'Confidence cannot become verified from PVE archive visibility or task history alone.'
-                    : backupValidation.confidence ==
-                          BackupValidationConfidence.insufficient
-                    ? 'The selected storage was checked, but no matching archive is visible. '
-                          'Recent task success cannot upgrade this result.'
-                    : 'Archive visibility has not been loaded for the selected storage, so backup validation is not assessed.',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+              Text(switch (backupValidation.confidence) {
+                BackupValidationConfidence.partial =>
+                  'A matching archive is visible, but neither the archive list nor task history verifies it.',
+                BackupValidationConfidence.incomplete =>
+                  'No matching archive was confirmed from this incomplete response.',
+                BackupValidationConfidence.insufficient =>
+                  'The selected storage reported no matching archive. Recent task success cannot upgrade this result.',
+                BackupValidationConfidence.notAssessed =>
+                  'Archive visibility has not been loaded for the selected storage.',
+              }, style: Theme.of(context).textTheme.bodySmall),
               const Divider(height: 24),
               ListTile(
                 contentPadding: EdgeInsets.zero,

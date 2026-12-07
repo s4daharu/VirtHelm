@@ -984,10 +984,17 @@ class GuestBackupArchiveInventory {
   final int ignoredRecords;
   final bool truncated;
 
+  bool get incomplete => truncated || ignoredRecords > 0;
+
   GuestBackupArchive? get latest => archives.isEmpty ? null : archives.first;
 }
 
-enum BackupValidationConfidence { notAssessed, insufficient, partial }
+enum BackupValidationConfidence {
+  notAssessed,
+  incomplete,
+  insufficient,
+  partial,
+}
 
 enum BackupTaskEvidence { none, running, succeeded, failed, unknown }
 
@@ -1015,6 +1022,7 @@ class GuestBackupValidationAssessment {
 
   String get headline => switch (confidence) {
     BackupValidationConfidence.notAssessed => 'Not assessed',
+    BackupValidationConfidence.incomplete => 'Incomplete evidence',
     BackupValidationConfidence.insufficient => 'Insufficient evidence',
     BackupValidationConfidence.partial => 'Partial evidence',
   };
@@ -1061,9 +1069,11 @@ class GuestBackupValidationAssessment {
 
     final latestArchive = archives.latest;
     return GuestBackupValidationAssessment(
-      confidence: latestArchive == null
-          ? BackupValidationConfidence.insufficient
-          : BackupValidationConfidence.partial,
+      confidence: latestArchive != null
+          ? BackupValidationConfidence.partial
+          : archives.incomplete
+          ? BackupValidationConfidence.incomplete
+          : BackupValidationConfidence.insufficient,
       visibleArchiveCount: archives.archives.length,
       ignoredArchiveRows: archives.ignoredRecords,
       archiveListTruncated: archives.truncated,

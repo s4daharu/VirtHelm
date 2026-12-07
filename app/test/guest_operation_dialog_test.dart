@@ -52,6 +52,7 @@ class _Controller extends AppController {
   Completer<GuestRestorePlanPreflight?>? restoreGate;
   final restoreRequests = <GuestRestorePlanRequest>[];
   bool includeOlderArchive = false;
+  GuestBackupArchiveInventory? archiveOverride;
   int migrations = 0;
 
   @override
@@ -181,26 +182,28 @@ class _Controller extends AppController {
     required int generation,
     required Guest guest,
     required String storage,
-  }) async => GuestBackupArchiveInventory(
-    storage: storage,
-    archives: [
-      GuestBackupArchive(
-        node: guest.node,
+  }) async =>
+      archiveOverride ??
+      GuestBackupArchiveInventory(
         storage: storage,
-        volid: '$storage:backup/vzdump-qemu-101-synthetic.vma.zst',
-        kind: guest.kind,
-        vmid: guest.vmid,
-      ),
-      if (includeOlderArchive)
-        GuestBackupArchive(
-          node: guest.node,
-          storage: storage,
-          volid: '$storage:backup/vzdump-qemu-101-older.vma.zst',
-          kind: guest.kind,
-          vmid: guest.vmid,
-        ),
-    ],
-  );
+        archives: [
+          GuestBackupArchive(
+            node: guest.node,
+            storage: storage,
+            volid: '$storage:backup/vzdump-qemu-101-synthetic.vma.zst',
+            kind: guest.kind,
+            vmid: guest.vmid,
+          ),
+          if (includeOlderArchive)
+            GuestBackupArchive(
+              node: guest.node,
+              storage: storage,
+              volid: '$storage:backup/vzdump-qemu-101-older.vma.zst',
+              kind: guest.kind,
+              vmid: guest.vmid,
+            ),
+        ],
+      );
 
   @override
   Future<GuestRestorePlanPreflight?> inspectGuestRestorePlan({
@@ -1104,6 +1107,38 @@ void main() {
       });
     }
   }
+
+  testWidgets('empty incomplete archive reads do not imply missing backups', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    controller.archiveOverride = const GuestBackupArchiveInventory(
+      storage: 'backup',
+      archives: [],
+      truncated: true,
+    );
+    await _openDialog(tester, 'archives');
+    final scrollable = find.descendant(
+      of: find.byKey(const Key('guest-recovery-list')),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Archive list incomplete'),
+      140,
+      scrollable: scrollable,
+    );
+    expect(find.text('No backup archive reported'), findsNothing);
+    expect(find.text('Plan restore'), findsNothing);
+    await selectRecoverySection(tester, 'evidence');
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('guest-backup-validation-headline')),
+      140,
+      scrollable: scrollable,
+    );
+    expect(find.text('Incomplete evidence'), findsOneWidget);
+    expect(find.text('Insufficient evidence'), findsNothing);
+    expect(controller.restoreRequests, isEmpty);
+  });
 
   testWidgets('restore preflight stays usable at 200% text with a keyboard', (
     tester,

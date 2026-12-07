@@ -21,11 +21,13 @@ No additional mutation or background API traffic is introduced.
 
 ## Confidence states
 
-The card deliberately has only three states:
+The initial card had three states:
 
 - **Not assessed** — archive visibility has not been loaded for the selected storage.
 - **Insufficient evidence** — the storage was checked but no matching exact-guest archive is visible.
 - **Partial evidence** — at least one matching exact-guest archive is currently visible.
+
+[VirtHelm 0.1.229](272-fix-backup-incomplete-evidence.md) adds **Incomplete evidence** when no matching row was confirmed in an incomplete response.
 
 There is intentionally no `verified`, `safe`, `healthy`, or `restorable` state in this PVE-only milestone.
 

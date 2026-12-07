@@ -611,6 +611,28 @@ void main() {
     expect(empty.visibleArchiveCount, 0);
     expect(empty.headline, 'Insufficient evidence');
 
+    for (final archives in const [
+      GuestBackupArchiveInventory(
+        storage: 'backup',
+        archives: [],
+        truncated: true,
+      ),
+      GuestBackupArchiveInventory(
+        storage: 'backup',
+        archives: [],
+        ignoredRecords: 1,
+      ),
+    ]) {
+      final incomplete = GuestBackupValidationAssessment.evaluate(
+        archives: archives,
+        backupTasks: [succeeded],
+      );
+      expect(incomplete.confidence, BackupValidationConfidence.incomplete);
+      expect(incomplete.headline, 'Incomplete evidence');
+      expect(incomplete.taskEvidence, BackupTaskEvidence.succeeded);
+      expect(incomplete.latestArchive, isNull);
+    }
+
     final visible = GuestBackupValidationAssessment.evaluate(
       archives: const GuestBackupArchiveInventory(
         storage: 'backup',
