@@ -30,6 +30,7 @@ class _StorageContentPageState extends State<StorageContentPage> {
   bool _loading = false;
   bool _expired = false;
   final _pending = <StorageContentKind>{};
+  final _filter = TextEditingController();
 
   String get _title => widget.installer ? 'Installer media' : 'Guest volumes';
 
@@ -51,12 +52,14 @@ class _StorageContentPageState extends State<StorageContentPage> {
   @override
   void dispose() {
     widget.controller.removeListener(_checkScope);
+    _filter.dispose();
     super.dispose();
   }
 
   void _clearResult() {
     _media = null;
     _error = null;
+    _filter.clear();
   }
 
   void _checkScope() {
@@ -102,7 +105,13 @@ class _StorageContentPageState extends State<StorageContentPage> {
     final selection = _selection;
     final current = _current;
     final media = current ? _media : null;
-    final count = media?.entries.length ?? 0;
+    final entries = media?.entries ?? const <StorageContentEntry>[];
+    final query = _filter.text.trim().toLowerCase();
+    final matches = query.isEmpty
+        ? entries
+        : entries
+              .where((entry) => entry.name.toLowerCase().contains(query))
+              .toList();
     final partial = media?.partial ?? false;
     return Scaffold(
       appBar: AppBar(
@@ -119,6 +128,7 @@ class _StorageContentPageState extends State<StorageContentPage> {
       ),
       body: SafeArea(
         child: CustomScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
             SliverPadding(
               padding: const EdgeInsets.all(16),
@@ -172,7 +182,32 @@ class _StorageContentPageState extends State<StorageContentPage> {
                               'Too many entries to check for duplicates. No entries shown.',
                         )
                       else if (selection != null) ...[
-                        if (count == 0)
+                        if (entries.length > 1) ...[
+                          TextField(
+                            key: const Key('storage-content-filter'),
+                            controller: _filter,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            enableIMEPersonalizedLearning: false,
+                            maxLength: 160,
+                            textInputAction: TextInputAction.search,
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              labelText: 'Filter loaded names',
+                              prefixIcon: const Icon(Icons.search_rounded),
+                              counterText: '',
+                              suffixIcon: _filter.text.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: 'Clear filter',
+                                      onPressed: () => setState(_filter.clear),
+                                      icon: const Icon(Icons.close_rounded),
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (entries.isEmpty)
                           MessageCard(
                             text: partial
                                 ? 'No readable entries.'
@@ -180,7 +215,11 @@ class _StorageContentPageState extends State<StorageContentPage> {
                                 ? 'No media of this type returned.'
                                 : 'No visible volumes of this type returned.',
                           ),
-                        if (!widget.installer && count > 0)
+                        if (entries.isNotEmpty && matches.isEmpty)
+                          const MessageCard(
+                            text: 'No matches in loaded results.',
+                          ),
+                        if (!widget.installer && matches.isNotEmpty)
                           const Text('Reported sizes are not used space.'),
                         if (partial)
                           const Text(
@@ -192,13 +231,13 @@ class _StorageContentPageState extends State<StorageContentPage> {
                 ),
               ),
             ),
-            if (count > 0)
+            if (matches.isNotEmpty)
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                 sliver: SliverList.builder(
-                  itemCount: count,
+                  itemCount: matches.length,
                   itemBuilder: (context, index) {
-                    final file = media!.entries[index];
+                    final file = matches[index];
                     return Card(
                       child: Padding(
                         padding: const EdgeInsets.all(16),

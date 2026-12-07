@@ -72,6 +72,7 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [Task log page evidence](274-fix-task-log-page-evidence.md) keeps conflicting or wrong-page lines out of Task Details and distinguishes incomplete from empty. Live task-log ACL and device checks remain open.
 [Task details foreground scope](275-fix-task-log-foreground-scope.md) clears open log pages and discards outstanding reads when the app leaves foreground.
 [Storage content identity limits](276-fix-storage-content-identity-limit.md) detect conflicts beyond the displayed rows and distinguish oversized lists from empty.
+[Local storage name filters](287-implementation-storage-content-filter.md) help find an installer or volume in the loaded list without a server request.
 [Storage history current overview](277-fix-storage-history-current-overview.md) prevents retained storage from opening history after overview access is lost.
 [Release acceptance handoff](278-release-acceptance-handoff.md) lists manual Android and dual-version read-only lab cases with an evidence template. It records no completed gates.
 

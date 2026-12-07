@@ -231,6 +231,7 @@ class _StorageContentGateway extends _BackupScanGateway
     implements StorageContentGateway {
   final reads = <(String, String, StorageContentKind)>[];
   final lateIso = Completer<StorageContent>();
+  bool denyContainer = false;
 
   @override
   Future<StorageContent> storageContent(
@@ -239,12 +240,20 @@ class _StorageContentGateway extends _BackupScanGateway
   ) async {
     reads.add((storage.node, storage.id, kind));
     if (kind == StorageContentKind.iso) return lateIso.future;
+    if (kind == StorageContentKind.container && denyContainer) {
+      throw const PveFailure('Fixture denial', status: 403);
+    }
     return StorageContent.fromRows(
       [
-        if (kind == StorageContentKind.template)
+        if (kind == StorageContentKind.template) ...[
           {'volid': '${storage.id}:vztmpl/container.tar.zst', 'size': 1024},
-        if (kind == StorageContentKind.container)
+          {'volid': '${storage.id}:vztmpl/other-template.tar.zst'},
+          {'volid': 'wrong-pool:vztmpl/never-visible.tar.zst'},
+        ],
+        if (kind == StorageContentKind.container) ...[
           {'volid': '${storage.id}:subvol-101-disk-0', 'size': 2048},
+          {'volid': '${storage.id}:subvol-202-disk-1'},
+        ],
       ],
       storage: storage.id,
       kind: kind,
@@ -6001,6 +6010,8 @@ void main() {
       expect(gateway.reads, isEmpty);
       expect(find.text('VM volumes'), findsNothing);
       expect(find.text('ISO images'), findsNothing);
+      final filter = find.byKey(const Key('storage-content-filter'));
+      expect(filter, findsNothing);
       await tester.tap(find.text('Container volumes'));
       await tester.pumpAndSettle();
       expect(find.text('subvol-101-disk-0'), findsOneWidget);
@@ -6008,6 +6019,24 @@ void main() {
       expect(gateway.reads, [
         ('pve1', 'library', StorageContentKind.container),
       ]);
+      await tester.enterText(filter, '202-DISK');
+      await tester.pumpAndSettle();
+      expect(find.text('subvol-101-disk-0'), findsNothing);
+      expect(find.text('subvol-202-disk-1'), findsOneWidget);
+      expect(gateway.reads.length, 1);
+      gateway.denyContainer = true;
+      await tester.tap(find.byTooltip('Reload guest volumes'));
+      await tester.pumpAndSettle();
+      expect(find.text('Permission denied for this storage.'), findsOneWidget);
+      expect(filter, findsNothing);
+      expect(find.text('subvol-202-disk-1'), findsNothing);
+      gateway.denyContainer = false;
+      await tester.tap(find.byTooltip('Reload guest volumes'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(filter).controller!.text, isEmpty);
+      await tester.enterText(filter, 'subvol-101');
+      await tester.pumpAndSettle();
+      expect(gateway.reads.length, 3);
       controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
       await tester.pumpAndSettle();
       expect(find.text('subvol-101-disk-0'), findsNothing);
@@ -6015,6 +6044,8 @@ void main() {
         find.textContaining('This storage is no longer current.'),
         findsOneWidget,
       );
+      expect(filter, findsNothing);
+      expect(find.text('subvol-101'), findsNothing);
       expect(gateway.submissions + gateway.backupSubmissions, 0);
       expect(tester.takeException(), isNull);
       controller.setForeground(false);
@@ -6120,6 +6151,23 @@ void main() {
         ('pve1', 'library', StorageContentKind.iso),
         ('pve1', 'library', StorageContentKind.template),
       ]);
+      final filter = find.byKey(const Key('storage-content-filter'));
+      await tester.enterText(filter, '  OTHER-TEMPLATE  ');
+      await tester.pumpAndSettle();
+      expect(find.text('other-template.tar.zst'), findsOneWidget);
+      expect(find.text('container.tar.zst'), findsNothing);
+      expect(find.textContaining('Partial list:'), findsOneWidget);
+      await tester.enterText(filter, 'not-loaded');
+      await tester.pumpAndSettle();
+      expect(find.text('No matches in loaded results.'), findsOneWidget);
+      expect(find.text('No media of this type returned.'), findsNothing);
+      expect(find.textContaining('Partial list:'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear filter'));
+      await tester.pumpAndSettle();
+      expect(find.text('container.tar.zst'), findsOneWidget);
+      expect(gateway.reads.length, 2);
+      await tester.enterText(filter, 'not-loaded');
+      await tester.pumpAndSettle();
       await tester.tap(find.text('ISO images'));
       await tester.pumpAndSettle();
       expect(
@@ -6133,6 +6181,7 @@ void main() {
       expect(find.text('container.tar.zst'), findsNothing);
       expect(gateway.reads.last, ('pve1', 'library', StorageContentKind.iso));
       expect(gateway.reads.length, 3);
+      expect(filter, findsNothing);
       controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
       await tester.pumpAndSettle();
       expect(find.text('container.tar.zst'), findsNothing);
