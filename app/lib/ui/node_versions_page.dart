@@ -130,6 +130,10 @@ class _NodeVersionsPageState extends State<NodeVersionsPage> {
                         )
                       else if (_error case final error?)
                         MessageCard(text: error)
+                      else if (result?.overLimit ?? false)
+                        const MessageCard(
+                          text: 'Package list is too large to review safely.',
+                        )
                       else if (result != null) ...[
                         if (result.runningKernel != null ||
                             result.runningManager != null) ...[

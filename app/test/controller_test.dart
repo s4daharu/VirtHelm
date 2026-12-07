@@ -327,6 +327,14 @@ class _NodeVersionsGateway extends _BackupScanGateway
         },
       ]);
     }
+    if (reads.length == 2) {
+      return NodeVersions.fromRows(
+        List.generate(
+          NodeVersions.maxScanRows + 1,
+          (i) => {'Package': 'synthetic-$i', 'CurrentState': 'Installed'},
+        ),
+      );
+    }
     return lateVersions.future;
   }
 }
@@ -6237,6 +6245,14 @@ void main() {
       expect(find.text('Installed: 8.4.22'), findsOneWidget);
       expect(find.textContaining('9.2.26'), findsNothing);
       await tester.tap(find.byTooltip('Reload package versions'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Package list is too large to review safely.'),
+        findsOneWidget,
+      );
+      expect(find.text('No installed packages returned.'), findsNothing);
+      expect(find.textContaining('Running manager:'), findsNothing);
+      await tester.tap(find.byTooltip('Reload package versions'));
       await tester.pump();
       controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
       gateway.lateVersions.complete(
@@ -6255,7 +6271,7 @@ void main() {
         find.textContaining('This node is no longer current.'),
         findsOneWidget,
       );
-      expect(gateway.reads, [node.name, node.name]);
+      expect(gateway.reads, [node.name, node.name, node.name]);
       expect(gateway.submissions + gateway.backupSubmissions, 0);
       expect(tester.takeException(), isNull);
       controller.setForeground(false);

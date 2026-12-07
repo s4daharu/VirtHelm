@@ -17,8 +17,10 @@ uses `OldVersion` for the installed version and `Version` for the candidate.
 VirtHelm shows only rows with `CurrentState=Installed` and uses only
 `OldVersion` for their displayed versions. It does not fall back to the
 candidate when installed evidence is missing. Running strings come only
-from the unique `pve-manager` and `proxmox-ve` rows. Up to 192 rows are
-inspected; unusable or duplicate identities give a partial list.
+from the unique `pve-manager` and `proxmox-ve` rows. As of 0.1.239, the app
+checks up to 1,024 response rows for conflicting identities before showing
+up to 192 installed packages. It withholds the list and running strings
+when the response is too large to inspect.
 Package origin, descriptions, candidate versions and other fields are not
 shown or saved. The app does not request `Sys.Modify` or use the separate
 APT update endpoint, package installation, host shell or reboot controls.

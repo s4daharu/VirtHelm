@@ -5,6 +5,84 @@ import 'package:virthelm/core/node_versions.dart';
 import 'package:virthelm/core/pve_api.dart';
 
 void main() {
+  test(
+    'Core versions and displayed packages are checked beyond the visible cap',
+    () {
+      final model = NodeVersions.fromRows([
+        {
+          'Package': 'proxmox-ve',
+          'CurrentState': 'Installed',
+          'OldVersion': '9.2.1',
+          'RunningKernel': '6.17.4',
+        },
+        {
+          'Package': 'ambiguous',
+          'CurrentState': 'Installed',
+          'OldVersion': '1.0',
+        },
+        for (var i = 0; i < NodeVersions.maxRows; i++)
+          {
+            'Package': 'synthetic-$i',
+            'CurrentState': 'Installed',
+            'OldVersion': '1.0',
+          },
+        {'Package': 'proxmox-ve', 'CurrentState': 'NotInstalled'},
+        {
+          'Package': 'ambiguous',
+          'CurrentState': 'Installed',
+          'OldVersion': '2.0',
+        },
+        {
+          'Package': 'pve-manager',
+          'CurrentState': 'Installed',
+          'OldVersion': '9.2.2',
+          'ManagerVersion': 'pve-manager/9.2.1',
+        },
+      ]);
+      expect(model.partial, isTrue);
+      expect(model.overLimit, isFalse);
+      expect(model.runningKernel, isNull);
+      expect(model.runningManager, 'pve-manager/9.2.1');
+      expect(model.packages, hasLength(NodeVersions.maxRows));
+      expect(
+        model.packages.any(
+          (p) => p.name == 'proxmox-ve' || p.name == 'ambiguous',
+        ),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'A package reply over the scan cap refuses the prefix and runtime strings',
+    () {
+      final exactly = List.generate(
+        NodeVersions.maxScanRows,
+        (i) => {
+          'Package': 'synthetic-$i',
+          'CurrentState': 'Installed',
+          'OldVersion': '1.0',
+        },
+      );
+      expect(NodeVersions.fromRows(exactly).overLimit, isFalse);
+      final model = NodeVersions.fromRows([
+        {
+          'Package': 'proxmox-ve',
+          'CurrentState': 'Installed',
+          'OldVersion': '9.2.1',
+          'RunningKernel': '6.17.4',
+        },
+        ...exactly,
+      ]);
+      expect(model.overLimit, isTrue);
+      expect(model.partial, isTrue);
+      expect(model.packages, isEmpty);
+      expect(model.runningKernel, isNull);
+      expect(model.runningManager, isNull);
+      expect(NodeVersions.fromRows([]).overLimit, isFalse);
+    },
+  );
+
   test('Installed package versions never fall back to APT candidates', () {
     final versions = NodeVersions.fromRows([
       {
