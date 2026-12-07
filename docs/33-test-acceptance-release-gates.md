@@ -42,6 +42,7 @@ Android trust-store settings, certificate lifetime and security review remain
 open.
 
 The [synthetic inventory acceptance suite](201-validation-synthetic-inventory-acceptance.md) exercises the API-token part of AC-02 and identity, units and timestamps in AC-03 without a server. Ticket isolation and live contract/ACL gates remain open.
+The [mixed-ACL detail matrix](286-validation-mixed-acl-details.md) extends that synthetic evidence to exact guest permissions, storage and task reads, including a delayed read during a profile switch. It does not close PVE-H02 or any live gate.
 
 The [socket-free cross-service suite](206-validation-cross-service-isolation.md) covers the PVE/PBS gateway portion of AC-14. It does not validate live co-hosted services or PDM.
 

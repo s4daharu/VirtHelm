@@ -10,6 +10,7 @@ import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/core/storage_content.dart';
 
 const _version = '/version';
 const _resources = '/cluster/resources';
@@ -18,6 +19,12 @@ const _mainTasks = '/nodes/lab-a/tasks';
 const _peerStorage = '/nodes/lab-b/storage';
 const _peerTasks = '/nodes/lab-b/tasks';
 const _api = '/api2/json';
+const _permissions = '/access/permissions';
+const _upid = 'UPID:lab-a:00000001:00000002:68E77800:qmstart:101:fixture@pve:';
+const _taskSegment =
+    'UPID%3Alab-a%3A00000001%3A00000002%3A68E77800%3Aqmstart%3A101%3Afixture%40pve%3A';
+const _taskStatus = '$_mainTasks/$_taskSegment/status';
+const _taskLog = '$_mainTasks/$_taskSegment/log';
 const _startTime = 1760000000;
 
 typedef _Reply = (int, Object?);
@@ -68,10 +75,14 @@ final class _FixtureRepository extends ProfileRepository {
 
 /// A socket-free allowlist at the wire boundary, after Dio assembles requests.
 final class _Site implements HttpClientAdapter {
-  _Site(this.family, {required this.restricted});
+  _Site(this.family, {required this.restricted, this.detailRestricted = false});
 
   final String family;
   final bool restricted;
+  final bool detailRestricted;
+  String get contentPath => '$_mainStorage/fixture-$family/content';
+  Completer<void>? taskStatusStarted;
+  Completer<void>? releaseTaskStatus;
   late final profile = ConnectionProfile(
     id: family,
     name: 'Synthetic $family',
@@ -121,7 +132,8 @@ final class _Site implements HttpClientAdapter {
       'storage': 'fixture-$family',
       'type': 'dir',
       'active': 1,
-      'content': 'images,rootdir',
+      'enabled': 1,
+      'content': 'images,rootdir,iso',
       'used': 256,
       'total': 1024,
       'avail': 768,
@@ -131,7 +143,7 @@ final class _Site implements HttpClientAdapter {
 
   List<Object?> get tasks => [
     {
-      'upid': 'UPID:lab-a:00000001:00000002:68E77800:qmstart:101:fixture@pve:',
+      'upid': _upid,
       'type': 'qmstart',
       'id': '101',
       'user': 'fixture@pve',
@@ -156,11 +168,23 @@ final class _Site implements HttpClientAdapter {
     final rawPath = uri.path;
     final path = rawPath.startsWith(_api) ? rawPath.substring(_api.length) : '';
     final query = uri.queryParametersAll;
-    final expectedQuery = path.endsWith('/tasks')
-        ? query.length == 2 &&
-              _singleValue(query['limit'], '20') &&
-              _singleValue(query['source'], 'all')
-        : query.isEmpty;
+    final expectedQuery = switch (path) {
+      _mainTasks || _peerTasks =>
+        query.length == 2 &&
+            _singleValue(query['limit'], '20') &&
+            _singleValue(query['source'], 'all'),
+      _permissions =>
+        query.length == 1 &&
+            (_singleValue(query['path'], '/vms/101') ||
+                _singleValue(query['path'], '/vms/102')),
+      _taskLog =>
+        query.length == 2 &&
+            _singleValue(query['start'], '100') &&
+            _singleValue(query['limit'], '100'),
+      _ when path == contentPath =>
+        query.length == 1 && _singleValue(query['content'], 'iso'),
+      _ => query.isEmpty,
+    };
     if (closed ||
         request.method != 'GET' ||
         uri.origin != Uri.parse(profile.endpoint).origin ||
@@ -175,7 +199,9 @@ final class _Site implements HttpClientAdapter {
       unexpected.add('Rejected synthetic request for $path');
       throw StateError(unexpected.last);
     }
-    requests.add(path);
+    requests.add(
+      path == _permissions ? '$path:${query['path']!.single}' : path,
+    );
     final _Reply reply;
     switch (path) {
       case _version:
@@ -191,6 +217,46 @@ final class _Site implements HttpClientAdapter {
         tasksStarted?.complete();
         await releaseTasks?.future;
         reply = (200, omitTasks ? const [] : tasks);
+      case _permissions:
+        reply = (
+          200,
+          {
+            '/vms/101': {'VM.Audit': 0},
+            if (!detailRestricted) '/vms/102': {'VM.Audit': 1},
+          },
+        );
+      case _ when path == contentPath:
+        reply = detailRestricted
+            ? (403, null)
+            : (
+                200,
+                [
+                  {
+                    'volid': 'fixture-$family:iso/lab.iso',
+                    'content': 'iso',
+                    'size': 4096,
+                  },
+                  {
+                    'volid': 'some-other-pool:iso/lab.iso',
+                    'content': 'iso',
+                    'size': 99,
+                  },
+                ],
+              );
+      case _taskStatus:
+        taskStatusStarted?.complete();
+        await releaseTaskStatus?.future;
+        reply = (200, {'status': 'stopped', 'exitstatus': 'OK'});
+      case _taskLog:
+        reply = detailRestricted
+            ? (403, null)
+            : (
+                200,
+                [
+                  {'n': 101, 't': 'Synthetic line $family'},
+                  {'n': 1, 't': 'Wrong page'},
+                ],
+              );
       case _peerStorage || _peerTasks when restricted:
         reply = (403, null);
       default:
@@ -332,6 +398,128 @@ void main() {
       );
     }
   }
+
+  for (final family in ['8.4', '9.2']) {
+    for (final limited in [false, true]) {
+      test('synthetic $family mixed-detail ACL (limited: $limited)', () async {
+        final site = _Site(
+          family,
+          restricted: false,
+          detailRestricted: limited,
+        );
+        final controller = await _controller([site]);
+        await controller.activate(site.profile);
+        final generation = controller.connectionGeneration;
+        final bootRequests = site.requests.length;
+        for (final guest in controller.inventory!.guests) {
+          final scope = controller.guestPermissionsScope(
+            profileId: site.profile.id,
+            generation: generation,
+            guest: guest,
+          )!;
+          final report = (await controller.inspectGuestPermissions(scope))!;
+          final reported = guest.vmid == 101 || !limited;
+          expect(report.exactPathReported, reported);
+          expect(report.privileges, reported ? {'VM.Audit'} : <String>{});
+        }
+
+        final pool = controller.storages.single;
+        final scope = controller.storageContentScope(
+          pool.node,
+          pool.id,
+          installer: true,
+        )!;
+        final content = controller.inspectStorageContent(
+          scope,
+          StorageContentKind.iso,
+        );
+        if (limited) {
+          await expectLater(
+            content,
+            throwsA(isA<PveFailure>().having((e) => e.status, 'status', 403)),
+          );
+        } else {
+          final report = (await content)!;
+          expect(report.entries, [(name: 'lab.iso', sizeBytes: 4096)]);
+          expect(report.partial, isTrue);
+        }
+
+        final task = controller.serverTasks.single;
+        final inspection = (await controller.inspectTask(
+          profileId: site.profile.id,
+          generation: generation,
+          node: task.node,
+          upid: task.upid,
+          logStart: 100,
+        ))!;
+        expect(inspection.status?.exitStatus, 'OK');
+        expect(inspection.statusError, isNull);
+        if (limited) {
+          expect(inspection.log, isNull);
+          expect(inspection.logError, contains('Permission denied'));
+        } else {
+          expect(inspection.logError, isNull);
+          expect(inspection.log!.malformedRecords, 1);
+          expect(
+            inspection.log!.entries.map((line) => (line.number, line.text)),
+            [(101, 'Synthetic line $family')],
+          );
+        }
+        expect(controller.isInventoryFresh, isTrue);
+        expect(site.requests.skip(bootRequests), [
+          '$_permissions:/vms/101',
+          '$_permissions:/vms/102',
+          site.contentPath,
+          _taskStatus,
+          _taskLog,
+        ]);
+      });
+    }
+  }
+
+  test(
+    'a delayed task status cannot read logs after switching to an identical UPID',
+    () async {
+      final first = _Site('8.4', restricted: false)
+        ..taskStatusStarted = Completer<void>()
+        ..releaseTaskStatus = Completer<void>();
+      final second = _Site('9.2', restricted: false);
+      final controller = await _controller([first, second]);
+      await controller.activate(first.profile);
+      final task = controller.serverTasks.single;
+      final delayed = controller.inspectTask(
+        profileId: first.profile.id,
+        generation: controller.connectionGeneration,
+        node: task.node,
+        upid: task.upid,
+        logStart: 100,
+      );
+      try {
+        await Future.any([
+          first.taskStatusStarted!.future,
+          delayed.then(
+            (_) => fail('Inspection returned before requesting status'),
+          ),
+        ]);
+        await controller.activate(second.profile);
+        expect(controller.serverTasks.single.upid, task.upid);
+      } finally {
+        first.releaseTaskStatus!.complete();
+      }
+      expect(await delayed, isNull);
+      expect(first.requests, isNot(contains(_taskLog)));
+      expect(second.requests, isNot(contains(_taskLog)));
+      final current = await controller.inspectTask(
+        profileId: second.profile.id,
+        generation: controller.connectionGeneration,
+        node: task.node,
+        upid: task.upid,
+        logStart: 100,
+      );
+      expect(current?.log?.entries.single.text, 'Synthetic line 9.2');
+      expect(second.requests.where((path) => path == _taskLog), [_taskLog]);
+    },
+  );
 
   test(
     'a delayed 8.4 response cannot overwrite a 9.2 session with the same node and VMID',

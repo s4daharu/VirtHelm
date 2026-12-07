@@ -111,6 +111,7 @@ restarts its pending window after a backward clock step, matching the
 scheduled rule behavior without changing alert delivery.
 
 [Task detail entry](285-fix-task-detail-entry-session.md) keeps opening a task tied to the row and read session that displayed it.
+[Socket-free mixed-ACL detail acceptance](286-validation-mixed-acl-details.md) checks exact guest permissions, storage content and task logs over the production read pipeline. Live restricted ACL acceptance remains open.
 
 [Performance history](283-fix-history-foreground-scope.md) also expires on background for guest, node and storage charts. Resume never reloads history automatically.
 
