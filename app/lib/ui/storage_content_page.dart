@@ -166,6 +166,11 @@ class _StorageContentPageState extends State<StorageContentPage> {
                         )
                       else if (_error case final message?)
                         MessageCard(text: message)
+                      else if (media?.overLimit == true)
+                        const MessageCard(
+                          text:
+                              'Too many entries to check for duplicates. No entries shown.',
+                        )
                       else if (selection != null) ...[
                         if (count == 0)
                           MessageCard(

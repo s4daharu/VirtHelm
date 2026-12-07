@@ -15,8 +15,9 @@ endpoint or additional permissions. Proxmox may perform its normal storage
 connection/activation check while listing volumes; VirtHelm does not send
 an activation or configuration request.
 
-The view examines up to 256 rows per explicit read and shows only a
-recognized logical volume basename and optional exact reported size.
+The [bounded view](276-fix-storage-content-identity-limit.md) shows up to 256
+entries per explicit read, with only a recognized logical volume basename
+and optional exact reported size.
 It does not display backend paths, owner fields, notes, parent volumes,
 RAM state or reported used bytes. Duplicate or conflicting identities and
 unsupported backend naming are marked partial rather than guessed. A

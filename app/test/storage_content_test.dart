@@ -90,6 +90,63 @@ void main() {
     },
   );
 
+  test('content duplicates after the display cap are still excluded', () {
+    final rows = [
+      {'volid': 'local:iso/ambiguous.iso', 'size': 10},
+      for (var i = 0; i < StorageContent.maxRows; i++)
+        {'volid': 'local:iso/media-$i.iso'},
+      {'volid': 'local:iso/ambiguous.iso', 'content': 'backup'},
+    ];
+    for (final order in [rows, rows.reversed.toList()]) {
+      final result = StorageContent.fromRows(
+        order,
+        storage: 'local',
+        kind: StorageContentKind.iso,
+      );
+      expect(result.overLimit, isFalse);
+      expect(result.partial, isTrue);
+      expect(result.entries.length, StorageContent.maxRows);
+      expect(result.entries.any((e) => e.name == 'ambiguous.iso'), isFalse);
+    }
+
+    final volume = StorageContent.fromRows(
+      [
+        {'volid': 'local:vm-101-disk-0', 'size': 10},
+        for (var i = 0; i < StorageContent.maxRows; i++)
+          {'volid': 'local:vm-${i + 200}-disk-0'},
+        {'volid': 'local:101/vm-101-disk-0', 'vmid': 999},
+      ],
+      storage: 'local',
+      kind: StorageContentKind.vm,
+    );
+    expect(volume.partial, isTrue);
+    expect(volume.entries.length, StorageContent.maxRows);
+    expect(volume.entries.any((e) => e.name == 'vm-101-disk-0'), isFalse);
+  });
+
+  test('no prefix is shown when the scan limit is exceeded', () {
+    final rows = List.generate(
+      StorageContent.maxScanRows + 1,
+      (i) => {'volid': 'local:iso/media-$i.iso'},
+    );
+    StorageContent show(List<Object?> input) => StorageContent.fromRows(
+      input,
+      storage: 'local',
+      kind: StorageContentKind.iso,
+    );
+    final atLimit = show(rows.sublist(0, StorageContent.maxScanRows));
+    expect(atLimit.overLimit, isFalse);
+    expect(atLimit.partial, isTrue);
+    expect(atLimit.entries.length, StorageContent.maxRows);
+
+    final over = show(rows);
+    expect(over.overLimit, isTrue);
+    expect(over.partial, isTrue);
+    expect(over.entries, isEmpty);
+    expect(show([]).overLimit, isFalse);
+    expect(show([]).partial, isFalse);
+  });
+
   test('Media GET is restricted by storage and declared content', () async {
     final requests = <RequestOptions>[];
     final dio = Dio();

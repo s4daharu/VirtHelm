@@ -16,8 +16,10 @@ requests broader privileges or falls back to an unfiltered listing.
 
 The projection checks the exact storage ID, requested volume kind and a
 bounded single-component filename before retaining a name and optional
-reported byte size. Up to 256 rows are inspected. Conflicting, duplicate
-or invalid identities are omitted and the result is labeled partial.
+reported byte size. Up to 256 checked entries are displayed, after a
+[bounded scan](276-fix-storage-content-identity-limit.md) checks for conflicts
+beyond that display limit. Conflicting, duplicate or invalid identities are
+omitted and the result is labeled partial.
 Empty means no media of the selected type was returned, not proof that
 none exists. Missing exact size is not replaced by a reported estimate.
 No disk image, backup or snippet metadata is shown.

@@ -14,9 +14,10 @@ enum StorageContentKind {
 typedef StorageContentEntry = ({String name, int? sizeBytes});
 
 final class StorageContent {
-  const StorageContent._(this.entries, this.partial);
+  const StorageContent._(this.entries, this.partial, {this.overLimit = false});
 
   static const maxRows = 256;
+  static const maxScanRows = 1024;
   static final _node = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
   static final _storage = RegExp(r'^[A-Za-z][A-Za-z0-9_.-]{0,63}$');
   static final _filename = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_.+ -]{0,159}$');
@@ -27,6 +28,7 @@ final class StorageContent {
 
   final List<StorageContentEntry> entries;
   final bool partial;
+  final bool overLimit;
 
   static bool validLocation(String node, String storage) =>
       _node.hasMatch(node) && _storage.hasMatch(storage);
@@ -36,11 +38,15 @@ final class StorageContent {
     required String storage,
     required StorageContentKind kind,
   }) {
+    // Do not trust a prefix when an unexamined row might conflict with it.
+    if (rows.length > maxScanRows) {
+      return const StorageContent._([], true, overLimit: true);
+    }
     final byName = <String, StorageContentEntry>{};
     final seen = <String>{};
     var partial = rows.length > maxRows;
     final prefix = kind.installer ? '$storage:${kind.content}/' : '$storage:';
-    for (final row in rows.take(maxRows)) {
+    for (final row in rows) {
       final id = row is Map ? row['volid'] : null;
       if (row is! Map ||
           id is! String ||
@@ -79,7 +85,9 @@ final class StorageContent {
     }
     return StorageContent._(
       List.unmodifiable(
-        byName.values.toList()..sort((a, b) => a.name.compareTo(b.name)),
+        (byName.values.toList()..sort((a, b) => a.name.compareTo(b.name))).take(
+          maxRows,
+        ),
       ),
       partial,
     );

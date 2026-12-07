@@ -5833,20 +5833,34 @@ void main() {
       expect(find.text('container.tar.zst'), findsOneWidget);
       gateway.lateIso.complete(
         StorageContent.fromRows(
-          [
-            {'volid': 'library:iso/late.iso'},
-          ],
+          List.generate(
+            StorageContent.maxScanRows + 1,
+            (i) => {'volid': 'library:iso/late-$i.iso'},
+          ),
           storage: 'library',
           kind: StorageContentKind.iso,
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('late.iso'), findsNothing);
+      expect(find.text('late-0.iso'), findsNothing);
       expect(find.text('container.tar.zst'), findsOneWidget);
       expect(gateway.reads, [
         ('pve1', 'library', StorageContentKind.iso),
         ('pve1', 'library', StorageContentKind.template),
       ]);
+      await tester.tap(find.text('ISO images'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Too many entries to check for duplicates. No entries shown.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('No media of this type returned.'), findsNothing);
+      expect(find.text('late-0.iso'), findsNothing);
+      expect(find.text('container.tar.zst'), findsNothing);
+      expect(gateway.reads.last, ('pve1', 'library', StorageContentKind.iso));
+      expect(gateway.reads.length, 3);
       controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
       await tester.pumpAndSettle();
       expect(find.text('container.tar.zst'), findsNothing);
