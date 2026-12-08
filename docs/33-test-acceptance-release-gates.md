@@ -71,6 +71,7 @@ the existing guarded migration. It does not run a live write.
 [SDN identity checks](306-fix-sdn-inventory-identity.md) cover disputed and oversized applied and pending responses without changing live acceptance gates.
 [Node inventory identity checks](307-fix-node-inventory-identity.md) extend bounded conflict detection to ZFS, disk and interface observations.
 [Cluster and HA identity checks](308-fix-cluster-ha-identity.md) also cover disputed quorum, membership and maintenance evidence.
+[Ceph scan coverage](309-fix-ceph-inventory-scan-coverage.md) prevents partial traversal from establishing pool or OSD identities.
 
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution

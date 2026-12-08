@@ -15,12 +15,14 @@ typedef CephOsd = ({
 });
 
 final class CephInventory<T> {
-  const CephInventory._(this.rows, this.partial);
+  const CephInventory._(this.rows, this.partial, {this.scanLimited = false});
 
   final List<T> rows;
   final bool partial;
+  final bool scanLimited;
 
   static const maxPools = 256;
+  static const maxPoolScanRows = 1024;
   static const maxTreeEntries = 1024;
   static const maxDepth = 24;
   static final _nodeName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
@@ -40,12 +42,16 @@ final class CephInventory<T> {
           : null);
 
   static CephInventory<CephPool> readPools(List<Object?> rows) {
+    if (rows.length > maxPoolScanRows) {
+      return const CephInventory._([], true, scanLimited: true);
+    }
     final result = <int, CephPool>{};
     final seenIds = <int>{};
     final seenNames = <String>{};
     final visibleIdsByName = <String, int>{};
     var partial = rows.length > maxPools;
-    for (final row in rows.take(maxPools)) {
+    for (var index = 0; index < rows.length; index++) {
+      final row = rows[index];
       if (row is! Map) {
         partial = true;
         continue;
@@ -66,6 +72,7 @@ final class CephInventory<T> {
         partial = true;
         continue;
       }
+      if (index >= maxPools) continue;
       visibleIdsByName[name] = id;
       result[id] = (
         id: id,
@@ -92,16 +99,17 @@ final class CephInventory<T> {
     final seen = <int>{};
     var visited = 0;
     var partial = false;
+    var scanLimited = false;
 
     void visit(List<Object?> children, int depth) {
-      if (children.isEmpty) return;
+      if (children.isEmpty || scanLimited) return;
       if (depth >= maxDepth) {
-        partial = true;
+        scanLimited = true;
         return;
       }
       for (final child in children) {
         if (visited >= maxTreeEntries) {
-          partial = true;
+          scanLimited = true;
           return;
         }
         visited++;
@@ -156,6 +164,7 @@ final class CephInventory<T> {
           );
         } else if (descendants is List) {
           visit(descendants, depth + 1);
+          if (scanLimited) return;
         } else if (descendants != null) {
           partial = true;
         }
@@ -163,6 +172,9 @@ final class CephInventory<T> {
     }
 
     visit(roots, 0);
+    if (scanLimited) {
+      return const CephInventory._([], true, scanLimited: true);
+    }
     return CephInventory._(
       List.unmodifiable(
         result.values.toList()..sort((a, b) => a.id.compareTo(b.id)),

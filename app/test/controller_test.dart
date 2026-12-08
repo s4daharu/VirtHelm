@@ -220,7 +220,12 @@ class _CephInventoryGateway extends _BackupScanGateway
   @override
   Future<CephInventory<CephOsd>> cephOsds(String node) async {
     reads.add((node, CephInventoryKind.osds));
-    if (reads.length > 3) return secondOsds.future;
+    if (reads.length == 4) {
+      return CephInventory.readOsds(
+        List.filled(CephInventory.maxTreeEntries + 1, null),
+      );
+    }
+    if (reads.length > 4) return secondOsds.future;
     return CephInventory.readOsds([
       {'id': 6, 'type': 'osd', 'status': 'down', 'in': 1},
     ]);
@@ -5686,6 +5691,16 @@ void main() {
       expect(find.textContaining('Permission denied.'), findsOneWidget);
       expect(find.text('OSD 6'), findsNothing);
       await tester.tap(find.text('OSDs'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Ceph response exceeds verification limits. No entries shown.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('No readable entries.'), findsNothing);
+      expect(find.text('OSD 6'), findsNothing);
+      await tester.tap(find.byTooltip('Reload Ceph details'));
       await tester.pump();
       controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
       gateway.secondOsds.complete(
@@ -5703,6 +5718,7 @@ void main() {
         (node.name, CephInventoryKind.pools),
         (node.name, CephInventoryKind.osds),
         (node.name, CephInventoryKind.pools),
+        (node.name, CephInventoryKind.osds),
         (node.name, CephInventoryKind.osds),
       ]);
       expect(gateway.submissions + gateway.backupSubmissions, 0);

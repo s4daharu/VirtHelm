@@ -108,6 +108,7 @@ class _CephInventoryPageState extends State<CephInventoryPage> {
     final osds = current ? _osds : null;
     final count = pools?.rows.length ?? osds?.rows.length ?? 0;
     final partial = pools?.partial ?? osds?.partial ?? false;
+    final scanLimited = pools?.scanLimited ?? osds?.scanLimited ?? false;
     final received = current ? _receivedAt : null;
     return Scaffold(
       appBar: AppBar(
@@ -176,7 +177,12 @@ class _CephInventoryPageState extends State<CephInventoryPage> {
                       else if (_error case final message?)
                         MessageCard(text: message)
                       else if (selection != null) ...[
-                        if (count == 0)
+                        if (scanLimited)
+                          const MessageCard(
+                            text:
+                                'Ceph response exceeds verification limits. No entries shown.',
+                          )
+                        else if (count == 0)
                           MessageCard(
                             text: partial
                                 ? 'No readable entries.'
@@ -184,7 +190,7 @@ class _CephInventoryPageState extends State<CephInventoryPage> {
                                 ? 'No pools returned.'
                                 : 'No OSDs returned.',
                           ),
-                        if (partial)
+                        if (partial && !scanLimited)
                           const Text(
                             'Partial list: some entries were invalid, ambiguous or beyond the display limit.',
                           ),

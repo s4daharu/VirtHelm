@@ -25,9 +25,12 @@ device class. Missing values do not become zero or healthy. It does not infer
 usable pool capacity from raw cluster bytes. The projection ignores device
 paths, host metadata, CRUSH bucket names, flags and configuration details.
 Pool IDs allow the older decimal-string encoding and the newer integers.
-The parser inspects up to 256 pool rows or 1,024 OSD tree entries at up to 24
-levels; duplicate identities and malformed records are suppressed and the
-list is marked partial. An invalid response is not an empty result.
+[Identity checks](309-fix-ceph-inventory-scan-coverage.md) scan up to 1,024
+pool rows while displaying entries from only the first 256. The OSD tree
+scan remains limited to 1,024 entries across 24 levels. If either scan
+cannot cover the response, that list is withheld instead of shown as
+empty. Duplicate identities and malformed records within the coverage
+limits are suppressed and marked partial.
 
 Reads are bound to the current foreground session, the exact online node,
 and a specific fresh inventory observation. Connection loss, a refreshed or

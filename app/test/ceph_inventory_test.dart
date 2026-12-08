@@ -45,6 +45,25 @@ void main() {
     },
   );
 
+  test('Ceph pools check both identities past the display limit', () {
+    final fixtures = <Object?>[
+      {'pool': 1, 'pool_name': 'repeatid'},
+      {'pool': 2, 'pool_name': 'repeatname'},
+      {'pool': 3, 'pool_name': 'independent'},
+      ...List.filled(CephInventory.maxPoolScanRows - 5, null),
+      {'pool': '1', 'pool_name': 'invalid/name'},
+      {'pool': 'unreadable', 'pool_name': 'repeatname'},
+    ];
+    final result = CephInventory.readPools(fixtures);
+    expect(result.rows.single.name, 'independent');
+    expect(result.partial, isTrue);
+    expect(result.scanLimited, isFalse);
+    final oversized = CephInventory.readPools([...fixtures, null]);
+    expect(oversized.rows, isEmpty);
+    expect(oversized.partial, isTrue);
+    expect(oversized.scanLimited, isTrue);
+  });
+
   test('OSDs only expose numeric leaf identities and separate up from in', () {
     final osds = CephInventory.readOsds([
       {
@@ -77,21 +96,34 @@ void main() {
       (id: 2, status: 'Up', inPlacement: false, deviceClass: null),
       (id: 3, status: null, inPlacement: null, deviceClass: null),
     ]);
-    Object? branch = {'type': 'osd', 'id': 100};
+    expect(CephInventory.readOsds([]).partial, isFalse);
+  });
+
+  test('OSD coverage exhaustion withholds even earlier parsed entries', () {
+    const early = {'type': 'osd', 'id': 100, 'status': 'up'};
+    Object? branch = {'type': 'osd', 'id': 100, 'status': 'down'};
     for (var i = 0; i < CephInventory.maxDepth; i++) {
       branch = {
         'type': 'host',
         'children': [branch],
       };
     }
-    expect(CephInventory.readOsds([branch]).rows, isEmpty);
-    expect(CephInventory.readOsds([branch]).partial, isTrue);
-    final wide = CephInventory.readOsds(
-      List.generate(1025, (id) => {'type': 'osd', 'id': id}),
+    final deep = CephInventory.readOsds([early, branch]);
+    expect(deep.rows, isEmpty);
+    expect(deep.partial, isTrue);
+    expect(deep.scanLimited, isTrue);
+    final exact = List.generate(
+      CephInventory.maxTreeEntries,
+      (id) => {'type': 'osd', 'id': id},
     );
-    expect(wide.rows.length, CephInventory.maxTreeEntries);
+    final complete = CephInventory.readOsds(exact);
+    expect(complete.rows, hasLength(CephInventory.maxTreeEntries));
+    expect(complete.partial, isFalse);
+    expect(complete.scanLimited, isFalse);
+    final wide = CephInventory.readOsds([...exact, early]);
+    expect(wide.rows, isEmpty);
     expect(wide.partial, isTrue);
-    expect(CephInventory.readOsds([]).partial, isFalse);
+    expect(wide.scanLimited, isTrue);
   });
 
   test('malformed pool rows still claim a readable name or ID', () {
