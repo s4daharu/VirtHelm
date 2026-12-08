@@ -5510,7 +5510,11 @@ void main() {
         ? zones
         : kind == SdnListKind.vnets
         ? pending
-        : SdnInventoryList.fromRows(kind, [], mode: SdnViewMode.pending);
+        : SdnInventoryList.fromRows(
+            kind,
+            List.filled(SdnInventoryList.maxScanRows + 1, null),
+            mode: SdnViewMode.pending,
+          );
     final controller = await _backupScanController(gateway);
     await tester.pumpWidget(
       MaterialApp(
@@ -5552,6 +5556,17 @@ void main() {
     final pendingScroll = find.descendant(
       of: find.byKey(const Key('sdn-pending-list')),
       matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find
+          .text('Too many rows to verify this list. No entries shown.')
+          .hitTestable(),
+      120,
+      scrollable: pendingScroll,
+    );
+    expect(
+      find.text('No readable pending zone changes returned.'),
+      findsNothing,
     );
     await tester.scrollUntilVisible(
       find.text('Pending removal or move out of view').hitTestable(),

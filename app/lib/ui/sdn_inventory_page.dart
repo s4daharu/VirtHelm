@@ -194,6 +194,10 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
                 const Text('Reading this list…')
               else if (result.message case final message?)
                 MessageCard(text: message)
+              else if (rows?.overLimit == true)
+                const MessageCard(
+                  text: 'Too many rows to verify this list. No entries shown.',
+                )
               else if (rows?.entries.isEmpty == true)
                 MessageCard(
                   text: _pending
@@ -204,7 +208,7 @@ class _SdnInventoryPageState extends State<SdnInventoryPage> {
                             ? 'No readable zones returned.'
                             : 'No readable virtual networks returned.'),
                 ),
-              if (rows?.partial == true)
+              if (rows?.partial == true && rows?.overLimit != true)
                 const Text(
                   'Partial list. Some entries were unreadable, ambiguous or outside the display limit.',
                 ),

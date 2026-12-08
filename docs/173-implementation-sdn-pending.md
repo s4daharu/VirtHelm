@@ -15,7 +15,7 @@ state as a pending removal or move out of view, not a confirmed deletion.
 It does not infer the new zone or display field values, IP addresses,
 digests or aliases. Empty lists are scoped to the readable response.
 
-Pending data follows the same bounded parsing, exact-session and ACL
+Pending data follows the same [bounded identity checks](306-fix-sdn-inventory-identity.md), exact-session and ACL
 failure rules as applied data. An ACL denied list does not invalidate a
 separately readable list. Auth, network or connection changes clear both
 routes. No write endpoint was added. Tests use synthetic API fixtures;

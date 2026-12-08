@@ -12,9 +12,10 @@ The two lists are not an atomic topology or a reachability check. Each list is
 reported separately, since visible virtual networks can reference zones
 that the token cannot see or that were not returned in the other response.
 A denial or other failure does not hide the other list. An empty list means
-only that no readable rows were returned. The first 512 rows of each response
-are considered, duplicate identifiers are excluded, and partial projections
-are marked. Only bounded identifiers and known zone types are displayed.
+only that no readable rows were returned. At most the first 512 rows can
+be displayed. [Identity checks](306-fix-sdn-inventory-identity.md) cover
+the whole response up to a hard 1,024-row limit; larger lists are withheld.
+Duplicate identifiers are excluded and partial projections are marked. Only bounded identifiers and known zone types are displayed.
 IP addresses, aliases, digests, firewall rules and pending fields are omitted.
 
 Reads are scoped to the exact validated profile, connection, network, and

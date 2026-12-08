@@ -19,9 +19,14 @@ final class SdnIdentity {
 }
 
 final class SdnInventoryList {
-  const SdnInventoryList._(this.entries, this.partial);
+  const SdnInventoryList._(
+    this.entries,
+    this.partial, {
+    this.overLimit = false,
+  });
 
   static const maxRows = 512;
+  static const maxScanRows = 1024;
   static final _name = RegExp(r'^[A-Za-z][A-Za-z0-9_-]{0,15}$');
   static const _zoneTypes = {
     'simple',
@@ -34,6 +39,7 @@ final class SdnInventoryList {
 
   final List<SdnIdentity> entries;
   final bool partial;
+  final bool overLimit;
 
   static String? _identifier(Object? value) =>
       value is String && _name.hasMatch(value) ? value : null;
@@ -43,26 +49,35 @@ final class SdnInventoryList {
     List<Object?> rows, {
     SdnViewMode mode = SdnViewMode.running,
   }) {
+    if (rows.length > maxScanRows) {
+      return const SdnInventoryList._([], true, overLimit: true);
+    }
     final entries = <String, SdnIdentity>{};
     final seen = <String>{};
     final pending = mode == SdnViewMode.pending;
     var partial = rows.length > maxRows;
-    for (final row in rows.take(maxRows)) {
+    for (var index = 0; index < rows.length; index++) {
+      final row = rows[index];
       if (row is! Map) {
         partial = true;
         continue;
       }
       final zone = _identifier(row['zone']);
       final name = kind == SdnListKind.zones ? zone : _identifier(row['vnet']);
-      final type = row['type'];
-      if (name == null ||
-          (kind == SdnListKind.vnets &&
-              (type != 'vnet' || (!pending && zone == null)))) {
+      if (name == null) {
         partial = true;
         continue;
       }
+      // Invalid details and off-screen rows can still dispute an ID.
       if (!seen.add(name)) {
         entries.remove(name);
+        partial = true;
+        continue;
+      }
+      if (index >= maxRows) continue;
+      final type = row['type'];
+      if (kind == SdnListKind.vnets &&
+          (type != 'vnet' || (!pending && zone == null))) {
         partial = true;
         continue;
       }

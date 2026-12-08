@@ -42,6 +42,45 @@ void main() {
     expect(rows.entries.any((entry) => !entry.name.startsWith('v')), isFalse);
   });
 
+  test('Applied SDN withholds VNets disputed by malformed or tail rows', () {
+    final rows = SdnInventoryList.fromRows(SdnListKind.vnets, [
+      {'vnet': 'malformed', 'type': 'vnet'},
+      {'vnet': 'malformed', 'zone': 'z', 'type': 'vnet'},
+      {'vnet': 'late', 'zone': 'z', 'type': 'vnet'},
+      {'vnet': 'valid', 'zone': 'z', 'type': 'vnet'},
+      ...List.filled(SdnInventoryList.maxRows - 4, null),
+      {'vnet': 'late', 'zone': 'other', 'type': 'wrong'},
+      {'vnet': 'tailonly', 'zone': 'z', 'type': 'vnet'},
+    ]);
+    expect(rows.entries.map((entry) => entry.name), ['valid']);
+    expect(rows.partial, isTrue);
+    expect(rows.overLimit, isFalse);
+  });
+
+  test('Pending SDN checks unchanged zones through the exact scan limit', () {
+    final rows = SdnInventoryList.fromRows(SdnListKind.zones, [
+      {'zone': 'late', 'state': 'deleted'},
+      {'zone': 'valid', 'state': 'new'},
+      ...List.filled(SdnInventoryList.maxScanRows - 3, null),
+      {'zone': 'late'},
+    ], mode: SdnViewMode.pending);
+    expect(rows.entries.map((entry) => entry.name), ['valid']);
+    expect(rows.partial, isTrue);
+    expect(rows.overLimit, isFalse);
+  });
+
+  test('SDN suppresses an unscannable response in either view', () {
+    for (final mode in SdnViewMode.values) {
+      final rows = SdnInventoryList.fromRows(SdnListKind.zones, [
+        {'zone': 'valid', 'type': 'vlan', 'state': 'new'},
+        ...List.filled(SdnInventoryList.maxScanRows, null),
+      ], mode: mode);
+      expect(rows.entries, isEmpty);
+      expect(rows.partial, isTrue);
+      expect(rows.overLimit, isTrue);
+    }
+  });
+
   test('SDN status requests exclusively running configuration', () async {
     final requests = <RequestOptions>[];
     final dio = Dio();
