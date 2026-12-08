@@ -70,6 +70,7 @@ the existing guarded migration. It does not run a live write.
 [Release NDK preflight](305-fix-release-ndk-preflight.md) makes native tool installation explicit and bounded before signing.
 [SDN identity checks](306-fix-sdn-inventory-identity.md) cover disputed and oversized applied and pending responses without changing live acceptance gates.
 [Node inventory identity checks](307-fix-node-inventory-identity.md) extend bounded conflict detection to ZFS, disk and interface observations.
+[Cluster and HA identity checks](308-fix-cluster-ha-identity.md) also cover disputed quorum, membership and maintenance evidence.
 
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution

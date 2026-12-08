@@ -206,6 +206,11 @@ class _ClusterStatusPageState extends State<ClusterStatusPage> {
                         )
                       else if (_error != null)
                         MessageCard(text: _error!)
+                      else if (observation?.overLimit == true)
+                        const MessageCard(
+                          text:
+                              'Too many cluster entries to verify. No status shown.',
+                        )
                       else if (observation != null) ...[
                         _QuorumSummary(observation: observation),
                         const SizedBox(height: 8),
@@ -275,7 +280,7 @@ class _QuorumSummary extends StatelessWidget {
               const Text('Conflicting responding-node reports.'),
             if (observation.truncated)
               const Text(
-                'Only the first ${ClusterStatusObservation.maxRows} rows were checked.',
+                'Only entries from the first ${ClusterStatusObservation.maxRows} rows can be shown.',
               ),
             if (observation.omittedRecords > 0)
               const Text('Duplicate or unreadable entries were omitted.'),

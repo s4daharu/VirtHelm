@@ -21,9 +21,11 @@ final class ClusterStatusObservation {
     required this.omittedRecords,
     required this.truncated,
     required this.conflictingResponders,
+    this.overLimit = false,
   });
 
   static const maxRows = 256;
+  static const maxScanRows = 1024;
   static final _nodeName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
   static final _countPattern = RegExp(r'^\d{1,5}$');
 
@@ -32,6 +34,7 @@ final class ClusterStatusObservation {
   final List<ClusterStatusNode> nodes;
   final int omittedRecords;
   final bool truncated;
+  final bool overLimit;
   final bool conflictingResponders;
 
   bool get incomplete =>
@@ -56,54 +59,71 @@ final class ClusterStatusObservation {
   }
 
   factory ClusterStatusObservation.fromRows(List<Object?> rows) {
+    if (rows.length > maxScanRows) {
+      return const ClusterStatusObservation._(
+        quorum: ClusterQuorumState.notReported,
+        configuredNodes: null,
+        nodes: [],
+        omittedRecords: 0,
+        truncated: true,
+        conflictingResponders: false,
+        overLimit: true,
+      );
+    }
     var quorum = ClusterQuorumState.notReported;
     int? configuredNodes;
     var clusterEntries = 0;
     var omitted = 0;
     final nodes = <String, ClusterStatusNode>{};
     final ambiguous = <String>{};
+    final displayNames = <String>{};
     void omitIdentity(String name) {
       ambiguous.add(name);
       if (nodes.remove(name) != null) omitted++;
     }
 
-    for (final value in rows.take(maxRows)) {
+    for (var index = 0; index < rows.length; index++) {
+      final value = rows[index];
       if (value is! Map) {
         omitted++;
         continue;
       }
-      if (value['type'] == 'cluster') {
+      final type = value['type'];
+      final id = value['id'];
+      final name = value['name'];
+      final idName = id is String && id.startsWith('node/')
+          ? id.substring(5)
+          : null;
+      if (type == 'cluster' || id == 'cluster') {
+        // A malformed row may dispute both cluster and node identities.
+        if (idName != null && _nodeName.hasMatch(idName)) omitIdentity(idName);
+        if (type == 'node' && name is String && _nodeName.hasMatch(name)) {
+          omitIdentity(name);
+        }
         clusterEntries++;
         if (clusterEntries > 1) {
           quorum = ClusterQuorumState.conflicting;
           configuredNodes = null;
           omitted++;
-        } else if (value['id'] == 'cluster') {
+        } else if (type != 'cluster' || id != 'cluster') {
+          omitted++;
+        } else if (index < maxRows) {
           quorum = switch (_flag(value['quorate'])) {
             true => ClusterQuorumState.quorate,
             false => ClusterQuorumState.notQuorate,
             null => ClusterQuorumState.notReported,
           };
           configuredNodes = _count(value['nodes']);
-        } else {
-          omitted++;
         }
         continue;
       }
-      final name = value['name'];
-      final id = value['id'];
-      final idName = id is String && id.startsWith('node/')
-          ? id.substring(5)
-          : null;
-      if (value['type'] != 'node' ||
+      if (type != 'node' ||
           name is! String ||
           !_nodeName.hasMatch(name) ||
           idName != name) {
         omitted++;
         if (idName != null && _nodeName.hasMatch(idName)) omitIdentity(idName);
-        if (value['type'] == 'node' &&
-            name is String &&
-            _nodeName.hasMatch(name)) {
+        if (type == 'node' && name is String && _nodeName.hasMatch(name)) {
           omitIdentity(name);
         }
       } else if (ambiguous.contains(name)) {
@@ -112,6 +132,7 @@ final class ClusterStatusObservation {
         omitted++;
         omitIdentity(name);
       } else {
+        if (index < maxRows) displayNames.add(name);
         nodes[name] = ClusterStatusNode(
           name: name,
           online: _flag(value['online']),
@@ -124,7 +145,9 @@ final class ClusterStatusObservation {
         nodes.values.where((node) => node.responding == true).take(2).length ==
         2;
     final ordered = [
-      for (final node in nodes.values)
+      for (final node in nodes.values.where(
+        (node) => displayNames.contains(node.name),
+      ))
         if ((truncated || conflictingResponders) && node.responding == true)
           ClusterStatusNode(
             name: node.name,

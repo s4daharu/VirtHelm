@@ -5,6 +5,27 @@ import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/pve_api.dart';
 
 void main() {
+  test('late HA identity claims are checked before any row can be shown', () {
+    final fixtures = <Object?>[
+      {'type': 'master', 'id': 'master', 'node': 'a'},
+      {'type': 'fencing', 'id': 'fencing', 'armed-state': 'armed'},
+      {'type': 'service', 'id': 'service:ct:12', 'sid': 'ct:12'},
+      {'type': 'lrm', 'id': 'lrm:b', 'node': 'b'},
+      ...List.filled(HaStatusObservation.maxScanRows - 6, null),
+      {'type': 'fencing', 'id': 'master', 'node': 'b'},
+      {'type': 'service', 'id': 'different', 'sid': 'ct:12'},
+    ];
+    final result = HaStatusObservation.fromRows(fixtures);
+    expect(result.entries.single.kind, HaEntryKind.localManager);
+    expect(result.entries.single.node, 'b');
+    expect(result.truncated, isTrue);
+    expect(result.overLimit, isFalse);
+    final oversized = HaStatusObservation.fromRows([...fixtures, null]);
+    expect(oversized.entries, isEmpty);
+    expect(oversized.truncated, isTrue);
+    expect(oversized.overLimit, isTrue);
+  });
+
   test('HA keeps reported and requested state separate', () {
     final status = HaStatusObservation.fromRows([
       {'type': 'quorum', 'id': 'quorum', 'quorate': 0},

@@ -5,6 +5,36 @@ import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/pve_api.dart';
 
 void main() {
+  test('late cluster and member claims suppress conflicting evidence', () {
+    final fixtures = <Object?>[
+      {'type': 'cluster', 'id': 'cluster', 'quorate': 1, 'nodes': 2},
+      {'type': 'node', 'id': 'node/a', 'name': 'a', 'online': 1},
+      {'type': 'node', 'id': 'node/b', 'name': 'b', 'online': 0},
+      ...List.filled(ClusterStatusObservation.maxScanRows - 4, null),
+      {'type': 'cluster', 'id': 'node/a', 'quorate': 0},
+    ];
+    final result = ClusterStatusObservation.fromRows(fixtures);
+    expect(result.quorum, ClusterQuorumState.conflicting);
+    expect(result.configuredNodes, isNull);
+    expect(result.nodes.single.name, 'b');
+    expect(result.nodes.single.online, isFalse);
+    expect(result.truncated, isTrue);
+    expect(result.overLimit, isFalse);
+  });
+
+  test('oversized membership hides quorum, counts and node rows', () {
+    final result = ClusterStatusObservation.fromRows([
+      {'type': 'cluster', 'id': 'cluster', 'quorate': 1, 'nodes': 1},
+      {'type': 'node', 'id': 'node/a', 'name': 'a'},
+      ...List.filled(ClusterStatusObservation.maxScanRows - 1, null),
+    ]);
+    expect(result.overLimit, isTrue);
+    expect(result.incomplete, isTrue);
+    expect(result.quorum, ClusterQuorumState.notReported);
+    expect(result.configuredNodes, isNull);
+    expect(result.nodes, isEmpty);
+  });
+
   test('reported quorum does not rely on visible node counts', () {
     final status = ClusterStatusObservation.fromRows([
       {'type': 'cluster', 'id': 'cluster', 'quorate': 1, 'nodes': 3},

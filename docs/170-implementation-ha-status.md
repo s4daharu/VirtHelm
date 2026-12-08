@@ -13,9 +13,9 @@ unrecognized fields do not imply stopped, ignored or healthy. A manager
 timestamp is reported as UTC as supplied by the server, not interpreted as
 proof of activity. Absent maintenance and fencing fields on older servers
 stay unreported. Free-text status, comments, resource configuration and
-redundant quorum entries are not displayed or stored. Rows beyond the first
-512, malformed identities and conflicting duplicate identities are excluded
-and flagged as partial; only the exact session can display a response.
+redundant quorum entries are not displayed or stored. Only the first 512
+rows are eligible for display. [Bounded identity checks](308-fix-cluster-ha-identity.md)
+exclude contradictory rows; only the exact session can display a response.
 
 The feature does not predict failover, validate fencing, infer guest
 visibility or make maintenance safe. HA configuration, rebalancing and

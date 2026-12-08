@@ -126,6 +126,9 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   List<String> _quorum() {
     final status = _cluster?.value;
     if (status == null) return [_cluster?.issue ?? 'Not read yet.'];
+    if (status.overLimit) {
+      return ['Too many cluster entries to verify membership or quorum.'];
+    }
     final members = status.nodes.where(
       (entry) => entry.name == widget.scope.node,
     );
@@ -152,6 +155,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   List<String> _maintenance() {
     final status = _ha?.value;
     if (status == null) return [_ha?.issue ?? 'Not read yet.'];
+    if (status.overLimit) return ['Too many HA entries to verify.'];
     final local = status.entries
         .where(
           (entry) =>

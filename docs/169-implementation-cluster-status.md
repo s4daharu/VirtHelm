@@ -10,9 +10,9 @@ Quorum is taken from the cluster row, not inferred from visible node
 counts or the responding device. With no cluster row, including a
 standalone-style response, quorum is unreported. Conflicting cluster
 rows cannot establish quorum. The report keeps the server’s configured
-membership count separate from readable node entries. It checks up to
-256 rows, excludes duplicate or unreadable identities, and flags partial
-observations. IPs, internal identifiers and subscription levels are not
+membership count separate from readable node entries. Only the first 256
+rows are eligible for display; [bounded identity checks](308-fix-cluster-ha-identity.md)
+scan the full response when possible and withhold evidence when it cannot be checked. IPs, internal identifiers and subscription levels are not
 shown or stored.
 
 The route is scoped to the exact connection, auth and network state;

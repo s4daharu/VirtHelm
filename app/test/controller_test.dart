@@ -5121,10 +5121,16 @@ void main() {
         },
         {'type': 'node', 'id': 'node/pve2', 'name': 'pve2', 'online': 0},
       ]);
+      final oversized = ClusterStatusObservation.fromRows(
+        List.filled(ClusterStatusObservation.maxScanRows + 1, null),
+      );
       final late = Completer<ClusterStatusObservation>();
       final gateway = _ClusterObservationGateway();
-      gateway.statusReader = () =>
-          gateway.reads == 1 ? observation : late.future;
+      gateway.statusReader = () => switch (gateway.reads) {
+        1 => observation,
+        2 => oversized,
+        _ => late.future,
+      };
       final controller = await _backupScanController(gateway);
 
       await tester.pumpWidget(
@@ -5174,8 +5180,22 @@ void main() {
       expect(tester.takeException(), isNull);
 
       await tester.tap(find.byTooltip('Reload cluster status'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find
+            .text('Too many cluster entries to verify. No status shown.')
+            .hitTestable(),
+        -120,
+        scrollable: scrollable,
+      );
+      expect(find.text('Quorum not reported'), findsNothing);
+      expect(
+        find.text('No readable node entries were returned.'),
+        findsNothing,
+      );
+      await tester.tap(find.byTooltip('Reload cluster status'));
       await tester.pump();
-      expect(gateway.reads, 2);
+      expect(gateway.reads, 3);
       controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
       late.complete(observation);
       await tester.pumpAndSettle();
@@ -5276,10 +5296,17 @@ void main() {
         'request_state': 'started',
       },
     ]);
+    final oversized = HaStatusObservation.fromRows(
+      List.filled(HaStatusObservation.maxScanRows + 1, null),
+    );
     final pending = Completer<HaStatusObservation>();
     final gateway = _HaObservationGateway()
       ..statusReader = () => ClusterStatusObservation.fromRows([]);
-    gateway.haReader = () => gateway.haReads == 1 ? status : pending.future;
+    gateway.haReader = () => switch (gateway.haReads) {
+      1 => status,
+      2 => oversized,
+      _ => pending.future,
+    };
     final controller = await _backupScanController(gateway);
     await tester.pumpWidget(
       MaterialApp(
@@ -5321,8 +5348,16 @@ void main() {
     expect(find.text('Reported manager state: stopped'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.byTooltip('Reload HA status'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Too many HA entries to verify. No status shown.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('No readable HA manager'), findsNothing);
+    expect(find.text('Container 103'), findsNothing);
+    await tester.tap(find.byTooltip('Reload HA status'));
     await tester.pump();
-    expect(gateway.haReads, 2);
+    expect(gateway.haReads, 3);
     controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
     pending.complete(status);
     await tester.pumpAndSettle();
@@ -6926,6 +6961,7 @@ void main() {
           'node': 'pve1',
           'maintenance-requested': 0,
         },
+        ...List.filled(HaStatusObservation.maxRows - 1, null),
         {
           'type': 'lrm',
           'id': 'lrm:pve1',
@@ -6937,6 +6973,7 @@ void main() {
         {'type': 'cluster', 'id': 'cluster', 'quorate': 0, 'nodes': 2},
         {'type': 'node', 'id': 'node/pve2', 'name': 'pve2', 'online': 1},
         {'type': 'node', 'id': 'node/pve1', 'name': 'pve1', 'online': 0},
+        ...List.filled(ClusterStatusObservation.maxRows - 3, null),
         {'type': 'node', 'id': 'node/pve1', 'name': 'other-node', 'online': 1},
       ]);
       final firstHa = Completer<HaStatusObservation>();

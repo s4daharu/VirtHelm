@@ -129,14 +129,20 @@ class _HaStatusPageState extends State<HaStatusPage> {
                       else if (_error != null)
                         MessageCard(text: _error!)
                       else if (status != null) ...[
-                        if (status.entries.isEmpty)
+                        if (status.overLimit)
+                          const MessageCard(
+                            text:
+                                'Too many HA entries to verify. No status shown.',
+                          )
+                        else if (status.entries.isEmpty)
                           const MessageCard(
                             text:
                                 'No readable HA manager or guest entries were returned.',
                           )
                         else
                           Text('Readable HA entries: ${status.entries.length}'),
-                        if (status.truncated || status.omittedRows > 0)
+                        if (!status.overLimit &&
+                            (status.truncated || status.omittedRows > 0))
                           const Text(
                             'Partial response. Some entries were ambiguous, unreadable or outside the display limit.',
                           ),

@@ -24,9 +24,15 @@ final class HaStatusEntry {
 
 /// A bounded projection of a single HA response, not an availability decision.
 final class HaStatusObservation {
-  const HaStatusObservation._(this.entries, this.omittedRows, this.truncated);
+  const HaStatusObservation._(
+    this.entries,
+    this.omittedRows,
+    this.truncated, {
+    this.overLimit = false,
+  });
 
   static const maxRows = 512;
+  static const maxScanRows = 1024;
   static final _node = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
   static final _sid = RegExp(r'^(vm|ct):[1-9][0-9]{0,8}$');
   static const _runtimeStates = {
@@ -56,6 +62,7 @@ final class HaStatusObservation {
   final List<HaStatusEntry> entries;
   final int omittedRows;
   final bool truncated;
+  final bool overLimit;
 
   static String? _known(Object? value, Set<String> allowed) =>
       value is String && allowed.contains(value) ? value : null;
@@ -101,12 +108,14 @@ final class HaStatusObservation {
   }
 
   factory HaStatusObservation.fromRows(List<Object?> rows) {
-    final bounded = rows.take(maxRows);
+    if (rows.length > maxScanRows) {
+      return const HaStatusObservation._([], 0, true, overLimit: true);
+    }
     final firstClaims = <String>{};
     final ambiguous = <String>{};
     // Claim both identities before decoding a row. A contradictory identity
     // cannot be discarded in a way that makes another row appear unique.
-    for (final row in bounded.whereType<Map<dynamic, dynamic>>()) {
+    for (final row in rows.whereType<Map<dynamic, dynamic>>()) {
       for (final id in _identityClaims(row)) {
         if (!firstClaims.add(id)) ambiguous.add(id);
       }
@@ -114,7 +123,7 @@ final class HaStatusObservation {
 
     final entries = <HaStatusEntry>[];
     var omitted = 0;
-    for (final value in bounded) {
+    for (final value in rows.take(maxRows)) {
       if (value is! Map) {
         omitted++;
         continue;
