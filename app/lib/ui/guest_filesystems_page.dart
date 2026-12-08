@@ -149,12 +149,19 @@ class _GuestFilesystemsPageState extends State<GuestFilesystemsPage> {
                   'Guest agent · ${result.observedAt.toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC',
                 ),
                 const SizedBox(height: 8),
-                if (result.inventory.partial)
+                if (result.inventory.scanLimited)
+                  const MessageCard(
+                    text:
+                        'Filesystem list is too large to verify. No readings are shown.',
+                    tone: MessageTone.warning,
+                  )
+                else if (result.inventory.partial)
                   const MessageCard(
                     text: 'Some filesystem readings were omitted or invalid.',
                     tone: MessageTone.warning,
                   ),
-                if (result.inventory.filesystems.isEmpty)
+                if (!result.inventory.scanLimited &&
+                    result.inventory.filesystems.isEmpty)
                   MessageCard(
                     text: result.inventory.partial
                         ? 'No usable filesystem readings.'

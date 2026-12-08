@@ -253,6 +253,26 @@ void main() {
       await tester.tap(reload);
       await tester.pump();
       expect(gateway.pendingFilesystems, hasLength(2));
+      gateway.pendingFilesystems.last.complete(
+        GuestFilesystemInventory.fromApi({
+          'result': List.filled(257, {'mountpoint': '/unverified'}),
+        }),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Filesystem list is too large to verify'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('The guest agent reported no filesystems.'),
+        findsNothing,
+      );
+      expect(find.text('/unverified'), findsNothing);
+
+      await tester.ensureVisible(reload);
+      await tester.tap(reload);
+      await tester.pump();
+      expect(gateway.pendingFilesystems, hasLength(3));
       controller.setForeground(false);
       await tester.pump();
       gateway.pendingFilesystems.last.complete(fake('/obsolete'));
@@ -260,13 +280,13 @@ void main() {
       expect(find.text('Filesystems hidden'), findsOneWidget);
       expect(mount, findsNothing);
       expect(find.text('/obsolete'), findsNothing);
-      expect(gateway.pendingFilesystems, hasLength(2));
+      expect(gateway.pendingFilesystems, hasLength(3));
       controller.setForeground(true);
       await tester.pumpAndSettle();
       expect(find.text('Filesystems hidden'), findsNothing);
       expect(mount, findsNothing);
       expect(find.text('/obsolete'), findsNothing);
-      expect(gateway.pendingFilesystems, hasLength(2));
+      expect(gateway.pendingFilesystems, hasLength(3));
       controller.setForeground(false);
       await tester.pump();
       expect(tester.takeException(), isNull);

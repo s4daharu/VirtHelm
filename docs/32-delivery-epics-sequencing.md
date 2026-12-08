@@ -70,6 +70,7 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [Incomplete archive evidence](272-fix-backup-incomplete-evidence.md) is distinguished from a successful empty read.
 [Backup reporting scan coverage](311-fix-backup-report-scan-coverage.md) excludes disputed or oversized configuration evidence before showing job and guest summaries.
 [Recovery inventory scan coverage](312-fix-recovery-inventory-scan-coverage.md) withholds disputed archives and snapshots without relaxing recovery review gates.
+[Guest filesystem identity coverage](313-fix-guest-filesystem-identity-coverage.md) withholds conflicting and oversized mount observations while preserving the explicit read scope.
 
 [Archive refresh evidence](273-fix-backup-refresh-evidence.md) clears the previous list and confidence while a new read is pending.
 

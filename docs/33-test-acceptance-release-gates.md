@@ -75,6 +75,7 @@ the existing guarded migration. It does not run a live write.
 [Recent-task scan coverage](310-fix-recent-task-scan-coverage.md) excludes conflicting or oversized node results before Tasks, backup or incident evidence uses them.
 [Backup reporting scan coverage](311-fix-backup-report-scan-coverage.md) excludes disputed or oversized configuration evidence before showing job and guest summaries.
 [Recovery inventory scan coverage](312-fix-recovery-inventory-scan-coverage.md) withholds disputed archives and snapshots without relaxing recovery review gates.
+[Guest filesystem identity coverage](313-fix-guest-filesystem-identity-coverage.md) withholds conflicting and oversized mount observations while preserving the explicit read scope.
 
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution

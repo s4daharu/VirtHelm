@@ -223,6 +223,28 @@ void main() {
     },
   );
 
+  test('filesystem reads withhold disputed mounts and oversized results', () {
+    for (final oversize in [false, true]) {
+      final report = GuestFilesystemInventory.fromApi({
+        'result': [
+          {'mountpoint': '/disputed', 'type': 'ext4', 'used-bytes': 2},
+          {'mountpoint': '/independent', 'type': 'tmpfs', 'used-bytes': 4},
+          ...List.filled(253, null),
+          {'mountpoint': '/disputed'},
+          if (oversize) null,
+        ],
+      });
+      expect(report.partial, isTrue);
+      expect(report.scanLimited, oversize);
+      if (oversize) {
+        expect(report.filesystems, isEmpty);
+      } else {
+        expect(report.filesystems.single.mountPoint, '/independent');
+        expect(report.filesystems.single.usedBytes, 4);
+      }
+    }
+  });
+
   test(
     'filesystems use only the exact running VM GET without retry or redirect',
     () async {
