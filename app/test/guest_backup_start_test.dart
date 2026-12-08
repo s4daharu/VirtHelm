@@ -231,6 +231,59 @@ void main() {
     expect(result.truncated, isFalse);
   });
 
+  test('backup archives reject tail conflicts and oversized lists', () async {
+    const guest = Guest(
+      node: 'pve1',
+      vmid: 101,
+      kind: 'qemu',
+      name: 'Web',
+      status: 'running',
+    );
+    const disputed = 'backup-a:backup/vm/101/2026-11-11T10:00:00Z';
+    const independent = 'backup-a:backup/vm/101/2026-11-10T10:00:00Z';
+    var oversize = false;
+    final dio = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            expect(options.method, 'GET');
+            expect(options.queryParameters, {'content': 'backup', 'vmid': 101});
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'data': [
+                    {'volid': disputed, 'content': 'backup'},
+                    {'volid': independent, 'content': 'backup'},
+                    ...List.filled(2045, null),
+                    {'volid': ' $disputed ', 'content': 'iso'},
+                    if (oversize) null,
+                  ],
+                },
+              ),
+            );
+          },
+        ),
+      );
+    final gateway = DioPveGateway(profile, credentials, http: dio);
+    addTearDown(gateway.close);
+
+    final exact = await gateway.guestBackupArchives(guest, 'backup-a');
+    expect(exact.archives.single.volid, independent);
+    expect(exact.ignoredRecords, 499);
+    expect(exact.incomplete, isTrue);
+    expect(exact.truncated, isTrue);
+    expect(exact.scanLimited, isFalse);
+
+    oversize = true;
+    final large = await gateway.guestBackupArchives(guest, 'backup-a');
+    expect(large.archives, isEmpty);
+    expect(large.incomplete, isTrue);
+    expect(large.truncated, isTrue);
+    expect(large.scanLimited, isTrue);
+  });
+
   test('LXC PBS-style backup archive identity is accepted', () async {
     const guest = Guest(
       node: 'pve1',

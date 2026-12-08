@@ -1786,7 +1786,7 @@ class _GuestPageState extends State<GuestPage> {
       'exact ${archive.kind.toUpperCase()} ${archive.vmid} identity',
     ];
     if (archive.createdAt != null) {
-      parts.add('latest created ${formatAge(archive.createdAt!)}');
+      parts.add('latest visible created ${formatAge(archive.createdAt!)}');
     }
     if (archive.sizeBytes != null) {
       parts.add(formatBytes(archive.sizeBytes));
@@ -3700,7 +3700,11 @@ class _GuestPageState extends State<GuestPage> {
         Text(
           '$recoveryPoints ${canReviewSnapshots ? '' : 'visible '}snapshot${recoveryPoints == 1 ? '' : 's'}'
           '${omitted > 0 ? ' • $omitted unusable record${omitted == 1 ? '' : 's'} omitted' : ''}'
-          '${visibleSnapshots.truncated ? ' • response truncated locally' : ''}'
+          '${visibleSnapshots.scanLimited
+              ? ' • list too large to verify'
+              : visibleSnapshots.truncated
+              ? ' • response truncated locally'
+              : ''}'
           '${_snapshots.loadedAt != null ? ' • loaded ${formatAge(_snapshots.loadedAt!)}' : ''}',
           style: Theme.of(context).textTheme.bodySmall,
         ),
@@ -3907,7 +3911,11 @@ class _GuestPageState extends State<GuestPage> {
           '${backupArchives.length} archive${backupArchives.length == 1 ? '' : 's'}'
           ' on ${visibleBackupArchives.storage}'
           '${visibleBackupArchives.ignoredRecords > 0 ? ' • ${visibleBackupArchives.ignoredRecords} unusable row(s) ignored' : ''}'
-          '${visibleBackupArchives.truncated ? ' • response truncated locally' : ''}'
+          '${visibleBackupArchives.scanLimited
+              ? ' • list too large to verify'
+              : visibleBackupArchives.truncated
+              ? ' • response truncated locally'
+              : ''}'
           '${backupArchivesLoadedAt != null ? ' • loaded ${formatAge(backupArchivesLoadedAt!)}' : ''}',
           style: Theme.of(context).textTheme.bodySmall,
         ),
@@ -3936,8 +3944,8 @@ class _GuestPageState extends State<GuestPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    index == 0
-                        ? 'Latest • ${archive.displayName}'
+                    index == 0 && archive.createdAt != null
+                        ? '${visibleBackupArchives.incomplete ? 'Latest visible' : 'Latest'} • ${archive.displayName}'
                         : archive.displayName,
                     style: Theme.of(context).textTheme.titleSmall,
                   ),

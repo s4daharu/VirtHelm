@@ -810,8 +810,10 @@ class GuestSnapshot {
       includesMemory == other.includesMemory &&
       snapstate == other.snapstate;
 
+  static String? identityName(Object? value) => _snapshotIdentityText(value);
+
   factory GuestSnapshot.fromApi(Map<String, dynamic> json) {
-    final name = _snapshotIdentityText(json['name']);
+    final name = identityName(json['name']);
     if (name == null) {
       throw const FormatException('Snapshot record is missing a valid name.');
     }
@@ -833,6 +835,7 @@ class GuestSnapshotInventory {
     required this.snapshots,
     this.malformedRecords = 0,
     this.truncated = false,
+    this.scanLimited = false,
   });
 
   final List<GuestSnapshot> snapshots;
@@ -840,7 +843,9 @@ class GuestSnapshotInventory {
   final int malformedRecords;
   final bool truncated;
 
-  bool get isComplete => malformedRecords == 0 && !truncated;
+  final bool scanLimited;
+
+  bool get isComplete => malformedRecords == 0 && !truncated && !scanLimited;
 }
 
 String? _backupArchiveText(Object? value, {int maxLength = 512}) {
@@ -977,14 +982,16 @@ class GuestBackupArchiveInventory {
     required this.archives,
     this.ignoredRecords = 0,
     this.truncated = false,
+    this.scanLimited = false,
   });
 
   final String storage;
   final List<GuestBackupArchive> archives;
   final int ignoredRecords;
   final bool truncated;
+  final bool scanLimited;
 
-  bool get incomplete => truncated || ignoredRecords > 0;
+  bool get incomplete => truncated || scanLimited || ignoredRecords > 0;
 
   GuestBackupArchive? get latest => archives.isEmpty ? null : archives.first;
 }

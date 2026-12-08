@@ -1915,13 +1915,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.requestedBackupStorages, ['backup']);
       await tester.scrollUntilVisible(
-        find.textContaining('Latest • vzdump-qemu-101-2026_11_11'),
+        find.textContaining('Latest visible • vzdump-qemu-101-2026_11_11'),
         220,
         scrollable: recoveryScroll,
       );
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('Latest • vzdump-qemu-101-2026_11_11'),
+        find.textContaining('Latest visible • vzdump-qemu-101-2026_11_11'),
         findsOneWidget,
       );
       expect(find.textContaining('1 unusable row(s) ignored'), findsOneWidget);
@@ -2068,7 +2068,10 @@ void main() {
       controller.notifyListeners();
       await tester.pump();
       expect(find.text('before-upgrade'), findsNothing);
-      expect(find.textContaining('Latest • vzdump-qemu-101'), findsNothing);
+      expect(
+        find.textContaining('Latest visible • vzdump-qemu-101'),
+        findsNothing,
+      );
 
       controller.active = const ConnectionProfile(
         id: 'b',

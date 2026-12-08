@@ -1120,24 +1120,35 @@ class DioPveGateway
     }
 
     const archiveLimit = 500;
+    const archiveScanLimit = 2048;
+    if (raw.length > archiveScanLimit) {
+      return GuestBackupArchiveInventory(
+        storage: normalizedStorage,
+        archives: const [],
+        truncated: true,
+        scanLimited: true,
+      );
+    }
     final byVolume = <String, GuestBackupArchive>{};
     final seen = <String>{};
     var ignored = 0;
-    for (final row in raw.take(archiveLimit)) {
+    for (final (index, row) in raw.indexed) {
+      final inWindow = index < archiveLimit;
       final volume = row is Map ? asText(row['volid'])?.trim() : null;
       if (row is! Map ||
           volume == null ||
           volume.isEmpty ||
           volume.length > 512) {
-        ignored++;
+        if (inWindow) ignored++;
         continue;
       }
-      // Claim the volume before parsing other fields so a malformed peer
-      // cannot make the retained archive appear uniquely identified.
+      // Claim the volume even in the undisplayed tail.
       if (!seen.add(volume)) {
-        ignored += byVolume.remove(volume) == null ? 1 : 2;
+        if (byVolume.remove(volume) != null) ignored++;
+        if (inWindow) ignored++;
         continue;
       }
+      if (!inWindow) continue;
       try {
         byVolume[volume] = GuestBackupArchive.fromApi(
           Map<String, dynamic>.from(row),
@@ -1262,24 +1273,32 @@ class DioPveGateway
     }
 
     const snapshotLimit = 500;
+    const snapshotScanLimit = 2048;
+    if (raw.length > snapshotScanLimit) {
+      return const GuestSnapshotInventory(
+        snapshots: [],
+        truncated: true,
+        scanLimited: true,
+      );
+    }
     final unique = <String, GuestSnapshot>{};
-    final ambiguous = <String>{};
+    final seen = <String>{};
     var malformed = 0;
-    for (final row in raw.take(snapshotLimit)) {
-      if (row is! Map) {
-        malformed++;
+    for (final (index, row) in raw.indexed) {
+      final inWindow = index < snapshotLimit;
+      final name = row is Map ? GuestSnapshot.identityName(row['name']) : null;
+      if (row is! Map || name == null) {
+        if (inWindow) malformed++;
         continue;
       }
+      if (!seen.add(name)) {
+        if (unique.remove(name) != null) malformed++;
+        if (inWindow) malformed++;
+        continue;
+      }
+      if (!inWindow) continue;
       try {
-        final snapshot = GuestSnapshot.fromApi(Map<String, dynamic>.from(row));
-        if (ambiguous.contains(snapshot.name)) {
-          malformed++;
-        } else if (unique.remove(snapshot.name) != null) {
-          ambiguous.add(snapshot.name);
-          malformed += 2;
-        } else {
-          unique[snapshot.name] = snapshot;
-        }
+        unique[name] = GuestSnapshot.fromApi(Map<String, dynamic>.from(row));
       } on FormatException {
         malformed++;
       } on TypeError {

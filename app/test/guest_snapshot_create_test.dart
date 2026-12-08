@@ -11,6 +11,57 @@ const profile = ConnectionProfile(
 const credentials = ApiCredentials(tokenId: 'test@pve!test', secret: 'x');
 
 void main() {
+  test('snapshot reads reject tail conflicts and oversized lists', () async {
+    const guest = Guest(
+      node: 'pve1',
+      vmid: 202,
+      kind: 'lxc',
+      name: 'Worker',
+      status: 'stopped',
+    );
+    var oversize = false;
+    final dio = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            expect(options.method, 'GET');
+            expect(options.path, '/nodes/pve1/lxc/202/snapshot');
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'data': [
+                    {'name': 'disputed'},
+                    {'name': 'independent'},
+                    ...List.filled(2045, null),
+                    {'name': ' disputed ', 99: true},
+                    if (oversize) null,
+                  ],
+                },
+              ),
+            );
+          },
+        ),
+      );
+    final gateway = DioPveGateway(profile, credentials, http: dio);
+    addTearDown(gateway.close);
+
+    final exact = await gateway.guestSnapshots(guest);
+    expect(exact.snapshots.single.name, 'independent');
+    expect(exact.malformedRecords, 499);
+    expect(exact.isComplete, isFalse);
+    expect(exact.truncated, isTrue);
+    expect(exact.scanLimited, isFalse);
+
+    oversize = true;
+    final large = await gateway.guestSnapshots(guest);
+    expect(large.snapshots, isEmpty);
+    expect(large.isComplete, isFalse);
+    expect(large.truncated, isTrue);
+    expect(large.scanLimited, isTrue);
+  });
+
   test(
     'QEMU snapshot creation posts only snapname and validates qmsnapshot UPID',
     () async {
