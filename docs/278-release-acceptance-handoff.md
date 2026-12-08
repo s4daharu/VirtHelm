@@ -3,10 +3,10 @@
 Use this checklist to close the open gates in the [acceptance
 matrix](33-test-acceptance-release-gates.md) for a specific prerelease.
 A signed APK and passing CI identify the build to test; they do not
-replace independent Android, live Proxmox or security evidence. There
-are no recorded passes in this checklist.
+replace independent Android, live Proxmox VE/Backup Server or security
+evidence. There are no recorded passes in this checklist.
 
-## 1. Prepare two separate test environments
+## 1. Prepare separate test environments
 
 - **Android:** one supported phone for installation, upgrade, navigation
   and accessibility, plus the agreed midrange reference phone for
@@ -18,6 +18,11 @@ are no recorded passes in this checklist.
   denied tokens. Record the actual roles, lab build and topology. Start
   read-only. Do not enable mutations, change quorum, or perform destructive
   tests without a separately approved lab and rollback plan.
+- **Backup Server:** for the separate PBS preview lane, use a disposable
+  exact PBS 4.2.x instance and synthetic backup metadata. Use a device-trusted
+  matching certificate and separate test tokens for audit, child-only and
+  denied scopes. Do not give the device production credentials or permission
+  to read backup contents or modify backups.
 - Pin the commit and prerelease tag. [Verify the downloaded
   APK](224-validation-signed-apk-verifier.md); record its digest, signer
   fingerprint, app version, Android build number and ABI. On upgrade,
@@ -60,6 +65,25 @@ hardware, roles or lab topology are missing, record those cases as
 blocked, not passed. A successful prerelease does not close independent
 security review.
 
+## 3a. Confirm the read-only Backup Server preview separately
+
+On the exact signed APK on physical Android, use the
+[session-only browser](180-implementation-pbs-browser-preview.md). Record the
+exact PBS build. Compare against the official client using the same credentials
+and scope. Run only read cases; do not verify, prune or restore backups.
+
+| Case | Check | Expected evidence |
+| --- | --- | --- |
+| PBS-H01 | Connect to the disposable 4.2 instance with a trusted matching certificate. Separately try a nonmatching certificate on an authorized fixture. | The trusted instance opens. The nonmatching instance fails closed. No insecure TLS fallback. |
+| PBS-H02 | Browse with audit, child-only and denied tokens. Include the same group ID in root and in the child namespace. | Only results in the selected authorized namespace appear. Root is not substituted. A denied read or unusable partial result is not shown as an empty successful read. |
+| PBS-H03 | Browse a synthetic group with distinct snapshot times and compare protection and reported verification to the official client. | Rows belong to the selected group. Unavailable values remain unknown; reported verification is not shown as restore evidence. |
+| PBS-H04 | Leave or background during a delayed child read, then return; separately disconnect or revoke the disposable token while browsing. | Old detail cannot reopen after the session ends. No saved session, stale response or reused PVE credentials. |
+| PBS-H05 | Browse and backtrack at large Android text scale with TalkBack, including a narrow token’s empty state and a denied state. | Scope, error text and navigation are reachable and distinguishable. A cancelled child read does not reopen its view. |
+
+These cases do not close PVE, live writes, backup integrity, or independent
+security review. Keep all observations private and record BLOCKED or
+INCONCLUSIVE when the required environment or evidence is missing.
+
 ## 4. Record one result per case and environment
 
 Copy the fields below to a private test record. Do not put real hostnames,
@@ -76,13 +100,18 @@ release_tag:
 apk_sha256:
 signer_sha256:
 abi:
+version_code:
+physical_android: # true for Android and PBS device results
+disposable_lab: # true for PVE/PBS lab results
 device_model:
 android_version:
 pve_build: # required for PVE-Hxx
-topology_and_acl: # sanitized, required for PVE-Hxx
+pbs_build: # required for PBS-Hxx
+topology_and_acl: # sanitized, required for PVE-Hxx and PBS-Hxx
 date_utc:
 observed:
-evidence_reference: # sanitized screenshot, trace, or approved private record
+evidence_id: # opaque ID for a sanitized screenshot, trace, or private record
+reason: # required for BLOCKED or INCONCLUSIVE
 reviewer:
 next_action:
 ```

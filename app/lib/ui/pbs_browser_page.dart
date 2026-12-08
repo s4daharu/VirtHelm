@@ -505,7 +505,10 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           ],
           if (_rows.isEmpty)
             MessageCard(
-              text: 'No ${_level.label.toLowerCase()} visible to this token.',
+              text: _partial
+                  ? 'No usable ${_level.label.toLowerCase()} in this response.'
+                  : 'No ${_level.label.toLowerCase()} visible to this token.',
+              tone: _partial ? MessageTone.warning : MessageTone.neutral,
             )
           else if (matches.isEmpty)
             const MessageCard(text: 'No matches in the loaded results.'),

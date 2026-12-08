@@ -3,6 +3,9 @@
 The offline checker summarizes the [acceptance handoff](278-release-acceptance-handoff.md):
 five physical Android cases and five read-only cases on **each** designated
 PVE series (8.4 and 9.2). A case on one series never fills the other.
+With `--include-pbs`, the checker also includes the five separate PBS 4.2
+read-only cases (20 cases total). Without that flag it retains the original
+15-case result and rejects PBS rows rather than silently ignoring them.
 Absent cases remain NOT_RUN. Ambiguous, duplicate or wrong-candidate rows
 are rejected rather than counted as passes.
 
@@ -22,9 +25,9 @@ metadata, not the APK, tag, or signature itself.
 Use a JSON object with `schema_version: 1`, `app_commit`, `release_tag`,
 and a `results` array. Each result has:
 
-- `track`: `android`, `pve-8.4`, or `pve-9.2`.
+- `track`: `android`, `pve-8.4`, `pve-9.2`, or, with `--include-pbs`, `pbs-4.2`.
 - `case_id`: AND-H01 through AND-H05 for Android, or PVE-H01 through PVE-H05
-  for either PVE series.
+  for either PVE series; PBS-H01 through PBS-H05 for PBS.
 - `status`: NOT_RUN, BLOCKED, INCONCLUSIVE, FAIL or PASS. Supply a private
   `reason` for BLOCKED or INCONCLUSIVE.
 - For PASS or FAIL: exact `abi`, `apk_sha256` and numeric `version_code`
@@ -33,6 +36,9 @@ and a `results` array. Each result has:
 - For an Android PASS or FAIL: `physical_android: true`, `device_model`, and
   `android_version`. For a PVE PASS or FAIL: `disposable_lab: true`,
   `pve_build` (for example 8.4.2), and sanitized `topology_and_acl`.
+- For a PBS PASS or FAIL: `disposable_lab: true`, `pbs_build` (exact 4.2.x),
+  sanitized `topology_and_acl`, `physical_android: true`, `device_model`,
+  and `android_version`. No case on another track can fill a PBS result.
 
 ### Android install and upgrade baseline
 

@@ -1,5 +1,9 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.277 distinguishes unusable Backup Server replies from valid empty
+lists and adds a [separate PBS acceptance lane](docs/278-release-acceptance-handoff.md#3a-confirm-the-read-only-backup-server-preview-separately).
+No live or device acceptance is claimed.
+
 VirtHelm 0.1.176 [rejects unusable CPU and storage readings in scheduled Android alerts](docs/219-fix-scheduled-threshold-samples.md).
 
 VirtHelm 0.1.175 [ignores unusable CPU and storage alert samples](docs/218-fix-foreground-threshold-samples.md).

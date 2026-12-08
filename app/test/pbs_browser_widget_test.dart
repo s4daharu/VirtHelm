@@ -301,6 +301,40 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final (name, response) in const [
+    ('invalid', PbsRows<String>(items: [], malformed: 1)),
+    ('truncated', PbsRows<String>(items: [], truncated: true)),
+  ]) {
+    testWidgets('PBS distinguishes an empty $name response from no access', (
+      tester,
+    ) async {
+      final browser = _Browser()..stores = response;
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      final incomplete = find.text('No usable datastores in this response.');
+      final empty = find.text('No datastores visible to this token.');
+      await _bring(tester, incomplete, 'pbs-stores');
+      expect(incomplete, findsOneWidget);
+      expect(empty, findsNothing);
+
+      browser.stores = const PbsRows(items: []);
+      final reload = find.byKey(const Key('pbs-reload'));
+      await tester.scrollUntilVisible(
+        reload.hitTestable(),
+        -160,
+        scrollable: _scroll('pbs-stores'),
+      );
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      await _bring(tester, empty, 'pbs-stores');
+      expect(incomplete, findsNothing);
+      expect(empty, findsOneWidget);
+      expect(browser.calls, ['open', 'open']);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('an old PBS row cannot open under a different parent', (
     tester,
   ) async {

@@ -54,6 +54,11 @@ not exact 4.2 runtime validation. Synthetic tests exercise unauthenticated
 version discovery, origin/redirect bounds, scoped query fields, partial
 lists, narrow navigation, and cancellation on backgrounding.
 
+If parsing withholds every row, the browser says **No usable … in this
+response**, not **No … visible to this token**. An empty valid list has a
+different meaning. The [PBS acceptance lane](278-release-acceptance-handoff.md#3a-confirm-the-read-only-backup-server-preview-separately)
+records these states without treating synthetic checks as live evidence.
+
 Live PBS 4.2 patch-level contracts, restricted and revoked tokens, trusted
 CA scenarios, Android device privacy/accessibility and independent review
 remain release gates. No real backup server or live credential was used.

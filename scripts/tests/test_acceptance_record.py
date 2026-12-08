@@ -244,3 +244,79 @@ class AcceptanceRecordTest(unittest.TestCase):
                 evidence.write_text('{"schema_version":1,"schema_version":2}', encoding="utf-8")
                 self.assertEqual(checker.main(args), 1)
             self.assertIn("Duplicate field", err.getvalue())
+
+
+    def test_pbs_is_opt_in_and_cannot_borrow_passes_from_other_tracks(self):
+        base_rows = [
+            upgrade_row() if case == "AND-H01" else result(track, case)
+            for track, case in checker.CHECKLIST
+        ]
+        self.assertTrue(self.check(*base_rows)["all_handoff_cases_reported_pass"])
+        pbs_row = {
+            **result(case="PBS-H02"),
+            "track": "pbs-4.2",
+            "pbs_build": "4.2.1",
+            "disposable_lab": True,
+            "topology_and_acl": "PRIVATE-PBS-ACL",
+        }
+        with self.assertRaises(checker.RecordError):
+            self.check(pbs_row)
+        summary = checker.check_acceptance(
+            COMMIT, TAG, [proof()], record(*base_rows, pbs_row),
+            upgrade_from=(PRIOR_COMMIT, PRIOR_TAG, previous()), include_pbs=True,
+        )
+        self.assertEqual(summary["scope"], "physical_android_pve_and_pbs_read_only_handoff")
+        self.assertEqual(summary["case_counts"]["NOT_RUN"], 4)
+        self.assertEqual(summary["case_counts"]["PASS"], 16)
+        self.assertFalse(summary["all_handoff_cases_reported_pass"])
+        self.assertFalse(summary["release_approval"])
+        self.assertNotIn("PRIVATE", json.dumps(summary))
+        rows = [
+            {**pbs_row, "case_id": case} for _, case in checker.PBS_READ_CHECKLIST
+        ]
+        full = checker.check_acceptance(
+            COMMIT, TAG, [proof()], record(*base_rows, *rows),
+            upgrade_from=(PRIOR_COMMIT, PRIOR_TAG, previous()), include_pbs=True,
+        )
+        self.assertEqual(full["case_counts"]["PASS"], 20)
+        self.assertTrue(full["all_handoff_cases_reported_pass"])
+        self.assertFalse(full["release_approval"])
+
+    def test_pbs_exact_candidate_lab_acl_and_physical_device_are_required(self):
+        row = {
+            **result(case="PBS-H01"),
+            "track": "pbs-4.2",
+            "pbs_build": "4.2.1",
+            "disposable_lab": True,
+            "topology_and_acl": "PRIVATE-PBS-ACL",
+        }
+        for change in (
+            {"pbs_build": "4.2"},
+            {"pbs_build": "4.1.2"},
+            {"pbs_build": None, "pve_build": "4.2.1"},
+            {"disposable_lab": 1},
+            {"topology_and_acl": "unknown"},
+            {"physical_android": False},
+            {"android_version": "unknown"},
+            {"apk_sha256": "f" * 64},
+            {"track": "pve-9.2"},
+        ):
+            with self.subTest(change=change), self.assertRaises(checker.RecordError):
+                checker.check_acceptance(
+                    COMMIT, TAG, [proof()], record({**row, **change}), include_pbs=True,
+                )
+        with self.assertRaises(checker.RecordError):
+            checker.check_acceptance(COMMIT, TAG, [proof()], record(row, row), include_pbs=True)
+
+    def test_cli_pbs_inclusion_accounts_for_five_missing_cases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            apk = Path(temp) / "apk.json"
+            evidence = Path(temp) / "evidence.json"
+            apk.write_text(json.dumps(proof()), encoding="utf-8")
+            evidence.write_text(json.dumps(record()), encoding="utf-8")
+            args = ["--commit", COMMIT, "--tag", TAG, "--apk-proof", str(apk), "--record", str(evidence)]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = checker.main(args + ["--include-pbs", "--require-all-reported-pass"])
+            self.assertEqual(code, 2)
+            self.assertEqual(json.loads(out.getvalue())["case_counts"]["NOT_RUN"], 20)

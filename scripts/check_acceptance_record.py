@@ -13,6 +13,7 @@ CHECKLIST = tuple(
     [("android", f"AND-H{i:02}") for i in range(1, 6)]
     + [(f"pve-{series}", f"PVE-H{i:02}") for series in ("8.4", "9.2") for i in range(1, 6)]
 )
+PBS_READ_CHECKLIST = tuple(("pbs-4.2", f"PBS-H{i:02}") for i in range(1, 6))
 STATUSES = {"NOT_RUN", "BLOCKED", "INCONCLUSIVE", "FAIL", "PASS"}
 ABIS = {"arm64-v8a", "armeabi-v7a"}
 POLICY_FLAGS = {
@@ -141,6 +142,17 @@ def _verify_result(row, track, proofs):
             _present(row.get(field)) for field in ("device_model", "android_version")
         ):
             raise RecordError("Android result needs a physical device and Android version")
+    elif track == "pbs-4.2":
+        if (
+            row.get("disposable_lab") is not True
+            or not _matches(re.compile(r"4\.2\.[0-9]+"), row.get("pbs_build"))
+            or not _present(row.get("topology_and_acl"))
+        ):
+            raise RecordError("PBS result needs an exact 4.2 lab build and ACL notes")
+        if row.get("physical_android") is not True or not all(
+            _present(row.get(field)) for field in ("device_model", "android_version")
+        ):
+            raise RecordError("PBS result needs a physical device and Android version")
     else:
         series = track.removeprefix("pve-")
         build = re.compile(re.escape(series) + r"\.[0-9]+")
@@ -175,8 +187,9 @@ def _verify_upgrade(row, candidate, baseline):
         raise RecordError("Upgrade result does not bind to the supplied predecessor proof")
 
 
-def check_acceptance(commit, tag, proofs, record, *, upgrade_from=None):
+def check_acceptance(commit, tag, proofs, record, *, upgrade_from=None, include_pbs=False):
     """Check structural evidence only; never infer a release approval."""
+    checklist = CHECKLIST + PBS_READ_CHECKLIST if include_pbs else CHECKLIST
     tag_match = TAG.fullmatch(tag)
     if not _matches(COMMIT, commit) or tag_match is None:
         raise RecordError("Use the full commit SHA and exact prerelease tag")
@@ -199,7 +212,7 @@ def check_acceptance(commit, tag, proofs, record, *, upgrade_from=None):
         or record.get("app_commit") != commit
         or record.get("release_tag") != tag
         or not isinstance(record.get("results"), list)
-        or len(record["results"]) > len(CHECKLIST)
+        or len(record["results"]) > len(checklist)
     ):
         raise RecordError("Record schema, candidate commit/tag or result list is invalid")
 
@@ -211,7 +224,7 @@ def check_acceptance(commit, tag, proofs, record, *, upgrade_from=None):
         if not all(isinstance(v, str) for v in (track, case_id, status)):
             raise RecordError("Track, case ID and status must be strings")
         key = track, case_id
-        if key not in CHECKLIST or key in statuses or status not in STATUSES:
+        if key not in checklist or key in statuses or status not in STATUSES:
             raise RecordError("Unknown case, status or duplicate case/track")
         try:
             _verify_result(row, track, artifacts)
@@ -223,16 +236,19 @@ def check_acceptance(commit, tag, proofs, record, *, upgrade_from=None):
 
     cases = [
         {"track": track, "case_id": case_id, "status": statuses.get((track, case_id), "NOT_RUN")}
-        for track, case_id in CHECKLIST
+        for track, case_id in checklist
     ]
     counts = {status: sum(case["status"] == status for case in cases) for status in sorted(STATUSES)}
     return {
         "app_commit": commit,
         "release_tag": tag,
-        "scope": "physical_android_and_pve_read_only_handoff",
+        "scope": (
+            "physical_android_pve_and_pbs_read_only_handoff" if include_pbs
+            else "physical_android_and_pve_read_only_handoff"
+        ),
         "case_counts": counts,
         "cases": cases,
-        "all_handoff_cases_reported_pass": counts["PASS"] == len(CHECKLIST),
+        "all_handoff_cases_reported_pass": counts["PASS"] == len(checklist),
         "release_approval": False,
     }
 
@@ -246,6 +262,7 @@ def main(argv=None):
     parser.add_argument("--upgrade-from-commit")
     parser.add_argument("--upgrade-from-tag")
     parser.add_argument("--upgrade-from-apk-proof", type=Path)
+    parser.add_argument("--include-pbs", action="store_true", help="Include the PBS 4.2 read-only cases")
     parser.add_argument("--require-all-reported-pass", action="store_true")
     options = parser.parse_args(argv)
     try:
@@ -261,6 +278,7 @@ def main(argv=None):
             [_read_json(path) for path in options.apk_proof],
             _read_json(options.record),
             upgrade_from=baseline,
+            include_pbs=options.include_pbs,
         )
     except RecordError as exc:
         print(f"Acceptance record rejected: {exc}", file=sys.stderr)
