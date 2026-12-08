@@ -5,6 +5,29 @@ import 'package:virthelm/core/node_disks.dart';
 import 'package:virthelm/core/pve_api.dart';
 
 void main() {
+  test('NodeDisks checks tail identities and withholds an oversized list', () {
+    final fixtures = <Object?>[
+      {'devpath': '/dev/target', 'used': 'LVM'},
+      {'devpath': '/dev/stable', 'used': 'LVM'},
+      ...List.generate(
+        NodeDisks.maxScanRows - 3,
+        (i) => {'devpath': '/dev/row-$i'},
+      ),
+      {'devpath': '/dev/target', 'parent': '/dev/sdx'},
+    ];
+    final validated = NodeDisks.fromRows(fixtures);
+    expect(validated.rows.map((row) => row.name), isNot(contains('target')));
+    expect(validated.rows.map((row) => row.name), contains('stable'));
+    expect(validated.rows.map((row) => row.name), isNot(contains('row-500')));
+    expect(validated.rows.length, NodeDisks.maxRows - 1);
+    expect(validated.partial, isTrue);
+    expect(validated.overLimit, isFalse);
+    final oversized = NodeDisks.fromRows([...fixtures, null]);
+    expect(oversized.rows, isEmpty);
+    expect(oversized.partial, isTrue);
+    expect(oversized.overLimit, isTrue);
+  });
+
   test(
     'Disk projection is bounded and excludes private identifiers and partitions',
     () {

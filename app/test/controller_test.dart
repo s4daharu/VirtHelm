@@ -6749,10 +6749,17 @@ void main() {
       final status = ZfsPoolList.fromRows([
         {'name': 'tank', 'health': 'DEGRADED', 'size': 200, 'alloc': 50},
       ]);
+      final oversized = ZfsPoolList.fromRows([
+        {'name': 'unverified', 'health': 'ONLINE'},
+        ...List.filled(ZfsPoolList.maxScanRows, null),
+      ]);
       final late = Completer<ZfsPoolList>();
       final gateway = _ZfsObservationGateway();
-      gateway.zfsReader = () =>
-          gateway.zfsReads.length == 1 ? status : late.future;
+      gateway.zfsReader = () => switch (gateway.zfsReads.length) {
+        1 => status,
+        2 => oversized,
+        _ => late.future,
+      };
       final controller = await _backupScanController(gateway);
       final node = controller.inventory!.nodes.single;
       expect(controller.zfsPoolScope('another-node'), isNull);
@@ -6779,8 +6786,16 @@ void main() {
       expect(find.text('Reported health: DEGRADED'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.tap(find.byTooltip('Reload ZFS pools'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Too many ZFS pools to verify. No entries shown.'),
+        findsOneWidget,
+      );
+      expect(find.text('No readable ZFS pools were returned.'), findsNothing);
+      expect(find.text('unverified'), findsNothing);
+      await tester.tap(find.byTooltip('Reload ZFS pools'));
       await tester.pump();
-      expect(gateway.zfsReads, [node.name, node.name]);
+      expect(gateway.zfsReads, [node.name, node.name, node.name]);
       controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
       late.complete(status);
       await tester.pumpAndSettle();

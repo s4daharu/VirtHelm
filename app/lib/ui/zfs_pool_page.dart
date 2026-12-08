@@ -127,11 +127,16 @@ class _ZfsPoolPageState extends State<ZfsPoolPage> {
                       else if (_error != null)
                         MessageCard(text: _error!)
                       else if (status != null) ...[
-                        if (status.pools.isEmpty)
+                        if (status.overLimit)
+                          const MessageCard(
+                            text:
+                                'Too many ZFS pools to verify. No entries shown.',
+                          )
+                        else if (status.pools.isEmpty)
                           const MessageCard(
                             text: 'No readable ZFS pools were returned.',
                           ),
-                        if (status.partial)
+                        if (status.partial && !status.overLimit)
                           const Text(
                             'Partial list. Some pool entries were unreadable, ambiguous or outside the display limit.',
                           ),

@@ -21,7 +21,8 @@ Only the marker state is kept; the change text, addresses, gateways,
 comments, alternative names and raw configuration options are not kept or
 displayed. Without a reported change marker, an explicit activity flag is
 labeled as reported by Proxmox. Missing flags do not become false. The app
-inspects up to 256 rows and flags malformed, ambiguous or truncated lists.
+displays entries from the first 256 rows. [Bounded identity checks](307-fix-node-inventory-identity.md)
+flag malformed, ambiguous, truncated or unverifiable lists.
 
 Read on open or Reload only. Results are scoped to the exact current online
 node, foreground authenticated connection and a fresh inventory observation.

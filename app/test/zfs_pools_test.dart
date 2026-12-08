@@ -5,6 +5,35 @@ import 'package:virthelm/core/pve_api.dart';
 import 'package:virthelm/core/zfs_pools.dart';
 
 void main() {
+  test(
+    'ZfsPoolList checks tail identities and withholds an oversized list',
+    () {
+      final fixtures = <Object?>[
+        {'name': 'target', 'health': 'ONLINE'},
+        {'name': 'stable', 'health': 'ONLINE'},
+        ...List.generate(
+          ZfsPoolList.maxScanRows - 3,
+          (i) => {'name': 'row-$i'},
+        ),
+        {'name': 'target', 'health': 'FAULTED'},
+      ];
+      final validated = ZfsPoolList.fromRows(fixtures);
+      expect(validated.pools.map((row) => row.name), isNot(contains('target')));
+      expect(validated.pools.map((row) => row.name), contains('stable'));
+      expect(
+        validated.pools.map((row) => row.name),
+        isNot(contains('row-500')),
+      );
+      expect(validated.pools.length, ZfsPoolList.maxRows - 1);
+      expect(validated.partial, isTrue);
+      expect(validated.overLimit, isFalse);
+      final oversized = ZfsPoolList.fromRows([...fixtures, null]);
+      expect(oversized.pools, isEmpty);
+      expect(oversized.partial, isTrue);
+      expect(oversized.overLimit, isTrue);
+    },
+  );
+
   test('ZFS uses bounded coherent raw capacity and known health', () {
     final pools = ZfsPoolList.fromRows([
       {'name': 'tank', 'health': 'DEGRADED', 'size': 1024, 'alloc': 0},

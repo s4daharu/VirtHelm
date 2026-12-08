@@ -138,13 +138,18 @@ class _NodeInterfacesPageState extends State<NodeInterfacesPage> {
                           const MessageCard(
                             text: 'Pending status unclear. Activity hidden.',
                           ),
-                        if (result.rows.isEmpty)
+                        if (result.overLimit)
+                          const MessageCard(
+                            text:
+                                'Too many interfaces to verify. No entries shown.',
+                          )
+                        else if (result.rows.isEmpty)
                           MessageCard(
                             text: result.partial
                                 ? 'No readable interfaces.'
                                 : 'No interfaces returned.',
                           ),
-                        if (result.partial)
+                        if (result.partial && !result.overLimit)
                           const Text(
                             'Partial list: some entries were invalid, ambiguous or beyond the display limit.',
                           ),

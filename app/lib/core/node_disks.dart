@@ -6,22 +6,28 @@ typedef NodeDisk = ({
 });
 
 final class NodeDisks {
-  const NodeDisks._(this.rows, this.partial);
+  const NodeDisks._(this.rows, this.partial, {this.overLimit = false});
 
   static const maxRows = 256;
+  static const maxScanRows = 1024;
   static final _device = RegExp(r'^/dev/([A-Za-z0-9][A-Za-z0-9_.-]{0,63})$');
   static final _nodeName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
 
   final List<NodeDisk> rows;
   final bool partial;
+  final bool overLimit;
 
   static bool isNodeName(String value) => _nodeName.hasMatch(value);
 
   factory NodeDisks.fromRows(List<Object?> body) {
+    if (body.length > maxScanRows) {
+      return const NodeDisks._([], true, overLimit: true);
+    }
     final rows = <String, NodeDisk>{};
     final seen = <String>{};
     var partial = body.length > maxRows;
-    for (final row in body.take(maxRows)) {
+    for (var index = 0; index < body.length; index++) {
+      final row = body[index];
       final path = row is Map ? row['devpath'] : null;
       final name = path is String ? _device.firstMatch(path)?.group(1) : null;
       if (row is! Map || name == null) {
@@ -34,6 +40,8 @@ final class NodeDisks {
         partial = true;
         continue;
       }
+      // Check identities in the tail without adding them to the visible list.
+      if (index >= maxRows) continue;
       final size = row['size'];
       final gpt = row['gpt'];
       rows[name] = (

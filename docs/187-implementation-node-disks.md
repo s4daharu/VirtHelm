@@ -17,7 +17,8 @@ handlers require `Sys.Audit` on the node or on `/`. These options exclude
 partition rows and skip SMART probes. The app never calls the separate
 SMART endpoint and does not show a disk-health verdict.
 
-The projection inspects at most 256 rows and recognizes only bounded
+The projection can display entries from the first 256 rows, [checks identities](307-fix-node-inventory-identity.md)
+across the response within its scan limit, and recognizes only bounded
 direct device names, usage labels, sizes and GPT flags. Duplicate identities,
 partition rows and invalid paths are dropped and the result is marked
 partial. Serial numbers, WWNs, mount or full device paths, and unreviewed

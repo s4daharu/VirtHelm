@@ -6,6 +6,39 @@ import 'package:virthelm/core/pve_api.dart';
 
 void main() {
   test(
+    'NodeInterfaces checks tail identities and withholds an oversized list',
+    () {
+      final fixtures = <Object?>[
+        {'iface': 'target', 'active': 1},
+        {'iface': 'stable', 'active': 1},
+        ...List.generate(
+          NodeInterfaces.maxScanRows - 3,
+          (i) => {'iface': 'row-$i'},
+        ),
+        {'iface': 'target', 'active': 0},
+      ];
+      final validated = NodeInterfaces.fromRows(
+        fixtures,
+        changes: NodeNetworkChanges.pending,
+      );
+      expect(validated.rows.map((row) => row.name), isNot(contains('target')));
+      expect(validated.rows.map((row) => row.name), contains('stable'));
+      expect(validated.rows.map((row) => row.name), isNot(contains('row-500')));
+      expect(validated.rows.length, NodeInterfaces.maxRows - 1);
+      expect(validated.partial, isTrue);
+      expect(validated.overLimit, isFalse);
+      final oversized = NodeInterfaces.fromRows([
+        ...fixtures,
+        null,
+      ], changes: NodeNetworkChanges.pending);
+      expect(oversized.rows, isEmpty);
+      expect(oversized.partial, isTrue);
+      expect(oversized.overLimit, isTrue);
+      expect(oversized.changes, NodeNetworkChanges.pending);
+    },
+  );
+
+  test(
     'Interface projection preserves explicit flags but masks activity with pending changes',
     () {
       final body = [

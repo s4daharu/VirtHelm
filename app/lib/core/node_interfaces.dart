@@ -8,14 +8,21 @@ typedef NodeInterface = ({
 });
 
 final class NodeInterfaces {
-  const NodeInterfaces._(this.rows, this.partial, this.changes);
+  const NodeInterfaces._(
+    this.rows,
+    this.partial,
+    this.changes, {
+    this.overLimit = false,
+  });
 
   static const maxRows = 256;
+  static const maxScanRows = 1024;
   static final _ifaceName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,63}$');
   static final _nodeName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
 
   final List<NodeInterface> rows;
   final bool partial;
+  final bool overLimit;
   final NodeNetworkChanges changes;
 
   static bool isNodeName(String value) => _nodeName.hasMatch(value);
@@ -30,10 +37,14 @@ final class NodeInterfaces {
     List<Object?> body, {
     required NodeNetworkChanges changes,
   }) {
+    if (body.length > maxScanRows) {
+      return NodeInterfaces._([], true, changes, overLimit: true);
+    }
     final rows = <String, NodeInterface>{};
     final seen = <String>{};
     var partial = body.length > maxRows;
-    for (final row in body.take(maxRows)) {
+    for (var index = 0; index < body.length; index++) {
+      final row = body[index];
       final name = row is Map ? row['iface'] : null;
       if (row is! Map || name is! String || !_ifaceName.hasMatch(name)) {
         partial = true;
@@ -44,6 +55,8 @@ final class NodeInterfaces {
         partial = true;
         continue;
       }
+      // Check identities in the tail without adding them to the visible list.
+      if (index >= maxRows) continue;
       rows[name] = (
         name: name,
         typeLabel: switch (row['type']) {

@@ -10,8 +10,8 @@ is not shown as an empty pool list.
 The view requires a uniquely identified online node in fresh, clean
 inventory and the same validated connection, auth and network context.
 It clears results if that scope becomes invalid and discards late
-replies. There is no background polling or cache. The first 256 entries
-are examined, duplicate names are excluded, and partial lists are marked.
+replies. There is no background polling or cache. The first 256 entries are eligible for display. [Bounded identity checks](307-fix-node-inventory-identity.md)
+exclude duplicate names and distinguish a partial list from an unverifiable list.
 Health uses known reported states only; inconsistent allocated/total
 bytes are unreported. The displayed capacity is raw, not a dataset or
 backup eligibility check. Device paths and topology are omitted.

@@ -69,6 +69,7 @@ the existing guarded migration. It does not run a live write.
 [Synthetic provisioning create lifecycle](304-validation-provisioning-create-wire.md) checks exact discovery, permissions, one request, task reconciliation and no replay. No live provisioning was performed.
 [Release NDK preflight](305-fix-release-ndk-preflight.md) makes native tool installation explicit and bounded before signing.
 [SDN identity checks](306-fix-sdn-inventory-identity.md) cover disputed and oversized applied and pending responses without changing live acceptance gates.
+[Node inventory identity checks](307-fix-node-inventory-identity.md) extend bounded conflict detection to ZFS, disk and interface observations.
 
 The [guest power review](197-implementation-guest-power-review.md) covers
 only the local evidence portion of AC-07. Live authorization, execution
