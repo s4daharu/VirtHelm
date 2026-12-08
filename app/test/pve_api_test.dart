@@ -888,6 +888,58 @@ void main() {
     },
   );
 
+  test(
+    'recent task history checks tail identities and isolates oversized nodes',
+    () async {
+      const disputed = 'UPID:pve1:1:2:3:vzdump:101:user@pve:';
+      const neighbor = 'UPID:pve1:1:2:4:vzdump:104:user@pve:';
+      const otherNode = 'UPID:pve2:1:2:3:vzdump:101:user@pve:';
+      var oversize = false;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final node = options.uri.pathSegments.reversed.skip(1).first;
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'data': node == 'pve1'
+                      ? [
+                          {'upid': disputed, 'status': 'OK'},
+                          {'upid': neighbor, 'status': 'RUNNING'},
+                          ...List.filled(77, null),
+                          {'upid': disputed, 'node': 'pve2'},
+                          if (oversize) null,
+                        ]
+                      : [
+                          {'upid': otherNode, 'status': 'OK'},
+                        ],
+                },
+              ),
+            );
+          },
+        ),
+      );
+      final gateway = DioPveGateway(profile, credentials, http: dio);
+      addTearDown(gateway.close);
+
+      final exact = await gateway.recentTasks(['pve2', 'pve1']);
+      expect(exact.values.map((task) => task.upid), [neighbor, otherNode]);
+      expect(exact.omittedRecords, 60);
+      expect(exact.malformedRecords, 19);
+      expect(exact.complete, isFalse);
+
+      oversize = true;
+      final oversized = await gateway.recentTasks(['pve1', 'pve2']);
+      expect(oversized.values.single.upid, otherNode);
+      expect(oversized.omittedRecords, 81);
+      expect(oversized.malformedRecords, 0);
+      expect(oversized.complete, isFalse);
+    },
+  );
+
   test('combined task limit reports known omissions, with stable ties', () async {
     final dio = Dio();
     final requests = <String>[];

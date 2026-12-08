@@ -881,6 +881,7 @@ class DioPveGateway
     List<String> nodes,
   ) async {
     const perNodeLimit = 20;
+    const perNodeScanLimit = 80;
     const combinedLimit = 60;
     final byIdentity = <TaskIdentity, RecentServerTask>{};
     final seen = <TaskIdentity>{};
@@ -898,19 +899,27 @@ class DioPveGateway
           failed++;
           continue;
         }
+        if (raw.length > perNodeScanLimit) {
+          omitted += raw.length;
+          continue;
+        }
         if (raw.length > perNodeLimit) omitted += raw.length - perNodeLimit;
-        for (final entry in raw.take(perNodeLimit)) {
+        for (var index = 0; index < raw.length; index++) {
+          final entry = raw[index];
+          final inWindow = index < perNodeLimit;
           final upid = entry is Map ? entry['upid'] : null;
           final id = upid is String ? taskIdentity(node, upid) : null;
           if (id == null || entry is! Map) {
-            malformed++;
+            if (inWindow) malformed++;
             continue;
           }
           if (!seen.add(id)) {
-            // A repeated identity is not reliable status evidence.
-            malformed += byIdentity.remove(id) == null ? 1 : 2;
+            // A discarded tail row can still dispute an in-window UPID.
+            if (byIdentity.remove(id) != null) malformed++;
+            if (inWindow) malformed++;
             continue;
           }
+          if (!inWindow) continue;
           if (entry['node'] != null && entry['node'] != node) {
             malformed++;
             continue;
