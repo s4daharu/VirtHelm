@@ -1,27 +1,37 @@
-// Reserve identity even if the rest of a row is unreadable. Otherwise
-// an invalid duplicate can leave its valid-looking peer as false evidence.
-({List<R> rows, int skipped})
+const _maxBackupReportIdentityRows = 2048;
+
+// Claim identities across the bounded response, even from unreadable rows.
+// Only rows in the display window are eligible for projection.
+({List<R> rows, int skipped, bool scanLimited})
 _uniqueBackupRows<K extends Object, R extends Object>(
   List<Object?> raw,
   int limit,
   K? Function(Object?) identify,
-  R? Function(Object?) parse,
-) {
+  R? Function(Object?) parse, {
+  int scanLimit = _maxBackupReportIdentityRows,
+}) {
+  if (raw.length > scanLimit) {
+    return (rows: <R>[], skipped: 0, scanLimited: true);
+  }
   final rows = <K, R>{};
   final seen = <K>{};
-  var checked = 0;
-  for (final value in raw.take(limit)) {
-    checked++;
+  for (final (index, value) in raw.indexed) {
     final id = identify(value);
     if (id == null) continue;
     if (!seen.add(id)) {
       rows.remove(id);
       continue;
     }
+    if (index >= limit) continue;
     final row = parse(value);
     if (row != null) rows[id] = row;
   }
-  return (rows: rows.values.toList(), skipped: checked - rows.length);
+  final shown = raw.length > limit ? limit : raw.length;
+  return (
+    rows: rows.values.toList(),
+    skipped: shown - rows.length,
+    scanLimited: false,
+  );
 }
 
 int? _backupVmid(Object? row, String key) {
@@ -211,6 +221,7 @@ final class BackupScheduleInventory {
     required this.fetchedAt,
     required this.skipped,
     required this.truncated,
+    required this.scanLimited,
   });
 
   static const maxRows = 128;
@@ -218,6 +229,7 @@ final class BackupScheduleInventory {
   final DateTime fetchedAt;
   final int skipped;
   final bool truncated;
+  final bool scanLimited;
 
   factory BackupScheduleInventory.fromRows(
     List<Object?> raw, {
@@ -234,6 +246,7 @@ final class BackupScheduleInventory {
       rows: List.unmodifiable(result.rows),
       fetchedAt: fetchedAt,
       skipped: result.skipped,
+      scanLimited: result.scanLimited,
       truncated: raw.length > maxRows,
     );
   }
@@ -245,11 +258,14 @@ final class BackupCoverageGuest {
     required this.vmid,
     required this.kind,
     required this.volumes,
+    this.volumeScanLimited = false,
   });
 
   final int vmid;
   final String kind;
   final ({int included, int excluded, int unreadable, bool truncated})? volumes;
+
+  final bool volumeScanLimited;
 
   static const maxVolumes = 64;
 
@@ -269,44 +285,34 @@ final class BackupCoverageGuest {
         volumes: null,
       );
     }
-    final flags = <String, bool>{};
-    final seen = <String>{};
-    var unreadable = 0;
-    for (final child in children.take(maxVolumes)) {
-      final rawKey = child is Map ? child['id'] : null;
-      final key = rawKey is String && rawKey.length <= 80
-          ? (rawKey.startsWith('$vmid:')
-                ? rawKey.substring('$vmid:'.length)
-                : rawKey)
-          : null;
-      if (key == null || !BackupSchedule._identifier.hasMatch(key)) {
-        unreadable++;
-        continue;
-      }
-      if (!seen.add(key)) {
-        // Neither copy is evidence when an identifier is repeated.
-        unreadable += flags.remove(key) == null ? 1 : 2;
-        continue;
-      }
-      final flag = child is Map
-          ? BackupSchedule._boolean(child['included'])
-          : null;
-      if (flag == null) {
-        unreadable++;
-      } else {
-        flags[key] = flag;
-      }
-    }
-    final included = flags.values.where((flag) => flag).length;
+    final result = _uniqueBackupRows<String, bool>(
+      children,
+      maxVolumes,
+      (child) {
+        final rawKey = child is Map ? child['id'] : null;
+        if (rawKey is! String || rawKey.length > 80) return null;
+        final key = rawKey.startsWith('$vmid:')
+            ? rawKey.substring('$vmid:'.length)
+            : rawKey;
+        return BackupSchedule._identifier.hasMatch(key) ? key : null;
+      },
+      (child) =>
+          child is Map ? BackupSchedule._boolean(child['included']) : null,
+      scanLimit: 256,
+    );
+    final included = result.rows.where((flag) => flag).length;
     return BackupCoverageGuest._(
       vmid: vmid,
       kind: kind as String,
-      volumes: (
-        included: included,
-        excluded: flags.length - included,
-        unreadable: unreadable,
-        truncated: children.length > maxVolumes,
-      ),
+      volumeScanLimited: result.scanLimited,
+      volumes: result.scanLimited
+          ? null
+          : (
+              included: included,
+              excluded: result.rows.length - included,
+              unreadable: result.skipped,
+              truncated: children.length > maxVolumes,
+            ),
     );
   }
 }
@@ -316,12 +322,14 @@ final class BackupScheduleCoverage {
     required this.guests,
     required this.skipped,
     required this.truncated,
+    required this.scanLimited,
   });
 
   static const maxGuests = 200;
   final List<BackupCoverageGuest> guests;
   final int skipped;
   final bool truncated;
+  final bool scanLimited;
 
   factory BackupScheduleCoverage.fromRows(List<Object?> raw) {
     final result = _uniqueBackupRows(
@@ -335,6 +343,7 @@ final class BackupScheduleCoverage {
         result.rows..sort((a, b) => a.vmid.compareTo(b.vmid)),
       ),
       skipped: result.skipped,
+      scanLimited: result.scanLimited,
       truncated: raw.length > maxGuests,
     );
   }
@@ -353,12 +362,14 @@ final class BackupJobGapReport {
     required this.guests,
     required this.skipped,
     required this.truncated,
+    required this.scanLimited,
   });
 
   static const maxGuests = 500;
   final List<BackupJobGapGuest> guests;
   final int skipped;
   final bool truncated;
+  final bool scanLimited;
 
   factory BackupJobGapReport.fromRows(List<Object?> raw) {
     final result = _uniqueBackupRows(
@@ -377,6 +388,7 @@ final class BackupJobGapReport {
         result.rows..sort((a, b) => a.vmid.compareTo(b.vmid)),
       ),
       skipped: result.skipped,
+      scanLimited: result.scanLimited,
       truncated: raw.length > maxGuests,
     );
   }

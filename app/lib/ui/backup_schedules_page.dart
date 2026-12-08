@@ -158,17 +158,22 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                         Text(
                           'Read ${_timestamp(context, inventory.fetchedAt)}',
                         ),
-                        if (inventory.truncated)
+                        if (inventory.scanLimited)
                           const MessageCard(
                             text:
-                                'Only the first ${BackupScheduleInventory.maxRows} jobs returned by Proxmox were checked.',
+                                'Backup job list is too large to verify. No jobs are shown.',
+                          )
+                        else if (inventory.truncated)
+                          const MessageCard(
+                            text:
+                                'Only jobs from the first ${BackupScheduleInventory.maxRows} returned entries can be shown.',
                           ),
                         if (inventory.skipped > 0)
                           MessageCard(
                             text:
                                 '${inventory.skipped} duplicate or unreadable job entries were omitted.',
                           ),
-                        if (inventory.rows.isEmpty)
+                        if (!inventory.scanLimited && inventory.rows.isEmpty)
                           MessageCard(
                             text: inventory.truncated || inventory.skipped > 0
                                 ? 'No readable jobs in this response.'

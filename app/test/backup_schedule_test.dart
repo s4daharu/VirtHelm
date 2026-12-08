@@ -358,6 +358,80 @@ void main() {
     expect(report.guests.length, BackupJobGapReport.maxGuests - 5);
   });
 
+  test('backup reports check tail identities without showing tail rows', () {
+    final now = DateTime.utc(2026, 12, 8);
+    for (final oversize in [false, true]) {
+      final schedules = BackupScheduleInventory.fromRows([
+        {'id': 'contested', 'type': 'vzdump'},
+        _job,
+        ...List.filled(2045, null),
+        {'id': 'contested', 'type': 'unexpected'},
+        if (oversize) null,
+      ], fetchedAt: now);
+      expect(
+        schedules.rows.map((job) => job.id),
+        oversize ? [] : ['nightly-job'],
+      );
+      expect(
+        schedules.skipped,
+        oversize ? 0 : BackupScheduleInventory.maxRows - 1,
+      );
+      expect(schedules.scanLimited, oversize);
+      expect(schedules.truncated, isTrue);
+      expect(schedules.fetchedAt, now);
+
+      final coverage = BackupScheduleCoverage.fromRows([
+        {'id': 101, 'type': 'qemu'},
+        {'id': 202, 'type': 'lxc'},
+        ...List.filled(2045, null),
+        {'id': '101', 'type': 'unexpected'},
+        if (oversize) null,
+      ]);
+      final gaps = BackupJobGapReport.fromRows([
+        {'vmid': 101, 'type': 'qemu'},
+        {'vmid': 202, 'type': 'lxc'},
+        ...List.filled(2045, null),
+        {'vmid': '101', 'type': 'unexpected'},
+        if (oversize) null,
+      ]);
+      expect(coverage.guests.map((guest) => guest.vmid), oversize ? [] : [202]);
+      expect(gaps.guests.map((guest) => guest.vmid), oversize ? [] : [202]);
+      expect(coverage.scanLimited, oversize);
+      expect(gaps.scanLimited, oversize);
+      expect(coverage.truncated, isTrue);
+      expect(gaps.truncated, isTrue);
+    }
+  });
+
+  test('late volume aliases dispute counts without hiding the guest', () {
+    for (final oversize in [false, true]) {
+      final coverage = BackupScheduleCoverage.fromRows([
+        {
+          'id': 101,
+          'type': 'qemu',
+          'children': [
+            {'id': '101:scsi0', 'included': 1},
+            {'id': 'scsi1', 'included': 0},
+            ...List.filled(253, null),
+            {'id': 'scsi0', 'included': 'unexpected'},
+            if (oversize) null,
+          ],
+        },
+      ]);
+      final guest = coverage.guests.single;
+      expect(guest.vmid, 101);
+      expect(guest.volumeScanLimited, oversize);
+      expect(
+        guest.volumes,
+        oversize
+            ? null
+            : (included: 0, excluded: 1, unreadable: 63, truncated: true),
+      );
+      expect(coverage.scanLimited, isFalse);
+      expect(coverage.truncated, isFalse);
+    }
+  });
+
   test('malformed backup duplicates invalidate every copy in either order', () {
     List<Map<String, Object>> rows(
       Map<String, Object> good,
@@ -658,6 +732,30 @@ void main() {
       ),
     );
   }
+
+  testWidgets('oversized backup jobs do not look empty at large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await openController(
+      () => (200, [_job, ...List.filled(2048, null)]),
+    );
+    await tester.pumpWidget(shell(controller));
+    await tapLauncher(tester);
+    await tester.pumpAndSettle();
+    final warning = find.text(
+      'Backup job list is too large to verify. No jobs are shown.',
+    );
+    await scrollReport(tester, 'backup-schedule-list', warning);
+    expect(warning, findsOneWidget);
+    expect(find.text('nightly-job'), findsNothing);
+    expect(find.text('Proxmox returned no configured jobs.'), findsNothing);
+    expect(tester.takeException(), isNull);
+    controller.setForeground(false);
+  });
 
   testWidgets(
     'Home opens schedules on demand and redacts them after network loss',

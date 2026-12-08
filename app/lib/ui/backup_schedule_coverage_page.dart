@@ -189,17 +189,22 @@ class _BackupScheduleCoveragePageState
                         else if (_error != null)
                           MessageCard(text: _error!)
                         else if (coverage != null) ...[
-                          if (coverage.truncated)
+                          if (coverage.scanLimited)
                             const MessageCard(
                               text:
-                                  'Only the first ${BackupScheduleCoverage.maxGuests} guests returned by Proxmox were checked.',
+                                  'Guest inclusion list is too large to verify. No guests are shown.',
+                            )
+                          else if (coverage.truncated)
+                            const MessageCard(
+                              text:
+                                  'Only guests from the first ${BackupScheduleCoverage.maxGuests} returned entries can be shown.',
                             ),
                           if (coverage.skipped > 0)
                             MessageCard(
                               text:
                                   '${coverage.skipped} duplicate or unreadable guest entries were omitted.',
                             ),
-                          if (coverage.guests.isEmpty)
+                          if (!coverage.scanLimited && coverage.guests.isEmpty)
                             const MessageCard(
                               text:
                                   'Proxmox returned no readable guest entries for this job.',
@@ -262,7 +267,11 @@ class _CoverageGuestCard extends StatelessWidget {
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 6),
-            if (volumes == null)
+            if (guest.volumeScanLimited)
+              const Text(
+                'Volume list is too large to verify. Counts are hidden.',
+              )
+            else if (volumes == null)
               const Text('Volume details not reported')
             else ...[
               Text(
@@ -274,7 +283,7 @@ class _CoverageGuestCard extends StatelessWidget {
                 ),
               if (volumes.truncated)
                 const Text(
-                  'Only the first ${BackupCoverageGuest.maxVolumes} volume entries were checked.',
+                  'Volume counts cover at most the first ${BackupCoverageGuest.maxVolumes} returned entries.',
                 ),
             ],
             if (onCheckArchives != null) ...[

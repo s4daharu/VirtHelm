@@ -68,6 +68,7 @@ malformed. The views remain read-only, bounded configuration evidence. [Schedule
 [Backup comparison](271-fix-backup-comparison-storage-freshness.md) uses only storage rows from the current inventory refresh, including usable partial responses.
 
 [Incomplete archive evidence](272-fix-backup-incomplete-evidence.md) is distinguished from a successful empty read.
+[Backup reporting scan coverage](311-fix-backup-report-scan-coverage.md) excludes disputed or oversized configuration evidence before showing job and guest summaries.
 
 [Archive refresh evidence](273-fix-backup-refresh-evidence.md) clears the previous list and confidence while a new read is pending.
 

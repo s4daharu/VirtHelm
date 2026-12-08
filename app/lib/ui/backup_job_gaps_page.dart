@@ -187,23 +187,28 @@ class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
                       else if (_error != null)
                         MessageCard(text: _error!)
                       else if (report != null) ...[
-                        if (report.truncated)
+                        if (report.scanLimited)
                           const MessageCard(
                             text:
-                                'Only the first ${BackupJobGapReport.maxGuests} rows returned by Proxmox were checked.',
+                                'Backup membership list is too large to verify. No guests are shown.',
+                          )
+                        else if (report.truncated)
+                          const MessageCard(
+                            text:
+                                'Only rows from the first ${BackupJobGapReport.maxGuests} returned entries can be shown.',
                           ),
                         if (report.skipped > 0)
                           MessageCard(
                             text:
                                 '${report.skipped} duplicate or unreadable guest entries were omitted.',
                           ),
-                        if (report.guests.isEmpty)
+                        if (!report.scanLimited && report.guests.isEmpty)
                           MessageCard(
                             text: report.truncated || report.skipped > 0
                                 ? 'No readable guests in this response.'
                                 : 'No visible guests were reported outside configured jobs.',
                           )
-                        else ...[
+                        else if (!report.scanLimited) ...[
                           TextField(
                             key: const Key('filter-backup-gap-vmid'),
                             keyboardType: TextInputType.number,
