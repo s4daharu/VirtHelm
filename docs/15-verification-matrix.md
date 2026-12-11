@@ -194,3 +194,5 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 **Rule:** automated tests and a debug APK do not establish server/device/release correctness. Never enter target-environment `PASS` without the sanitized evidence required by `docs/10-test-strategy.md` and `docs/19-definition-of-done.md`.
 
 The [socket-free PVE ticket-reply contract](316-validation-pve-ticket-reply-contract.md) checks malformed replies, exact realm/user, and first-factor classification. Live ticket authentication and MFA on PVE 8.4 and 9.2 remain unverified.
+
+The [offline ticket attempt guard](317-validation-pve-ticket-attempt-lifecycle.md) checks cancellation, replacement, wrong-origin and replayed replies, and local expiry without enabling ticket login.

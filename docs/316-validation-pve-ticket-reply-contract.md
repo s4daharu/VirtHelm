@@ -22,6 +22,10 @@ This slice follows the upstream [access-ticket handler](https://github.com/proxm
 and [first-factor handling](https://github.com/proxmox/pve-manager/blob/master/www/manager6/window/LoginWindow.js).
 These are upstream source references, not captures from PVE 8.4 or 9.2.
 
+The [offline attempt lifecycle](317-validation-pve-ticket-attempt-lifecycle.md)
+now fences stale replies and allows one explicit TOTP step. It is not
+a live transport.
+
 ## Next implementation gate
 
 1. Compare redacted password-only, TOTP, unsupported factor, denied and

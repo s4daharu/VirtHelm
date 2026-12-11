@@ -17,6 +17,10 @@ final _csrf = RegExp(r'[A-F0-9]{8}:[A-Za-z0-9+/]+={0,2}');
 bool _matchesWhole(RegExp pattern, String text) =>
     pattern.matchAsPrefix(text)?.end == text.length;
 
+/// The conservative username subset accepted by the local ticket contract.
+bool isSupportedPveTicketUsername(String username) =>
+    username.length <= 64 && _matchesWhole(_username, username);
+
 /// Classifies a decoded /api2/json/access/ticket reply without retaining secrets.
 ///
 /// A future transport must first verify HTTPS origin, HTTP status and the
@@ -27,8 +31,7 @@ PveTicketReply inspectPveTicketReply(
   required String expectedUsername,
 }) {
   const invalid = PveTicketReply.invalid;
-  if (expectedUsername.length > 64 ||
-      !_matchesWhole(_username, expectedUsername) ||
+  if (!isSupportedPveTicketUsername(expectedUsername) ||
       response is! Map ||
       response['errors'] != null) {
     return invalid;

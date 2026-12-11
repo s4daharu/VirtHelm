@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.281 adds an [offline sign-in attempt guard](docs/317-validation-pve-ticket-attempt-lifecycle.md) that rejects stale or repeated PVE ticket replies. Live sign-in remains disabled.
+
 VirtHelm 0.1.280 adds a [local validation foundation for PVE ticket replies](docs/316-validation-pve-ticket-reply-contract.md). Ticket login and console are still disabled.
 
 VirtHelm 0.1.279 [keeps the guest deletion review usable on narrow screens at large text sizes](docs/315-fix-guest-deletion-review-accessibility.md).
