@@ -33,9 +33,13 @@ class TaskHistoryIndex {
   TaskHistoryIndex(Iterable<RecentServerTask> tasks) {
     final nodeNames = <String>{};
     final actorNames = <String>{};
+    final operationLabels = <String, String>{};
     for (final task in tasks) {
       final row = _TaskSearchRow(task);
       _rows.add(row);
+      if (task.operation.isNotEmpty) {
+        operationLabels[task.operation] = task.operationLabel;
+      }
       _counts.update(row.state, (count) => count + 1, ifAbsent: () => 1);
       if (task.node.isNotEmpty) nodeNames.add(task.node);
       final actor = task.actor;
@@ -47,12 +51,19 @@ class TaskHistoryIndex {
     }
     nodes = List.unmodifiable(nodeNames.toList()..sort());
     actors = List.unmodifiable(actorNames.toList()..sort());
+    final orderedOperations = operationLabels.entries.toList()
+      ..sort((a, b) {
+        final byLabel = a.value.toLowerCase().compareTo(b.value.toLowerCase());
+        return byLabel != 0 ? byLabel : a.key.compareTo(b.key);
+      });
+    operations = Map.unmodifiable(Map.fromEntries(orderedOperations));
   }
 
   final _rows = <_TaskSearchRow>[];
   final _counts = <String, int>{};
   late final List<String> nodes;
   late final List<String> actors;
+  late final Map<String, String> operations;
   bool _hasUnknownActor = false;
   bool get hasUnknownActor => _hasUnknownActor;
   Object? _key;
@@ -65,16 +76,18 @@ class TaskHistoryIndex {
   List<RecentServerTask> visible({
     String search = '',
     String node = '',
+    String? operation,
     ServerTaskStateFilter status = ServerTaskStateFilter.all,
     TaskActorFilter actor = anyTaskActor,
     TaskStartWindow? startWindow,
   }) {
     final needle = search.trim().toLowerCase();
-    final key = (needle, node, status, actor, startWindow);
+    final key = (needle, node, status, actor, startWindow, operation);
     if (_key == key) return _visible;
     _visible = List.unmodifiable([
       for (final row in _rows)
         if ((node.isEmpty || row.task.node == node) &&
+            (operation == null || row.task.operation == operation) &&
             (status == ServerTaskStateFilter.all || row.state == status.name) &&
             (!actor.applied || row.task.actor == actor.actor) &&
             _matchesStart(row.task.startedAt, startWindow) &&

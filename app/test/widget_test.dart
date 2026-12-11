@@ -2890,6 +2890,93 @@ void main() {
     expect(find.textContaining('No recent tasks match'), findsNothing);
   });
 
+  testWidgets('task operation picker searches labels and keeps exact scoping', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final controller = _TaskInspectionController(
+      ProfileRepository(await SharedPreferences.getInstance(), _EmptyVault()),
+    );
+    addTearDown(controller.dispose);
+    controller.active = const ConnectionProfile(
+      id: 'ops',
+      name: 'Synthetic',
+      endpoint: 'https://fixture.example:8006',
+    );
+    RecentServerTask row(String operation, String id) => RecentServerTask(
+      upid: id,
+      node: 'pve1',
+      operation: operation,
+      resourceId: id,
+      status: 'stopped',
+      exitStatus: 'OK',
+    );
+    final tasks = [
+      row('qmstart', '101'),
+      row('vzstart', '102'),
+      row('vzdump', '103'),
+    ];
+    controller.serverTasks = tasks;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: AnimatedBuilder(
+          animation: controller,
+          builder: (_, _) => ShellPage(controller: controller),
+        ),
+      ),
+    );
+    await _tapAndSettle(tester, find.byType(NavigationDestination).at(2));
+    final scroll = find
+        .descendant(
+          of: find.byKey(const Key('task-history-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final refine = find.byKey(const Key('task-refine-filters'));
+    final operation = find.byKey(const Key('task-operation-filter'));
+    await tester.scrollUntilVisible(refine, 130, scrollable: scroll);
+    await _tapAndSettle(tester, refine);
+    await tester.scrollUntilVisible(operation, 130, scrollable: scroll);
+    await _tapAndSettle(tester, operation);
+    final search = find.byKey(const Key('task-operation-search'));
+    await tester.enterText(search, 'start vm');
+    await tester.pumpAndSettle();
+    expect(find.text('Start container (vzstart)'), findsNothing);
+    await _tapAndSettle(tester, find.text('Start VM (qmstart)'));
+    final filtered = find.text('1 OF 3 VISIBLE');
+    await tester.scrollUntilVisible(filtered, -130, scrollable: scroll);
+    expect(filtered, findsOneWidget);
+
+    controller.serverTasks = tasks.skip(1).toList();
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('0 OF 2 VISIBLE'), findsOneWidget);
+    final missing = find.descendant(
+      of: operation,
+      matching: find.text('qmstart (not visible)'),
+    );
+    await tester.scrollUntilVisible(missing, 130, scrollable: scroll);
+    expect(missing, findsOneWidget);
+    final clear = find.byKey(const Key('task-clear-filters'));
+    await tester.scrollUntilVisible(clear, 130, scrollable: scroll);
+    await _tapAndSettle(tester, clear);
+    final unfiltered = find.text('2 OF 2 VISIBLE');
+    await tester.scrollUntilVisible(unfiltered, -130, scrollable: scroll);
+    expect(unfiltered, findsOneWidget);
+    expect(controller.requestedStarts, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('task start filter works at large text without another request', (
     tester,
   ) async {

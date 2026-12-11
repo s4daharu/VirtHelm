@@ -2274,6 +2274,7 @@ class _TasksTabState extends State<_TasksTab> {
   final search = TextEditingController();
   String query = '';
   String nodeFilter = '';
+  String? operationFilter;
   TaskActorFilter actorFilter = anyTaskActor;
   List<RecentServerTask>? _indexedSource;
   TaskHistoryIndex? _taskHistory;
@@ -2284,6 +2285,7 @@ class _TasksTabState extends State<_TasksTab> {
   bool get _hasActiveFilters =>
       query.trim().isNotEmpty ||
       nodeFilter.isNotEmpty ||
+      operationFilter != null ||
       actorFilter.applied ||
       startPeriod != TaskStartPeriod.all ||
       stateFilter != ServerTaskStateFilter.all;
@@ -2293,6 +2295,7 @@ class _TasksTabState extends State<_TasksTab> {
     setState(() {
       query = '';
       nodeFilter = '';
+      operationFilter = null;
       actorFilter = anyTaskActor;
       startPeriod = TaskStartPeriod.all;
       stateFilter = ServerTaskStateFilter.all;
@@ -2308,6 +2311,7 @@ class _TasksTabState extends State<_TasksTab> {
     required String? selected,
     required Key searchKey,
     required ValueChanged<String?> apply,
+    String Function(String)? labelFor,
   }) async {
     final controller = widget.controller;
     final profile = controller.active?.id;
@@ -2329,6 +2333,7 @@ class _TasksTabState extends State<_TasksTab> {
                   choices: choices,
                   selected: selected,
                   searchKey: searchKey,
+                  labelFor: labelFor,
                 )
               : const _ChangedFilterConnectionPage(),
         ),
@@ -2371,6 +2376,25 @@ class _TasksTabState extends State<_TasksTab> {
         apply: (value) => nodeFilter = value ?? '',
       );
 
+  Future<void> _openOperationFilter(TaskHistoryIndex index) => _openTaskChoice(
+    title: 'Operation',
+    allLabel: 'All operations',
+    choices: [
+      ...index.operations.keys,
+      if (operationFilter case final operation?)
+        if (!index.operations.containsKey(operation)) operation,
+    ],
+    selected: operationFilter,
+    searchKey: const Key('task-operation-search'),
+    labelFor: (operation) {
+      final label = index.operations[operation];
+      return label == null || label == operation
+          ? operation
+          : '$label ($operation)';
+    },
+    apply: (value) => operationFilter = value,
+  );
+
   @override
   void dispose() {
     search.dispose();
@@ -2397,6 +2421,14 @@ class _TasksTabState extends State<_TasksTab> {
         (actorFilter.actor == null
             ? !index.hasUnknownActor
             : !index.actors.contains(actorFilter.actor));
+    final operation = operationFilter;
+    final missingOperation =
+        operation != null && !index.operations.containsKey(operation);
+    final operationLabel = operation == null
+        ? 'All operations'
+        : missingOperation
+        ? '$operation (not visible)'
+        : index.operations[operation]!;
     final stateLabel = switch (stateFilter) {
       ServerTaskStateFilter.all => 'All states',
       ServerTaskStateFilter.running => 'Running',
@@ -2415,6 +2447,7 @@ class _TasksTabState extends State<_TasksTab> {
       if (stateFilter != ServerTaskStateFilter.all) stateLabel,
       if (nodeFilter.isNotEmpty) 'Node: $nodeLabel',
       if (actorFilter.applied) 'Actor: $actorLabel',
+      if (operation != null) 'Operation: $operationLabel',
       if (startPeriod != TaskStartPeriod.all) 'Started: ${startPeriod.label}',
     ].join(' • ');
     final visible = index.visible(
@@ -2422,6 +2455,7 @@ class _TasksTabState extends State<_TasksTab> {
       node: nodeFilter,
       status: stateFilter,
       actor: actorFilter,
+      operation: operation,
       startWindow: startPeriod.endingAt(_startAnchor),
     );
     final empty =
@@ -2546,7 +2580,7 @@ class _TasksTabState extends State<_TasksTab> {
                         },
                         subtitle: Text(
                           filterSummary.isEmpty
-                              ? 'State, node, actor and start time'
+                              ? 'State, node, actor, operation and start time'
                               : filterSummary,
                         ),
                         children: [
@@ -2618,6 +2652,16 @@ class _TasksTabState extends State<_TasksTab> {
                                 ? null
                                 : () => _openActorFilter(index),
                           ),
+                          ListTile(
+                            key: const Key('task-operation-filter'),
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Operation'),
+                            subtitle: Text(operationLabel),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: index.operations.isEmpty && operation == null
+                                ? null
+                                : () => _openOperationFilter(index),
+                          ),
                           Padding(
                             padding: const EdgeInsetsDirectional.only(end: 12),
                             child: Column(
@@ -2678,9 +2722,9 @@ class _TasksTabState extends State<_TasksTab> {
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 30),
                 sliver: SliverToBoxAdapter(
                   child: MessageCard(
-                    text: missingNode || missingActor
-                        ? 'No recent tasks match. The selected node or actor is not visible in this snapshot.'
-                        : 'No recent tasks match these filters. Clear filters or try a different start time, state, node, or actor.',
+                    text: missingNode || missingActor || missingOperation
+                        ? 'No recent tasks match. A selected node, actor or operation is not visible in this snapshot.'
+                        : 'No recent tasks match these filters. Clear filters or try another start time, state, node, actor, or operation.',
                   ),
                 ),
               )
@@ -3350,6 +3394,7 @@ class _FilterChoicePage extends StatefulWidget {
     required this.allLabel,
     required this.choices,
     required this.selected,
+    this.labelFor,
     this.searchKey = const Key('guest-dimension-search'),
   });
 
@@ -3357,6 +3402,7 @@ class _FilterChoicePage extends StatefulWidget {
   final String allLabel;
   final List<String> choices;
   final String? selected;
+  final String Function(String)? labelFor;
   final Key searchKey;
 
   @override
@@ -3377,10 +3423,15 @@ class _FilterChoicePageState extends State<_FilterChoicePage> {
 
   @override
   Widget build(BuildContext context) {
+    String label(String value) => widget.labelFor?.call(value) ?? value;
     final choices = _query.isEmpty
         ? widget.choices
         : widget.choices
-              .where((value) => value.toLowerCase().contains(_query))
+              .where(
+                (value) =>
+                    value.toLowerCase().contains(_query) ||
+                    label(value).toLowerCase().contains(_query),
+              )
               .toList();
     return Scaffold(
       appBar: AppBar(title: Text('Choose ${widget.title.toLowerCase()}')),
@@ -3421,7 +3472,7 @@ class _FilterChoicePageState extends State<_FilterChoicePage> {
                     );
                   }
                   final value = choices[index - 1];
-                  return _choice(value, value);
+                  return _choice(label(value), value);
                 },
               ),
             ),

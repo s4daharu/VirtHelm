@@ -4,6 +4,64 @@ import 'package:virthelm/core/task_history_filter.dart';
 
 void main() {
   test(
+    'operation choices and filtering use exact distinct worker identifiers',
+    () {
+      const items = [
+        RecentServerTask(
+          upid: 'vm',
+          node: 'pve1',
+          operation: 'qmstop',
+          status: 'stopped',
+          exitStatus: 'OK',
+        ),
+        RecentServerTask(
+          upid: 'ct',
+          node: 'pve1',
+          operation: 'vzstop',
+          status: 'stopped',
+          exitStatus: 'OK',
+        ),
+        RecentServerTask(
+          upid: 'denied',
+          node: 'pve1',
+          operation: 'qmstop',
+          status: 'stopped',
+          exitStatus: 'denied',
+        ),
+        RecentServerTask(
+          upid: 'backup',
+          node: 'pve2',
+          operation: 'vzdump',
+          status: 'stopped',
+          exitStatus: 'OK',
+        ),
+      ];
+      final index = TaskHistoryIndex(items);
+      expect(index.operations, {
+        'vzdump': 'Backup guest',
+        'vzstop': 'Force stop container',
+        'qmstop': 'Force stop VM',
+      });
+      expect(index.operations.keys, ['vzdump', 'vzstop', 'qmstop']);
+      expect(
+        index
+            .visible(
+              search: 'force stop',
+              operation: 'qmstop',
+              status: ServerTaskStateFilter.succeeded,
+            )
+            .single
+            .upid,
+        'vm',
+      );
+      expect(index.visible(operation: 'vzstop').single.upid, 'ct');
+      expect(index.visible(operation: 'stop'), isEmpty);
+      expect(index.visible(operation: 'QMSTOP'), isEmpty);
+      expect(index.visible(), items);
+    },
+  );
+
+  test(
     'start windows include exact endpoints and exclude unknown and future',
     () {
       final end = DateTime.utc(2026, 12, 11, 12);
