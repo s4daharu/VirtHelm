@@ -2202,59 +2202,55 @@ class _GuestPageState extends State<GuestPage> {
           }
           return AlertDialog(
             title: Text('Permanently delete ${source.name}?'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${source.kind.toUpperCase()} • ${source.node} • VMID ${source.vmid}',
-                    style: Theme.of(context).textTheme.titleMedium,
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${source.kind.toUpperCase()} • ${source.node} • VMID ${source.vmid}',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'This permanently destroys the guest and the used/owned volumes Proxmox associates with it. '
+                  'Snapshots are not backups. VirtHelm does not expose skip-lock, purge, or unreferenced-disk deletion options in this guarded slice.',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+                const SizedBox(height: 12),
+                _operationConnectionContext(),
+                const Text(
+                  'The guest must remain stopped. The exact guest identity, clean inventory, and VM.Allocate privilege are revalidated immediately before exactly one DELETE request. VirtHelm never retries a deletion mutation automatically.',
+                ),
+                const SizedBox(height: 12),
+                CheckboxListTile(
+                  key: const Key('guest-delete-backup-ack'),
+                  contentPadding: EdgeInsets.zero,
+                  value: backupAcknowledged,
+                  onChanged: (value) =>
+                      setDialogState(() => backupAcknowledged = value ?? false),
+                  title: const Text(
+                    'I verified any required recoverable backup outside this confirmation.',
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'This permanently destroys the guest and the used/owned volumes Proxmox associates with it. '
-                    'Snapshots are not backups. VirtHelm does not expose skip-lock, purge, or unreferenced-disk deletion options in this guarded slice.',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Type exactly: $expected',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  key: const Key('guest-delete-confirmation'),
+                  initialValue: confirmation,
+                  decoration: const InputDecoration(
+                    labelText: 'Destructive confirmation',
+                    border: OutlineInputBorder(),
                   ),
-                  const SizedBox(height: 12),
-                  _operationConnectionContext(),
-                  const Text(
-                    'The guest must remain stopped. The exact guest identity, clean inventory, and VM.Allocate privilege are revalidated immediately before exactly one DELETE request. VirtHelm never retries a deletion mutation automatically.',
-                  ),
-                  const SizedBox(height: 12),
-                  CheckboxListTile(
-                    key: const Key('guest-delete-backup-ack'),
-                    contentPadding: EdgeInsets.zero,
-                    value: backupAcknowledged,
-                    onChanged: (value) => setDialogState(
-                      () => backupAcknowledged = value ?? false,
-                    ),
-                    title: const Text(
-                      'I verified any required recoverable backup outside this confirmation.',
-                    ),
-                    controlAffinity: ListTileControlAffinity.leading,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Type exactly: $expected',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  TextFormField(
-                    key: const Key('guest-delete-confirmation'),
-                    initialValue: confirmation,
-                    decoration: const InputDecoration(
-                      labelText: 'Destructive confirmation',
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (value) =>
-                        setDialogState(() => confirmation = value),
-                  ),
-                ],
-              ),
+                  onChanged: (value) =>
+                      setDialogState(() => confirmation = value),
+                ),
+              ],
             ),
             actions: [
               TextButton(

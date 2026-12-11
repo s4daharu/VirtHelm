@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.279 [keeps the guest deletion review usable on narrow screens at large text sizes](docs/315-fix-guest-deletion-review-accessibility.md).
+
 VirtHelm 0.1.278 [checks prerelease candidate identity](docs/314-validation-prerelease-identity.md)
 before reusing a release tag and supports exact Git-bound acceptance records
 for workflow reruns. The physical Android, PVE/PBS and independent review

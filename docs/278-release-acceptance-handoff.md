@@ -39,6 +39,9 @@ evidence. There are no recorded passes in this checklist.
 | AND-H04 | Opt in to scheduled checks using synthetic data. Observe a permitted notification while locked, then recover from a skipped or delayed check. | Notification is hidden or generic according to policy; requested interval is not shown as a promise. Record actual times and power/permission conditions, or mark inconclusive. |
 | AND-H05 | Run the [200-guest benchmark](195-implementation-guest-benchmark.md) with its separate app ID, one warm-up and three recorded runs on the agreed midrange reference phone. | Save trace and frame report references. Record build and raster p95 and compare with agreed targets. Results from a fast phone or a host widget test do not close AC-15. |
 
+The [host widget regression](315-fix-guest-deletion-review-accessibility.md)
+checks Cancel on four guarded reviews. It does not replace AND-H02 on a phone.
+
 ## 3. Confirm live read behavior before any separate write review
 
 Repeat the following on **both** PVE versions. For mixed ACLs, compare the

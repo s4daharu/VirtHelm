@@ -55,6 +55,16 @@ class _Controller extends AppController {
   GuestBackupArchiveInventory? archiveOverride;
   Completer<GuestBackupArchiveInventory?>? archiveGate;
   int migrations = 0;
+  int deletions = 0;
+
+  @override
+  Future<void> runGuestDeletion(
+    Guest source, {
+    required String profileId,
+    required int generation,
+  }) async {
+    deletions++;
+  }
 
   @override
   Future<void> runGuestMigration(
@@ -347,6 +357,38 @@ Future<void> _openDialog(WidgetTester tester, String operation) async {
 }
 
 void main() {
+  for (final operation in ['backup', 'snapshot', 'migration', 'delete']) {
+    testWidgets('$operation review cancel has a labeled Android tap target', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final semantics = tester.ensureSemantics();
+      try {
+        final controller = await _openGuest(tester, largeText: true);
+        await _openDialog(tester, operation);
+
+        final cancel = find.bySemanticsLabel('Cancel').hitTestable();
+        expect(cancel, findsOneWidget);
+        final target = tester.getSemantics(cancel).rect;
+        expect(target.width, greaterThanOrEqualTo(48));
+        expect(target.height, greaterThanOrEqualTo(48));
+        await tester.tap(cancel);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(controller.backups, isEmpty);
+        expect(controller.migrations, 0);
+        expect(controller.deletions, 0);
+        expect(controller.snapshotMutations, 0);
+      } finally {
+        semantics.dispose();
+      }
+    });
+  }
+
   testWidgets('recovery sections stay reachable at 320dp and 200% text', (
     tester,
   ) async {
