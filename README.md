@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.280 adds a [local validation foundation for PVE ticket replies](docs/316-validation-pve-ticket-reply-contract.md). Ticket login and console are still disabled.
+
 VirtHelm 0.1.279 [keeps the guest deletion review usable on narrow screens at large text sizes](docs/315-fix-guest-deletion-review-accessibility.md).
 
 VirtHelm 0.1.278 [checks prerelease candidate identity](docs/314-validation-prerelease-identity.md)

@@ -12,6 +12,10 @@ View and interact with QEMU graphical console or LXC terminal from an Android ph
 3. A hardened Android `WebView` hosting a vetted noVNC client vs native Dart VNC framebuffer/WebSocket integration. Evaluate origin policy, secure cookie injection, WebSocket headers, VNC ticket exposure, certificate chain validation, JS bridge attack surface and third-party license maintenance.
 4. Avoid leaking `vncticket` in diagnostic URLs and redirects. Ensure VNC/session ticket lifetime and cleanup. No guaranteed console support through API-token-only mode.
 
+The [local ticket-reply contract](316-validation-pve-ticket-reply-contract.md)
+separates a second-factor challenge from a full ticket. It does not send
+login requests or change the promotion gate.
+
 ## Research tasks
 - Capture and redact actual 9.2 responses: `vncproxy`, `vncwebsocket`, LXC alternative; exercise permission denied and expired tickets.
 - Investigate 2FA login and ticket renewal via official PVE docs and local API viewer.
