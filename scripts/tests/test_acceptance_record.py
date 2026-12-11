@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -92,6 +93,65 @@ class AcceptanceRecordTest(unittest.TestCase):
             COMMIT, TAG, [proof()], record(*rows),
             upgrade_from=(PRIOR_COMMIT, PRIOR_TAG, previous()),
         )
+
+    def test_workflow_rerun_tag_is_valid_but_noncanonical_attempts_are_not(self):
+        for suffix in ("-attempt-2", "-attempt-10"):
+            with self.subTest(suffix=suffix):
+                tag = TAG + suffix
+                checked = checker.check_acceptance(
+                    COMMIT, tag, [proof()], {**record(), "release_tag": tag},
+                )
+                self.assertEqual(checked["release_tag"], tag)
+        for suffix in ("-attempt-1", "-attempt-02", "-attempt-0", "-attempt-x"):
+            with self.subTest(suffix=suffix), self.assertRaises(checker.RecordError):
+                tag = TAG + suffix
+                checker.check_acceptance(COMMIT, tag, [proof()], {**record(), "release_tag": tag})
+
+    def test_git_candidate_check_binds_annotated_tag_pubspec_and_both_split_codes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", temp, *args], text=True).strip()
+            git("init", "-q")
+            git("config", "user.name", "Acceptance fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            (repo / "app").mkdir()
+            (repo / "app/pubspec.yaml").write_text("name: virthelm\nversion: 0.1.256+1\n")
+            git("add", "app/pubspec.yaml")
+            git("commit", "-qm", "Release fixture")
+            commit = git("rev-parse", "HEAD")
+            tag = TAG + "-attempt-2"
+            git("tag", "-am", "Rerun", tag)
+            git("tag", "v0.1.257-build-724")
+            git("commit", "--allow-empty", "-qm", "Later commit")
+            not_tagged = git("rev-parse", "HEAD")
+            rows = {**record(), "app_commit": commit, "release_tag": tag}
+            verified = checker.check_acceptance(
+                commit, tag, [proof(), proof("armeabi-v7a")], rows, git_repo=repo,
+            )
+            self.assertTrue(verified["git_candidate_checked"])
+            self.assertFalse(verified["release_approval"])
+            with self.assertRaisesRegex(checker.RecordError, "tag does not identify"):
+                checker.check_acceptance(not_tagged, tag, [proof()], rows, git_repo=repo)
+            with self.assertRaisesRegex(checker.RecordError, "tag does not identify"):
+                checker.check_acceptance(commit, TAG, [proof()], rows, git_repo=repo)
+            with self.assertRaisesRegex(checker.RecordError, "pubspec release version"):
+                checker.check_acceptance(
+                    commit, "v0.1.257-build-724", [{**proof(), "version_name": "0.1.257"}],
+                    rows, git_repo=repo,
+                )
+            for abi in ("arm64-v8a", "armeabi-v7a"):
+                with self.subTest(abi=abi), self.assertRaisesRegex(checker.RecordError, "split code"):
+                    p = proof(abi)
+                    checker.check_acceptance(
+                        commit, tag, [{**p, "version_code": p["version_code"] + 1}],
+                        rows, git_repo=repo,
+                    )
+            with self.assertRaisesRegex(checker.RecordError, "tag does not identify"):
+                checker.check_acceptance(
+                    commit, tag, [proof()], rows, git_repo=repo,
+                    upgrade_from=(PRIOR_COMMIT, PRIOR_TAG, previous()),
+                )
 
     def test_absent_cases_stay_not_run(self):
         summary = self.check()

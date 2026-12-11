@@ -14,13 +14,20 @@ split used and save its schema-2 JSON output privately. Then run:
 
 ```sh
 python3 scripts/check_acceptance_record.py \
-  --commit "$EXACT_SHA" --tag "$EXACT_TAG" \
+  --commit "$EXACT_SHA" --tag "$EXACT_TAG" --git-repo . \
   --apk-proof arm64-proof.json --record private-acceptance.json
 ```
 
-Repeat `--apk-proof` to include the other split when needed. Verify the exact
-tag-to-commit association separately. The checker inspects supplied proof
-metadata, not the APK, tag, or signature itself.
+Repeat `--apk-proof` to include the other split when needed. With `--git-repo`,
+use a trusted clone with the published tag fetched. The checker resolves the
+exact tag to the candidate commit (including an annotated tag), reads that
+commit's pubspec, and checks each APK proof's version code against the release
+run and ABI. Use the full tag including `-attempt-N` for workflow reruns. The
+attempt does not change the build number; use the trusted digest for the
+specific attempt's asset. Without `--git-repo`, the checker validates the
+supplied metadata only and reports `git_candidate_checked: false`; check the
+tag independently. In either mode verify the actual APK, checksum manifest
+and signer first.
 
 Use a JSON object with `schema_version: 1`, `app_commit`, `release_tag`,
 and a `results` array. Each result has:
@@ -51,8 +58,9 @@ integer `version_code`. Add these options to the command above:
 --upgrade-from-commit "$PREVIOUS_EXACT_SHA" --upgrade-from-tag "$PREVIOUS_EXACT_TAG" --upgrade-from-apk-proof previous-arm64-proof.json
 ```
 
-Verify the previous tag-to-commit association independently and use
-the verifier output from its actual APK. The predecessor must use the
+With `--git-repo`, the predecessor tag must also be present in the trusted
+clone. Otherwise verify its tag-to-commit association independently. Use the
+verifier output from its actual APK. The predecessor must use the
 same ABI and signing certificate, have a distinct digest and have a
 strictly lower Android version code. This does not certify that the
 upgrade was performed; describe the install and retained test state in

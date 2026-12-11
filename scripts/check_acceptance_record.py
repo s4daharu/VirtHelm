@@ -6,6 +6,7 @@ from datetime import date
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 
@@ -25,7 +26,14 @@ POLICY_FLAGS = {
 }
 SHA256 = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
-TAG = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)-build-([1-9][0-9]*)")
+TAG = re.compile(
+    r"v([0-9]+\.[0-9]+\.[0-9]+)-build-([1-9][0-9]{0,9})"
+    r"(?:-attempt-(?:[2-9]|[1-9][0-9]+))?"
+)
+PUBSPEC_VERSION = re.compile(r"^version:[ \t]*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]{1,10})[ \t]*$", re.M)
+# Flutter 3.44.4 adds these to --build-number for release --split-per-abi.
+ABI_CODE_OFFSETS = {"armeabi-v7a": 1000, "arm64-v8a": 2000}
+MAX_ANDROID_CODE = 2_100_000_000
 EVIDENCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,79}")
 MAX_INPUT_BYTES = 256 * 1024
 
@@ -92,7 +100,7 @@ def _index_proofs(proofs, version):
             or proof.get("package") != "com.s4daharu.virthelm"
             or proof.get("version_name") != version
             or type(code) is not int
-            or code < 1
+            or not 1 <= code <= MAX_ANDROID_CODE
             or not _matches(SHA256, proof.get("apk_sha256"))
             or not _matches(SHA256, proof.get("signer_sha256"))
             or not _matches(SHA256, proof.get("manifest_sha256"))
@@ -187,13 +195,43 @@ def _verify_upgrade(row, candidate, baseline):
         raise RecordError("Upgrade result does not bind to the supplied predecessor proof")
 
 
-def check_acceptance(commit, tag, proofs, record, *, upgrade_from=None, include_pbs=False):
+def _git_candidate(repo, commit, tag, tag_match, artifacts):
+    """Bind the candidate to a fetched local tag without network or working-tree reads."""
+    def git(*args):
+        return subprocess.run(
+            ["git", "--no-replace-objects", "-C", str(repo), *args],
+            check=True, capture_output=True, text=True, encoding="utf-8", timeout=15,
+        ).stdout
+
+    try:
+        target = git("rev-parse", "--verify", "--end-of-options", f"refs/tags/{tag}^{{commit}}").strip()
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        target = None
+    if target != commit:
+        raise RecordError("Local Git tag does not identify the supplied candidate commit")
+    try:
+        versions = PUBSPEC_VERSION.findall(git("show", f"{commit}:app/pubspec.yaml"))
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        versions = []
+    if len(versions) != 1 or versions[0][0] != tag_match.group(1):
+        raise RecordError("Tagged pubspec release version does not match the prerelease tag")
+    base_code = int(versions[0][1]) + int(tag_match.group(2))
+    for abi, proof in artifacts.items():
+        if proof["version_code"] != base_code + ABI_CODE_OFFSETS[abi]:
+            raise RecordError("APK split code does not match the tagged build")
+
+
+def check_acceptance(
+    commit, tag, proofs, record, *, upgrade_from=None, include_pbs=False, git_repo=None,
+):
     """Check structural evidence only; never infer a release approval."""
     checklist = CHECKLIST + PBS_READ_CHECKLIST if include_pbs else CHECKLIST
     tag_match = TAG.fullmatch(tag)
     if not _matches(COMMIT, commit) or tag_match is None:
         raise RecordError("Use the full commit SHA and exact prerelease tag")
     artifacts = _index_proofs(proofs, tag_match.group(1))
+    if git_repo is not None:
+        _git_candidate(git_repo, commit, tag, tag_match, artifacts)
     baseline = None
     if upgrade_from is not None:
         prior_commit, prior_tag, prior_proof = upgrade_from
@@ -203,7 +241,10 @@ def check_acceptance(commit, tag, proofs, record, *, upgrade_from=None, include_
             or prior_tag == tag
         ):
             raise RecordError("Upgrade needs an exact predecessor commit and a distinct release tag")
-        previous = _index_proofs([prior_proof], TAG.fullmatch(prior_tag).group(1))
+        prior_match = TAG.fullmatch(prior_tag)
+        previous = _index_proofs([prior_proof], prior_match.group(1))
+        if git_repo is not None:
+            _git_candidate(git_repo, prior_commit, prior_tag, prior_match, previous)
         baseline = (prior_commit, prior_tag, next(iter(previous.values())))
     if (
         not isinstance(record, dict)
@@ -246,6 +287,7 @@ def check_acceptance(commit, tag, proofs, record, *, upgrade_from=None, include_
             "physical_android_pve_and_pbs_read_only_handoff" if include_pbs
             else "physical_android_and_pve_read_only_handoff"
         ),
+        "git_candidate_checked": git_repo is not None,
         "case_counts": counts,
         "cases": cases,
         "all_handoff_cases_reported_pass": counts["PASS"] == len(checklist),
@@ -259,6 +301,7 @@ def main(argv=None):
     parser.add_argument("--tag", required=True)
     parser.add_argument("--apk-proof", required=True, action="append", type=Path)
     parser.add_argument("--record", required=True, type=Path)
+    parser.add_argument("--git-repo", type=Path, help="Check exact tags and split codes against a trusted local clone")
     parser.add_argument("--upgrade-from-commit")
     parser.add_argument("--upgrade-from-tag")
     parser.add_argument("--upgrade-from-apk-proof", type=Path)
@@ -279,6 +322,7 @@ def main(argv=None):
             _read_json(options.record),
             upgrade_from=baseline,
             include_pbs=options.include_pbs,
+            git_repo=options.git_repo,
         )
     except RecordError as exc:
         print(f"Acceptance record rejected: {exc}", file=sys.stderr)

@@ -1,5 +1,6 @@
 """Offline regression tests for generated runner and release shell logic."""
 from pathlib import Path
+import hashlib
 import json
 import os
 import re
@@ -368,14 +369,25 @@ REPORT
 
     def publish_fixture(self, *, existing=False, attempt='1', upload_failure=False,
                         transient_upload=False, omit_remote_asset=False,
-                        wrong_remote_size=False, missing_local_asset=False):
+                        wrong_remote_size=False, missing_local_asset=False,
+                        wrong_remote_digest=False, missing_remote_digest=False,
+                        tag_target=None, annotated=False, missing_tag=False,
+                        tag_lookup_failure=False, transient_tag_lookup=False):
         """Execute the real publication block with a local GitHub CLI stub."""
         paths = [self.root / name for name in (
             'VirtHelm-v0.1.0-arm64-v8a.apk',
             'VirtHelm-v0.1.0-armeabi-v7a.apk', 'SHA256SUMS.txt')]
         for path in paths:
             path.write_text('offline-test-fixture')
-        assets = [{'name': path.name, 'size': path.stat().st_size} for path in paths]
+        assets = [
+            {'name': path.name, 'size': path.stat().st_size,
+             'digest': 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()}
+            for path in paths
+        ]
+        if wrong_remote_digest:
+            assets[0]['digest'] = 'sha256:' + '0' * 64
+        if missing_remote_digest:
+            assets[0].pop('digest')
         if omit_remote_asset:
             assets.pop()
         if wrong_remote_size:
@@ -399,6 +411,10 @@ if args[:2] == ['release', 'view']:
         print(os.environ['MOCK_GH_ASSETS'])
     elif not state.exists() and os.environ['MOCK_GH_EXISTING'] != 'true':
         sys.exit(1)
+elif args[:1] == ['api']:
+    if not args[1].startswith('repos/s4daharu/VirtHelm/releases/tags/v0.1.0-build-42'):
+        sys.exit(96)
+    print(os.environ['MOCK_GH_ASSETS'])
 elif args[:2] == ['release', 'create']:
     state.touch()
 elif args[:2] == ['release', 'edit']:
@@ -414,6 +430,35 @@ else:
     sys.exit(94)
 ''')
         gh.chmod(0o700)
+        git = bin_dir / 'git'
+        git.write_text('''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+if sys.argv[1:] == ['rev-parse', 'HEAD']:
+    print(os.environ['RELEASE_SHA'])
+    sys.exit()
+if sys.argv[1:4] != ['ls-remote', '--tags', 'origin']:
+    sys.exit(95)
+marker = Path(os.environ['MOCK_TAG_MARKER'])
+if os.environ['MOCK_TAG_ERROR'] == 'true':
+    sys.exit(128)
+if os.environ['MOCK_TRANSIENT_TAG'] == 'true' and not marker.exists():
+    marker.touch()
+    sys.exit(128)
+if os.environ['MOCK_TAG_MISSING'] != 'true' and (
+    Path(os.environ['MOCK_GH_STATE']).exists()
+    or os.environ['MOCK_GH_EXISTING'] == 'true'
+    or os.environ['MOCK_TAG_TARGET']
+):
+    ref = sys.argv[4]
+    target = os.environ['MOCK_TAG_TARGET'] or os.environ['RELEASE_SHA']
+    if os.environ['MOCK_TAG_ANNOTATED'] == 'true':
+        print('f' * 40 + chr(9) + ref)
+        print(target + chr(9) + ref + '^{}')
+    else:
+        print(target + chr(9) + ref)
+''')
+        git.chmod(0o700)
         sleeper = bin_dir / 'sleep'
         sleeper.write_text('#!/bin/sh\nexit 0\n')
         sleeper.chmod(0o700)
@@ -430,7 +475,12 @@ else:
                    MOCK_GH_EXISTING=str(existing).lower(), MOCK_GH_ASSETS=json.dumps({'assets': assets}),
                    MOCK_GH_UPLOAD_FAILURE=str(upload_failure).lower(),
                    MOCK_GH_TRANSIENT=str(transient_upload).lower(),
-                   MOCK_GH_UPLOAD_MARKER=str(self.root / 'transient-failure'))
+                   MOCK_GH_UPLOAD_MARKER=str(self.root / 'transient-failure'),
+                   MOCK_TAG_TARGET=tag_target or '', MOCK_TAG_ANNOTATED=str(annotated).lower(),
+                   MOCK_TAG_MISSING=str(missing_tag).lower(),
+                   MOCK_TAG_ERROR=str(tag_lookup_failure).lower(),
+                   MOCK_TRANSIENT_TAG=str(transient_tag_lookup).lower(),
+                   MOCK_TAG_MARKER=str(self.root / 'transient-tag-lookup'))
         result = subprocess.run(['bash', '-euo', 'pipefail', '-c', release_script('Create GitHub prerelease')],
                                 cwd=self.root, env=env, capture_output=True, text=True)
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -464,6 +514,44 @@ else:
         self.assertTrue(outputs['release_url'].endswith('v0.1.0-build-42-attempt-2'))
         self.assertTrue(any(args[:3] == ['release', 'create', 'v0.1.0-build-42-attempt-2'] for args in calls))
 
+    def test_wrong_release_tag_cannot_edit_or_upload(self):
+        result, calls, outputs = self.publish_fixture(existing=True, tag_target='b' * 40)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Release tag does not resolve to the checked-out commit', result.stderr)
+        self.assertTrue(all(args[:2] == ['release', 'view'] for args in calls))
+        self.assertEqual(outputs, {})
+
+    def test_orphan_tag_cannot_create_release_for_a_different_commit(self):
+        result, calls, outputs = self.publish_fixture(tag_target='b' * 40)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(all(args[:2] == ['release', 'view'] for args in calls))
+        self.assertEqual(outputs, {})
+
+    def test_existing_annotated_tag_uses_peeled_commit(self):
+        result, calls, outputs = self.publish_fixture(existing=True, annotated=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(any(args[:2] == ['release', 'upload'] for args in calls))
+        self.assertIn('release_url', outputs)
+
+    def test_tag_must_exist_after_release_creation_before_any_upload(self):
+        result, calls, outputs = self.publish_fixture(missing_tag=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(any(args[:2] == ['release', 'create'] for args in calls))
+        self.assertFalse(any(args[:2] == ['release', 'upload'] for args in calls))
+        self.assertEqual(outputs, {})
+
+    def test_remote_tag_lookup_error_does_not_create_or_edit(self):
+        result, calls, outputs = self.publish_fixture(tag_lookup_failure=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(all(args[:2] == ['release', 'view'] for args in calls))
+        self.assertEqual(outputs, {})
+
+    def test_transient_tag_lookup_recovers_without_polluting_git_output(self):
+        result, calls, outputs = self.publish_fixture(existing=True, transient_tag_lookup=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(any(args[:2] == ['release', 'upload'] for args in calls))
+        self.assertIn('release_url', outputs)
+
     def test_transient_release_upload_is_retried(self):
         result, calls, outputs = self.publish_fixture(transient_upload=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -486,6 +574,18 @@ else:
         result, calls, outputs = self.publish_fixture(missing_local_asset=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, [])
+        self.assertEqual(outputs, {})
+
+    def test_remote_asset_digest_must_match_even_when_size_matches(self):
+        result, calls, outputs = self.publish_fixture(wrong_remote_digest=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Release asset has missing or wrong SHA-256', result.stderr)
+        self.assertEqual(outputs, {})
+
+    def test_remote_asset_digest_is_required(self):
+        result, calls, outputs = self.publish_fixture(missing_remote_digest=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Release asset has missing or wrong SHA-256', result.stderr)
         self.assertEqual(outputs, {})
 
     def test_wrong_remote_asset_size_prevents_successful_publication_summary(self):

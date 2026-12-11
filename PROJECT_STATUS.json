@@ -157,6 +157,7 @@
     "full_premium_scope_complete": false,
     "current_flutter_tests_defined": 832,
     "pbs_read_acceptance_handoff": "docs/278-release-acceptance-handoff.md",
+    "prerelease_candidate_identity": "docs/314-validation-prerelease-identity.md",
     "guest_filesystem_identity_coverage": "docs/313-fix-guest-filesystem-identity-coverage.md",
     "recovery_inventory_scan_coverage": "docs/312-fix-recovery-inventory-scan-coverage.md",
     "backup_report_scan_coverage": "docs/311-fix-backup-report-scan-coverage.md",

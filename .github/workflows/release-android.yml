@@ -356,7 +356,41 @@ jobs:
           TITLE="VirtHelm v${RELEASE_VERSION} build ${GITHUB_RUN_NUMBER} (attempt ${GITHUB_RUN_ATTEMPT:-1})"
           NOTES="Signed Android test build from ${RELEASE_SHA}. This is a prerelease and does not satisfy VirtHelm's documented production release-certification gates."
 
+          if ! [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || [ "$(git rev-parse HEAD)" != "$RELEASE_SHA" ]; then
+            echo "Release commit does not match the checked-out commit" >&2
+            exit 1
+          fi
+
+          verify_release_tag() {
+            local required="$1" ref="refs/tags/$TAG" refs sha name extra direct="" peeled=""
+            if ! refs="$(retry git ls-remote --tags origin "$ref" "$ref^{}")"; then
+              echo "Could not verify the remote release tag" >&2
+              return 1
+            fi
+            if [[ -z "$refs" && "$required" == optional ]]; then return 0; fi
+            if [[ -n "$refs" ]]; then
+              while IFS=$'\t' read -r sha name extra; do
+                if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || [[ -n "$extra" ]]; then
+                  echo "Unexpected remote release tag response" >&2
+                  return 1
+                fi
+                if [[ "$name" == "$ref" && -z "$direct" ]]; then direct="$sha"
+                elif [[ "$name" == "$ref^{}" && -z "$peeled" ]]; then peeled="$sha"
+                else
+                  echo "Unexpected remote release tag response" >&2
+                  return 1
+                fi
+              done <<< "$refs"
+            fi
+            if [[ -z "$direct" || "${peeled:-$direct}" != "$RELEASE_SHA" ]]; then
+              echo "Release tag does not resolve to the checked-out commit" >&2
+              return 1
+            fi
+          }
+
+          verify_release_tag optional
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            verify_release_tag required
             retry gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
               --title "$TITLE" --notes "$NOTES" --prerelease
           else
@@ -365,13 +399,16 @@ jobs:
               || retry gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           fi
 
+          verify_release_tag required
           retry gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" \
             "$ARM64_APK" "$ARMV7_APK" "$CHECKSUMS" --clobber
 
-          RELEASE_ASSETS_JSON="$(retry gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets)"
+          verify_release_tag required
+          RELEASE_ASSETS_JSON="$(retry gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")"
           RELEASE_TAG="$TAG"
           export RELEASE_ASSETS_JSON RELEASE_TAG
           python3 - <<'PY'
+          import hashlib
           import json
           import os
           from pathlib import Path
@@ -386,6 +423,10 @@ jobs:
               matches = [asset for asset in assets if asset['name'] == file.name]
               if len(matches) != 1 or matches[0]['size'] != file.stat().st_size:
                   raise SystemExit(f'Release asset missing or wrong size: {file.name}')
+              with file.open('rb') as asset:
+                  digest = 'sha256:' + hashlib.file_digest(asset, 'sha256').hexdigest()
+              if matches[0].get('digest') != digest:
+                  raise SystemExit(f'Release asset has missing or wrong SHA-256: {file.name}')
               outputs[output] = f'{base}/download/{tag}/{quote(file.name, safe="")}'
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as handle:
               for name, value in outputs.items():

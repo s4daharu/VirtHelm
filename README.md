@@ -1,5 +1,10 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.278 [checks prerelease candidate identity](docs/314-validation-prerelease-identity.md)
+before reusing a release tag and supports exact Git-bound acceptance records
+for workflow reruns. The physical Android, PVE/PBS and independent review
+gates are still open.
+
 VirtHelm 0.1.277 distinguishes unusable Backup Server replies from valid empty
 lists and adds a [separate PBS acceptance lane](docs/278-release-acceptance-handoff.md#3a-confirm-the-read-only-backup-server-preview-separately).
 No live or device acceptance is claimed.

@@ -124,5 +124,7 @@ instead of carrying forward a pass automatically. For AND-H01 PASS,
 attach the exact [verified upgrade predecessor](294-validation-private-acceptance-record.md#android-install-and-upgrade-baseline) so a clean install alone cannot close the case.
 
 For automated completeness checks on a private copy, use the
-[offline record checker](294-validation-private-acceptance-record.md).
-It does not submit records or certify their observations.
+[offline record checker](294-validation-private-acceptance-record.md)
+with `--git-repo` and a trusted clone containing the exact candidate and
+predecessor tags. It checks the Git and build identity without submitting
+records or certifying observations.
