@@ -2277,12 +2277,15 @@ class _TasksTabState extends State<_TasksTab> {
   TaskActorFilter actorFilter = anyTaskActor;
   List<RecentServerTask>? _indexedSource;
   TaskHistoryIndex? _taskHistory;
+  TaskStartPeriod startPeriod = TaskStartPeriod.all;
+  late DateTime _startAnchor;
   ServerTaskStateFilter stateFilter = ServerTaskStateFilter.all;
 
   bool get _hasActiveFilters =>
       query.trim().isNotEmpty ||
       nodeFilter.isNotEmpty ||
       actorFilter.applied ||
+      startPeriod != TaskStartPeriod.all ||
       stateFilter != ServerTaskStateFilter.all;
 
   void _clearFilters() {
@@ -2291,6 +2294,7 @@ class _TasksTabState extends State<_TasksTab> {
       query = '';
       nodeFilter = '';
       actorFilter = anyTaskActor;
+      startPeriod = TaskStartPeriod.all;
       stateFilter = ServerTaskStateFilter.all;
     });
   }
@@ -2383,6 +2387,7 @@ class _TasksTabState extends State<_TasksTab> {
     if (!identical(_indexedSource, serverTasks)) {
       _indexedSource = serverTasks;
       _taskHistory = TaskHistoryIndex(serverTasks);
+      _startAnchor = DateTime.now();
     }
     final index = _taskHistory!;
     final nodes = index.nodes;
@@ -2410,12 +2415,14 @@ class _TasksTabState extends State<_TasksTab> {
       if (stateFilter != ServerTaskStateFilter.all) stateLabel,
       if (nodeFilter.isNotEmpty) 'Node: $nodeLabel',
       if (actorFilter.applied) 'Actor: $actorLabel',
+      if (startPeriod != TaskStartPeriod.all) 'Started: ${startPeriod.label}',
     ].join(' • ');
     final visible = index.visible(
       search: query,
       node: nodeFilter,
       status: stateFilter,
       actor: actorFilter,
+      startWindow: startPeriod.endingAt(_startAnchor),
     );
     final empty =
         sessionTasks.isEmpty &&
@@ -2539,7 +2546,7 @@ class _TasksTabState extends State<_TasksTab> {
                         },
                         subtitle: Text(
                           filterSummary.isEmpty
-                              ? 'State, node and actor'
+                              ? 'State, node, actor and start time'
                               : filterSummary,
                         ),
                         children: [
@@ -2611,6 +2618,35 @@ class _TasksTabState extends State<_TasksTab> {
                                 ? null
                                 : () => _openActorFilter(index),
                           ),
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(end: 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const Text('Started'),
+                                DropdownButton<TaskStartPeriod>(
+                                  key: const Key('task-start-filter'),
+                                  isExpanded: true,
+                                  itemHeight: null,
+                                  value: startPeriod,
+                                  items: [
+                                    for (final period in TaskStartPeriod.values)
+                                      DropdownMenuItem(
+                                        value: period,
+                                        child: Text(period.label),
+                                      ),
+                                  ],
+                                  onChanged: (period) {
+                                    if (period == null) return;
+                                    setState(() {
+                                      startPeriod = period;
+                                      _startAnchor = DateTime.now();
+                                    });
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
                       if (_hasActiveFilters)
@@ -2644,7 +2680,7 @@ class _TasksTabState extends State<_TasksTab> {
                   child: MessageCard(
                     text: missingNode || missingActor
                         ? 'No recent tasks match. The selected node or actor is not visible in this snapshot.'
-                        : 'No recent tasks match these filters. Clear filters or choose another state, node, or actor.',
+                        : 'No recent tasks match these filters. Clear filters or try a different start time, state, node, or actor.',
                   ),
                 ),
               )

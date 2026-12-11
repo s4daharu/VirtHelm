@@ -2890,6 +2890,94 @@ void main() {
     expect(find.textContaining('No recent tasks match'), findsNothing);
   });
 
+  testWidgets('task start filter works at large text without another request', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final controller = _TaskInspectionController(
+      ProfileRepository(await SharedPreferences.getInstance(), _EmptyVault()),
+    );
+    addTearDown(controller.dispose);
+    const first = ConnectionProfile(
+      id: 'first',
+      name: 'First',
+      endpoint: 'https://first.example:8006',
+    );
+    const second = ConnectionProfile(
+      id: 'second',
+      name: 'Second',
+      endpoint: 'https://second.example:8006',
+    );
+    final now = DateTime.now();
+    RecentServerTask row(String id, DateTime? startedAt) => RecentServerTask(
+      upid: id,
+      node: 'pve1',
+      operation: 'qmstart',
+      resourceId: id,
+      status: 'stopped',
+      exitStatus: 'OK',
+      startedAt: startedAt,
+    );
+    controller.active = first;
+    controller.serverTasks = [
+      row('101', now.subtract(const Duration(minutes: 20))),
+      row('102', now.subtract(const Duration(hours: 2))),
+      row('103', null),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: AnimatedBuilder(
+          animation: controller,
+          builder: (_, _) => ShellPage(controller: controller),
+        ),
+      ),
+    );
+    await _tapAndSettle(tester, find.byType(NavigationDestination).at(2));
+    final scroll = find
+        .descendant(
+          of: find.byKey(const Key('task-history-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final refine = find.byKey(const Key('task-refine-filters'));
+    final start = find.byKey(const Key('task-start-filter'));
+    await tester.scrollUntilVisible(refine, 130, scrollable: scroll);
+    await _tapAndSettle(tester, refine);
+    await tester.scrollUntilVisible(start, 130, scrollable: scroll);
+    await _tapAndSettle(tester, start);
+    await _tapAndSettle(tester, find.text('Past hour').last);
+
+    final total = find.text('1 OF 3 VISIBLE');
+    await tester.scrollUntilVisible(total, -130, scrollable: scroll);
+    expect(total, findsOneWidget);
+    final clear = find.byKey(const Key('task-clear-filters'));
+    await tester.scrollUntilVisible(clear, 130, scrollable: scroll);
+    await _tapAndSettle(tester, clear);
+    final all = find.text('3 OF 3 VISIBLE');
+    await tester.scrollUntilVisible(all, -130, scrollable: scroll);
+    expect(all, findsOneWidget);
+
+    await tester.scrollUntilVisible(start, 130, scrollable: scroll);
+    await _tapAndSettle(tester, start);
+    await _tapAndSettle(tester, find.text('Past hour').last);
+    controller.active = second;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(all, findsOneWidget);
+    expect(controller.requestedStarts, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('200 recent tasks can be filtered by exact actor at large text', (
     tester,
   ) async {

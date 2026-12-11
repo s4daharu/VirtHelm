@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.283 [filters recent tasks by start time](docs/319-implementation-task-start-time-filter.md) without another Proxmox request.
+
 VirtHelm 0.1.282 adds a [credential-safe PVE sign-in lab probe](docs/318-validation-pve-ticket-lab-probe.md). It does not enable sign-in in the app.
 
 VirtHelm 0.1.281 adds an [offline sign-in attempt guard](docs/317-validation-pve-ticket-attempt-lifecycle.md) that rejects stale or repeated PVE ticket replies. Live sign-in remains disabled.

@@ -3,6 +3,24 @@ import 'models.dart';
 /// Local, read-only filters for the currently loaded server task snapshot.
 enum ServerTaskStateFilter { all, running, succeeded, failed, unknown }
 
+typedef TaskStartWindow = ({DateTime start, DateTime end});
+
+enum TaskStartPeriod {
+  all('Any time', null),
+  hour('Past hour', Duration(hours: 1)),
+  day('Past 24 hours', Duration(days: 1)),
+  week('Past 7 days', Duration(days: 7));
+
+  const TaskStartPeriod(this.label, this.duration);
+  final String label;
+  final Duration? duration;
+
+  TaskStartWindow? endingAt(DateTime end) {
+    final span = duration;
+    return span == null ? null : (start: end.subtract(span), end: end);
+  }
+}
+
 /// A null actor can mean the server did not provide one, independently of
 /// whether filtering by actor is enabled.
 typedef TaskActorFilter = ({bool applied, String? actor});
@@ -49,15 +67,17 @@ class TaskHistoryIndex {
     String node = '',
     ServerTaskStateFilter status = ServerTaskStateFilter.all,
     TaskActorFilter actor = anyTaskActor,
+    TaskStartWindow? startWindow,
   }) {
     final needle = search.trim().toLowerCase();
-    final key = (needle, node, status, actor);
+    final key = (needle, node, status, actor, startWindow);
     if (_key == key) return _visible;
     _visible = List.unmodifiable([
       for (final row in _rows)
         if ((node.isEmpty || row.task.node == node) &&
             (status == ServerTaskStateFilter.all || row.state == status.name) &&
             (!actor.applied || row.task.actor == actor.actor) &&
+            _matchesStart(row.task.startedAt, startWindow) &&
             (needle.isEmpty ||
                 row.searchFields.any((value) => value.contains(needle))))
           row.task,
@@ -66,6 +86,12 @@ class TaskHistoryIndex {
     return _visible;
   }
 }
+
+bool _matchesStart(DateTime? startedAt, TaskStartWindow? window) =>
+    window == null ||
+    (startedAt != null &&
+        !startedAt.isBefore(window.start) &&
+        !startedAt.isAfter(window.end));
 
 class _TaskSearchRow {
   _TaskSearchRow(this.task) : state = task.stateLabel;

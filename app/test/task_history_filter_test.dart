@@ -3,6 +3,52 @@ import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/task_history_filter.dart';
 
 void main() {
+  test(
+    'start windows include exact endpoints and exclude unknown and future',
+    () {
+      final end = DateTime.utc(2026, 12, 11, 12);
+      final start = end.subtract(const Duration(hours: 1));
+      RecentServerTask event(
+        String id,
+        DateTime? time, {
+        String node = 'pve1',
+      }) => RecentServerTask(
+        upid: id,
+        node: node,
+        operation: 'vzdump',
+        status: 'stopped',
+        exitStatus: 'OK',
+        startedAt: time,
+      );
+      final index = TaskHistoryIndex([
+        event('future', end.add(const Duration(seconds: 1))),
+        event('end', end),
+        event('another-node', end, node: 'pve2'),
+        event('start', start),
+        event('old', start.subtract(const Duration(seconds: 1))),
+        event('unknown', null),
+      ]);
+      expect(index.visible().length, 6);
+      expect(
+        index
+            .visible(
+              startWindow: (start: start, end: end),
+              node: 'pve1',
+              status: ServerTaskStateFilter.succeeded,
+            )
+            .map((row) => row.upid),
+        ['end', 'start'],
+      );
+      expect(
+        index
+            .visible(startWindow: (start: end, end: end))
+            .map((row) => row.upid),
+        ['end', 'another-node'],
+      );
+      expect(index.visible().length, 6);
+    },
+  );
+
   const tasks = <RecentServerTask>[
     RecentServerTask(
       node: 'pve1',
