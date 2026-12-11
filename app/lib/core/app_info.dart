@@ -1,3 +1,3 @@
 // Display version mirrors pubspec.yaml and is checked by scripts/check_source.py.
 const String virthelmDisplayName = 'VirtHelm';
-const String virthelmDisplayVersion = '0.1.281';
+const String virthelmDisplayVersion = '0.1.282';

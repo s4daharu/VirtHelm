@@ -157,6 +157,7 @@
     "full_premium_scope_complete": false,
     "current_flutter_tests_defined": 844,
     "pbs_read_acceptance_handoff": "docs/278-release-acceptance-handoff.md",
+    "pve_ticket_lab_probe": "docs/318-validation-pve-ticket-lab-probe.md",
     "pve_ticket_attempt_lifecycle": "docs/317-validation-pve-ticket-attempt-lifecycle.md",
     "pve_ticket_reply_contract": "docs/316-validation-pve-ticket-reply-contract.md",
     "guest_deletion_review_accessibility": "docs/315-fix-guest-deletion-review-accessibility.md",

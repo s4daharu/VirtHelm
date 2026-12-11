@@ -26,6 +26,9 @@ The [offline attempt lifecycle](317-validation-pve-ticket-attempt-lifecycle.md)
 now fences stale replies and allows one explicit TOTP step. It is not
 a live transport.
 
+For authorized operators, the [lab probe](318-validation-pve-ticket-lab-probe.md)
+collects redacted password and TOTP outcomes without exporting tickets.
+
 ## Next implementation gate
 
 1. Compare redacted password-only, TOTP, unsupported factor, denied and
