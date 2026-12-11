@@ -2450,7 +2450,7 @@ class _TasksTabState extends State<_TasksTab> {
       if (operation != null) 'Operation: $operationLabel',
       if (startPeriod != TaskStartPeriod.all) 'Started: ${startPeriod.label}',
     ].join(' • ');
-    final visible = index.visible(
+    final selection = index.refine(
       search: query,
       node: nodeFilter,
       status: stateFilter,
@@ -2458,6 +2458,7 @@ class _TasksTabState extends State<_TasksTab> {
       operation: operation,
       startWindow: startPeriod.endingAt(_startAnchor),
     );
+    final visible = selection.visible;
     final empty =
         sessionTasks.isEmpty &&
         serverTasks.isEmpty &&
@@ -2493,10 +2494,12 @@ class _TasksTabState extends State<_TasksTab> {
                 padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
                 sliver: SliverToBoxAdapter(
                   child: _TaskSummaryBar(
-                    running: index.count(ServerTaskStateFilter.running),
-                    succeeded: index.count(ServerTaskStateFilter.succeeded),
-                    failed: index.count(ServerTaskStateFilter.failed),
-                    unknown: index.count(ServerTaskStateFilter.unknown),
+                    counts: selection.counts,
+                    selected: stateFilter,
+                    onSelected: (state) {
+                      FocusScope.of(context).unfocus();
+                      setState(() => stateFilter = state);
+                    },
                   ),
                 ),
               ),
@@ -2756,16 +2759,14 @@ class _TasksTabState extends State<_TasksTab> {
 
 class _TaskSummaryBar extends StatelessWidget {
   const _TaskSummaryBar({
-    required this.running,
-    required this.succeeded,
-    required this.failed,
-    required this.unknown,
+    required this.counts,
+    required this.selected,
+    required this.onSelected,
   });
 
-  final int running;
-  final int succeeded;
-  final int failed;
-  final int unknown;
+  final Map<String, int> counts;
+  final ServerTaskStateFilter selected;
+  final ValueChanged<ServerTaskStateFilter> onSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -2777,75 +2778,41 @@ class _TaskSummaryBar extends StatelessWidget {
           error: Color(0xFFB3261E),
           neutral: Color(0xFF5F6368),
         );
+    final kinds = [
+      (
+        ServerTaskStateFilter.running,
+        'Running',
+        Theme.of(context).colorScheme.primary,
+      ),
+      (ServerTaskStateFilter.succeeded, 'Succeeded', status.positive),
+      (ServerTaskStateFilter.failed, 'Failed', status.error),
+      (ServerTaskStateFilter.unknown, 'Unknown', status.neutral),
+    ];
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Wrap(
           spacing: 8,
-          runSpacing: 8,
+          runSpacing: 4,
           children: [
-            _TaskCount(
-              label: 'Running',
-              count: running,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            _TaskCount(
-              label: 'Succeeded',
-              count: succeeded,
-              color: status.positive,
-            ),
-            _TaskCount(label: 'Failed', count: failed, color: status.error),
-            _TaskCount(label: 'Unknown', count: unknown, color: status.neutral),
+            for (final (state, label, color) in kinds)
+              FilterChip(
+                key: ValueKey('task-summary-${state.name}'),
+                label: Text('$label ${counts[state.name] ?? 0}'),
+                materialTapTargetSize: MaterialTapTargetSize.padded,
+                selected: selected == state,
+                backgroundColor: color.withValues(alpha: 0.09),
+                onSelected: selected == state || (counts[state.name] ?? 0) > 0
+                    ? (checked) => onSelected(
+                        checked ? state : ServerTaskStateFilter.all,
+                      )
+                    : null,
+              ),
           ],
         ),
       ),
     );
   }
-}
-
-class _TaskCount extends StatelessWidget {
-  const _TaskCount({
-    required this.label,
-    required this.count,
-    required this.color,
-  });
-
-  final String label;
-  final int count;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.09),
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: color.withValues(alpha: 0.18)),
-    ),
-    child: Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text(
-          '$count',
-          style: TextStyle(
-            color: color,
-            fontWeight: FontWeight.w800,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-        Text(
-          label,
-          style: TextStyle(
-            color: color,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ],
-    ),
-  );
 }
 
 class _SessionTaskCard extends StatelessWidget {

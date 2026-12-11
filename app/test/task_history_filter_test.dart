@@ -3,6 +3,49 @@ import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/task_history_filter.dart';
 
 void main() {
+  test('state counts honor other filters but not the selected state', () {
+    const items = [
+      RecentServerTask(
+        upid: 'backup-ok',
+        node: 'one',
+        operation: 'vzdump',
+        status: 'stopped',
+        exitStatus: 'OK',
+      ),
+      RecentServerTask(
+        upid: 'backup-failed',
+        node: 'one',
+        operation: 'vzdump',
+        status: 'stopped',
+        exitStatus: 'error',
+      ),
+      RecentServerTask(
+        upid: 'vm-failed',
+        node: 'one',
+        operation: 'qmstart',
+        status: 'stopped',
+        exitStatus: 'error',
+      ),
+      RecentServerTask(
+        upid: 'backup-other',
+        node: 'two',
+        operation: 'vzdump',
+        status: 'stopped',
+        exitStatus: 'error',
+      ),
+    ];
+    final index = TaskHistoryIndex(items);
+    final result = index.refine(
+      node: 'one',
+      operation: 'vzdump',
+      status: ServerTaskStateFilter.failed,
+    );
+    expect(result.visible.single.upid, 'backup-failed');
+    expect(result.counts, {'succeeded': 1, 'failed': 1});
+    expect(index.refine(node: 'two').counts, {'failed': 1});
+    expect(() => result.counts['failed'] = 11, throwsUnsupportedError);
+  });
+
   test(
     'operation choices and filtering use exact distinct worker identifiers',
     () {

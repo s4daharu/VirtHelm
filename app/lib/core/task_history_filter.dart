@@ -4,6 +4,10 @@ import 'models.dart';
 enum ServerTaskStateFilter { all, running, succeeded, failed, unknown }
 
 typedef TaskStartWindow = ({DateTime start, DateTime end});
+typedef TaskHistorySelection = ({
+  List<RecentServerTask> visible,
+  Map<String, int> counts,
+});
 
 enum TaskStartPeriod {
   all('Any time', null),
@@ -67,7 +71,7 @@ class TaskHistoryIndex {
   bool _hasUnknownActor = false;
   bool get hasUnknownActor => _hasUnknownActor;
   Object? _key;
-  List<RecentServerTask> _visible = const [];
+  TaskHistorySelection? _selection;
 
   int count(ServerTaskStateFilter state) => state == ServerTaskStateFilter.all
       ? _rows.length
@@ -80,23 +84,48 @@ class TaskHistoryIndex {
     ServerTaskStateFilter status = ServerTaskStateFilter.all,
     TaskActorFilter actor = anyTaskActor,
     TaskStartWindow? startWindow,
+  }) => refine(
+    search: search,
+    node: node,
+    operation: operation,
+    status: status,
+    actor: actor,
+    startWindow: startWindow,
+  ).visible;
+
+  /// Counts each state after every filter except state; the selected state
+  /// narrows only the displayed rows.
+  TaskHistorySelection refine({
+    String search = '',
+    String node = '',
+    String? operation,
+    ServerTaskStateFilter status = ServerTaskStateFilter.all,
+    TaskActorFilter actor = anyTaskActor,
+    TaskStartWindow? startWindow,
   }) {
     final needle = search.trim().toLowerCase();
     final key = (needle, node, status, actor, startWindow, operation);
-    if (_key == key) return _visible;
-    _visible = List.unmodifiable([
-      for (final row in _rows)
-        if ((node.isEmpty || row.task.node == node) &&
-            (operation == null || row.task.operation == operation) &&
-            (status == ServerTaskStateFilter.all || row.state == status.name) &&
-            (!actor.applied || row.task.actor == actor.actor) &&
-            _matchesStart(row.task.startedAt, startWindow) &&
-            (needle.isEmpty ||
-                row.searchFields.any((value) => value.contains(needle))))
-          row.task,
-    ]);
+    if (_key == key) return _selection!;
+    final counts = <String, int>{};
+    final visible = <RecentServerTask>[];
+    for (final row in _rows) {
+      if ((node.isEmpty || row.task.node == node) &&
+          (operation == null || row.task.operation == operation) &&
+          (!actor.applied || row.task.actor == actor.actor) &&
+          _matchesStart(row.task.startedAt, startWindow) &&
+          (needle.isEmpty ||
+              row.searchFields.any((value) => value.contains(needle)))) {
+        counts.update(row.state, (count) => count + 1, ifAbsent: () => 1);
+        if (status == ServerTaskStateFilter.all || row.state == status.name) {
+          visible.add(row.task);
+        }
+      }
+    }
     _key = key;
-    return _visible;
+    return _selection = (
+      visible: List.unmodifiable(visible),
+      counts: Map.unmodifiable(counts),
+    );
   }
 }
 

@@ -2890,6 +2890,81 @@ void main() {
     expect(find.textContaining('No recent tasks match'), findsNothing);
   });
 
+  testWidgets('task summary filters by state without dropping the search', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final controller = _TaskInspectionController(
+      ProfileRepository(await SharedPreferences.getInstance(), _EmptyVault()),
+    );
+    addTearDown(controller.dispose);
+    controller.active = const ConnectionProfile(
+      id: 'summary',
+      name: 'Synthetic',
+      endpoint: 'https://fixture.example:8006',
+    );
+    RecentServerTask row(String id, String operation, String exit) =>
+        RecentServerTask(
+          upid: id,
+          node: 'pve1',
+          operation: operation,
+          resourceId: id,
+          status: 'stopped',
+          exitStatus: exit,
+        );
+    controller.serverTasks = [
+      row('101', 'vzdump', 'OK'),
+      row('102', 'vzdump', 'failed'),
+      row('103', 'qmstart', 'failed'),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: ShellPage(controller: controller),
+      ),
+    );
+    await _tapAndSettle(tester, find.byType(NavigationDestination).at(2));
+    final scroll = find
+        .descendant(
+          of: find.byKey(const Key('task-history-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final search = find.byKey(const Key('task-history-search'));
+    final failed = find.byKey(const Key('task-summary-failed'));
+    await tester.scrollUntilVisible(search, 130, scrollable: scroll);
+    await tester.enterText(search, 'backup');
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(failed, -130, scrollable: scroll);
+    expect(find.text('Failed 1'), findsOneWidget);
+    expect(find.text('Succeeded 1'), findsOneWidget);
+    expect(tester.getSize(failed).height, greaterThanOrEqualTo(48));
+    await _tapAndSettle(tester, failed);
+    expect(tester.widget<FilterChip>(failed).selected, isTrue);
+    final filtered = find.text('1 OF 3 VISIBLE');
+    await tester.scrollUntilVisible(filtered, 130, scrollable: scroll);
+    expect(filtered, findsOneWidget);
+    expect(tester.widget<TextField>(search).controller!.text, 'backup');
+
+    await tester.scrollUntilVisible(failed, -130, scrollable: scroll);
+    await _tapAndSettle(tester, failed);
+    expect(tester.widget<FilterChip>(failed).selected, isFalse);
+    final backupOnly = find.text('2 OF 3 VISIBLE');
+    await tester.scrollUntilVisible(backupOnly, 130, scrollable: scroll);
+    expect(backupOnly, findsOneWidget);
+    expect(controller.requestedStarts, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('task operation picker searches labels and keeps exact scoping', (
     tester,
   ) async {

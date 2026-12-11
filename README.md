@@ -1,5 +1,7 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.285 adds [one-tap task state filters and contextual counts](docs/321-implementation-task-summary-state-shortcuts.md).
+
 VirtHelm 0.1.284 [filters recent tasks by exact operation](docs/320-implementation-task-operation-filter.md), separate from text search.
 
 VirtHelm 0.1.283 [filters recent tasks by start time](docs/319-implementation-task-start-time-filter.md) without another Proxmox request.
