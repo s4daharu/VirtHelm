@@ -74,6 +74,8 @@ final class PowerBatchOutcomes {
   PowerBatchStage? stage(Guest target) => _rows[target]?.stage;
   OperationOutcome? taskOutcome(Guest target) => _rows[target]?.outcome;
 
+  static final _warnings = RegExp(r'^warnings\s*:');
+
   // taskIdentity checks the exact node, field layout and hex digits.
   // PVE permits a ninth hex digit in the process start field on long uptimes.
   static final _unsafeActor = RegExp(r'[\s/\x00-\x1f\x7f]');
@@ -112,6 +114,20 @@ final class PowerBatchOutcomes {
     row.outcome = OperationOutcome.running;
   }
 
+  // UPID's log-reading sentinels assert no definitive exit. PVE warnings
+  // are not errors, but this fixture only corroborates an unambiguous OK.
+  static bool _ambiguousExit(String exit) {
+    final text = exit.toLowerCase();
+    return const {
+          'unknown',
+          'running',
+          'stopped',
+          'unexpected status',
+        }.contains(text) ||
+        text.startsWith('unable to get last line from task log') ||
+        _warnings.hasMatch(text);
+  }
+
   /// A missing status represents a final verification failure (e.g. timeout).
   void recordStatus(
     PowerBatchSession source,
@@ -135,7 +151,7 @@ final class PowerBatchOutcomes {
         exit == null ||
         exit.trim() != exit ||
         exit.isEmpty ||
-        const {'unknown', 'running', 'stopped'}.contains(exit.toLowerCase())) {
+        _ambiguousExit(exit)) {
       row.uncertainTask();
       return;
     }
