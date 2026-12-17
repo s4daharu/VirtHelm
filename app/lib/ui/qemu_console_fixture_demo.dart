@@ -87,6 +87,7 @@ class _PreviewPageState extends State<_PreviewPage>
   ModalRoute<Object?>? _route;
   RfbFramebuffer? _decoder;
   _Pattern? _pattern;
+  _Pattern? _interruptedPattern;
   Object _action = Object();
   QemuFixtureViewport _viewport = const QemuFixtureViewport.fit();
   bool _resumed = false;
@@ -126,11 +127,13 @@ class _PreviewPageState extends State<_PreviewPage>
     });
   }
 
+  bool _ownsAction(Object action) => _canPreview && identical(action, _action);
+
   void _showNext(Object action) {
-    if (!_canPreview || !identical(action, _action)) return;
-    final next = _pattern == _Pattern.bands
-        ? _Pattern.checkerboard
-        : _Pattern.bands;
+    if (!_ownsAction(action)) return;
+    final next =
+        _interruptedPattern ??
+        (_pattern == _Pattern.bands ? _Pattern.checkerboard : _Pattern.bands);
     setState(() {
       _drop();
       final decoder = _makeSample(next);
@@ -144,12 +147,25 @@ class _PreviewPageState extends State<_PreviewPage>
   }
 
   void _clearIfCurrent(Object action) {
-    if (_canPreview && identical(action, _action)) setState(_drop);
+    if (_ownsAction(action)) setState(_drop);
+  }
+
+  void _interrupt(Object action) {
+    final pattern = _pattern;
+    if (!_ownsAction(action) ||
+        pattern == null ||
+        _decoder?.frame?.isAvailable != true) {
+      return;
+    }
+    setState(() {
+      _drop();
+      // Retain only the choice of generated pattern, never a frame or camera.
+      _interruptedPattern = pattern;
+    });
   }
 
   void _changeViewport(Object action, QemuFixtureViewport next) {
-    if (!_canPreview ||
-        !identical(action, _action) ||
+    if (!_ownsAction(action) ||
         _decoder?.frame?.isAvailable != true ||
         identical(_viewport, next)) {
       return;
@@ -166,6 +182,7 @@ class _PreviewPageState extends State<_PreviewPage>
     _decoder?.close();
     _decoder = null;
     _pattern = null;
+    _interruptedPattern = null;
     _unavailable = false;
   }
 
@@ -179,10 +196,13 @@ class _PreviewPageState extends State<_PreviewPage>
   @override
   Widget build(BuildContext context) {
     final pattern = _pattern;
+    final interrupted = _interruptedPattern;
     final action = _action;
     final viewport = _viewport;
     final status = pattern != null
         ? 'Sample ${pattern.index + 1} of ${_Pattern.values.length}: ${pattern.label}'
+        : interrupted != null
+        ? 'Sample interrupted. Restart to show ${interrupted.label} again.'
         : _unavailable
         ? 'Sample unavailable'
         : 'No sample loaded';
@@ -218,6 +238,9 @@ class _PreviewPageState extends State<_PreviewPage>
                               child: QemuConsoleFixtureView(
                                 frame: _decoder?.frame,
                                 viewport: viewport,
+                                emptyStatus: interrupted == null
+                                    ? 'Waiting for frame'
+                                    : 'Display cleared',
                               ),
                             ),
                           ),
@@ -235,15 +258,26 @@ class _PreviewPageState extends State<_PreviewPage>
                                 ? () => _showNext(action)
                                 : null,
                             child: Text(
-                              pattern == null ? 'Load sample' : 'Next sample',
+                              interrupted != null
+                                  ? 'Restart sample'
+                                  : pattern == null
+                                  ? 'Load sample'
+                                  : 'Next sample',
                             ),
                           ),
-                          if (pattern != null)
+                          if (pattern != null || interrupted != null)
                             OutlinedButton(
                               onPressed: _canPreview
                                   ? () => _clearIfCurrent(action)
                                   : null,
                               child: const Text('Clear preview'),
+                            ),
+                          if (pattern != null)
+                            OutlinedButton(
+                              onPressed: _canPreview
+                                  ? () => _interrupt(action)
+                                  : null,
+                              child: const Text('Simulate interruption'),
                             ),
                         ],
                       ),

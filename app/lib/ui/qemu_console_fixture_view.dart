@@ -101,6 +101,7 @@ final class QemuConsoleFixtureView extends StatefulWidget {
     super.key,
     required this.frame,
     this.viewport = const QemuFixtureViewport.fit(),
+    this.emptyStatus = 'Waiting for frame',
   }) : _imageDecoder = _decodeRgba;
 
   @visibleForTesting
@@ -109,10 +110,12 @@ final class QemuConsoleFixtureView extends StatefulWidget {
     required this.frame,
     required this._imageDecoder,
     this.viewport = const QemuFixtureViewport.fit(),
+    this.emptyStatus = 'Waiting for frame',
   });
 
   final RfbFrame? frame;
   final QemuFixtureViewport viewport;
+  final String emptyStatus;
   final QemuFixtureImageDecoder _imageDecoder;
 
   @override
@@ -245,7 +248,7 @@ class _QemuConsoleFixtureViewState extends State<QemuConsoleFixtureView>
     final raster = _raster;
     final frame = _source;
     final status = widget.frame == null
-        ? 'Waiting for frame'
+        ? widget.emptyStatus
         : frame == null || !frame.isAvailable
         ? 'Display cleared'
         : _failed

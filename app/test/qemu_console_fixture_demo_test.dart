@@ -16,6 +16,8 @@ const _next = 'Next sample';
 const _clear = 'Clear preview';
 const _zoom = 'Zoom to 2×';
 const _fit = 'Fit display';
+const _interrupt = 'Simulate interruption';
+const _restart = 'Restart sample';
 const _surface = Key('console-fixture-surface');
 
 Future<void> _reveal(WidgetTester tester, Finder control) async {
@@ -108,6 +110,17 @@ Future<void> _activatePanWithKeyboard(WidgetTester tester, String label) async {
   }
   fail('Tab traversal never reached "$label".');
 }
+
+VoidCallback _action(WidgetTester tester, String label) => tester
+    .widget<ButtonStyleButton>(
+      find.ancestor(
+        of: find.text(label),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is ButtonStyleButton,
+        ),
+      ),
+    )
+    .onPressed!;
 
 void main() {
   testWidgets(
@@ -292,6 +305,133 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'interruption clears pixels and only explicit restart replaces them',
+    (tester) async {
+      final viewer = find.byType(QemuConsoleFixtureView);
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(const QemuConsoleFixtureDemo());
+        await _tap(tester, _open);
+        expect(find.text(_interrupt), findsNothing);
+        await _tap(tester, _load);
+        await _tap(tester, _next);
+        await _tap(tester, _zoom);
+        await _waitForImage(tester);
+        await _expectCenterPixel(tester, [0x21, 0x37, 0x43, 0xff]);
+        final previous = tester.widget<QemuConsoleFixtureView>(viewer).frame!;
+        final staleInterrupt = _action(tester, _interrupt);
+        final staleNext = _action(tester, _next);
+        await _tap(tester, _interrupt);
+        expect(previous.copyRgba(), isNull);
+        expect(tester.widget<QemuConsoleFixtureView>(viewer).frame, isNull);
+        expect(
+          tester
+              .getSemantics(find.bySemanticsLabel('Console preview'))
+              .getSemanticsData()
+              .value,
+          'Display cleared',
+        );
+        expect(find.textContaining('Sample interrupted.'), findsOneWidget);
+        await tester.ensureVisible(find.byKey(_surface));
+        await tester.pump();
+        await tester.runAsync(
+          () async =>
+              expect(await _pixel(tester, yFraction: 0.72), [0, 0, 0, 0xff]),
+        );
+        staleInterrupt();
+        staleNext();
+        await tester.pump(const Duration(seconds: 30));
+        expect(find.text(_restart), findsOneWidget);
+        expect(tester.widget<QemuConsoleFixtureView>(viewer).frame, isNull);
+
+        final consumedRestart = _action(tester, _restart);
+        await _tap(tester, _restart);
+        await _waitForImage(tester);
+        final fresh = tester.widget<QemuConsoleFixtureView>(viewer).frame!;
+        expect(fresh, isNot(same(previous)));
+        expect(find.text('Sample 2 of 2: Checkerboard'), findsOneWidget);
+        expect(
+          tester.widget<QemuConsoleFixtureView>(viewer).viewport.zoomed,
+          isFalse,
+        );
+        await _expectCenterPixel(tester, [0x21, 0x37, 0x43, 0xff]);
+
+        consumedRestart();
+        staleInterrupt();
+        staleNext();
+        await tester.pump();
+        expect(
+          tester.widget<QemuConsoleFixtureView>(viewer).frame,
+          same(fresh),
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'interrupted recovery is abandoned on clear, cover, background and Back',
+    (tester) async {
+      final viewer = find.byType(QemuConsoleFixtureView);
+      await tester.pumpWidget(const QemuConsoleFixtureDemo());
+      await _tap(tester, _open);
+      final nav = tester.state<NavigatorState>(find.byType(Navigator));
+
+      Future<VoidCallback> interrupt() async {
+        await _tap(tester, _load);
+        await _tap(tester, _interrupt);
+        return _action(tester, _restart);
+      }
+
+      Future<void> expectAbandoned(VoidCallback oldRestart) async {
+        oldRestart();
+        await tester.pumpAndSettle();
+        expect(find.text(_restart), findsNothing);
+        expect(find.text(_load), findsOneWidget);
+        expect(tester.widget<QemuConsoleFixtureView>(viewer).frame, isNull);
+      }
+
+      final cleared = await interrupt();
+      await _tap(tester, _clear);
+      await expectAbandoned(cleared);
+
+      final covered = await interrupt();
+      unawaited(
+        nav.push<void>(
+          DialogRoute<void>(
+            context: nav.context,
+            barrierColor: Colors.transparent,
+            builder: (_) => const AlertDialog(title: Text('Fixture dialog')),
+          ),
+        ),
+      );
+      covered(); // The queued action cannot run before Flutter paints the cover.
+      await tester.pumpAndSettle();
+      expect(tester.widget<QemuConsoleFixtureView>(viewer).frame, isNull);
+      nav.pop();
+      await tester.pumpAndSettle();
+      await expectAbandoned(covered);
+
+      final foreground = await interrupt();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await expectAbandoned(foreground);
+
+      final popped = await interrupt();
+      nav.pop();
+      await tester.pumpAndSettle();
+      popped();
+      await _tap(tester, _open);
+      await expectAbandoned(popped);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'background, a non-opaque route, and back revoke the actual frame',
