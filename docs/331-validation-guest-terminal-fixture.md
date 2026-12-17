@@ -52,3 +52,7 @@ The [console RFC](08-console-rfc.md) still requires verified TLS, genuine
 user login and MFA, disposable PVE 8.4 and 9.2 permission, device and
 expiry checks, independent security review and Android input, lifecycle
 and accessibility testing before any live terminal work is enabled.
+
+The [synthetic text preview](355-validation-guest-terminal-text-preview.md)
+is a separate debug fixture. This eligibility guard still never passes
+its payloads to a renderer.

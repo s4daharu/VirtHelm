@@ -41,3 +41,6 @@ Android runner still uses the normal package identity and native
 components; this demo does not provide a separate data directory or
 neutralize jobs from an existing installation. The host fixtures make no
 Android-device, live PVE or production console claim.
+
+**Open terminal preview** is a [separate read-only synthetic sample page](355-validation-guest-terminal-text-preview.md)
+within the same gated debug app.

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../core/rfb_framebuffer.dart';
+import 'guest_terminal_fixture_view.dart';
 import 'qemu_console_fixture_view.dart';
 
 /// A standalone synthetic app. The primary application does not import it.
@@ -36,18 +37,29 @@ class _DemoHome extends StatelessWidget {
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 8),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: FilledButton(
-              onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(builder: (_) => const _PreviewPage()),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => const _PreviewPage()),
+                ),
+                child: const Text('Open offline preview'),
               ),
-              child: const Text('Open offline preview'),
-            ),
+              OutlinedButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => const GuestTerminalFixtureView(),
+                  ),
+                ),
+                child: const Text('Open terminal preview'),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           const Text(
-            'Two synthetic test patterns. No connection or guest control.',
+            'Synthetic display and text samples. No connection or guest control.',
           ),
         ],
       ),
