@@ -5,7 +5,9 @@ jobs**. The view displays the visible job IDs and configured namespaces,
 the reported scheduling configuration, the last reported result and
 completion time, and the next time if PBS reports one. Times are in UTC.
 Missing or unusable information does not imply that no job ran, and a
-reported next time is not a guarantee.
+reported next time is not a guarantee. Filter loaded jobs by ID or the
+displayed namespace, including **Root namespace**. Filtering does not
+send a request or search job status.
 
 PBS omits the false `disable` flag. VirtHelm recognizes a true flag as
 disabled and preserves the previous result and completion time. A

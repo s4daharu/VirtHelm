@@ -20,8 +20,9 @@ Rows with unusable job IDs or namespaces are omitted. Duplicate job IDs
 are withheld entirely, even when the conflicting copy is malformed or
 beyond the displayed rows. The existing 1 MiB payload limit, 4,096-row
 scan ceiling and 250-row display ceiling apply. **Show more** and the
-job-ID filter use only loaded rows. The view distinguishes a valid
-empty list from omitted data and an explicitly denied request.
+filter use only loaded rows. Search by job ID or the displayed namespace,
+including **Root namespace**. The view distinguishes a valid empty list
+from omitted data and an explicitly denied request.
 
 Reload clears earlier data. Back cancels pending reads, while rejected
 credentials, backgrounding or disconnecting clear the session and its

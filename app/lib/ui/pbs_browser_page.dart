@@ -59,6 +59,7 @@ enum _PbsLevel {
 typedef _Row = ({
   String title,
   String? subtitle,
+  String? searchNamespace,
   VoidCallback? open,
   PbsVerification? verification,
 });
@@ -186,6 +187,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             title: row.title,
             verification: row.verification,
             subtitle: row.subtitle,
+            searchNamespace: row.searchNamespace,
             // A queued tap must not reuse a row with a different parent, a
             // refreshed list, or a newly connected PBS session.
             open: open == null
@@ -225,6 +227,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               result.stores,
               (value) => (
                 title: value,
+                searchNamespace: null,
                 subtitle: null,
                 verification: null,
                 open: () => _open(_PbsLevel.namespaces, store: value),
@@ -240,6 +243,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               result,
               (value) => (
                 title: _nsLabel(value),
+                searchNamespace: null,
                 subtitle: null,
                 verification: null,
                 open: () => _open(_PbsLevel.groups, namespace: value),
@@ -255,6 +259,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               result,
               (value) => (
                 title: '${value.type}/${value.id}',
+                searchNamespace: null,
                 subtitle: value.count == null
                     ? null
                     : '${value.count} reported snapshots',
@@ -272,6 +277,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               result,
               (value) => (
                 title: value.id,
+                searchNamespace: _nsLabel(value.namespace),
                 subtitle: [
                   'Configured namespace: ${_nsLabel(value.namespace)}',
                   ..._jobReportLines(value.report),
@@ -292,6 +298,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               result,
               (value) => (
                 title: value.id,
+                searchNamespace: _nsLabel(value.namespace),
                 subtitle: _pruneJobSubtitle(value),
                 verification: null,
                 open: null,
@@ -312,6 +319,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               (value) => (
                 title:
                     '${value.time.toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC',
+                searchNamespace: null,
                 subtitle: _snapshotSubtitle(value),
                 verification: value.verification,
                 open: null,
@@ -595,11 +603,16 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   Widget _browserPane() {
     final sequence = _sequence;
     final query = _filter.text.trim().toLowerCase();
+    final jobView =
+        _level == _PbsLevel.verificationJobs || _level == _PbsLevel.pruneJobs;
     final matches = _rows
         .where(
           (row) =>
               (_verification == null || row.verification == _verification) &&
-              (query.isEmpty || row.title.toLowerCase().contains(query)),
+              (query.isEmpty ||
+                  row.title.toLowerCase().contains(query) ||
+                  (row.searchNamespace?.toLowerCase().contains(query) ??
+                      false)),
         )
         .toList(growable: false);
     return ListView(
@@ -712,7 +725,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               textInputAction: TextInputAction.search,
               onChanged: (_) => setState(() => _visible = _pageSize),
               decoration: InputDecoration(
-                labelText: 'Filter loaded results',
+                labelText: jobView
+                    ? 'Job ID or namespace'
+                    : 'Filter loaded results',
                 prefixIcon: const Icon(Icons.search_rounded),
                 counterText: '',
                 suffixIcon: _filter.text.isEmpty

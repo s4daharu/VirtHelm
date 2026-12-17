@@ -157,6 +157,97 @@ Future<void> _fill(WidgetTester tester) async {
 }
 
 void main() {
+  for (final (view, list, action) in [
+    ('pbs-verification-jobs', 'pbs-verificationJobs', 'verify'),
+    ('pbs-prune-jobs', 'pbs-pruneJobs', 'prune'),
+  ]) {
+    testWidgets('$action job filters search loaded namespaces, not summaries', (
+      tester,
+    ) async {
+      const PbsJobReport report = (
+        outcome: PbsJobOutcome.completed,
+        endedAt: null,
+        nextAt: null,
+        incomplete: false,
+      );
+      final jobs = [
+        (id: 'root-job', namespace: '', report: report),
+        for (var i = 0; i < 40; i++)
+          (id: 'daily-$i', namespace: 'team/books', report: report),
+        (id: 'opaque-job', namespace: 'team/archive', report: report),
+      ];
+      final browser = _Browser()
+        ..verifyRows = PbsRows(items: jobs, truncated: true)
+        ..pruneRows = PbsRows(
+          items: [
+            for (final job in jobs)
+              (
+                id: job.id,
+                namespace: job.namespace,
+                scheduling: PbsPruneScheduling.disabled,
+                report: job.report,
+              ),
+          ],
+          truncated: true,
+        );
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      await _bring(tester, find.text('lab-vault'), 'pbs-stores');
+      await tester.tap(find.text('lab-vault'));
+      await tester.pumpAndSettle();
+      final open = find.byKey(Key(view));
+      await _bring(tester, open, 'pbs-namespaces');
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+
+      final filter = find.byKey(const Key('pbs-filter'));
+      Future<void> query(String text) async {
+        await tester.scrollUntilVisible(
+          filter.hitTestable(),
+          -160,
+          scrollable: _scroll(list),
+        );
+        await tester.enterText(filter, text);
+        await tester.pumpAndSettle();
+      }
+
+      await _bring(tester, filter, list);
+      final target = find.text('opaque-job');
+      expect(target, findsNothing);
+      await query('  TEAM/ARCHIVE  ');
+      expect(find.text('No matches in the loaded results.'), findsNothing);
+      final partial = find.textContaining('Some response rows were omitted');
+      await tester.scrollUntilVisible(
+        partial.hitTestable(),
+        -160,
+        scrollable: _scroll(list),
+      );
+      expect(partial.hitTestable(), findsOneWidget);
+      await _bring(tester, target, list);
+      expect(target.hitTestable(), findsOneWidget);
+
+      await query('completed');
+      final noMatches = find.text('No matches in the loaded results.');
+      await _bring(tester, noMatches, list);
+      expect(target, findsNothing);
+
+      await query('Root namespace');
+      await _bring(tester, find.text('root-job'), list);
+      expect(find.text('root-job').hitTestable(), findsOneWidget);
+      await query('daily-3');
+      final byId = find.widgetWithText(ListTile, 'daily-3');
+      await _bring(tester, byId, list);
+      expect(byId.hitTestable(), findsOneWidget);
+      expect(browser.calls, [
+        'open',
+        'namespace/lab-vault',
+        '$action/lab-vault',
+      ]);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
     'prune view is explicit and disabled jobs only show history at large text',
     (tester) async {
