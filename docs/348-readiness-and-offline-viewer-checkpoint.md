@@ -12,3 +12,12 @@ The [release acceptance handoff](278-release-acceptance-handoff.md) remains
 separate from source work. Work can advance without a lab, but these changes
 do not certify a real server, live console, write recovery, or physical
 Android behavior.
+
+## Local verification
+
+Pinned Flutter 3.44.4 passed formatting, fatal-info analysis, and all
+1,238 runtime tests with coverage. All 100 repository tooling checks,
+three native JVM fixture groups, and the guest-inventory benchmark
+analysis and smoke test passed. The ARM64-only 0.1.289 debug APK passed
+signature, ABI, and compiled-manifest checks. No live PVE/PBS server
+or physical Android device took part.
