@@ -161,21 +161,26 @@ PbsVerification _snapshotVerification(Object? raw) {
   };
 }
 
-enum PbsGcOutcome { completed, warnings, other, notReported, unrecognized }
+enum PbsJobOutcome { completed, warnings, other, notReported, unrecognized }
 
-typedef PbsGarbageCollectionStatus = ({
-  PbsGcOutcome outcome,
+typedef PbsJobReport = ({
+  PbsJobOutcome outcome,
   DateTime? endedAt,
   DateTime? nextAt,
   bool incomplete,
 });
 
-// This route reports scheduler observations, not a live job check. Ignore
-// counters, configuration text, UPIDs and raw result/error strings.
-PbsGarbageCollectionStatus _gcStatus(Object? data, String store) {
-  if (data is! Map || data['store'] != store) {
-    throw const PbsFailure(PbsFailureKind.invalid);
-  }
+typedef PbsGarbageCollectionStatus = PbsJobReport;
+
+typedef PbsVerificationJob = ({
+  String id,
+  String namespace,
+  PbsJobReport report,
+});
+
+// These fields are scheduler observations, not a live job check.
+// Ignore counters, configuration text, UPIDs and raw result/error strings.
+PbsJobReport _jobReport(Map data) {
   DateTime? timestamp(Object? value) =>
       value is int && value > 0 && value <= 253402300799
       ? DateTime.fromMillisecondsSinceEpoch(value * 1000, isUtc: true)
@@ -188,41 +193,42 @@ PbsGarbageCollectionStatus _gcStatus(Object? data, String store) {
   }
   final state = data['last-run-state'];
   final outcome = switch (state) {
-    null => PbsGcOutcome.notReported,
+    null => PbsJobOutcome.notReported,
     String text
         when endedAt != null &&
             text.isNotEmpty &&
             text.length <= 512 &&
             text == text.trim() &&
-            !_gcControlText.hasMatch(text) =>
+            !_jobControlText.hasMatch(text) =>
       switch (text) {
-        'OK' => PbsGcOutcome.completed,
-        'unknown' => PbsGcOutcome.unrecognized,
-        _ when _gcWarnings.hasMatch(text) => PbsGcOutcome.warnings,
-        _ when text.startsWith('WARNINGS:') => PbsGcOutcome.unrecognized,
-        _ => PbsGcOutcome.other,
+        'OK' => PbsJobOutcome.completed,
+        'unknown' => PbsJobOutcome.unrecognized,
+        _ when _jobWarnings.hasMatch(text) => PbsJobOutcome.warnings,
+        _ when text.startsWith('WARNINGS:') => PbsJobOutcome.unrecognized,
+        _ => PbsJobOutcome.other,
       },
-    _ => PbsGcOutcome.unrecognized,
+    _ => PbsJobOutcome.unrecognized,
   };
   return (
     outcome: outcome,
     endedAt: endedAt,
     nextAt: nextAt,
     incomplete:
-        outcome == PbsGcOutcome.unrecognized ||
+        outcome == PbsJobOutcome.unrecognized ||
         (data['last-run-endtime'] != null && endedAt == null) ||
         (endedAt != null && state == null) ||
         (data['next-run'] != null && nextAt == null),
   );
 }
 
-final _gcWarnings = RegExp(r'^WARNINGS: [0-9]{1,10}$');
-final _gcControlText = RegExp(r'[\x00-\x1f\x7f]');
+final _jobWarnings = RegExp(r'^WARNINGS: [0-9]{1,10}$');
+final _jobControlText = RegExp(r'[\x00-\x1f\x7f]');
 
 abstract interface class PbsBrowserGateway {
   Future<({String version, PbsRows<String> stores})> open();
   Future<PbsRows<String>> namespaces(String datastore);
   Future<PbsGarbageCollectionStatus> garbageCollectionStatus(String datastore);
+  Future<PbsRows<PbsVerificationJob>> verificationJobs(String datastore);
   Future<PbsRows<PbsGroup>> groups(String datastore, String namespace);
   Future<PbsRows<PbsSnapshot>> snapshots(
     String datastore,
@@ -293,17 +299,32 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
     );
   }
 
-  @override
-  Future<PbsGarbageCollectionStatus> garbageCollectionStatus(
-    String datastore,
-  ) async {
+  String _validatedVisibleStore(String datastore) {
     _assertReady();
     final selected = _validatedStore(datastore);
     if (!_visibleDatastores.contains(selected)) {
       throw const PbsFailure(PbsFailureKind.invalid);
     }
-    return _gcStatus(
-      await _get(['admin', 'datastore', selected, 'gc']),
+    return selected;
+  }
+
+  @override
+  Future<PbsGarbageCollectionStatus> garbageCollectionStatus(
+    String datastore,
+  ) async {
+    final selected = _validatedVisibleStore(datastore);
+    final data = await _get(['admin', 'datastore', selected, 'gc']);
+    if (data is! Map || data['store'] != selected) {
+      throw const PbsFailure(PbsFailureKind.invalid);
+    }
+    return _jobReport(data);
+  }
+
+  @override
+  Future<PbsRows<PbsVerificationJob>> verificationJobs(String datastore) async {
+    final selected = _validatedVisibleStore(datastore);
+    return _verificationJobs(
+      await _get(['admin', 'verify'], query: {'store': selected}),
       selected,
     );
   }
@@ -519,6 +540,44 @@ PbsGroup? _group(Map row) {
   }
   final count = row['backup-count'];
   return (type: type, id: id, count: count is int && count >= 0 ? count : null);
+}
+
+PbsRows<PbsVerificationJob> _verificationJobs(Object? data, String store) {
+  if (data is! List) throw const PbsFailure(PbsFailureKind.invalid);
+  if (data.length > _pbsMaxScannedRows) {
+    throw const PbsFailure(PbsFailureKind.oversized);
+  }
+
+  final seen = <String>{};
+  final jobs = <String, PbsVerificationJob>{};
+  var malformed = 0;
+  for (final (index, row) in data.indexed) {
+    final id = row is Map ? _safeId(row['id'], 32) : null;
+    if (row is! Map || id == null || id.length < 3) {
+      malformed++;
+      continue;
+    }
+    // The job ID is unique across the configuration. A conflicting row in
+    // the omitted tail (even if malformed or for another store) cannot
+    // leave the displayed copy looking authoritative.
+    if (!seen.add(id)) {
+      malformed += jobs.remove(id) == null ? 1 : 2;
+      continue;
+    }
+    final namespace = row.containsKey('ns') ? _namespace(row['ns']) : '';
+    if (row['store'] != store || namespace == null) {
+      malformed++;
+      continue;
+    }
+    if (index < pbsMaxVisibleRows) {
+      jobs[id] = (id: id, namespace: namespace, report: _jobReport(row));
+    }
+  }
+  return PbsRows(
+    items: List.unmodifiable(jobs.values),
+    malformed: malformed,
+    truncated: data.length > pbsMaxVisibleRows,
+  );
 }
 
 PbsRows<T> _rows<T>(

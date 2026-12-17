@@ -68,9 +68,20 @@ class _Browser implements PbsBrowserGateway {
         (
           endedAt: DateTime.utc(2026, 5, 1, 12),
           nextAt: DateTime.utc(2026, 5, 8, 12),
-          outcome: PbsGcOutcome.warnings,
+          outcome: PbsJobOutcome.warnings,
           incomplete: false,
         );
+  }
+
+  PbsRows<PbsVerificationJob> verifyRows = const PbsRows(items: []);
+  Completer<PbsRows<PbsVerificationJob>>? pendingVerify;
+  PbsFailure? verifyFailure;
+
+  @override
+  Future<PbsRows<PbsVerificationJob>> verificationJobs(String store) async {
+    calls.add('verify/$store');
+    if (verifyFailure case final failure?) throw failure;
+    return pendingVerify?.future ?? verifyRows;
   }
 
   @override
@@ -135,6 +146,136 @@ Future<void> _fill(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('verification jobs at 320dp are explicit scoped summaries', (
+    tester,
+  ) async {
+    final browser = _Browser()
+      ..verifyRows = PbsRows(
+        items: [
+          (
+            id: 'weekly-job',
+            namespace: 'team/archive',
+            report: (
+              outcome: PbsJobOutcome.completed,
+              endedAt: DateTime.utc(2026, 12, 1, 12),
+              nextAt: DateTime.utc(2026, 12, 8, 12),
+              incomplete: false,
+            ),
+          ),
+        ],
+      );
+    await _mount(tester, browser);
+    await _fill(tester);
+    await tester.pumpAndSettle();
+    await _bring(tester, find.text('lab-vault'), 'pbs-stores');
+    await tester.tap(find.text('lab-vault'));
+    await tester.pumpAndSettle();
+    expect(browser.calls, ['open', 'namespace/lab-vault']);
+    final view = find.byKey(const Key('pbs-verification-jobs'));
+    await _bring(tester, view, 'pbs-namespaces');
+    await tester.tap(view);
+    await tester.pumpAndSettle();
+    const list = 'pbs-verificationJobs';
+    final disclaimer = find.textContaining(
+      'does not verify any particular snapshot',
+    );
+    await _bring(tester, disclaimer, list);
+    final job = find.text('weekly-job');
+    await _bring(tester, job, list);
+    expect(
+      find.textContaining('Configured namespace: team/archive'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('2026-12-01 12:00:00 UTC'), findsOneWidget);
+    expect(find.textContaining('2026-12-08 12:00:00 UTC'), findsOneWidget);
+    expect(browser.calls, ['open', 'namespace/lab-vault', 'verify/lab-vault']);
+
+    final reload = find.byKey(const Key('pbs-reload'));
+    Future<void> reloadStatus() async {
+      await tester.scrollUntilVisible(
+        reload.hitTestable(),
+        -160,
+        scrollable: _scroll(list),
+      );
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+    }
+
+    browser.verifyRows = const PbsRows(items: [], malformed: 1);
+    await reloadStatus();
+    expect(job, findsNothing);
+    final incomplete = find.text(
+      'No usable verification jobs in this response.',
+    );
+    await _bring(tester, incomplete, list);
+    expect(incomplete.hitTestable(), findsOneWidget);
+    final empty = find.text('No verification jobs visible to this token.');
+    expect(empty, findsNothing);
+
+    browser.verifyRows = const PbsRows(items: []);
+    await reloadStatus();
+    await _bring(tester, empty, list);
+    expect(empty.hitTestable(), findsOneWidget);
+    browser.verifyFailure = const PbsFailure(PbsFailureKind.denied);
+    await reloadStatus();
+    expect(
+      find.text('This PBS token cannot read the selected item.'),
+      findsOneWidget,
+    );
+    expect(browser.closed, isFalse);
+
+    browser.verifyFailure = const PbsFailure(PbsFailureKind.authentication);
+    await reloadStatus();
+    expect(browser.closed, isTrue);
+    expect(find.byKey(const Key('pbs-address')), findsOneWidget);
+    expect(find.text('Datastore: lab-vault'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Back cancels verification status without bringing late job rows back',
+    (tester) async {
+      final pending = Completer<PbsRows<PbsVerificationJob>>();
+      final browser = _Browser()..pendingVerify = pending;
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      await _bring(tester, find.text('lab-vault'), 'pbs-stores');
+      await tester.tap(find.text('lab-vault'));
+      await tester.pumpAndSettle();
+      final view = find.byKey(const Key('pbs-verification-jobs'));
+      await _bring(tester, view, 'pbs-namespaces');
+      await tester.tap(view);
+      await tester.pump();
+      expect(browser.calls.last, 'verify/lab-vault');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(browser.cancellations, 1);
+      expect(browser.calls.last, 'namespace/lab-vault');
+      pending.complete(
+        const PbsRows(
+          items: [
+            (
+              id: 'late-job',
+              namespace: '',
+              report: (
+                outcome: PbsJobOutcome.notReported,
+                endedAt: null,
+                nextAt: null,
+                incomplete: false,
+              ),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('late-job'), findsNothing);
+      expect(find.byKey(const ValueKey('pbs-namespaces')), findsOneWidget);
+      expect(browser.closed, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('GC is explicit and denial stays scoped to the datastore view', (
     tester,
   ) async {
@@ -178,10 +319,16 @@ void main() {
     expect(browser.closed, isFalse);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('tenant/books'), findsOneWidget);
+    final namespace = find.text('tenant/books');
+    await _bring(tester, namespace, 'pbs-namespaces');
+    expect(namespace.hitTestable(), findsOneWidget);
     expect(browser.calls.last, 'namespace/lab-vault');
     browser.gcFailure = const PbsFailure(PbsFailureKind.authentication);
-    await _bring(tester, view, 'pbs-namespaces');
+    await tester.scrollUntilVisible(
+      view.hitTestable(),
+      -150,
+      scrollable: _scroll('pbs-namespaces'),
+    );
     await tester.tap(view);
     await tester.pumpAndSettle();
     expect(browser.closed, isTrue);
@@ -220,7 +367,7 @@ void main() {
         delayed.complete((
           endedAt: DateTime.utc(2026, 5, 10),
           nextAt: null,
-          outcome: PbsGcOutcome.completed,
+          outcome: PbsJobOutcome.completed,
           incomplete: false,
         ));
         await tester.pumpAndSettle();

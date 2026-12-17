@@ -58,6 +58,205 @@ Object? _auth(RequestOptions request) => request.headers.entries
 
 void main() {
   test(
+    'verification jobs use one scoped GET with fixed, redacted status',
+    () async {
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/verify' => _response([
+            {
+              'store': 'vault',
+              'id': 'root-job',
+              'last-run-state': 'OK',
+              'last-run-endtime': 1796126400,
+              'next-run': 1796212800,
+              'last-run-upid': 'raw-excluded',
+              'comment': 'raw-excluded',
+              'schedule': 'raw-excluded',
+            },
+            {
+              'store': 'vault',
+              'id': 'child-job',
+              'ns': 'tenant/books',
+              'last-run-state': 'WARNINGS: 2',
+              'last-run-endtime': 1796126400,
+            },
+            {
+              'store': 'vault',
+              'id': 'new-job',
+              'ns': '',
+              'last-run-upid': 'raw-excluded',
+            },
+            {
+              'store': 'vault',
+              'id': 'unknown-job',
+              'last-run-state': 'OK',
+              'last-run-endtime': '2026',
+            },
+            {
+              'store': 'vault',
+              'id': 'failed-job',
+              'last-run-state': 'raw-excluded',
+              'last-run-endtime': 1796126400,
+            },
+            {'store': 'outside', 'id': 'secret-id', 'ns': 'secret-ns'},
+            {'store': 'vault', 'id': 'wrong-ns', 'ns': null},
+            {'store': 'vault', 'id': 'tiny/path'},
+          ]),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await expectLater(
+        browser.verificationJobs('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      expect(adapter.requests, isEmpty);
+      await browser.open();
+      await expectLater(
+        browser.verificationJobs('outside'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      await expectLater(
+        browser.verificationJobs('../vault'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      final report = await browser.verificationJobs('vault');
+      expect(
+        report.items.map((job) => (job.id, job.namespace, job.report.outcome)),
+        [
+          ('root-job', '', PbsJobOutcome.completed),
+          ('child-job', 'tenant/books', PbsJobOutcome.warnings),
+          ('new-job', '', PbsJobOutcome.notReported),
+          ('unknown-job', '', PbsJobOutcome.unrecognized),
+          ('failed-job', '', PbsJobOutcome.other),
+        ],
+      );
+      expect(report.items.first.report.endedAt, DateTime.utc(2026, 12, 1, 12));
+      expect(report.items.first.report.nextAt, DateTime.utc(2026, 12, 2, 12));
+      expect(report.items.last.report.nextAt, isNull);
+      expect(report.items[3].report.incomplete, isTrue);
+      expect(report.malformed, 3);
+      expect(report.items.toString(), isNot(contains('raw-excluded')));
+      expect(report.items.toString(), isNot(contains('secret-')));
+      expect(adapter.requests.map((item) => item.uri.path), [
+        '/api2/json/version',
+        '/api2/json/admin/datastore',
+        '/api2/json/admin/verify',
+      ]);
+      expect(_auth(adapter.requests.first), isNull);
+      expect(
+        _auth(adapter.requests.last),
+        'PBSAPIToken audit@pbs!virt:fixture-secret',
+      );
+      expect(adapter.requests.last.uri.queryParameters, {'store': 'vault'});
+      expect(
+        adapter.requests.every(
+          (item) =>
+              item.method == 'GET' &&
+              item.uri.origin == 'https://backup.invalid:8007' &&
+              !item.followRedirects,
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'verification job identities are unique across the bounded response',
+    () async {
+      Object? rows;
+      var status = 200;
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/verify' => _response(rows, status: status),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await browser.open();
+
+      Map<String, Object> good(String id) => {'store': 'vault', 'id': id};
+      rows = [
+        good('duplicate'),
+        good('wrong-store'),
+        good('bad-ns'),
+        good('retained'),
+        for (var i = 0; i < 246; i++) good('job-$i'),
+        good('duplicate'),
+        {'store': 'other', 'id': 'wrong-store'},
+        {'store': 'vault', 'id': 'bad-ns', 'ns': '../invalid'},
+      ];
+      final report = await browser.verificationJobs('vault');
+      expect(report.truncated, isTrue);
+      expect(report.items, hasLength(247));
+      expect(report.items.first.id, 'retained');
+      expect(report.malformed, greaterThanOrEqualTo(3));
+      expect(
+        report.items.any(
+          (job) =>
+              const {'duplicate', 'wrong-store', 'bad-ns'}.contains(job.id),
+        ),
+        isFalse,
+      );
+      rows = [
+        {'store': 'other', 'id': 'disputed'},
+        good('disputed'),
+      ];
+      final omitted = await browser.verificationJobs('vault');
+      expect(omitted.items, isEmpty);
+      expect(omitted.malformed, greaterThan(0));
+
+      rows = List.filled(4097, good('duplicate'));
+      await expectLater(
+        browser.verificationJobs('vault'),
+        throwsA(_kind(PbsFailureKind.oversized)),
+      );
+      rows = {'jobs': []};
+      await expectLater(
+        browser.verificationJobs('vault'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      rows = [];
+      final empty = await browser.verificationJobs('vault');
+      expect(empty.items, isEmpty);
+      expect(empty.malformed, 0);
+
+      status = 403;
+      await expectLater(
+        browser.verificationJobs('vault'),
+        throwsA(_kind(PbsFailureKind.denied)),
+      );
+      expect(adapter.requests.last.uri.queryParameters, {'store': 'vault'});
+    },
+  );
+
+  test('unreviewed PBS version cannot request verification jobs', () async {
+    final adapter = _Adapter((request) => _response({'version': '4.3.0'}));
+    final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+    addTearDown(browser.close);
+    await expectLater(
+      browser.open(),
+      throwsA(_kind(PbsFailureKind.unsupported)),
+    );
+    await expectLater(
+      browser.verificationJobs('vault'),
+      throwsA(_kind(PbsFailureKind.expired)),
+    );
+    expect(adapter.requests.single.uri.path, '/api2/json/version');
+    expect(_auth(adapter.requests.single), isNull);
+  });
+
+  test(
     'GC status uses one authenticated GET for the reported datastore',
     () async {
       const payload = {
@@ -96,7 +295,7 @@ void main() {
       );
       final result = await browser.garbageCollectionStatus('vault');
       expect(result, (
-        outcome: PbsGcOutcome.completed,
+        outcome: PbsJobOutcome.completed,
         endedAt: DateTime.utc(2026, 12, 1, 12),
         nextAt: DateTime.utc(2026, 12, 2, 12),
         incomplete: false,
@@ -166,21 +365,21 @@ void main() {
         );
       }
       for (final (fields, outcome, incomplete)
-          in <(Map<String, Object?>, PbsGcOutcome, bool)>[
-            ({}, PbsGcOutcome.notReported, false),
+          in <(Map<String, Object?>, PbsJobOutcome, bool)>[
+            ({}, PbsJobOutcome.notReported, false),
             (
               {'last-run-endtime': 1000, 'last-run-state': 'WARNINGS: 2'},
-              PbsGcOutcome.warnings,
+              PbsJobOutcome.warnings,
               false,
             ),
             (
               {'last-run-endtime': 1000, 'last-run-state': 'raw secret state'},
-              PbsGcOutcome.other,
+              PbsJobOutcome.other,
               false,
             ),
             (
               {'last-run-endtime': 1000, 'last-run-state': 'unknown'},
-              PbsGcOutcome.unrecognized,
+              PbsJobOutcome.unrecognized,
               true,
             ),
             (
@@ -189,12 +388,12 @@ void main() {
                 'last-run-state': 'OK',
                 'next-run': 9007199254740991,
               },
-              PbsGcOutcome.unrecognized,
+              PbsJobOutcome.unrecognized,
               true,
             ),
             (
               {'last-run-endtime': 0, 'last-run-state': 'OK'},
-              PbsGcOutcome.unrecognized,
+              PbsJobOutcome.unrecognized,
               true,
             ),
             (
@@ -203,7 +402,7 @@ void main() {
                 'last-run-state': 'OK',
                 'next-run': 999,
               },
-              PbsGcOutcome.completed,
+              PbsJobOutcome.completed,
               true,
             ),
             (
@@ -211,7 +410,7 @@ void main() {
                 'last-run-endtime': 1000,
                 'last-run-state': 'WARNINGS: malformed',
               },
-              PbsGcOutcome.unrecognized,
+              PbsJobOutcome.unrecognized,
               true,
             ),
           ]) {

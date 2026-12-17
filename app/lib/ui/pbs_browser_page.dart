@@ -37,7 +37,8 @@ enum _PbsLevel {
   namespaces('Namespaces', Icons.account_tree_outlined),
   groups('Backup groups', Icons.folder_outlined),
   snapshots('Snapshots', Icons.restore_page_outlined),
-  garbageCollection('Garbage collection status', Icons.storage_outlined);
+  garbageCollection('Garbage collection status', Icons.storage_outlined),
+  verificationJobs('Verification jobs', Icons.fact_check_outlined);
 
   const _PbsLevel(this.label, this.icon);
   final String label;
@@ -46,7 +47,9 @@ enum _PbsLevel {
   _PbsLevel? get parent => switch (this) {
     _PbsLevel.stores => null,
     _PbsLevel.namespaces => _PbsLevel.stores,
-    _PbsLevel.garbageCollection || _PbsLevel.groups => _PbsLevel.namespaces,
+    _PbsLevel.garbageCollection ||
+    _PbsLevel.verificationJobs ||
+    _PbsLevel.groups => _PbsLevel.namespaces,
     _PbsLevel.snapshots => _PbsLevel.groups,
   };
 }
@@ -255,6 +258,26 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     : '${value.count} reported snapshots',
                 verification: null,
                 open: () => _open(_PbsLevel.snapshots, group: value),
+              ),
+              current,
+            ),
+          );
+        case _PbsLevel.verificationJobs:
+          final result = await gateway.verificationJobs(_store!);
+          if (!current()) return;
+          setState(
+            () => _setRows(
+              result,
+              (value) => (
+                title: value.id,
+                subtitle: [
+                  'Configured namespace: ${_nsLabel(value.namespace)}',
+                  ..._jobReportLines(value.report),
+                  if (value.report.incomplete)
+                    'Some details could not be confirmed.',
+                ].join('\n'),
+                verification: null,
+                open: null,
               ),
               current,
             ),
@@ -492,14 +515,24 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   String _utcTimestamp(DateTime value) =>
       '${value.toUtc().toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC';
 
-  List<Widget> _gcEvidence(PbsGarbageCollectionStatus status) {
+  List<String> _jobReportLines(PbsJobReport status) {
+    String timestamp(DateTime? value) =>
+        value == null ? 'Not reported' : _utcTimestamp(value);
     final result = switch (status.outcome) {
-      PbsGcOutcome.completed => 'Completed',
-      PbsGcOutcome.warnings => 'Completed with warnings',
-      PbsGcOutcome.other => 'Other result reported',
-      PbsGcOutcome.notReported => 'Not reported',
-      PbsGcOutcome.unrecognized => 'Could not be confirmed',
+      PbsJobOutcome.completed => 'Completed',
+      PbsJobOutcome.warnings => 'Completed with warnings',
+      PbsJobOutcome.other => 'Other result reported',
+      PbsJobOutcome.notReported => 'Not reported',
+      PbsJobOutcome.unrecognized => 'Could not be confirmed',
     };
+    return [
+      'Last result: $result',
+      'Last completion: ${timestamp(status.endedAt)}',
+      'Next time reported by PBS: ${timestamp(status.nextAt)}',
+    ];
+  }
+
+  List<Widget> _gcEvidence(PbsGarbageCollectionStatus status) {
     return [
       const Text(
         'Read-only status reported by PBS. It does not verify backups or test restores.',
@@ -516,15 +549,11 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Last result: $result'),
-              const SizedBox(height: 8),
-              Text(
-                'Last completion: ${status.endedAt == null ? 'Not reported' : _utcTimestamp(status.endedAt!)}',
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Next time reported by PBS: ${status.nextAt == null ? 'Not reported' : _utcTimestamp(status.nextAt!)}',
-              ),
+              for (final line in _jobReportLines(status))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(line),
+                ),
             ],
           ),
         ),
@@ -576,22 +605,37 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         if (_level == _PbsLevel.namespaces)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                key: const Key('pbs-gc-status'),
-                onPressed: _busy
-                    ? null
-                    : () {
-                        if (mounted &&
-                            sequence == _sequence &&
-                            _level == _PbsLevel.namespaces) {
-                          _open(_PbsLevel.garbageCollection);
-                        }
-                      },
-                icon: const Icon(Icons.storage_outlined),
-                label: const Text('Read garbage collection status'),
-              ),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final (level, key, label) in const [
+                  (
+                    _PbsLevel.garbageCollection,
+                    'pbs-gc-status',
+                    'Read garbage collection status',
+                  ),
+                  (
+                    _PbsLevel.verificationJobs,
+                    'pbs-verification-jobs',
+                    'Read verification jobs',
+                  ),
+                ])
+                  OutlinedButton.icon(
+                    key: Key(key),
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            if (mounted &&
+                                sequence == _sequence &&
+                                _level == _PbsLevel.namespaces) {
+                              _open(level);
+                            }
+                          },
+                    icon: Icon(level.icon),
+                    label: Text(label),
+                  ),
+              ],
             ),
           ),
         SectionHeading(title: _level.label),
@@ -609,6 +653,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                   'Some response rows were omitted or exceed this preview’s limit.',
               tone: MessageTone.warning,
             ),
+          if (_level == _PbsLevel.verificationJobs) ...[
+            const Text(
+              'A job result does not verify any particular snapshot or test a restore.',
+            ),
+            const SizedBox(height: 8),
+          ],
           if (_level == _PbsLevel.snapshots && _rows.isNotEmpty) ...[
             const Text('Reported by PBS. A pass is not a restore test.'),
             const SizedBox(height: 8),
