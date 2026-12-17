@@ -66,7 +66,7 @@ Proxmox Backup Server has distinct backup verification facilities that validate 
 
 ### Restore test
 
-Restore-test evidence is always shown as unavailable. VirtHelm has not performed or recorded a tested restore for the archive, and this card does not authorize or enable restore.
+This card does not show machine-verified restore-test evidence or authorize a restore. The separate [local restore-test report](328-implementation-restore-test-reports.md) records only what an operator reports for a specific archive. VirtHelm does not perform the test or treat the report as proof of recoverability.
 
 ## Safety boundary
 
