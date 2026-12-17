@@ -23,6 +23,8 @@ class InventoryBrowserPage<T> extends StatefulWidget {
     required this.matches,
     required this.rowBuilder,
     this.intro,
+    this.filterControl,
+    this.includes,
   });
 
   final AppController controller;
@@ -40,6 +42,8 @@ class InventoryBrowserPage<T> extends StatefulWidget {
   final Widget Function(BuildContext context, T row, bool Function() isCurrent)
   rowBuilder;
   final String? intro;
+  final Widget? filterControl;
+  final bool Function(T row)? includes;
 
   @override
   State<InventoryBrowserPage<T>> createState() =>
@@ -94,9 +98,16 @@ class _InventoryBrowserPageState<T> extends State<InventoryBrowserPage<T>> {
 
           final (:rows, :evidence) = widget.snapshot();
           final query = _query.trim().toLowerCase();
-          final visible = query.isEmpty
+          final includes = widget.includes;
+          final visible = query.isEmpty && includes == null
               ? rows
-              : rows.where((row) => widget.matches(row, query)).toList();
+              : rows
+                    .where(
+                      (row) =>
+                          (includes?.call(row) ?? true) &&
+                          (query.isEmpty || widget.matches(row, query)),
+                    )
+                    .toList();
           return SafeArea(
             child: RefreshIndicator(
               onRefresh: () async {
@@ -143,6 +154,10 @@ class _InventoryBrowserPageState<T> extends State<InventoryBrowserPage<T>> {
                             ),
                           ),
                           const SizedBox(height: 12),
+                          if (widget.filterControl case final control?) ...[
+                            control,
+                            const SizedBox(height: 12),
+                          ],
                           SectionHeading(
                             title: widget.listHeading,
                             trailing:
@@ -183,7 +198,9 @@ class _InventoryBrowserPageState<T> extends State<InventoryBrowserPage<T>> {
                           child: widget.rowBuilder(
                             context,
                             visible[index],
-                            () => _current,
+                            () =>
+                                _current &&
+                                _query.trim().toLowerCase() == query,
                           ),
                         ),
                       ),

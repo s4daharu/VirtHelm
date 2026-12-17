@@ -12,7 +12,25 @@ bool storageInventoryLastObserved(AppController controller) =>
     controller.refreshing ||
     controller.storageMessage != null;
 
-class StorageBrowserPage extends StatelessWidget {
+enum _ReportedContentFilter {
+  all('All storage', null),
+  backup('Backup archives', 'backup'),
+  vmDisks('VM disks', 'images'),
+  containerVolumes('Container volumes', 'rootdir'),
+  iso('ISO images', 'iso'),
+  templates('Container templates', 'vztmpl');
+
+  const _ReportedContentFilter(this.label, this.content);
+  final String label;
+  final String? content;
+
+  bool includes(StoragePool pool) {
+    final reported = content;
+    return reported == null || pool.contentTypes.contains(reported);
+  }
+}
+
+class StorageBrowserPage extends StatefulWidget {
   const StorageBrowserPage({
     super.key,
     required this.controller,
@@ -25,63 +43,123 @@ class StorageBrowserPage extends StatelessWidget {
   final int generation;
 
   @override
-  Widget build(BuildContext context) => InventoryBrowserPage<StoragePool>(
-    key: ValueKey((controller, profileId, generation)),
-    controller: controller,
-    profileId: profileId,
-    generation: generation,
-    label: 'Storage',
-    resourceKey: 'storage',
-    listHeading: 'Storage entries',
-    searchLabel: 'Search storage',
-    emptyTitle: 'No storage entries available',
-    noMatchHelp:
-        'Search by storage name, node, type or content, such as backup.',
-    icon: Icons.storage_outlined,
-    intro:
-        'Entries are listed by node. A shared pool can appear on more than one node.',
-    snapshot: () {
-      final warning = controller.storageMessage;
-      return (
-        rows: controller.storages,
-        evidence: storageInventoryLastObserved(controller)
-            ? MessageCard(
-                key: const Key('storage-browser-evidence'),
-                title: warning != null
-                    ? 'Storage data is incomplete'
-                    : 'Last observed storage',
-                tone: MessageTone.warning,
-                text:
-                    warning ??
-                    'These entries are not a current assessment of capacity or availability.',
-              )
-            : null,
-      );
-    },
-    matches: (storage, query) => [
-      storage.id,
-      storage.node,
-      storage.type,
-      ...storage.contentTypes,
-    ].any((value) => value.toLowerCase().contains(query)),
-    rowBuilder: (context, storage, isCurrent) => StorageInventoryTile(
-      storage: storage,
-      lastObserved: storageInventoryLastObserved(controller),
-      onTap: () {
-        if (!isCurrent()) return;
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => StoragePage(
-              controller: controller,
-              storage: storage,
-              profileId: profileId,
-              generation: generation,
-            ),
+  State<StorageBrowserPage> createState() => _StorageBrowserPageState();
+}
+
+class _StorageBrowserPageState extends State<StorageBrowserPage> {
+  _ReportedContentFilter _selection = _ReportedContentFilter.all;
+
+  @override
+  void didUpdateWidget(covariant StorageBrowserPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller) ||
+        oldWidget.profileId != widget.profileId ||
+        oldWidget.generation != widget.generation) {
+      _selection = _ReportedContentFilter.all;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final profileId = widget.profileId;
+    final generation = widget.generation;
+    final selection = _selection;
+    bool current() =>
+        mounted &&
+        identical(widget.controller, controller) &&
+        widget.profileId == profileId &&
+        widget.generation == generation &&
+        controller.active?.id == profileId &&
+        controller.connectionGeneration == generation;
+    return InventoryBrowserPage<StoragePool>(
+      key: ValueKey((controller, profileId, generation)),
+      controller: controller,
+      profileId: profileId,
+      generation: generation,
+      label: 'Storage',
+      resourceKey: 'storage',
+      listHeading: 'Storage entries',
+      searchLabel: 'Search storage',
+      emptyTitle: 'No storage entries available',
+      noMatchHelp: selection == _ReportedContentFilter.all
+          ? 'Search by storage name, node, type or content, such as backup.'
+          : 'Try another search or choose All storage to clear the content filter.',
+      includes: selection == _ReportedContentFilter.all
+          ? null
+          : selection.includes,
+      filterControl: InputDecorator(
+        decoration: const InputDecoration(labelText: 'Reported content'),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<_ReportedContentFilter>(
+            key: const Key('storage-content-filter'),
+            value: selection,
+            isExpanded: true,
+            itemHeight: null,
+            items: [
+              for (final option in _ReportedContentFilter.values)
+                DropdownMenuItem(value: option, child: Text(option.label)),
+            ],
+            onChanged: (option) {
+              if (option == null || option == _selection || !current()) return;
+              setState(() => _selection = option);
+            },
           ),
+        ),
+      ),
+      icon: Icons.storage_outlined,
+      intro:
+          'Entries are listed by node. A shared pool can appear on more than one node.',
+      snapshot: () {
+        final warning = controller.storageMessage;
+        return (
+          rows: controller.storages,
+          evidence: storageInventoryLastObserved(controller)
+              ? MessageCard(
+                  key: const Key('storage-browser-evidence'),
+                  title: warning != null
+                      ? 'Storage data is incomplete'
+                      : 'Last observed storage',
+                  tone: MessageTone.warning,
+                  text:
+                      warning ??
+                      'These entries are not a current assessment of capacity or availability.',
+                )
+              : null,
         );
       },
-    ),
-  );
+      matches: (storage, query) => [
+        storage.id,
+        storage.node,
+        storage.type,
+        ...storage.contentTypes,
+      ].any((value) => value.toLowerCase().contains(query)),
+      rowBuilder: (context, storage, isCurrent) => StorageInventoryTile(
+        storage: storage,
+        lastObserved: storageInventoryLastObserved(controller),
+        onTap: () {
+          if (!context.mounted ||
+              !isCurrent() ||
+              !current() ||
+              ModalRoute.of(context)?.isCurrent != true ||
+              _selection != selection ||
+              !controller.storages.any((row) => identical(row, storage))) {
+            return;
+          }
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => StoragePage(
+                controller: controller,
+                storage: storage,
+                profileId: profileId,
+                generation: generation,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 class StorageInventoryTile extends StatelessWidget {

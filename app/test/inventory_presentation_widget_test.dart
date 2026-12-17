@@ -25,6 +25,18 @@ class _Vault implements CredentialVault {
   Future<void> remove(String id) async {}
 }
 
+class _ReadCountingInventoryController extends AppController {
+  _ReadCountingInventoryController(ProfileRepository repository)
+    : super(repository: repository);
+
+  int refreshes = 0;
+
+  @override
+  Future<void> refresh() async {
+    refreshes++;
+  }
+}
+
 const _guest = Guest(
   node: 'lab-node',
   vmid: 101,
@@ -363,6 +375,184 @@ void main() {
     expect(find.text('40 OF 40 VISIBLE'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'storage content facet is exact, combines with search and keeps per-node rows',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final controller =
+          _ReadCountingInventoryController(
+              ProfileRepository(
+                await SharedPreferences.getInstance(),
+                _Vault(),
+              ),
+            )
+            ..active = const ConnectionProfile(
+              id: 'lab',
+              name: 'Fixture',
+              endpoint: 'https://fixture.invalid',
+            );
+      addTearDown(controller.dispose);
+      controller.inventory = Inventory(
+        nodes: const [_node],
+        guests: const [],
+        fetchedAt: DateTime.now(),
+      );
+      const east = StoragePool(
+        node: 'east',
+        id: 'shared',
+        type: 'nfs',
+        contentTypes: ['backup'],
+      );
+      const west = StoragePool(
+        node: 'west',
+        id: 'shared',
+        type: 'nfs',
+        contentTypes: ['backup', 'images'],
+      );
+      const nameOnly = StoragePool(
+        node: 'west',
+        id: 'backup-in-name',
+        type: 'dir',
+        contentTypes: ['images'],
+      );
+      const unknown = StoragePool(
+        node: 'west',
+        id: 'empty-report',
+        type: 'dir',
+      );
+      const different = StoragePool(
+        node: 'east',
+        id: 'old',
+        type: 'dir',
+        contentTypes: ['backup-other'],
+      );
+      controller.storages = const [east, west, nameOnly, unknown, different];
+      controller.storageMessage = 'Storage could not be read from one node.';
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: virthelmTheme(Brightness.dark, highContrast: true),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: ShellPage(controller: controller),
+        ),
+      );
+      final home = find
+          .descendant(
+            of: find.byKey(const Key('home-overview-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final browse = find.byKey(const Key('browse-storage'));
+      await tester.scrollUntilVisible(browse, 180, scrollable: home);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(browse);
+      await tester.pumpAndSettle();
+      expect(browse.hitTestable(), findsOneWidget);
+      await tester.tap(browse);
+      await tester.pumpAndSettle();
+      expect(find.byType(StorageBrowserPage), findsOneWidget);
+
+      final dropdown = find.byKey(const Key('storage-content-filter'));
+      expect(dropdown, findsOneWidget);
+      final search = find.byKey(const Key('storage-browser-search'));
+      final scroll = find
+          .descendant(
+            of: find.byKey(const Key('storage-browser-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final collision = find.widgetWithText(
+        StorageInventoryTile,
+        'backup-in-name',
+      );
+      await tester.scrollUntilVisible(collision, 140, scrollable: scroll);
+      final oldTap = tester.widget<StorageInventoryTile>(collision).onTap!;
+      Future<void> choose(String label) async {
+        await tester.ensureVisible(dropdown);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(dropdown).height, greaterThanOrEqualTo(48));
+        await tester.tap(dropdown);
+        await tester.pumpAndSettle();
+        final option = find.text(label).last;
+        await tester.ensureVisible(option);
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+      }
+
+      await choose('Backup archives');
+      expect(find.text('2 OF 5 VISIBLE'), findsOneWidget);
+      oldTap();
+      await tester.pumpAndSettle();
+      expect(find.byType(StoragePage), findsNothing);
+      expect(collision, findsNothing);
+      expect(find.text('Storage data is incomplete'), findsOneWidget);
+      final eastTile = find.byWidgetPredicate(
+        (widget) =>
+            widget is StorageInventoryTile && identical(widget.storage, east),
+      );
+      await tester.scrollUntilVisible(eastTile, 140, scrollable: scroll);
+      final oldEastTap = tester.widget<StorageInventoryTile>(eastTile).onTap!;
+
+      await tester.ensureVisible(search);
+      await tester.enterText(search, ' WEST ');
+      await tester.pumpAndSettle();
+      expect(find.text('1 OF 5 VISIBLE'), findsOneWidget);
+      oldEastTap();
+      await tester.pumpAndSettle();
+      expect(find.byType(StoragePage), findsNothing);
+      final result = find.widgetWithText(StorageInventoryTile, 'shared');
+      await tester.scrollUntilVisible(result, 140, scrollable: scroll);
+      expect(tester.widget<StorageInventoryTile>(result).storage, same(west));
+      await tester.ensureVisible(result);
+      await tester.pumpAndSettle();
+      expect(result.hitTestable(), findsOneWidget);
+      final coveredTap = tester.widget<StorageInventoryTile>(result).onTap!;
+      await tester.tap(result);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<StoragePage>(find.byType(StoragePage)).storage,
+        same(west),
+      );
+      coveredTap();
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(StorageBrowserPage), findsOneWidget);
+
+      await choose('Container templates');
+      expect(find.text('0 OF 5 VISIBLE'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('No matching entries'),
+        120,
+        scrollable: scroll,
+      );
+      expect(find.text('No matching entries'), findsOneWidget);
+      await choose('All storage');
+      expect(find.text('3 OF 5 VISIBLE'), findsOneWidget);
+      expect(tester.widget<TextField>(search).controller!.text, ' WEST ');
+      expect(controller.refreshes, 0);
+      controller.active = const ConnectionProfile(
+        id: 'other',
+        name: 'Other fixture',
+        endpoint: 'https://other.invalid',
+      );
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(dropdown, findsNothing);
+      expect(search, findsNothing);
+      expect(find.text('Storage view expired'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'Storage browser opens the exact node and redacts an expired view',
