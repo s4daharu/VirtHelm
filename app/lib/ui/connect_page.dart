@@ -349,6 +349,7 @@ class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
                   error = null;
                 }),
         ),
+        const _ConnectionHelpButton(),
       ],
     ),
   );
@@ -521,6 +522,10 @@ class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
               ),
             ),
         ],
+        if (!busy &&
+            ((error != null && !saveFailed) ||
+                checkResult?.inventoryAccessible == false))
+          const _ConnectionHelpButton(),
         const SizedBox(height: 18),
         Card(
           child: Padding(
@@ -717,4 +722,66 @@ class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+class _ConnectionHelpButton extends StatelessWidget {
+  const _ConnectionHelpButton();
+
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+    key: const Key('connection-vpn-guide'),
+    icon: const Icon(Icons.help_outline),
+    label: const Text('VPN & connection help'),
+    onPressed: () => showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        title: const Text('Connection help'),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Join your trusted local network or connect an authorized private VPN on this device before testing. '
+              'VirtHelm does not set up the VPN. Never expose management ports to the public internet.',
+            ),
+            for (final (issue, advice) in const [
+              (
+                'Server not found',
+                'Check the HTTPS hostname and whether your VPN uses the private DNS server.',
+              ),
+              (
+                'Timeout or refusal',
+                'Confirm the port, VPN route and firewall rules with your administrator.',
+              ),
+              (
+                'Certificate error',
+                'Stop and keep certificate verification on, even over a VPN. Check the hostname, device clock and server certificate chain.',
+              ),
+              (
+                '401: Sign-in failed',
+                'Check the API token ID, secret and expiry. Do not share your secret.',
+              ),
+              (
+                '403: Access denied',
+                'Ask your administrator to check the user and token permissions. Request only the access you need.',
+              ),
+            ]) ...[
+              const SizedBox(height: 16),
+              Text(issue, style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: 4),
+              Text(advice),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    ),
+  );
 }
