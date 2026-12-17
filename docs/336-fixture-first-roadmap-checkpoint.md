@@ -23,3 +23,18 @@ These can be split into independently reviewed and fixture-tested units
 before the respective live, device or independent security gates are met.
 A fixture pass cannot supply the missing acceptance evidence or enable a
 gated live operation.
+
+## Local verification
+
+Flutter 3.44.4 passed fatal-info analysis, formatting, and all 1,146
+runtime tests with coverage on the final application tree. All 100
+repository tooling tests, the generated Android runner checks, the
+guest inventory benchmark smoke test and three native JVM fixture
+groups passed. No physical device, Proxmox VE or PBS server was used
+to verify this checkpoint.
+
+A local Java 17/Gradle 9.1 debug build compiled with the ARM64 Flutter
+engine. The APK passed ZIP and debug-signature checks and the final
+manifest retained disabled cleartext traffic and Android backups,
+with the summary widget registered. This is not a signed prerelease
+or an Android installation result.
