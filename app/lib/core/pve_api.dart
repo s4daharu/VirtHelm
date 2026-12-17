@@ -1009,6 +1009,22 @@ class DioPveGateway
     if (value is! Map) {
       throw const PveFailure('Unexpected guest status response.');
     }
+    // Older responses may omit these fields. Never use a matching state
+    // from a reply that contradicts the guest selected for the read.
+    if (value.containsKey('vmid') && asInteger(value['vmid']) != guest.vmid) {
+      throw const PveFailure(
+        'Guest status VMID is invalid or does not match the selected guest.',
+      );
+    }
+    if (value.containsKey('template')) {
+      final flag = value['template'];
+      if ((flag is num && flag != 0 && flag != 1) ||
+          asFlag(flag) != guest.isTemplate) {
+        throw const PveFailure(
+          'Guest status template flag is invalid or has changed. Refresh and review again.',
+        );
+      }
+    }
     return asText(value['status']) ?? 'unknown';
   }
 

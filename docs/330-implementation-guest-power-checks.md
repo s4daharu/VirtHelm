@@ -6,6 +6,9 @@ request. It shows the existing local assessment, including incompatible
 states, offline nodes and pending operations. The separate check reads
 only the selected workloads with matching local state, one at a time, and
 keeps blockers above matches. A check never starts or stops a guest.
+The app requires an exact online [node name](https://github.com/proxmox/pve-common/blob/master/src/PVE/JSONSchema.pm#L347)
+before either read: display placeholders, local aliases and malformed names
+are not targets.
 
 For each eligible target, AppController reuses the existing gateway:
 
@@ -17,8 +20,12 @@ For each eligible target, AppController reuses the existing gateway:
 2. [QEMU](https://github.com/proxmox/qemu-server/blob/master/src/PVE/API2/Qemu.pm)
    or [LXC](https://github.com/proxmox/pve-container/blob/master/src/PVE/API2/LXC/Status.pm)
    at `GET /nodes/{node}/{kind}/{vmid}/status/current`. The returned state
-   must be known and unchanged. Unknown or changed states are distinct
-   blockers. A matching status and reported privilege are observations,
+   must be known and unchanged. If the [VM](https://github.com/proxmox/qemu-server/blob/2f13e34784c5e0fee0df5d7e9669e732f57ef359/src/PVE/QemuServer.pm#L2356-L2476)
+   or [container](https://github.com/proxmox/pve-container/blob/master/src/PVE/LXC.pm#L136-L241)
+   status includes a VMID or template flag, each supplied field must be valid
+   and agree with the selected guest. The shared parser also rejects such
+   conflicts before single-guest submission. Unknown or changed states are
+   distinct blockers. A matching status and reported privilege are observations,
    not authorization or assurances about HA, quorum or future state.
 
 The ten-target limit bounds the review to at most twenty logical reads;

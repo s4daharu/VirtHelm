@@ -55,7 +55,7 @@ final class PowerBatchOutcomes {
       final eligible =
           entry.value == GuestPowerReviewFinding.checkedMatch &&
           (guest.kind == 'qemu' || guest.kind == 'lxc') &&
-          _node.hasMatch(guest.node) &&
+          Node.isExactTargetName(guest.node) &&
           guest.vmid > 0 &&
           guest.vmid <= 999999999 &&
           action.allowedFor(guest);
@@ -76,7 +76,6 @@ final class PowerBatchOutcomes {
 
   // taskIdentity checks the exact node, field layout and hex digits.
   // PVE permits a ninth hex digit in the process start field on long uptimes.
-  static final _node = RegExp(r'^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$');
   static final _unsafeActor = RegExp(r'[\s/\x00-\x1f\x7f]');
 
   TaskIdentity? _worker(Guest guest, String? receipt) {

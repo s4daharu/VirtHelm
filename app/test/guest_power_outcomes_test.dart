@@ -143,6 +143,30 @@ void main() {
   );
 
   test(
+    'even a claimed match cannot admit a placeholder or alias as a power node',
+    () {
+      for (final (node, expected) in [
+        ('Unknown', PowerBatchStage.excluded),
+        ('localhost', PowerBatchStage.excluded),
+        ('LocalHost', PowerBatchStage.excluded),
+        ('..', PowerBatchStage.excluded),
+        ('pve/b', PowerBatchStage.excluded),
+        ('node-', PowerBatchStage.excluded),
+        ('9', PowerBatchStage.reviewed),
+        ('PVE-2', PowerBatchStage.reviewed),
+      ]) {
+        final guest = _stopped(_vm, node: node);
+        final batch = PowerBatchOutcomes(
+          session: _session,
+          action: GuestAction.start,
+          review: {guest: GuestPowerReviewFinding.checkedMatch},
+        );
+        expect(batch.stage(guest), expected, reason: node);
+      }
+    },
+  );
+
+  test(
     'mismatched or ambiguous receipts stay unknown even after another receipt',
     () {
       for (final receipt in [

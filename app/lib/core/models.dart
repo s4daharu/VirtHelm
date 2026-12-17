@@ -1564,6 +1564,16 @@ class Node {
   final int? maxMem;
   final int? uptime;
 
+  // A guest target must identify one node, never a display placeholder
+  // or the server-relative localhost alias. Do not trim or rewrite the name.
+  static final _targetName = RegExp(
+    r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$',
+  );
+  static bool isExactTargetName(String name) =>
+      _targetName.hasMatch(name) &&
+      name != 'Unknown' &&
+      name.toLowerCase() != 'localhost';
+
   // Do not persist the placeholder used when a node has no identity.
   static final _favoriteName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
   static bool canFavoriteName(String name) =>

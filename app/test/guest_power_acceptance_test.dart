@@ -403,6 +403,119 @@ void main() {
     },
   );
 
+  test(
+    'power review skips reads for placeholder, alias and invalid node names',
+    () async {
+      final server = _PowerServer()
+        ..permissionReplies[101] = (code: 403, body: {});
+      final (:controller, stop: _) = await _connect(
+        await _repository(),
+        server,
+      );
+      final before = List<String>.of(server.requests);
+      for (final node in [
+        'Unknown',
+        'localhost',
+        'LOCALHOST',
+        '..',
+        'a/b',
+        'pve-',
+      ]) {
+        final snapshot = Inventory.fromResources([
+          // A missing node/id becomes the display placeholder "Unknown".
+          {
+            'type': 'node',
+            if (node != 'Unknown') 'node': node,
+            'status': 'online',
+          },
+          {'type': 'qemu', 'node': node, 'vmid': 101, 'status': 'running'},
+        ]);
+        controller.inventory = snapshot;
+        expect(
+          await controller.inspectGuestPower(
+            snapshot,
+            snapshot.guests.single,
+            GuestAction.shutdown,
+            profileId: _profile.id,
+            generation: controller.connectionGeneration,
+            stillReviewing: () => true,
+          ),
+          GuestPowerReviewFinding.unconfirmedNode,
+          reason: node,
+        );
+      }
+      expect(server.requests, before);
+    },
+  );
+
+  test(
+    'power preflight rejects a conflicting or malformed status identity before any command',
+    () async {
+      for (final kind in _GuestFixture.values) {
+        final server = _PowerServer(guest: kind)
+          ..permissionReplies[101] = _grant(101);
+        final (:controller, stop: _) = await _connect(
+          await _repository(),
+          server,
+        );
+        final snapshot = controller.inventory!;
+        final path = '${kind.statusPath}/current';
+        Future<GuestPowerReviewFinding> check(Map<String, Object?> fields) {
+          server.statusReplies[path] = (
+            code: 200,
+            body: {'status': 'running', ...fields},
+          );
+          return controller.inspectGuestPower(
+            snapshot,
+            snapshot.guests.single,
+            GuestAction.shutdown,
+            profileId: _profile.id,
+            generation: controller.connectionGeneration,
+            stillReviewing: () => true,
+          );
+        }
+
+        for (final fields in <Map<String, Object?>>[
+          for (final id in [102, null, '101', 101.5, true]) {'vmid': id},
+          for (final flag in [1, true, 'invalid', null]) {'template': flag},
+        ]) {
+          expect(
+            await check(fields),
+            GuestPowerReviewFinding.readUnavailable,
+            reason: '$kind $fields',
+          );
+          await expectLater(
+            _shutdown(controller),
+            throwsA(
+              isA<PveFailure>().having(
+                (error) => error.message,
+                'identity warning',
+                contains(fields.containsKey('vmid') ? 'VMID' : 'template'),
+              ),
+            ),
+          );
+          expect(
+            controller.isGuestActionBlocked(snapshot.guests.single),
+            isFalse,
+          );
+        }
+        for (final fields in <Map<String, Object?>>[
+          {},
+          {'vmid': 101, 'template': 0},
+          {'vmid': 101, 'template': false},
+        ]) {
+          expect(
+            await check(fields),
+            GuestPowerReviewFinding.checkedMatch,
+            reason: '$kind $fields',
+          );
+        }
+        expect(server.posts, 0);
+        expect(controller.tasks, isEmpty);
+      }
+    },
+  );
+
   testWidgets(
     'explicit power check reads exact eligible guests only and never submits',
     (tester) async {

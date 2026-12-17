@@ -2536,7 +2536,8 @@ class AppController extends ChangeNotifier {
     final nodes = snapshot.nodes
         .where((node) => node.name.trim() == guest.node)
         .take(2);
-    if (nodes.length != 1 ||
+    if (!Node.isExactTargetName(guest.node) ||
+        nodes.length != 1 ||
         nodes.single.name != guest.node ||
         nodes.single.status != 'online') {
       return GuestPowerReviewFinding.unconfirmedNode;

@@ -9,7 +9,9 @@ approval, per-guest reservation and single-submission guards.
 `PowerBatchOutcomes` holds a maximum of ten distinct VMIDs in one profile
 and connection generation. Only exact selected guest objects with matching
 power state and a completed read check can receive synthetic task evidence.
-One row cannot complete a different row.
+A missing node's display placeholder, a server-relative `localhost` alias or a
+malformed node name cannot identify a target. One row cannot complete a
+different row.
 
 - A receipt must match the guest node, VMID, kind and requested action.
   The [PVE UPID format](https://github.com/proxmox/pve-common/blob/master/src/PVE/UPID.pm)
@@ -22,8 +24,10 @@ One row cannot complete a different row.
   exit result for the exact task. Ambiguous receipts, verification timeout
   or conflicting evidence leave that guest unknown, with no replay path.
 - A one-use inventory ticket covers only guests already terminal before the
-  read began. A later completion needs another read. The caller must supply
-  an authenticated clean response or report failure. Missing, stale,
+  read began. A later completion needs another read. The caller must start
+  a new authenticated read for that cohort, not reuse an in-flight refresh:
+  `fetchedAt` records a result time, not proof of when the request started.
+  Supply a clean response or report failure. Missing, stale,
   ambiguous, moved or changed targets stay unknown; the task outcome is
   retained separately. Success requires both an OK task and the expected
   state. Running after reboot is consistent with the task, not proof of a
