@@ -9,3 +9,21 @@
 The [release acceptance handoff](278-release-acceptance-handoff.md) still
 governs live PVE 8.4/9.2, PBS 4.2, physical Android and independent security
 acceptance. No live server or physical device was used for this checkpoint.
+
+## Local verification
+
+Pinned Flutter 3.44.4 passed formatting, fatal-info analysis, and all
+1,326 runtime tests with coverage on application tree `cf4f794c5ffc118aedb9fded9742c5331364bafc`.
+All 6 offline console and terminal preview tests passed with the
+fixture flag explicitly enabled. All 100 repository tooling tests, the
+three native JVM fixture groups, the generated Android hardening checks,
+and the guest inventory benchmark analysis and smoke test passed.
+
+A five-worker attempt was interrupted after a timeout in an existing
+health-widget test. The unchanged candidate passed on a three-worker
+rerun with the original test timeouts.
+
+The sequential local ARM64-only 0.1.292 debug APK passed ZIP, signature,
+ABI and compiled-manifest verification. The app used the normal
+entrypoint with preview flags left off. This does not establish a signed
+prerelease, physical-device installation, or live server acceptance.
