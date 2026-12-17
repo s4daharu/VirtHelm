@@ -1,6 +1,9 @@
+import 'dart:typed_data';
+
 import 'guest_console_checks.dart';
 import 'models.dart';
 import 'pve_ticket_attempt.dart';
+import 'rfb_framebuffer.dart';
 
 part 'qemu_console_exchange.dart';
 

@@ -32,6 +32,7 @@ final class QemuConsoleExchange {
   final void Function(QemuConsoleIntent) _onClose;
   QemuConsoleIntent? _active;
   bool _upgraded = false;
+  RfbFramebuffer? _framebuffer;
 
   QemuConsoleIntent? begin(QemuConsoleReview current) {
     if (_active != null) return null;
@@ -96,6 +97,51 @@ final class QemuConsoleExchange {
     return true;
   }
 
+  /// Installs post-negotiation fixture state only on the current matching
+  /// upgrade. The shape-only exchange does not authenticate RFB.
+  bool beginFramebuffer(
+    QemuConsoleIntent intent, {
+    required QemuConsoleReview current,
+    required int width,
+    required int height,
+    required Uint8List pixelFormat,
+  }) {
+    if (!_recheckFramebuffer(intent, current) || _framebuffer != null) {
+      return false;
+    }
+    _framebuffer = RfbFramebuffer.tryCreate(
+      width: width,
+      height: height,
+      pixelFormat: pixelFormat,
+    );
+    if (_framebuffer != null) return true;
+    reset();
+    return false;
+  }
+
+  bool acceptFramebufferBytes(
+    QemuConsoleIntent intent, {
+    required QemuConsoleReview current,
+    required Uint8List bytes,
+  }) {
+    if (!_recheckFramebuffer(intent, current)) return false;
+    final framebuffer = _framebuffer;
+    if (framebuffer == null) return false;
+    if (framebuffer.add(bytes)) return true;
+    reset();
+    return false;
+  }
+
+  RfbFrame? framebufferFor(
+    QemuConsoleIntent intent,
+    QemuConsoleReview current,
+  ) => _recheckFramebuffer(intent, current) ? _framebuffer?.frame : null;
+
+  bool _recheckFramebuffer(
+    QemuConsoleIntent intent,
+    QemuConsoleReview current,
+  ) => _upgraded && recheck(intent, current);
+
   void close(QemuConsoleIntent intent) {
     if (identical(intent, _active)) reset();
   }
@@ -105,6 +151,8 @@ final class QemuConsoleExchange {
     _active = null;
     _upgraded = false;
     _guard.reset();
+    _framebuffer?.close();
+    _framebuffer = null;
     if (previous != null) _onClose(previous);
   }
 }

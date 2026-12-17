@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/pve_ticket_attempt.dart';
@@ -129,6 +131,31 @@ class _Fixture {
     reply: reply,
   );
 }
+
+Uint8List _pixelFormat() => Uint8List.fromList([
+  32,
+  24,
+  0,
+  1,
+  0,
+  255,
+  0,
+  255,
+  0,
+  255,
+  16,
+  8,
+  0,
+  0,
+  0,
+  0,
+]);
+
+Uint8List _rawPixel() => Uint8List.fromList([
+  0, 0, 0, 1, // FramebufferUpdate with one rectangle.
+  0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, // 1×1 Raw at origin.
+  0x33, 0x22, 0x11, 0, // B, G, R, unused.
+]);
 
 void main() {
   test(
@@ -552,6 +579,140 @@ void main() {
     )!;
     clock = const Duration(seconds: 3);
     expect(exchange.recheck(upgrade, f.review()), isFalse);
+    expect(f.closed, [upgrade]);
+  });
+
+  test(
+    'Raw graphics stay blank until one reviewed exchange publishes a whole frame',
+    () {
+      final f = _Fixture()..complete();
+      final exchange = f.exchange;
+      bool start(QemuConsoleIntent i) => exchange.beginFramebuffer(
+        i,
+        current: f.review(),
+        width: 1,
+        height: 1,
+        pixelFormat: _pixelFormat(),
+      );
+      final post = exchange.begin(f.review())!;
+      expect(start(post), isFalse);
+      final upgrade = f.proxyReply(post)!;
+      expect(start(upgrade), isFalse);
+      expect(exchange.framebufferFor(upgrade, f.review()), isNull);
+      expect(f.upgradeReply(upgrade), isTrue);
+      expect(start(upgrade), isTrue);
+      expect(start(upgrade), isFalse);
+
+      final update = _rawPixel();
+      expect(
+        exchange.acceptFramebufferBytes(
+          upgrade,
+          current: f.review(),
+          bytes: Uint8List.sublistView(update, 0, 19),
+        ),
+        isTrue,
+      );
+      expect(exchange.framebufferFor(upgrade, f.review()), isNull);
+      expect(
+        exchange.acceptFramebufferBytes(
+          upgrade,
+          current: f.review(),
+          bytes: Uint8List.sublistView(update, 19),
+        ),
+        isTrue,
+      );
+      final visible = exchange.framebufferFor(upgrade, f.review())!;
+      expect(visible.argbAt(0, 0), 0xff112233);
+      expect(exchange.framebufferFor(post, f.review()), isNull);
+      expect(exchange.framebufferFor(upgrade, f.review(vmid: 102)), isNull);
+      expect(visible.argbAt(0, 0), isNull);
+      expect(f.closed, [upgrade]);
+    },
+  );
+
+  test(
+    'invalid display data retires its handle without poisoning explicit reconnect',
+    () {
+      final f = _Fixture()..complete();
+      final exchange = f.exchange;
+      QemuConsoleIntent open() {
+        final post = exchange.begin(f.review())!;
+        expect(post.prepareWebSocket, isTrue);
+        final upgrade = f.proxyReply(post)!;
+        expect(f.upgradeReply(upgrade), isTrue);
+        return upgrade;
+      }
+
+      bool start(QemuConsoleIntent i, {int width = 1}) =>
+          exchange.beginFramebuffer(
+            i,
+            current: f.review(),
+            width: width,
+            height: 1,
+            pixelFormat: _pixelFormat(),
+          );
+      bool bytes(QemuConsoleIntent i, Uint8List b) =>
+          exchange.acceptFramebufferBytes(i, current: f.review(), bytes: b);
+
+      final oversized = open();
+      expect(start(oversized, width: 1921), isFalse);
+      expect(f.closed, [oversized]);
+      final unsupported = open();
+      expect(start(unsupported), isTrue);
+      expect(bytes(unsupported, _rawPixel()), isTrue);
+      final old = exchange.framebufferFor(unsupported, f.review())!;
+      expect(bytes(unsupported, Uint8List.fromList([2])), isFalse);
+      expect(old.argbAt(0, 0), isNull);
+      expect(f.closed, [oversized, unsupported]);
+
+      final replacement = open();
+      expect(start(replacement), isTrue);
+      expect(bytes(unsupported, _rawPixel()), isFalse);
+      exchange.close(unsupported);
+      expect(exchange.framebufferFor(replacement, f.review()), isNull);
+      expect(bytes(replacement, _rawPixel()), isTrue);
+      final current = exchange.framebufferFor(replacement, f.review())!;
+      exchange.reset();
+      expect(current.argbAt(0, 0), isNull);
+      expect(f.closed, [oversized, unsupported, replacement]);
+      expect(bytes(replacement, _rawPixel()), isFalse);
+    },
+  );
+
+  test('session evidence expiry clears pixels and any unfinished update', () {
+    final f = _Fixture()..complete();
+    final x = f.exchange;
+    final upgrade = f.proxyReply(x.begin(f.review())!)!;
+    expect(f.upgradeReply(upgrade), isTrue);
+    expect(
+      x.beginFramebuffer(
+        upgrade,
+        current: f.review(),
+        width: 1,
+        height: 1,
+        pixelFormat: _pixelFormat(),
+      ),
+      isTrue,
+    );
+    expect(
+      x.acceptFramebufferBytes(
+        upgrade,
+        current: f.review(),
+        bytes: _rawPixel(),
+      ),
+      isTrue,
+    );
+    final visible = x.framebufferFor(upgrade, f.review())!;
+    f.now = const Duration(minutes: 2);
+    expect(
+      x.acceptFramebufferBytes(
+        upgrade,
+        current: f.review(),
+        bytes: Uint8List.fromList([0]),
+      ),
+      isFalse,
+    );
+    expect(visible.argbAt(0, 0), isNull);
     expect(f.closed, [upgrade]);
   });
 }

@@ -31,3 +31,6 @@ The tests use synthetic responses and a recording release callback.
 No standard app route, sign-in, console, WebSocket, device test or
 live PVE result is added. The [console RFC](08-console-rfc.md) still gates
 all transport and viewer work.
+
+The [offline Raw framebuffer decoder](338-validation-qemu-raw-framebuffer.md)
+uses this exchange to scope synthetic pixel updates and revoke old frames.
