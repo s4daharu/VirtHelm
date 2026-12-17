@@ -1,5 +1,12 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.286 adds [favorite nodes](docs/324-implementation-node-favorites.md)
+and [recent resources](docs/325-implementation-recent-resources.md) on Home, plus
+an opt-in [Android home-screen summary](docs/323-implementation-android-health-widget.md).
+Server setup includes [private network and VPN guidance](docs/326-implementation-vpn-guidance.md).
+New enrollment for the [OS-backed app-lock preview](docs/322-implementation-android-app-lock-preview.md)
+requires an explicitly flagged build. Standard builds honor existing locks.
+
 VirtHelm 0.1.285 adds [one-tap task state filters and contextual counts](docs/321-implementation-task-summary-state-shortcuts.md).
 
 VirtHelm 0.1.284 [filters recent tasks by exact operation](docs/320-implementation-task-operation-filter.md), separate from text search.

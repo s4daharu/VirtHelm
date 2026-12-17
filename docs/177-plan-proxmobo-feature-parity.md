@@ -24,8 +24,11 @@ The [QEMU](178-implementation-qemu-guest-network.md) and [LXC](179-implementatio
 guest IP previews implement the first slice in source. The [read-only PBS
 browser](180-implementation-pbs-browser-preview.md) now has a session-only
 preview. Live acceptance and saved profiles remain open. The [app-lock
-foundation](181-implementation-local-security-foundation.md) adds screen
-protection and a device unlock diagnostic; it does not gate foreground access.
+foundation](181-implementation-local-security-foundation.md) supplies screen
+protection and an unlock diagnostic. The [later app-lock preview](322-implementation-android-app-lock-preview.md)
+gates foreground access after explicit enrollment in flagged builds, while
+the [Android widget](323-implementation-android-health-widget.md) shares only
+opted-in, timestamped anonymous counts. Physical acceptance remains open.
 
 | Order | Candidate and roadmap owner | First acceptance slice |
 |---|---|---|
