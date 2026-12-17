@@ -16,7 +16,7 @@ final class PveTicketStep {
   final Object _attempt;
 }
 
-enum _Phase { password, challenge, totp }
+enum _Phase { password, challenge, totp, complete }
 
 /// Socket-free guard for a future foreground PVE ticket transport.
 ///
@@ -81,7 +81,9 @@ final class PveTicketAttemptGuard {
     required int status,
     required Object? reply,
   }) {
-    if (_phase == _Phase.challenge || !_matches(step, currentScope)) {
+    if (_phase == _Phase.challenge ||
+        _phase == _Phase.complete ||
+        !_matches(step, currentScope)) {
       return null;
     }
     if (responseOrigin != currentScope.origin) {
@@ -95,11 +97,20 @@ final class PveTicketAttemptGuard {
       _phase = _Phase.challenge;
       return result;
     }
+    if (result == PveTicketReply.completeTicket) {
+      _phase = _Phase.complete;
+      return result;
+    }
     reset();
     return result == PveTicketReply.totpChallenge
         ? PveTicketReply.invalid
         : result;
   }
+
+  /// Matches only the final step of a complete reply in the original window.
+  /// This is shape/lifecycle evidence, never a login session or ACL grant.
+  bool matchesCompleteReply(PveTicketStep step, PveTicketScope currentScope) =>
+      _phase == _Phase.complete && _matches(step, currentScope);
 
   /// Cancels only the attempt that owns this step, even after its TOTP step.
   void cancel(PveTicketStep ownedStep) {

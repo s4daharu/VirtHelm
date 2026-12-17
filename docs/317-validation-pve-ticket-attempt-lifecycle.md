@@ -21,6 +21,12 @@ background/disposal and connection changes, and validate response origin
 and HTTP status independently. A `completeTicket` result describes reply
 shape, not authentication, authorization or an active session.
 
+The terminal step of a complete reply can be matched by offline contract
+checks. The guard retains the same non-secret scope and opaque step, not
+the reply. Only that exact step matches, not the preceding challenge.
+Matching does not extend the deadline. Cancellation, reset, a new attempt,
+scope drift or expiry invalidate it. This is not a session lifetime.
+
 Synthetic tests exercise replacement, cancellation, duplicate replies,
 scope drift, redirects, denied responses, and expiry. No authentication
 requests, UI, cookie transport, SSH, or console are enabled. Live PVE 8.4

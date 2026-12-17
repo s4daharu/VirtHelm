@@ -48,6 +48,50 @@ PveTicketReply? _finish(
 );
 
 void main() {
+  test('only the step that completed the ticket reply can be matched', () {
+    final guard = PveTicketAttemptGuard();
+    final password = guard.begin(_scope())!;
+    expect(guard.matchesCompleteReply(password, _scope()), isFalse);
+    _finish(guard, password, reply: _challenge);
+    expect(guard.matchesCompleteReply(password, _scope()), isFalse);
+    final totp = guard.beginTotp(password, _scope())!;
+    expect(guard.matchesCompleteReply(totp, _scope()), isFalse);
+    _finish(guard, totp);
+    expect(guard.matchesCompleteReply(password, _scope()), isFalse);
+    expect(guard.matchesCompleteReply(totp, _scope()), isTrue);
+    expect(_finish(guard, totp, status: 401), isNull);
+    expect(guard.beginTotp(totp, _scope()), isNull);
+    expect(guard.matchesCompleteReply(totp, _scope()), isTrue);
+    guard.cancel(password);
+    expect(guard.matchesCompleteReply(totp, _scope()), isFalse);
+  });
+
+  test('completion remains scoped, replaceable and locally bounded', () {
+    var now = Duration.zero;
+    final guard = PveTicketAttemptGuard(monotonicNow: () => now);
+    PveTicketStep signIn() {
+      final step = guard.begin(_scope())!;
+      expect(_finish(guard, step), PveTicketReply.completeTicket);
+      return step;
+    }
+
+    final rejected = guard.begin(_scope())!;
+    _finish(guard, rejected, status: 403);
+    expect(guard.matchesCompleteReply(rejected, _scope()), isFalse);
+    final old = signIn();
+    final current = signIn();
+    expect(guard.matchesCompleteReply(old, _scope()), isFalse);
+    expect(guard.matchesCompleteReply(current, _scope()), isTrue);
+    expect(guard.matchesCompleteReply(current, _scope(generation: 2)), isFalse);
+    expect(guard.matchesCompleteReply(current, _scope()), isFalse);
+    final cancelled = signIn();
+    guard.reset();
+    expect(guard.matchesCompleteReply(cancelled, _scope()), isFalse);
+    final expired = signIn();
+    now = const Duration(minutes: 2);
+    expect(guard.matchesCompleteReply(expired, _scope()), isFalse);
+  });
+
   test(
     'password reply is consumed once and TOTP requires an explicit step',
     () {
