@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
@@ -22,6 +23,17 @@ import 'package:virthelm/ui/task_details_page.dart';
 import 'package:virthelm/ui/theme.dart';
 
 import 'support/recovery_navigation.dart';
+
+void _useDisabledAndroidAppLock() {
+  const channel = MethodChannel('com.s4daharu.virthelm/local_security');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    if (call.method == 'appLockEnabled') return false;
+    return null;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+}
 
 class _EmptyVault implements CredentialVault {
   @override
@@ -5357,6 +5369,7 @@ void main() {
     );
     await repository.setActive(null);
 
+    _useDisabledAndroidAppLock();
     await tester.pumpWidget(VirtHelmApp(repository: repository));
     await tester.pumpAndSettle();
 
@@ -5374,6 +5387,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final repository = ProfileRepository(prefs, _EmptyVault());
     await repository.setThemePreference(AppThemePreference.dark);
+    _useDisabledAndroidAppLock();
     await tester.pumpWidget(VirtHelmApp(repository: repository));
     await tester.pumpAndSettle();
 
@@ -5393,6 +5407,7 @@ void main() {
     await repository.setHighContrast(true);
     await repository.setReduceMotion(true);
 
+    _useDisabledAndroidAppLock();
     await tester.pumpWidget(VirtHelmApp(repository: repository));
     await tester.pumpAndSettle();
 

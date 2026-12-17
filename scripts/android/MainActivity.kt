@@ -364,6 +364,16 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
+    override fun onPause() {
+        localSecurity?.coverOnPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        localSecurity?.revealAfterFlutterFrame()
+    }
+
     override fun onDestroy() {
         localSecurity?.close()
         localSecurity = null

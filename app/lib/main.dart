@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/app_controller.dart';
+import 'core/app_lock.dart';
 import 'core/app_preferences.dart';
 import 'core/device_connectivity.dart';
 import 'core/notification_navigation.dart';
 import 'core/profile_repository.dart';
+import 'ui/app_lock_screen.dart';
 import 'ui/connect_page.dart';
 import 'ui/connections_page.dart';
 import 'ui/shell.dart';
@@ -28,9 +30,13 @@ class VirtHelmApp extends StatefulWidget {
     super.key,
     required this.repository,
     this.incidentNavigation,
+    this.appLockPlatform = const AndroidAppLock(),
+    this.allowAppLockEnrollment = appLockPreview,
   });
 
   final ProfileRepository repository;
+  final AppLockPlatform appLockPlatform;
+  final bool allowAppLockEnrollment;
   final IncidentNotificationNavigation? incidentNavigation;
 
   @override
@@ -39,6 +45,13 @@ class VirtHelmApp extends StatefulWidget {
 
 class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
   late final AppController controller;
+  late final AppLockController _lock;
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+  bool _started = false;
+  bool _visible = false;
+  bool _resumed = true;
+  String? _lastProfileId;
+  IncidentNavigationRequest? _queuedNavigation;
   late final ValueNotifier<AppThemePreference> _themePreference;
   late final ValueNotifier<bool> _highContrast;
   late final ValueNotifier<bool> _reduceMotion;
@@ -56,8 +69,18 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
       repository: widget.repository,
       incidentNavigationTargetResolver: _incidentNavigation,
     );
-    _incidentNavigation.listen(controller.requestIncidentCenter);
-    unawaited(_consumePendingIncidentNavigation());
+    _lock = AppLockController(
+      widget.appLockPlatform,
+      allowEnrollment: widget.allowAppLockEnrollment,
+    );
+    final initial =
+        WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+    _resumed = initial == AppLifecycleState.resumed;
+    _lock.lifecycle(initial);
+    if (widget.appLockPlatform case final AndroidAppLock platform) {
+      platform.listenForCover(_coverForResume);
+    }
+    _incidentNavigation.listen(_requestNavigation);
     _themePreference = ValueNotifier(controller.themePreference);
     _highContrast = ValueNotifier(controller.highContrast);
     _reduceMotion = ValueNotifier(controller.reduceMotion);
@@ -67,19 +90,71 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
       onError: (Object _) =>
           controller.setDeviceNetworkState(DeviceNetworkState.unknown),
     );
-    unawaited(controller.initialize());
+    _lock.addListener(_syncAccess);
+    unawaited(_lock.load());
+  }
+
+  Future<void> _coverForResume(bool promptWasActive) async {
+    if (!mounted) return;
+    // Never let a resumed surface expose an earlier grant, even if the
+    // Flutter lifecycle message arrived late. The credential prompt can
+    // legitimately finish just before this call.
+    if (!promptWasActive && _lock.enabled && _lock.accessible) {
+      _lock.profileChanged();
+    }
+    await WidgetsBinding.instance.endOfFrame;
+  }
+
+  void _requestNavigation(IncidentNavigationRequest request) {
+    if (!mounted) return;
+    if (!_visible) {
+      _queuedNavigation = request;
+      return;
+    }
+    controller.requestIncidentCenter(request);
+  }
+
+  void _syncAccess() {
+    final visible = _resumed && _lock.accessible;
+    if (visible == _visible) return;
+    _visible = visible;
+    if (!_started && visible) {
+      _started = true;
+      unawaited(controller.initialize());
+    } else if (_started) {
+      controller.setForeground(visible);
+    }
+    if (!visible) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_visible || _messenger.currentState == null) return;
+      final notice = _lock.takePolicyNotice();
+      if (notice != null) {
+        _messenger.currentState?.showSnackBar(SnackBar(content: Text(notice)));
+      }
+    });
+    final queued = _queuedNavigation;
+    _queuedNavigation = null;
+    if (queued != null) controller.requestIncidentCenter(queued);
+    unawaited(_consumePendingIncidentNavigation());
   }
 
   Future<void> _consumePendingIncidentNavigation() async {
     final request = await _incidentNavigation.takePendingIncidentIntent();
     if (request != null) {
-      controller.requestIncidentCenter(request);
+      _requestNavigation(request);
     }
   }
 
   // Keep the MaterialApp rebuild scoped to rare theme changes. Inventory,
   // task and incident notifications rebuild only the active shell subtree.
   void _syncVisualPreferences() {
+    final profileId = controller.active?.id;
+    final changed = _lastProfileId != profileId;
+    _lastProfileId = profileId;
+    if (changed && controller.initialized) {
+      _queuedNavigation = null;
+      _lock.profileChanged();
+    }
     if (_themePreference.value != controller.themePreference) {
       _themePreference.value = controller.themePreference;
     }
@@ -93,15 +168,19 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    controller.setForeground(state == AppLifecycleState.resumed);
-    if (state == AppLifecycleState.resumed) {
-      unawaited(_consumePendingIncidentNavigation());
-    }
+    _resumed = state == AppLifecycleState.resumed;
+    _lock.lifecycle(state);
+    _syncAccess();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (widget.appLockPlatform case final AndroidAppLock platform) {
+      platform.listenForCover(null);
+    }
+    _lock.removeListener(_syncAccess);
+    _lock.dispose();
     controller.removeListener(_syncVisualPreferences);
     _themePreference.dispose();
     _highContrast.dispose();
@@ -126,9 +205,34 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => ValueListenableBuilder<AppThemePreference>(
+  Widget build(BuildContext context) => AppLockScope(
+    lock: _lock,
+    child: ListenableBuilder(
+      listenable: _lock,
+      builder: (context, _) {
+        // Replace the root navigator entirely. No offstage private routes,
+        // dialogs, keyboard focus or accessibility nodes remain behind the gate.
+        if (!_lock.accessible) {
+          return MaterialApp(
+            key: const ValueKey('lock-gate'),
+            debugShowCheckedModeBanner: false,
+            theme: virthelmTheme(
+              Brightness.light,
+              highContrast: _highContrast.value,
+            ),
+            darkTheme: virthelmTheme(
+              Brightness.dark,
+              highContrast: _highContrast.value,
+            ),
+            home: AppLockScreen(lock: _lock),
+          );
+        }
+        return _unlockedApp();
+      },
+    ),
+  );
+
+  Widget _unlockedApp() => ValueListenableBuilder<AppThemePreference>(
     valueListenable: _themePreference,
     builder: (context, themePreference, _) => ValueListenableBuilder<bool>(
       valueListenable: _highContrast,
@@ -138,6 +242,7 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
           final amoled = themePreference == AppThemePreference.amoled;
           return MaterialApp(
             title: 'VirtHelm',
+            scaffoldMessengerKey: _messenger,
             debugShowCheckedModeBanner: false,
             theme: virthelmTheme(Brightness.light, highContrast: highContrast),
             darkTheme: virthelmTheme(
