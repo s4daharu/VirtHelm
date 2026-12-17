@@ -34,5 +34,6 @@ deps="${stdlibs[0]}:${jnas[0]}"
   "$fixtures/PowerFenceContract.kt" \
   "$fixtures/PowerFenceSqliteFixture.kt" \
   "$fixtures/PowerFenceSqliteFixtureTest.kt"
-VIRTHELM_FENCE_TEST_ROOT="$work" "$java" -Xmx128m -cp "$work/test.jar:$deps" \
+VIRTHELM_FENCE_TEST_ROOT="$work" \
+VIRTHELM_FENCE_TEST_SCENARIOS="$root/app/test/support/retained_hold_scenarios.tsv" "$java" -Xmx128m -cp "$work/test.jar:$deps" \
   com.s4daharu.virthelm.PowerFenceSqliteFixtureTestKt

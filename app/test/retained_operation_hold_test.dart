@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/models.dart';
@@ -32,6 +33,8 @@ RetainedPowerReview _review({
   String profile = 'fixture-elected',
   String? sessionProfile,
   String? configuration,
+  String? reservation,
+  String? targetBinding,
   int edition = 1,
   int generation = 4,
   Guest guest = _guest,
@@ -45,8 +48,8 @@ RetainedPowerReview _review({
   guest: guest,
   action: GuestAction.shutdown,
   finding: finding,
-  reservation: '4' * 64,
-  targetBinding: '5' * 64,
+  reservation: reservation ?? '4' * 64,
+  targetBinding: targetBinding ?? '5' * 64,
 );
 
 RetainedHoldImage _copy(RetainedHoldImage value) => RetainedHoldImage(
@@ -480,6 +483,65 @@ void main() {
       );
       expect(outer, isNotNull);
       expect(inner, isNull);
+    },
+  );
+  test(
+    'shared scenarios keep a lost-ACK hold across credential rotation',
+    () async {
+      final rows = File('test/support/retained_hold_scenarios.tsv')
+          .readAsLinesSync()
+          .where((row) => !row.startsWith('#'))
+          .map((row) => row.split('\t'))
+          .toList(growable: false);
+      expect(rows, hasLength(2));
+      expect(rows.map((row) => row.first).toSet(), {
+        'lost-ack-then-rotate',
+        'lost-ack-unavailable-then-rotate',
+      });
+      for (final expected in rows) {
+        expect(expected, hasLength(5));
+        final scenario = expected.first;
+        store = _Store();
+        current = _review();
+        store.save = (before, candidate) {
+          store.write(before, candidate);
+          return const RetainedHoldNotConfirmed(
+            RetainedHoldWriteFailure.uncertain,
+          );
+        };
+
+        final original = open();
+        final first = await original.reserve(current!);
+        final actual = [
+          scenario,
+          first == null ? 'not-confirmed' : 'unexpected-proof',
+        ];
+        if (scenario == 'lost-ack-unavailable-then-rotate') {
+          store.throwOnOpen = true;
+          final interrupted = open();
+          actual.add((await interrupted.inspect(current!)).name);
+          expect(await interrupted.reserve(current!), isNull);
+          store.throwOnOpen = false;
+        } else {
+          actual.add('not-exercised');
+        }
+        current = _review(
+          edition: 2,
+          configuration: 'b' * 64,
+          reservation: 'e' * 64,
+          targetBinding: 'f' * 64,
+        );
+        final reopened = open();
+        actual.add((await reopened.inspect(current!)).name);
+        actual.add(
+          await reopened.reserve(current!) == null
+              ? 'refused'
+              : 'unexpected-proof',
+        );
+        expect(actual, expected, reason: scenario);
+        expect(store.compareCalls, 1);
+        expect(store.image?.hold?.targetBinding, '5' * 64);
+      }
     },
   );
 }

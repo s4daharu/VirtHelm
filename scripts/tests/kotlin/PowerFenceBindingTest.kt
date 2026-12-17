@@ -1,5 +1,6 @@
 package com.s4daharu.virthelm
 
+import java.nio.file.Files
 import java.nio.file.Path
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -25,6 +26,52 @@ private fun PowerFenceBinding.target(
     kind: FenceGuestKind = FenceGuestKind.QEMU,
     action: FencePowerAction = FencePowerAction.SHUTDOWN,
 ): OpaquePowerTarget? = derive(uuid, address, trust, edition, vmid, node, kind, action)
+
+private fun runRetainedHoldScenarios(directory: Path) {
+    val input = Path.of(checkNotNull(System.getenv("VIRTHELM_FENCE_TEST_SCENARIOS")))
+    check(Files.size(input) in 1..512)
+    val rows = Files.readAllLines(input, Charsets.US_ASCII).filterNot { it.startsWith("#") }
+    check(rows.map { it.substringBefore('\t') }.toSet() ==
+        setOf("lost-ack-then-rotate", "lost-ack-unavailable-then-rotate") && rows.size == 2)
+    for ((index, row) in rows.withIndex()) {
+        val fields = row.split('\t')
+        check(fields.size == 5)
+        val scenario = fields.first()
+        val mac = bindingMac()
+        val binding = PowerFenceBinding(mac)
+        val original = checkNotNull(binding.target(edition = 7))
+        val rotated = checkNotNull(binding.target(edition = 8))
+        check(original.holdDigest == rotated.holdDigest && original.bindingDigest != rotated.bindingDigest)
+        // Real SQLite commit, with the existing controlled lost-ACK boundary.
+        val path = directory.resolve("retained-scenario-$index.db")
+        val first = PowerFenceSqliteFixture.newDatabase(
+            path, PowerFenceSnapshot.testEmpty(mac), FenceFixtureCut.AFTER_COMMIT,
+        ).use { PowerFenceContract(it, mac).reserve(original) }
+        val actual = mutableListOf(
+            scenario, if (first == FenceReservation.UNAVAILABLE) "not-confirmed" else first.name.lowercase(),
+        )
+        if (scenario == "lost-ack-unavailable-then-rotate") {
+            requireNotNull(PowerFenceSqliteFixture.openExisting(path)).use {
+                // Genuine snapshot authentication failure, not a second
+                // enrolled domain or an attempt to replace the fixture key.
+                val unavailable = PowerFenceContract(it, bindingMac(8))
+                actual += unavailable.inspect(original).name.lowercase()
+                check(unavailable.reserve(original) == FenceReservation.UNAVAILABLE)
+            }
+        } else {
+            actual += "not-exercised"
+        }
+        requireNotNull(PowerFenceSqliteFixture.openExisting(path)).use {
+            val reopened = PowerFenceContract(it, bindingMac())
+            actual += reopened.inspect(rotated).name.lowercase()
+            val next = reopened.reserve(rotated)
+            actual += if (next == FenceReservation.BLOCKED) "refused" else next.name.lowercase()
+            check(PowerFenceSnapshot.decode(requireNotNull(it.readImage()), mac) ==
+                mapOf(original.holdDigest to original.bindingDigest))
+        }
+        check(actual == fields) { "Retained hold scenario $scenario: observed $actual; expected $fields" }
+    }
+}
 
 internal fun runPowerFenceBindingTests(directory: Path) {
     val mac = bindingMac()
@@ -115,5 +162,6 @@ internal fun runPowerFenceBindingTests(directory: Path) {
         check(PowerFenceSnapshot.decode(image, mac) == mapOf(original.holdDigest to original.bindingDigest))
         check(listOf(profile, origin, "pve01", "SHUTDOWN").none(image::contains))
     }
+    runRetainedHoldScenarios(directory)
     println("Power fence binding: canonical tags, hold/config separation, and holds across real SQLite reopen passed.")
 }

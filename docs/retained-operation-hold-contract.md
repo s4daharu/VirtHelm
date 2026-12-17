@@ -81,3 +81,25 @@ Host Dart tests cover exact acknowledgement and independent reopen,
 one-use local permits, concurrent contention, scope retirement, alias and
 credential changes, and rejection of missing or disputed state. They do
 not validate Android persistence, power-loss, live PVE or hostile rollback.
+
+## Shared host fault scenarios
+
+The Dart coordinator test and Linux SQLite fence runner both read the
+[shared scenario expectations](../app/test/support/retained_hold_scenarios.tsv).
+They cover the combination not exercised by independent happy-path rotation
+and interruption tests: a local commit with a lost acknowledgement, followed
+by a credential binding change, optionally after an unavailable observation.
+Neither reports the first write confirmed. Once the same authenticated
+storage is available, the original hold remains and the new attempt is
+refused.
+
+The rows are test expectations, not a transport or persistence format. The
+Dart test drives a synthetic port for the whole elected mutation domain; the
+Linux test uses real SQLite and the existing cut after commit for the same
+profile lifetime and VMID. The unavailable observation uses a failed reopen
+in Dart and a wrong fixture authenticator in Kotlin. These failure models
+are not equivalent, and neither test maps the Dart reservation nonce to
+a Kotlin hold digest or treats a catalog migration receipt as a reserve
+receipt. The corpus adds no app, Android provider, channel, key handling or
+wire contract, and is not evidence about real credential rotation, Android
+process death, rollback protection or operation readiness.

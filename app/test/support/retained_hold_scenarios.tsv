@@ -1,0 +1,3 @@
+# Test expectations only: scenario, initial write, interrupted observation, rotated observation, second reserve.
+lost-ack-then-rotate	not-confirmed	not-exercised	held	refused
+lost-ack-unavailable-then-rotate	not-confirmed	unavailable	held	refused
