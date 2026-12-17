@@ -77,6 +77,8 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 | One-off QEMU/LXC vzdump backup start with exact identity/state revalidation, `VM.Backup` hint, fresh [unique same-node active backup-storage recheck](299-fix-backup-preflight-storage-identity.md), `Datastore.AllocateSpace` hint, one `vmid`/`storage`/`mode=snapshot` POST, strict vzdump UPID validation and uncertain-outcome lockout; no pruning/hooks/tuning/archive-verification/restore | DOC upstream vzdump/access-control contracts + AUTO gateway/controller/source regressions | disposable PVE 8.4/9.2 QEMU/LXC directory/NFS/CIFS/PBS-style storage, ACL/full-storage/lock/task/fault fixtures and physical Android confirmation/accessibility/network-transition testing |
 | Exact-guest read-only backup archive visibility with active backup-storage scoping, `content=backup` + exact VMID GET, QEMU/LXC volume-ID identity filtering, bounded reviewed metadata, newest-first display and session/storage redaction; no checksum/PBS verification/restore claim | DOC storage-content/VMID contract + AUTO parser/gateway/controller/widget/source regressions | disposable PVE 8.4/9.2 directory/NFS/CIFS/PBS-backed content schemas, ACL/reused-VMID/large-list/failure fixtures and physical Android accessibility/network-transition testing |
 | Backup validation confidence card derived only from loaded exact-guest archive visibility plus newest recent vzdump task; states are Not assessed / Insufficient evidence / Partial evidence and can never become verified/restorable without separate integrity/restore evidence | DOC PBS verification boundary + AUTO model/widget/source regressions | real PBS verification-state integration, restore-test evidence model, PVE/PBS fixtures and physical Android accessibility testing |
+| [Local restore-test reports](328-implementation-restore-test-reports.md) for one exact visible archive | AUTO synthetic archive/date identity, profile-scoped persistence, and navigation; reported by the user, not verified by VirtHelm | Separate server verification and actual restore evidence |
+| [PBS snapshot verification filter](332-implementation-pbs-verification-filter.md) over loaded snapshots | AUTO synthetic local filtering, showing server-reported states including unknown; no verification tasks or extra requests | Live PBS 4.2 and physical UI acceptance |
 | GET-only same-node alternate-VMID restore planning/conflict preflight for one visible exact-guest archive; fresh clean inventory, exact archive re-read, target VMID conflict, type-compatible storage, `VM.Allocate` and `Datastore.AllocateSpace` hints; no restore mutation, overwrite or cross-node path | PLAN/DOC existing read contracts + AUTO model/controller/widget/source regressions | disposable PVE 8.4/9.2 archive/storage/ACL/reused-VMID fixtures, physical Android accessibility/network lifecycle, and independently reviewed restore mutation contract before any write |
 | QEMU/LXC start/shutdown/reboot/stop paths and one-POST behavior | AUTO contract/fault guards | disposable 8.4/9.2 mutation tests |
 | Mutation single-flight, stale/profile race rejection, unknown timeout lockout | AUTO | network fault injection against real PVE |
@@ -202,8 +204,9 @@ The [socket-free PVE ticket-reply contract](316-validation-pve-ticket-reply-cont
 The [offline ticket attempt guard](317-validation-pve-ticket-attempt-lifecycle.md) checks cancellation, replacement, wrong-origin and replayed replies, and local expiry without enabling ticket login.
 
 The [QEMU proxy reply fixture](329-validation-qemu-console-contract.md)
-checks exact completed ticket and foreground guest scope, explicit graphical
-display type, permission hints and bounded response parsing. It opens no
+checks exact completed ticket and guest identity, explicit graphical display
+type, permission hints and bounded response parsing. The caller supplies
+fresh foreground evidence. It opens no
 socket and does not establish login, console authorization, or live VNC
 compatibility.
 
