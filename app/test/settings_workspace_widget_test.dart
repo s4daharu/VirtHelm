@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
+import 'package:virthelm/core/app_preferences.dart';
 import 'package:virthelm/core/foreground_notifications.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
@@ -122,6 +125,109 @@ Future<void> _tapCentered(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  for (final connected in [false, true]) {
+    testWidgets(
+      'appearance portability stays local and read-only (connected: $connected)',
+      (tester) async {
+        _viewport(tester, 320);
+        final controller = await _mount(tester, scale: 2, connected: connected);
+        await controller.setThemePreference(AppThemePreference.light);
+        await controller.setShowNodeMetrics(false);
+        await tester.pumpAndSettle();
+        final prefs = await SharedPreferences.getInstance();
+        Map<String, Object?> stored() => {
+          for (final key in prefs.getKeys()) key: prefs.get(key),
+        };
+        final before = stored();
+        final activeBefore = controller.active;
+        final generationBefore = controller.connectionGeneration;
+        await _open(tester, 'appearance');
+        final entry = find.byKey(const Key('settings-appearance-portability'));
+        Future<void> openPortability() async {
+          await tester.scrollUntilVisible(
+            entry,
+            180,
+            scrollable: _list('settings-detail-list'),
+          );
+          await _tapCentered(tester, entry);
+          await tester.pumpAndSettle();
+          expect(find.text('Appearance settings'), findsOneWidget);
+        }
+
+        await openPortability();
+        final export = find.text('Export appearance settings');
+        await _tapCentered(tester, export);
+        await tester.pumpAndSettle();
+        expect(
+          jsonDecode(
+            tester.widget<SelectableText>(find.byType(SelectableText)).data!,
+          ),
+          {
+            'format': 'virthelm-ui-settings',
+            'version': 1,
+            'preferences': {
+              'theme': 'light',
+              'highContrast': false,
+              'reduceMotion': false,
+              'showNodeMetrics': false,
+            },
+          },
+        );
+        for (final privateText in [
+          _lab.name,
+          _lab.endpoint,
+          'reader@pve!test',
+        ]) {
+          expect(find.textContaining(privateText), findsNothing);
+        }
+        await _tapCentered(tester, export);
+        await tester.pumpAndSettle();
+
+        final paste = find.byKey(const Key('settings-portability-input'));
+        final preview = find.byKey(const Key('settings-portability-preview'));
+        await tester.ensureVisible(paste);
+        await tester.enterText(
+          paste,
+          jsonEncode({
+            'format': 'virthelm-ui-settings',
+            'version': 1,
+            'preferences': {
+              'theme': 'dark',
+              'highContrast': true,
+              'reduceMotion': false,
+              'showNodeMetrics': true,
+            },
+          }),
+        );
+        await tester.pumpAndSettle();
+        await _tapCentered(tester, preview);
+        await tester.pumpAndSettle();
+        final change = find.text('Proposed: Dark');
+        await Scrollable.ensureVisible(tester.element(change), alignment: 0.4);
+        await tester.pumpAndSettle();
+        expect(change.hitTestable(), findsOneWidget);
+        expect(find.text('Apply'), findsNothing);
+        expect(stored(), before);
+        expect(controller.active, activeBefore);
+        expect(controller.connectionGeneration, generationBefore);
+        expect(controller.themePreference, AppThemePreference.light);
+        expect(controller.showNodeMetrics, isFalse);
+        expect(controller.highContrast, isFalse);
+        expect(controller.policyWrites, 0);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('settings-back')), findsOneWidget);
+        await openPortability();
+        expect(find.text('Proposed: Dark'), findsNothing);
+        final editor = tester.widget<EditableText>(
+          find.descendant(of: paste, matching: find.byType(EditableText)),
+        );
+        expect(editor.controller.text, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final (width, brightness) in const [
     (320.0, Brightness.light),
     (360.0, Brightness.dark),

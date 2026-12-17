@@ -8,6 +8,7 @@ import '../core/app_preferences.dart';
 import '../core/foreground_notifications.dart';
 import 'connections_page.dart';
 import 'local_security_card.dart';
+import 'settings_portability_page.dart';
 
 enum _SettingsSection {
   appearance('Appearance & accessibility', Icons.palette_outlined),
@@ -457,6 +458,27 @@ class _SettingsTabState extends State<SettingsTab> {
     ),
   );
 
+  void _openAppearancePortability(BuildContext context) {
+    final owner = controller;
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => AnimatedBuilder(
+            animation: owner,
+            builder: (_, _) => SettingsPortabilityPage(
+              current: (
+                theme: owner.themePreference,
+                highContrast: owner.highContrast,
+                reduceMotion: owner.reduceMotion,
+                showNodeMetrics: owner.showNodeMetrics,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _appearance(BuildContext context) => _SettingsCard(
     children: [
       const Text('Theme'),
@@ -505,6 +527,18 @@ class _SettingsTabState extends State<SettingsTab> {
         subtitle: const Text('Fewer animations. Respects Android settings.'),
         value: controller.reduceMotion,
         onChanged: (value) => unawaited(_updateReduceMotion(context, value)),
+      ),
+      const Divider(),
+      ListTile(
+        key: const Key('settings-appearance-portability'),
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.import_export_rounded),
+        title: const Text('Export or preview settings'),
+        subtitle: const Text(
+          'Appearance and display only. No connection data.',
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () => _openAppearancePortability(context),
       ),
     ],
   );

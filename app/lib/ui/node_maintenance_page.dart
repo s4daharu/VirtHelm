@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/cluster_status.dart';
 import '../core/ha_status.dart';
+import '../core/maintenance_plan.dart';
 import '../core/models.dart';
 import 'components.dart';
 
-typedef _Read<T> = ({T? value, String? issue});
+typedef _Read<T> = ({T? value, String? issue, bool denied});
+typedef _WorkloadDraft = ({MaintenanceNextStep nextStep, String? destination});
 
 class NodeMaintenancePage extends StatefulWidget {
   const NodeMaintenancePage({
@@ -30,6 +32,10 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   DateTime? _reviewedAt;
   bool _loading = false;
   bool _expired = false;
+  int _evidenceRevision = 0;
+  int _draftRevision = 0;
+  final _drafts = <int, _WorkloadDraft>{};
+  final _scroll = ScrollController();
 
   bool get _current =>
       !_expired &&
@@ -44,21 +50,45 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   }
 
   @override
+  void didUpdateWidget(covariant NodeMaintenancePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final changedController = !identical(
+      oldWidget.controller,
+      widget.controller,
+    );
+    if (changedController) {
+      oldWidget.controller.removeListener(_inventoryChanged);
+      widget.controller.addListener(_inventoryChanged);
+    }
+    if (changedController || oldWidget.scope != widget.scope) {
+      _expired = false;
+      _discard();
+      unawaited(_load());
+    }
+  }
+
+  @override
   void dispose() {
     widget.controller.removeListener(_inventoryChanged);
+    _scroll.dispose();
     super.dispose();
   }
 
+  void _discard() {
+    _evidenceRevision++;
+    _draftRevision++;
+    _cluster = null;
+    _ha = null;
+    _reviewedAt = null;
+    _loading = false;
+    _drafts.clear();
+  }
+
   void _inventoryChanged() {
-    if (_expired) return;
+    if (_expired || _current) return;
     setState(() {
-      if (!_current) {
-        _expired = true;
-        _cluster = null;
-        _ha = null;
-        _reviewedAt = null;
-        _loading = false;
-      }
+      _expired = true;
+      _discard();
     });
   }
 
@@ -68,43 +98,53 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
       return (
         value: value,
         issue: value == null ? 'No current observation available.' : null,
+        denied: false,
       );
     } on PveFailure catch (error) {
       return (
         value: null,
+        denied: error.status == 403,
         issue: error.status == 403
             ? 'Access denied for this connection.'
             : 'Could not read this observation.',
       );
     } catch (_) {
-      return (value: null, issue: 'Could not read this observation.');
+      return (
+        value: null,
+        issue: 'Could not read this observation.',
+        denied: false,
+      );
     }
   }
 
   Future<void> _load() async {
     if (!_current || _loading) return;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     final requestedAt = DateTime.now();
+    final request = ++_evidenceRevision;
+    final session = widget.scope.session;
+    final controller = widget.controller;
+    bool isCurrent() => mounted && _current && request == _evidenceRevision;
     setState(() {
       _loading = true;
       _cluster = null;
       _ha = null;
       _reviewedAt = requestedAt;
+      _draftRevision++;
+      _drafts.updateAll(
+        (_, value) => (nextStep: value.nextStep, destination: null),
+      );
     });
-    final cluster =
-        _read(
-          () => widget.controller.inspectClusterStatus(widget.scope.session),
-        ).then((result) {
-          if (mounted && _current) setState(() => _cluster = result);
-        });
-    final ha =
-        _read(
-          () => widget.controller.inspectHaStatus(widget.scope.session),
-        ).then((result) {
-          if (mounted && _current) setState(() => _ha = result);
-        });
+    final cluster = _read(() => controller.inspectClusterStatus(session)).then((
+      result,
+    ) {
+      if (isCurrent()) setState(() => _cluster = result);
+    });
+    final ha = _read(() => controller.inspectHaStatus(session)).then((result) {
+      if (isCurrent()) setState(() => _ha = result);
+    });
     await Future.wait([cluster, ha]);
-    if (!mounted || !_current) return;
-    setState(() => _loading = false);
+    if (isCurrent()) setState(() => _loading = false);
   }
 
   String _utcStamp(DateTime time) =>
@@ -180,6 +220,246 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     ];
   }
 
+  String _workloadHa(Guest guest) {
+    final result = _ha;
+    if (result == null) {
+      return _loading ? 'HA evidence: reading.' : 'HA evidence: not read.';
+    }
+    final status = result.value;
+    if (status == null) {
+      return result.denied
+          ? 'HA evidence: access denied.'
+          : 'HA evidence: unavailable.';
+    }
+    if (status.overLimit || status.truncated || status.omittedRows != 0) {
+      return 'HA evidence: incomplete or conflicting.';
+    }
+    final entry = MaintenancePlan.exactHaService(guest, status);
+    if (entry == null) {
+      return 'No exact local HA service reported; HA ownership is unknown.';
+    }
+    return 'HA service reported here: ${entry.observedState ?? 'state unknown'}.';
+  }
+
+  Widget _select<T extends Object>({
+    required Key key,
+    required String label,
+    required T value,
+    required List<T> choices,
+    required String Function(T) text,
+    required ValueChanged<T>? change,
+  }) => InputDecorator(
+    decoration: InputDecoration(labelText: label),
+    child: Semantics(
+      label: label,
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          key: key,
+          value: value,
+          itemHeight: null,
+          isExpanded: true,
+          items: [
+            for (final choice in choices)
+              DropdownMenuItem(value: choice, child: Text(text(choice))),
+          ],
+          onChanged: change == null
+              ? null
+              : (choice) {
+                  if (choice != null && choice != value) change(choice);
+                },
+        ),
+      ),
+    ),
+  );
+
+  Widget _workloadRow(
+    BuildContext context,
+    Guest guest,
+    List<MaintenanceDestination> candidates,
+    int revision,
+  ) {
+    final draft = _drafts[guest.vmid];
+    final step = draft?.nextStep ?? MaintenanceNextStep.notRecorded;
+    final target = candidates
+        .where((candidate) => candidate.node.name == draft?.destination)
+        .firstOrNull;
+    void change(MaintenanceNextStep next, String? node) {
+      if (!mounted || !context.mounted) return;
+      if (!_current) {
+        _inventoryChanged();
+        return;
+      }
+      if (revision != _draftRevision ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          (node != null && !candidates.any((row) => row.node.name == node))) {
+        return;
+      }
+      setState(() {
+        _draftRevision++;
+        if (next == MaintenanceNextStep.notRecorded) {
+          _drafts.remove(guest.vmid);
+        } else {
+          _drafts[guest.vmid] = (nextStep: next, destination: node);
+        }
+      });
+    }
+
+    return Card(
+      child: ExpansionTile(
+        key: PageStorageKey('maintenance-workload-${guest.vmid}'),
+        title: Text(guest.name),
+        subtitle: Text(
+          '${guest.kind == 'qemu' ? 'VM' : 'Container'} ${guest.vmid}'
+          ' • ${guest.isRunning
+              ? 'Running'
+              : guest.isStopped
+              ? 'Stopped'
+              : 'State unknown'}'
+          '\n${step.label}${target == null ? '' : ' • ${target.node.name}'}',
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _select<MaintenanceNextStep>(
+            key: Key('maintenance-next-step-${guest.vmid}'),
+            label: 'Next step',
+            value: step,
+            choices: MaintenanceNextStep.values,
+            text: (choice) => choice.label,
+            change: (choice) => change(choice, null),
+          ),
+          if (step == MaintenanceNextStep.verifyMigration) ...[
+            const SizedBox(height: 8),
+            _select<String>(
+              key: Key('maintenance-destination-${guest.vmid}'),
+              label: 'Destination to investigate',
+              value: target?.node.name ?? '',
+              choices: [
+                '',
+                for (final candidate in candidates) candidate.node.name,
+              ],
+              text: (choice) =>
+                  choice.isEmpty ? 'No destination noted' : choice,
+              change: candidates.isEmpty
+                  ? null
+                  : (choice) => change(step, choice.isEmpty ? null : choice),
+            ),
+            if (target != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(switch (target.reportedMemory) {
+                  (:final used, :final total) =>
+                    'Destination memory reported: ${formatBytes(used)} used '
+                        'of ${formatBytes(total)}. This does not establish headroom.',
+                  null => 'Destination memory: not reported.',
+                }),
+              ),
+            if (candidates.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text(
+                  'No destination is reported online in both observations.',
+                ),
+              ),
+          ],
+          const SizedBox(height: 8),
+          Text(_workloadHa(guest)),
+          const Text('Per-workload permissions: not checked.'),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _checklist(BuildContext context) {
+    final plan = MaintenancePlan.fromObservations(
+      widget.scope.inventory,
+      widget.scope.node,
+      cluster: _cluster?.value,
+    );
+    final candidates = plan.destinations
+        .where((entry) => entry.canNominate)
+        .toList(growable: false);
+    final unconfirmed = plan.destinations
+        .where((entry) => entry.membership == MaintenanceMembership.unconfirmed)
+        .length;
+    final inventoryNotOnline = plan.destinations
+        .where(
+          (entry) =>
+              entry.membership == MaintenanceMembership.inventoryNotOnline,
+        )
+        .length;
+    final membershipNotOnline = plan.destinations
+        .where(
+          (entry) =>
+              entry.membership == MaintenanceMembership.membershipNotOnline,
+        )
+        .length;
+    final revision = _draftRevision;
+    return [
+      const SizedBox(height: 14),
+      const SectionHeading(title: 'Workload checklist'),
+      const SizedBox(height: 6),
+      const Text(
+        'Note a next step for each visible workload. Nothing here verifies '
+        'migration, capacity, HA, permissions, or maintenance readiness.',
+      ),
+      const SizedBox(height: 8),
+      Text(
+        '${_drafts.length} of ${plan.workloads.length} workloads have a next step.',
+      ),
+      if (plan.unresolvedWorkloads > 0)
+        Text(
+          '${plan.unresolvedWorkloads} workload rows have unresolved identities.',
+        ),
+      if (plan.workloads.isEmpty)
+        const Text(
+          'No unambiguous workloads to plan here. This does not mean the node is evacuated.',
+        ),
+      if (plan.workloads.isNotEmpty)
+        _card('Destination observations', [
+          '${candidates.length} other nodes reported online by both inventory and membership.',
+          if (inventoryNotOnline > 0)
+            '$inventoryNotOnline not confirmed online in inventory.',
+          if (membershipNotOnline > 0)
+            '$membershipNotOnline reported offline in membership.',
+          if (unconfirmed > 0)
+            '$unconfirmed without exact current membership evidence.',
+          if (plan.unresolvedNodes > 0)
+            '${plan.unresolvedNodes} node rows have unresolved identities.',
+          'Nomination is only a note, not a capacity check or placement recommendation.',
+        ]),
+      for (final guest in plan.workloads)
+        _workloadRow(context, guest, candidates, revision),
+      if (_drafts.isNotEmpty)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            key: const Key('maintenance-clear-checklist'),
+            onPressed: () {
+              if (!mounted || !context.mounted) return;
+              if (!_current) {
+                _inventoryChanged();
+                return;
+              }
+              if (revision != _draftRevision ||
+                  ModalRoute.of(context)?.isCurrent != true) {
+                return;
+              }
+              setState(() {
+                _draftRevision++;
+                _drafts.clear();
+              });
+            },
+            child: const Text('Clear checklist'),
+          ),
+        ),
+      const Text(
+        'Notes stay on this screen. Reloading evidence clears destination '
+        'nominations; closing or expiring the review clears all notes.',
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final workload = _current
@@ -205,6 +485,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
           onRefresh: _load,
           child: ListView(
             key: const Key('maintenance-review-list'),
+            controller: _scroll,
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             children: [
@@ -246,6 +527,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
                       ? ['Reading HA evidence…']
                       : _maintenance(),
                 ),
+                ..._checklist(context),
               ],
             ],
           ),

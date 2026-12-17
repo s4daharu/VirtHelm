@@ -501,28 +501,29 @@ final _datedArchives = GuestBackupArchiveInventory(
   ],
 );
 
-GuestRestorePlanPreflight _checkedRestoreDestination() =>
-    const GuestRestorePlanPreflight(
-      sourceArchive: GuestBackupArchive(
-        node: 'pve1',
-        storage: 'backup',
-        volid: 'backup:backup/vzdump-qemu-101-synthetic.vma.zst',
-        kind: 'qemu',
-        vmid: 101,
-      ),
-      targetNode: 'pve1',
-      targetVmid: 901,
-      targetStorage: 'local-lvm',
-      status: GuestRestorePlanStatus.preflightComplete,
-      sourceArchiveVisible: true,
-      sourceStorageUsable: true,
-      targetNodeOnline: true,
-      targetVmidAvailable: true,
-      targetStorageUsable: true,
-      vmAllocateAvailable: true,
-      datastoreAllocateSpaceAvailable: true,
-      storageReadComplete: true,
-    );
+GuestRestorePlanPreflight _checkedRestoreDestination({
+  GuestBackupArchive sourceArchive = const GuestBackupArchive(
+    node: 'pve1',
+    storage: 'backup',
+    volid: 'backup:backup/vzdump-qemu-101-synthetic.vma.zst',
+    kind: 'qemu',
+    vmid: 101,
+  ),
+}) => GuestRestorePlanPreflight(
+  sourceArchive: sourceArchive,
+  targetNode: 'pve1',
+  targetVmid: 901,
+  targetStorage: 'local-lvm',
+  status: GuestRestorePlanStatus.preflightComplete,
+  sourceArchiveVisible: true,
+  sourceStorageUsable: true,
+  targetNodeOnline: true,
+  targetVmidAvailable: true,
+  targetStorageUsable: true,
+  vmAllocateAvailable: true,
+  datastoreAllocateSpaceAvailable: true,
+  storageReadComplete: true,
+);
 
 Future<void> _enterRestoreDestination(WidgetTester tester, int vmid) async {
   final input = find.byKey(const Key('guest-restore-target-vmid'));
@@ -2169,6 +2170,110 @@ void main() {
     await tester.pumpAndSettle();
     expect(history, findsNothing);
     expect(controller.archiveReads, ['backup']);
+  });
+
+  testWidgets('restore handoff uses the exact report without another read', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    final profile = controller.active!;
+    final source = _datedArchives.archives.first;
+    final other = _datedArchives.archives.last;
+    controller.archiveOverride = _datedArchives;
+    await controller.repository.save(
+      profile,
+      const ApiCredentials(tokenId: 'test@pve!test', secret: 'example'),
+    );
+    await controller.repository.saveRestoreTest(profile, source, (
+      day: '2024-03-02',
+      outcome: RestoreTestOutcome.appPassed,
+    ));
+    await controller.repository.saveRestoreTest(profile, other, (
+      day: '2024-03-03',
+      outcome: RestoreTestOutcome.failed,
+    ));
+    controller.restoreGate = Completer<GuestRestorePlanPreflight?>()
+      ..complete(_checkedRestoreDestination(sourceArchive: source));
+    await _openDialog(tester, 'restore');
+    await _enterRestoreDestination(tester, 901);
+    await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
+    await tester.pumpAndSettle();
+
+    final open = find.byKey(const Key('guest-open-restore-handoff'));
+    await tester.scrollUntilVisible(
+      open.hitTestable(),
+      110,
+      scrollable: _recoveryScroll(),
+    );
+    await tester.tap(open.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Restore handoff'), findsOneWidget);
+    expect(find.text('Source VMID 101 → Target VMID 901'), findsOneWidget);
+    final report = find.textContaining('User-reported • 2024-03-02 UTC');
+    await tester.scrollUntilVisible(report, 180);
+    expect(report, findsOneWidget);
+    expect(find.textContaining('2024-03-03 UTC'), findsNothing);
+    expect(find.textContaining(source.volid), findsNothing);
+    expect(find.textContaining('pve1'), findsNothing);
+    controller.setArchiveAccess(false);
+    await tester.pumpAndSettle();
+    controller.setArchiveAccess(true);
+    await tester.pumpAndSettle();
+    expect(find.text('Handoff expired'), findsOneWidget);
+    expect(report, findsNothing);
+    expect(find.textContaining('VMID 901'), findsNothing);
+    expect(controller.archiveReads, ['backup']);
+    expect(controller.restoreRequests, hasLength(1));
+    expect(controller.backups, isEmpty);
+  });
+
+  testWidgets('a handoff is withheld for a different listed source archive', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    controller.archiveOverride = _datedArchives;
+    controller.restoreGate = Completer<GuestRestorePlanPreflight?>()
+      ..complete(
+        _checkedRestoreDestination(sourceArchive: _datedArchives.archives.last),
+      );
+    await _openDialog(tester, 'restore');
+    await _enterRestoreDestination(tester, 901);
+    await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
+    await tester.pumpAndSettle();
+    final plan = find.byKey(const Key('guest-restore-plan-preflight'));
+    await tester.scrollUntilVisible(plan, 110, scrollable: _recoveryScroll());
+    expect(plan, findsOneWidget);
+    expect(find.byKey(const Key('guest-open-restore-handoff')), findsNothing);
+    expect(controller.archiveReads, ['backup']);
+    expect(controller.restoreRequests, hasLength(1));
+  });
+
+  testWidgets('a queued handoff tap rejects changed destination evidence', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    controller.restoreGate = Completer<GuestRestorePlanPreflight?>()
+      ..complete(_checkedRestoreDestination());
+    await _openDialog(tester, 'restore');
+    await _enterRestoreDestination(tester, 901);
+    await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
+    await tester.pumpAndSettle();
+    final open = find.byKey(const Key('guest-open-restore-handoff'));
+    await tester.scrollUntilVisible(
+      open.hitTestable(),
+      110,
+      scrollable: _recoveryScroll(),
+    );
+    final queued = tester.widget<OutlinedButton>(open).onPressed!;
+
+    // No rebuild first: the queued callback must read its current local guards.
+    controller.reservedRestoreVmids.add(901);
+    queued();
+    await tester.pumpAndSettle();
+    expect(find.text('Restore handoff'), findsNothing);
+    expect(controller.archiveReads, ['backup']);
+    expect(controller.restoreRequests, hasLength(1));
+    expect(controller.backups, isEmpty);
   });
 
   testWidgets('restore target conflicts are shown before any server reads', (

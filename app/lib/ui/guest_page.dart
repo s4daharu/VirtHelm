@@ -8,6 +8,7 @@ import '../core/backup_recovery_points.dart';
 import '../core/guest_history_comparison.dart';
 import '../core/guest_network.dart';
 import '../core/models.dart';
+import '../core/recovery_handoff.dart';
 import '../core/restore_test_record.dart';
 import '../core/snapshot_ancestry.dart';
 import 'backup_recovery_point_history.dart';
@@ -22,6 +23,7 @@ import 'guest_firewall_page.dart';
 import 'history_comparison_ui.dart';
 import 'inventory_presentation.dart';
 import 'operation_review_dialog.dart';
+import 'restore_handoff_page.dart';
 import 'restore_test_dialog.dart';
 import 'snapshot_action_dialog.dart';
 import 'snapshot_ancestry_page.dart';
@@ -3444,10 +3446,108 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
+  bool _isRestoreHandoffScopeCurrent(
+    GuestRestorePlanPreflight plan,
+    GuestBackupArchive selected,
+    GuestBackupArchiveInventory listing,
+  ) {
+    if (!mounted) return false;
+    final guest = currentGuest();
+    final observation = _restoreDestinationObservation;
+    if (guest == null ||
+        observation == null ||
+        _recoverySection != _RecoverySection.backups ||
+        loadingBackupArchives ||
+        loadingRestorePlan ||
+        !identical(restorePlan, plan) ||
+        !identical(_restoreArchive, selected) ||
+        _restoreDestinationExpiry() != null) {
+      return false;
+    }
+    final archiveStorage = _effectiveBackupArchiveStorage(
+      _backupStorageIds(guest),
+    );
+    if (archiveStorage != selected.storage ||
+        !identical(_visibleBackupArchives(guest, archiveStorage), listing) ||
+        !_restoreTargetStorageIds(guest).contains(plan.targetStorage)) {
+      return false;
+    }
+    final claims = listing.archives
+        .where((archive) => archive.volid == selected.volid)
+        .take(2);
+    if (claims.length != 1 || !identical(claims.single, selected)) return false;
+
+    final source = plan.sourceArchive;
+    final request = observation.request;
+    return guest.node == selected.node &&
+        guest.kind == selected.kind &&
+        guest.vmid == selected.vmid &&
+        source.volid == selected.volid &&
+        source.storage == selected.storage &&
+        source.node == selected.node &&
+        source.kind == selected.kind &&
+        source.vmid == selected.vmid &&
+        (selected.createdAt == null ||
+            source.createdAt?.millisecondsSinceEpoch ==
+                selected.createdAt?.millisecondsSinceEpoch) &&
+        observation.kind == source.kind &&
+        request.targetNode == plan.targetNode &&
+        request.targetVmid == plan.targetVmid &&
+        request.targetStorage == plan.targetStorage;
+  }
+
+  void _openRestoreHandoff(
+    RecoveryHandoff handoff,
+    GuestRestorePlanPreflight plan,
+    GuestBackupArchive selected,
+    GuestBackupArchiveInventory listing,
+  ) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final controller = widget.controller;
+    bool current() =>
+        mounted &&
+        identical(widget.controller, controller) &&
+        restorePlanLoadedAt?.isAtSameMomentAs(handoff.observedAt) == true &&
+        _isRestoreHandoffScopeCurrent(plan, selected, listing);
+
+    if (!current()) return;
+    if (!handoff.canDisplayAt(DateTime.now())) {
+      setState(() {});
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Handoff expired.')));
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => RestoreHandoffPage(
+            handoff: handoff,
+            changes: controller,
+            isScopeCurrent: current,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _restoreResultCard(
     GuestRestorePlanPreflight plan, {
+    required GuestBackupArchive selected,
+    required GuestBackupArchiveInventory listing,
     RestoreTestRecord? reportedTest,
   }) {
+    final observedAt = restorePlanLoadedAt;
+    final handoff =
+        observedAt != null &&
+            _isRestoreHandoffScopeCurrent(plan, selected, listing)
+        ? RecoveryHandoff.fromPreflight(
+            plan: plan,
+            observedAt: observedAt,
+            now: DateTime.now(),
+            reportedTest: reportedTest,
+          )
+        : null;
     final source = plan.sourceArchive;
     final created = source.createdAt;
     final theme = Theme.of(context);
@@ -3519,6 +3619,19 @@ class _GuestPageState extends State<GuestPage> {
               'No restore request has been submitted. Archive integrity and recoverability were not tested.',
             ),
             const Text('This check does not reserve the VMID.'),
+            if (handoff != null) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  key: const Key('guest-open-restore-handoff'),
+                  onPressed: () =>
+                      _openRestoreHandoff(handoff, plan, selected, listing),
+                  icon: const Icon(Icons.checklist_outlined),
+                  label: const Text('Open handoff'),
+                ),
+              ),
+            ],
             if (plan.sourceArchiveVisible) ...[
               const Divider(height: 24),
               Text(
@@ -4254,6 +4367,8 @@ class _GuestPageState extends State<GuestPage> {
             if (visibleRestorePlan case final plan?)
               _restoreResultCard(
                 plan,
+                selected: archive,
+                listing: visibleBackupArchives,
                 reportedTest: _reportForRestorePlan(plan, archive, reports),
               ),
           ],
