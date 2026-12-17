@@ -1971,7 +1971,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Preflight complete'), findsOneWidget);
-      expect(find.textContaining('Target VMID is free'), findsOneWidget);
+      expect(
+        find.textContaining('Target VMID was free when checked'),
+        findsOneWidget,
+      );
       final preflight = find.byKey(const Key('guest-restore-plan-preflight'));
       Finder resultText(String value) =>
           find.descendant(of: preflight, matching: find.textContaining(value));

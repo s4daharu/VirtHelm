@@ -50,6 +50,13 @@ class _Controller extends AppController {
   @override
   bool isGuestActionBlocked(Guest guest) => blockActions;
 
+  final reservedRestoreVmids = <int>{};
+
+  @override
+  bool isProvisioningTargetBlocked(String kind, String node, int vmid) =>
+      reservedRestoreVmids.contains(vmid) ||
+      super.isProvisioningTargetBlocked(kind, node, vmid);
+
   Completer<GuestRestorePlanPreflight?>? restoreGate;
   final restoreRequests = <GuestRestorePlanRequest>[];
   bool includeOlderArchive = false;
@@ -418,6 +425,36 @@ final _datedArchives = GuestBackupArchiveInventory(
       ),
   ],
 );
+
+GuestRestorePlanPreflight _checkedRestoreDestination() =>
+    const GuestRestorePlanPreflight(
+      sourceArchive: GuestBackupArchive(
+        node: 'pve1',
+        storage: 'backup',
+        volid: 'backup:backup/vzdump-qemu-101-synthetic.vma.zst',
+        kind: 'qemu',
+        vmid: 101,
+      ),
+      targetNode: 'pve1',
+      targetVmid: 901,
+      targetStorage: 'local-lvm',
+      status: GuestRestorePlanStatus.preflightComplete,
+      sourceArchiveVisible: true,
+      sourceStorageUsable: true,
+      targetNodeOnline: true,
+      targetVmidAvailable: true,
+      targetStorageUsable: true,
+      vmAllocateAvailable: true,
+      datastoreAllocateSpaceAvailable: true,
+      storageReadComplete: true,
+    );
+
+Future<void> _enterRestoreDestination(WidgetTester tester, int vmid) async {
+  final input = find.byKey(const Key('guest-restore-target-vmid'));
+  await tester.ensureVisible(input);
+  await tester.enterText(input, '$vmid');
+  await tester.pumpAndSettle();
+}
 
 void main() {
   testWidgets('same-day restore reports do not imply a single latest result', (
@@ -1619,6 +1656,119 @@ void main() {
     expect(find.text('Insufficient evidence'), findsNothing);
     expect(controller.restoreRequests, isEmpty);
   });
+
+  testWidgets('restore target conflicts are shown before any server reads', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    final previous = controller.inventory!;
+    controller.inventory = Inventory(
+      nodes: previous.nodes,
+      guests: [
+        ...previous.guests,
+        ...Inventory.fromResources([
+          {'type': 'lxc', 'node': 'pve2', 'vmid': 902, 'status': 'stopped'},
+        ]).guests,
+      ],
+      fetchedAt: DateTime.now(),
+    );
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    await _openDialog(tester, 'restore');
+    final submit = find.byKey(const Key('guest-restore-plan-submit'));
+
+    await _enterRestoreDestination(tester, 902);
+    expect(
+      find.text('VMID 902 is already visible in this cluster.'),
+      findsOneWidget,
+    );
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(controller.restoreRequests, isEmpty);
+
+    await _enterRestoreDestination(tester, 901);
+    final queued = tester.widget<FilledButton>(submit).onPressed!;
+    controller.reservedRestoreVmids.add(901);
+    queued();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('VMID 901 has a pending or uncertain operation in VirtHelm.'),
+      findsOneWidget,
+    );
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    expect(controller.restoreRequests, isEmpty);
+
+    controller.reservedRestoreVmids.clear();
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(controller.restoreRequests.single.targetVmid, 901);
+  });
+
+  testWidgets(
+    'a later local target reservation retires the completed restore preview',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      controller.restoreGate = Completer<GuestRestorePlanPreflight?>()
+        ..complete(_checkedRestoreDestination());
+      await _openDialog(tester, 'restore');
+      await _enterRestoreDestination(tester, 901);
+      await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
+      await tester.pumpAndSettle();
+      expect(find.text('Preflight complete'), findsOneWidget);
+      expect(find.textContaining('does not reserve the VMID'), findsOneWidget);
+
+      controller.reservedRestoreVmids.add(902);
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Preflight complete'), findsOneWidget);
+
+      controller.reservedRestoreVmids.add(901);
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Preflight complete'), findsNothing);
+      expect(
+        find.textContaining('VMID 901 has a pending or uncertain operation'),
+        findsOneWidget,
+      );
+      controller.reservedRestoreVmids.clear();
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Preflight complete'), findsNothing);
+      expect(controller.restoreRequests, hasLength(1));
+    },
+  );
+
+  for (final change in ['inventory refresh', 'storage observation']) {
+    testWidgets('a changed $change retires in-flight restore evidence', (
+      tester,
+    ) async {
+      final controller = await _openGuest(tester);
+      final result = controller.restoreGate =
+          Completer<GuestRestorePlanPreflight?>();
+      await _openDialog(tester, 'restore');
+      await _enterRestoreDestination(tester, 901);
+      await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.text('Checking restore target…'), findsOneWidget);
+      if (change == 'inventory refresh') {
+        controller.refreshing = true;
+      } else {
+        controller.storages = [...controller.storages];
+      }
+      controller.notifyListeners();
+      await tester.pump();
+      controller.refreshing = false;
+      controller.notifyListeners();
+      result.complete(_checkedRestoreDestination());
+      await tester.pumpAndSettle();
+      expect(find.text('Preflight complete'), findsNothing);
+      expect(find.text('Checking restore target…'), findsNothing);
+      expect(find.textContaining('Restore preflight expired'), findsOneWidget);
+      expect(controller.restoreRequests, hasLength(1));
+      expect(controller.backups, isEmpty);
+    });
+  }
 
   testWidgets('restore preflight stays usable at 200% text with a keyboard', (
     tester,

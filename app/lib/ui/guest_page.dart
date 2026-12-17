@@ -37,6 +37,13 @@ enum _RecoverySection {
   final IconData icon;
 }
 
+typedef _RestoreDestinationObservation = ({
+  Inventory? inventory,
+  List<StoragePool> storages,
+  String kind,
+  GuestRestorePlanRequest request,
+});
+
 class GuestPage extends StatefulWidget {
   const GuestPage({
     super.key,
@@ -127,6 +134,7 @@ class _GuestPageState extends State<GuestPage> {
   String? restorePlanError;
   GuestBackupArchive? _restoreArchive;
   DateTime? restorePlanLoadedAt;
+  _RestoreDestinationObservation? _restoreDestinationObservation;
   int _restorePlanRevision = 0;
   final _configuration = _GuestRead<GuestConfiguration>();
   final _permissions = _GuestRead<GuestPermissionSnapshot>();
@@ -240,6 +248,44 @@ class _GuestPageState extends State<GuestPage> {
     _restoreArchive = null;
     restorePlanError = null;
     restorePlanLoadedAt = null;
+    _restoreDestinationObservation = null;
+  }
+
+  String? _restoreVmidConflict(String kind, String node, int vmid) {
+    final controller = widget.controller;
+    if (controller.isProvisioningTargetBlocked(kind, node, vmid)) {
+      return 'VMID $vmid has a pending or uncertain operation in VirtHelm.';
+    }
+    if (controller.inventory?.guests.any((guest) => guest.vmid == vmid) ??
+        false) {
+      return 'VMID $vmid is already visible in this cluster.';
+    }
+    return null;
+  }
+
+  String? _restoreDestinationExpiry() {
+    final scope = _restoreDestinationObservation;
+    if (scope == null) return null;
+    final controller = widget.controller;
+    if (controller.refreshing ||
+        !identical(controller.inventory, scope.inventory) ||
+        !identical(controller.storages, scope.storages)) {
+      return 'The inventory or storage check changed.';
+    }
+    final request = scope.request;
+    return _restoreVmidConflict(
+      scope.kind,
+      request.targetNode,
+      request.targetVmid,
+    );
+  }
+
+  void _expireRestoreDestination(String reason) {
+    final archive = _restoreArchive;
+    _clearRestorePlan();
+    _restoreArchive = archive;
+    restorePlanError =
+        'Restore preflight expired. $reason Run another preflight.';
   }
 
   Guest? currentGuest() {
@@ -615,9 +661,11 @@ class _GuestPageState extends State<GuestPage> {
         _archiveSession != _backupArchiveSession(selectedBackupArchiveStorage);
     final clearSnapshots =
         _snapshots.scope != null && _snapshots.scope != _currentSnapshotScope();
+    final restoreExpiry = _restoreDestinationExpiry();
     if (!clearSnapshots &&
         !clearHistory &&
         !clearArchive &&
+        restoreExpiry == null &&
         configScope == null &&
         accessScope == null) {
       return;
@@ -630,6 +678,7 @@ class _GuestPageState extends State<GuestPage> {
     if (!clearSnapshots &&
         !clearHistory &&
         !clearArchive &&
+        restoreExpiry == null &&
         !clearConfig &&
         !clearPermissions) {
       return;
@@ -638,7 +687,11 @@ class _GuestPageState extends State<GuestPage> {
     setState(() {
       if (clearHistory) _clearHistory();
       if (clearSnapshots) _snapshots.clear();
-      if (clearArchive) _clearArchiveRead();
+      if (clearArchive) {
+        _clearArchiveRead();
+      } else if (restoreExpiry != null) {
+        _expireRestoreDestination(restoreExpiry);
+      }
       if (clearConfig) _configuration.clear();
       if (clearPermissions) {
         _permissions.clear();
@@ -1216,7 +1269,12 @@ class _GuestPageState extends State<GuestPage> {
     Guest source,
     GuestBackupArchive archive,
   ) async {
-    if (!_currentSession || loadingRestorePlan || submitting) return;
+    if (!_currentSession ||
+        loadingRestorePlan ||
+        submitting ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     final targetStorages = _restoreTargetStorageIds(source);
     if (targetStorages.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1231,6 +1289,7 @@ class _GuestPageState extends State<GuestPage> {
 
     final controller = widget.controller;
     final reviewedInventory = controller.inventory;
+    final reviewedStorages = controller.storages;
     final reviewedArchives = backupArchiveInventory;
     final reviewedRevision = _restorePlanRevision;
     var vmidText = '';
@@ -1245,6 +1304,7 @@ class _GuestPageState extends State<GuestPage> {
       }
       if (!identical(widget.controller, controller) ||
           !identical(currentGuest(), source) ||
+          controller.refreshing ||
           !identical(reviewedInventory, controller.inventory)) {
         return 'Guest or inventory changed. Open the archive again.';
       }
@@ -1260,7 +1320,8 @@ class _GuestPageState extends State<GuestPage> {
       if (controller.isDeviceOffline) {
         return 'Network unavailable. Reconnect and open the archive again.';
       }
-      if (!listEquals(targetStorages, _restoreTargetStorageIds(source))) {
+      if (!identical(reviewedStorages, controller.storages) ||
+          !listEquals(targetStorages, _restoreTargetStorageIds(source))) {
         return 'Available target storage changed. Open the archive again.';
       }
       if (loadingRestorePlan || submitting) {
@@ -1302,7 +1363,7 @@ class _GuestPageState extends State<GuestPage> {
                 ? 'Enter a VMID from 100 to 999999999.'
                 : vmid == source.vmid
                 ? 'Choose a VMID different from the source.'
-                : null;
+                : _restoreVmidConflict(source.kind, source.node, vmid);
             final storage = selectedStorage;
             final candidate =
                 vmid != null && vmidError == null && storage != null
@@ -1329,6 +1390,20 @@ class _GuestPageState extends State<GuestPage> {
                           }
                           final blocked = expiration ??= reviewBlock();
                           if (blocked != null) {
+                            setDialogState(() {});
+                            return;
+                          }
+                          // Queued taps must not reuse an old field value or
+                          // a VMID claimed since the last dialog rebuild.
+                          if (int.tryParse(vmidText.trim()) !=
+                                  candidate!.targetVmid ||
+                              selectedStorage != candidate.targetStorage ||
+                              _restoreVmidConflict(
+                                    source.kind,
+                                    source.node,
+                                    candidate.targetVmid,
+                                  ) !=
+                                  null) {
                             setDialogState(() {});
                             return;
                           }
@@ -1421,14 +1496,47 @@ class _GuestPageState extends State<GuestPage> {
         ),
       ),
     );
-    if (request == null || expiration != null || reviewBlock() != null) return;
+    if (request == null ||
+        expiration != null ||
+        reviewBlock() != null ||
+        _restoreVmidConflict(
+              source.kind,
+              request.targetNode,
+              request.targetVmid,
+            ) !=
+            null) {
+      return;
+    }
 
     setState(() {
       _clearRestorePlan();
       loadingRestorePlan = true;
       _restoreArchive = archive;
+      _restoreDestinationObservation = (
+        inventory: reviewedInventory,
+        storages: reviewedStorages,
+        kind: source.kind,
+        request: request,
+      );
     });
     final revision = _restorePlanRevision;
+    final reviewedArchiveSession = _archiveSession;
+    bool acceptsResult() {
+      if (!mounted || !_currentSession || revision != _restorePlanRevision) {
+        return false;
+      }
+      if (reviewedArchiveSession == null ||
+          _backupArchiveSession(archive.storage) != reviewedArchiveSession) {
+        setState(_clearArchiveRead);
+        return false;
+      }
+      if (_restoreDestinationExpiry() case final reason?) {
+        setState(() => _expireRestoreDestination(reason));
+        return false;
+      }
+      return true;
+    }
+
     try {
       final result = await widget.controller.inspectGuestRestorePlan(
         profileId: widget.profileId,
@@ -1437,9 +1545,7 @@ class _GuestPageState extends State<GuestPage> {
         archive: archive,
         request: request,
       );
-      if (!mounted || !_currentSession || revision != _restorePlanRevision) {
-        return;
-      }
+      if (!acceptsResult()) return;
       setState(() {
         restorePlan = result;
         restorePlanLoadedAt = result == null ? null : DateTime.now();
@@ -1449,18 +1555,14 @@ class _GuestPageState extends State<GuestPage> {
         }
       });
     } on PveFailure catch (error) {
-      if (!mounted || !_currentSession || revision != _restorePlanRevision) {
-        return;
-      }
+      if (!acceptsResult()) return;
       setState(() {
         restorePlan = null;
         restorePlanLoadedAt = null;
         restorePlanError = error.message;
       });
     } catch (_) {
-      if (!mounted || !_currentSession || revision != _restorePlanRevision) {
-        return;
-      }
+      if (!acceptsResult()) return;
       setState(() {
         restorePlan = null;
         restorePlanLoadedAt = null;
@@ -3359,7 +3461,7 @@ class _GuestPageState extends State<GuestPage> {
       ),
       (
         plan.targetVmidAvailable,
-        'Target VMID is free',
+        'Target VMID was free when checked',
         'Target VMID not confirmed free',
       ),
       (
@@ -3411,6 +3513,7 @@ class _GuestPageState extends State<GuestPage> {
             const Text(
               'No restore request has been submitted. Archive integrity and recoverability were not tested.',
             ),
+            const Text('This check does not reserve the VMID.'),
             const Divider(height: 24),
             Text(
               'Destination: VMID ${plan.targetVmid}',
@@ -4022,6 +4125,7 @@ class _GuestPageState extends State<GuestPage> {
                     key: ValueKey<String>('guest-plan-restore-$index'),
                     onPressed:
                         restoreTargetStorages.isEmpty ||
+                            widget.controller.refreshing ||
                             loadingBackupArchives ||
                             loadingRestorePlan ||
                             submitting
