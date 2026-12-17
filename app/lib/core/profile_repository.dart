@@ -850,6 +850,13 @@ class ProfileRepository {
   // SharedPreferences updates the in-memory cache before the platform write
   // succeeds. Do not display or carry forward an unacknowledged declaration.
   final _priorRestoreTests = <String, String?>{};
+  // The Android vault uses asynchronous disk writes. Even an acknowledged
+  // token rollback can only prove identity in this process, not on restart.
+  // A null payload blocks new writes when no old identity could be proven.
+  final _restoreTestsAfterTokenRollback = <String, String?>{};
+
+  bool canEditRestoreTests(String profileId) =>
+      !_restoreTestsAfterTokenRollback.containsKey(_restoreTestsKey(profileId));
 
   String? _savedRestoreTests(String key) => _priorRestoreTests.containsKey(key)
       ? _priorRestoreTests[key]
@@ -866,7 +873,10 @@ class ProfileRepository {
     ConnectionProfile profile,
     Iterable<GuestBackupArchive> visibleArchives,
   ) {
-    final data = _savedRestoreTests(_restoreTestsKey(profile.id));
+    final key = _restoreTestsKey(profile.id);
+    final data = _restoreTestsAfterTokenRollback.containsKey(key)
+        ? _restoreTestsAfterTokenRollback[key]
+        : _savedRestoreTests(key);
     if (data == null || !_sameRestoreProfile(profile)) return const {};
     final reports = decodeRestoreTests(data);
     if (reports.isEmpty) return const {};
@@ -887,6 +897,9 @@ class ProfileRepository {
     if (!_sameRestoreProfile(profile)) {
       throw StateError('Connection changed or no longer exists.');
     }
+    if (!canEditRestoreTests(profile.id)) {
+      throw StateError('Restart VirtHelm before editing restore test reports.');
+    }
     if (report != null && restoreTestDayError(report.day, archive) != null) {
       throw const FormatException('Invalid restore test date.');
     }
@@ -898,17 +911,38 @@ class ProfileRepository {
     if (reports.length > maxRestoreTests) reports.remove(reports.keys.first);
     await _replaceRestoreTests(
       key,
-      reports.isEmpty
-          ? null
-          : jsonEncode({
-              for (final entry in reports.entries)
-                entry.key: {
-                  'day': entry.value.day,
-                  'outcome': entry.value.outcome.name,
-                },
-            }),
+      reports.isEmpty ? null : jsonEncode(_restoreTestPayload(reports)),
     );
   });
+
+  Map<String, Object> _restoreTestPayload(
+    Map<String, RestoreTestRecord> reports,
+  ) => {
+    for (final entry in reports.entries)
+      entry.key: {'day': entry.value.day, 'outcome': entry.value.outcome.name},
+  };
+
+  /// Mask existing reports durably before credentials or endpoint change.
+  /// The envelope contains only the same bounded, validated report metadata.
+  Future<String?> _quarantineRestoreTests(String key) async {
+    final reports = decodeRestoreTests(_savedRestoreTests(key));
+    // An unacknowledged report write may still have reached disk. Mask it
+    // even when there was no prior confirmed report to restore on rollback.
+    if (reports.isEmpty && !_priorRestoreTests.containsKey(key)) return null;
+    final payload = _restoreTestPayload(reports);
+    final previous = reports.isEmpty ? null : jsonEncode(payload);
+    try {
+      await _replaceRestoreTests(key, jsonEncode({'quarantined': payload}));
+    } catch (_) {
+      // No connection change was started. Try to restore the original
+      // visibility in case the quarantine reached disk without an ACK.
+      try {
+        await _replaceRestoreTests(key, previous);
+      } catch (_) {}
+      rethrow;
+    }
+    return previous;
+  }
 
   Future<void> _replaceRestoreTests(String key, String? contents) async {
     if (contents == null &&
@@ -1193,6 +1227,83 @@ class ProfileRepository {
         }
       });
 
+  Future<void> _replaceProfileIdentity({
+    required String profileId,
+    required List<ConnectionProfile> previousProfiles,
+    required List<ConnectionProfile> nextProfiles,
+    ApiCredentials? previousCredentials,
+    ApiCredentials? nextCredentials,
+  }) async {
+    final key = _restoreTestsKey(profileId);
+    final previousReports = await _quarantineRestoreTests(key);
+    final tokenRollbackPending = _restoreTestsAfterTokenRollback.containsKey(
+      key,
+    );
+    final previousSessionReports = _restoreTestsAfterTokenRollback.remove(key);
+    var metadataAttempted = false;
+    try {
+      if (nextCredentials != null) {
+        await vault.store(profileId, nextCredentials);
+      }
+      metadataAttempted = true;
+      await _writeProfiles(nextProfiles);
+    } catch (error, stackTrace) {
+      var credentialsRestored = nextCredentials == null;
+      if (nextCredentials != null) {
+        try {
+          if (previousCredentials == null) {
+            await vault.remove(profileId);
+          } else {
+            await vault.store(profileId, previousCredentials);
+          }
+          credentialsRestored = true;
+        } catch (_) {
+          // An unacknowledged write may have left the old token intact.
+          try {
+            final stored = await vault.retrieve(profileId);
+            credentialsRestored =
+                stored?.tokenId == previousCredentials?.tokenId &&
+                stored?.secret == previousCredentials?.secret;
+          } catch (_) {}
+        }
+      }
+      var metadataRestored = !metadataAttempted;
+      if (metadataAttempted) {
+        try {
+          await _writeProfiles(previousProfiles);
+          metadataRestored = true;
+        } catch (_) {
+          // A SharedPreferences read can reflect its optimistic cache, so
+          // it cannot substitute for the platform write acknowledgement.
+        }
+      }
+      final identityRestored = credentialsRestored && metadataRestored;
+      if (nextCredentials != null || tokenRollbackPending) {
+        // Never unmask persisted reports following a token rollback. Only
+        // this process has proof of the old connection, if rollback succeeded.
+        _restoreTestsAfterTokenRollback[key] = identityRestored
+            ? previousSessionReports ?? previousReports
+            : null;
+      } else if (identityRestored && previousReports != null) {
+        try {
+          await _replaceRestoreTests(key, previousReports);
+        } catch (_) {}
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    }
+
+    // If only metadata changed, an earlier token rollback is still unsettled.
+    if (nextCredentials == null && tokenRollbackPending) {
+      _restoreTestsAfterTokenRollback[key] = null;
+    }
+    try {
+      await _replaceRestoreTests(key, null);
+    } catch (_) {
+      // The identity already committed. Quarantined reports cannot appear
+      // under it, and a later local report replaces the hidden payload.
+    }
+  }
+
   Future<void> update(ConnectionProfile profile, ApiCredentials credentials) =>
       _mutate(() async {
         final profiles = readProfiles();
@@ -1207,26 +1318,16 @@ class ProfileRepository {
           // observations before the credential/profile identity is replaced.
           await _clearOfflineOverview(profile.id);
           await _clearOfflineInventory(profile.id);
-          await _replaceRestoreTests(_restoreTestsKey(profile.id), null);
           if (profiles[index].endpoint != profile.endpoint) {
             await _clearNodeFavorites(profile.id);
           }
-          try {
-            await vault.store(profile.id, credentials);
-            await _writeProfiles(nextProfiles);
-          } catch (error, stackTrace) {
-            try {
-              if (previousCredentials == null) {
-                await vault.remove(profile.id);
-              } else {
-                await vault.store(profile.id, previousCredentials);
-              }
-            } catch (_) {}
-            try {
-              await _writeProfiles(profiles);
-            } catch (_) {}
-            Error.throwWithStackTrace(error, stackTrace);
-          }
+          await _replaceProfileIdentity(
+            profileId: profile.id,
+            previousProfiles: profiles,
+            nextProfiles: nextProfiles,
+            previousCredentials: previousCredentials,
+            nextCredentials: credentials,
+          );
         } finally {
           // Also invalidate sessions opened while the edit was in flight,
           // even if the platform write or its rollback did not complete.
@@ -1244,15 +1345,22 @@ class ProfileRepository {
         try {
           await _clearOfflineOverview(profile.id);
           await _clearOfflineInventory(profile.id);
-          if (profiles[index].endpoint != profile.endpoint ||
-              profiles[index].allowInvalidCertificates !=
-                  profile.allowInvalidCertificates) {
-            await _replaceRestoreTests(_restoreTestsKey(profile.id), null);
-          }
-          if (profiles[index].endpoint != profile.endpoint) {
+          final previous = profiles[index];
+          final nextProfiles = [...profiles]..[index] = profile;
+          if (previous.endpoint != profile.endpoint) {
             await _clearNodeFavorites(profile.id);
           }
-          await _writeProfiles([...profiles]..[index] = profile);
+          if (previous.endpoint != profile.endpoint ||
+              previous.allowInvalidCertificates !=
+                  profile.allowInvalidCertificates) {
+            await _replaceProfileIdentity(
+              profileId: profile.id,
+              previousProfiles: profiles,
+              nextProfiles: nextProfiles,
+            );
+          } else {
+            await _writeProfiles(nextProfiles);
+          }
         } finally {
           _offlineCacheScopes.remove(profile.id);
         }
@@ -1294,8 +1402,10 @@ class ProfileRepository {
     try {
       await _clearGuestFavorites(id);
     } catch (_) {}
+    final reportsKey = _restoreTestsKey(id);
+    _restoreTestsAfterTokenRollback.remove(reportsKey);
     try {
-      await _replaceRestoreTests(_restoreTestsKey(id), null);
+      await _replaceRestoreTests(reportsKey, null);
     } catch (_) {}
     try {
       await _clearNodeFavorites(id);

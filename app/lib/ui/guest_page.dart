@@ -3774,6 +3774,7 @@ class _GuestPageState extends State<GuestPage> {
         _currentSession &&
         identical(currentGuest(), guest) &&
         !controller.refreshing &&
+        controller.repository.canEditRestoreTests(profile.id) &&
         !loadingBackupArchives &&
         _archiveSession == session &&
         identical(_visibleBackupArchives(guest, archive.storage), listing) &&
@@ -3838,6 +3839,9 @@ class _GuestPageState extends State<GuestPage> {
       effectiveBackupArchiveStorage,
     );
     final reports = _visibleRestoreTests(visibleBackupArchives);
+    final canEditReports = widget.controller.repository.canEditRestoreTests(
+      widget.profileId,
+    );
     final backupArchives =
         visibleBackupArchives?.archives ?? const <GuestBackupArchive>[];
     final restoreTargetStorages = _restoreTargetStorageIds(guest);
@@ -3977,6 +3981,11 @@ class _GuestPageState extends State<GuestPage> {
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
+        if (!canEditReports)
+          const Text(
+            'Restart VirtHelm before editing restore test reports. Any reports '
+            'restored after the failed token edit are visible only in this session.',
+          ),
         if (backupArchives.isEmpty)
           Card(
             child: ListTile(
@@ -4027,23 +4036,24 @@ class _GuestPageState extends State<GuestPage> {
                       canReportRestoreTest(archive)) ...[
                     if (reports[archive] case final report?)
                       Text(reportedRestoreTest(report)),
-                    TextButton.icon(
-                      key: ValueKey('restore-test-$index'),
-                      onPressed: widget.controller.refreshing
-                          ? null
-                          : () => _editRestoreTest(
-                              guest!,
-                              visibleBackupArchives,
-                              archive,
-                              reports[archive],
-                            ),
-                      icon: const Icon(Icons.edit_note),
-                      label: Text(
-                        reports.containsKey(archive)
-                            ? 'Edit restore test'
-                            : 'Record restore test',
+                    if (canEditReports)
+                      TextButton.icon(
+                        key: ValueKey('restore-test-$index'),
+                        onPressed: widget.controller.refreshing
+                            ? null
+                            : () => _editRestoreTest(
+                                guest!,
+                                visibleBackupArchives,
+                                archive,
+                                reports[archive],
+                              ),
+                        icon: const Icon(Icons.edit_note),
+                        label: Text(
+                          reports.containsKey(archive)
+                              ? 'Edit restore test'
+                              : 'Record restore test',
+                        ),
                       ),
-                    ),
                   ],
                 ],
               ),

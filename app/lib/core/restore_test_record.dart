@@ -79,7 +79,9 @@ Map<String, RestoreTestRecord> decodeRestoreTests(String? raw) {
   if (raw == null || raw.length > 16384) return reports;
   try {
     final decoded = jsonDecode(raw);
-    if (decoded is! Map<String, dynamic> || decoded.length > maxRestoreTests) {
+    if (decoded is! Map<String, dynamic> ||
+        decoded.containsKey('quarantined') ||
+        decoded.length > maxRestoreTests) {
       return reports;
     }
     for (final entry in decoded.entries) {

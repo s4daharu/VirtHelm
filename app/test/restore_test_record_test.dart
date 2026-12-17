@@ -8,15 +8,78 @@ import 'package:virthelm/core/restore_test_record.dart';
 
 class _Vault implements CredentialVault {
   int writes = 0;
+  final values = <String, ApiCredentials>{};
+  bool failNextReplacement = false;
+  bool failRollback = false;
+  void Function()? onReplacement;
 
   @override
-  Future<void> store(String id, ApiCredentials credentials) async => writes++;
+  Future<void> store(String id, ApiCredentials credentials) async {
+    writes++;
+    if (credentials.secret == _credentials.secret && failRollback) {
+      throw StateError('Could not roll back credentials.');
+    }
+    values[id] = credentials;
+    if (credentials.secret != _credentials.secret) onReplacement?.call();
+    if (credentials.secret != _credentials.secret && failNextReplacement) {
+      failNextReplacement = false;
+      throw StateError('Lost acknowledgement for replacement credentials.');
+    }
+  }
 
   @override
-  Future<ApiCredentials?> retrieve(String id) async => _credentials;
+  Future<ApiCredentials?> retrieve(String id) async => values[id];
 
   @override
-  Future<void> remove(String id) async {}
+  Future<void> remove(String id) async => values.remove(id);
+}
+
+const _replacement = ApiCredentials(
+  tokenId: 'other@pve!test',
+  secret: 'replacement',
+);
+const _moved = ConnectionProfile(
+  id: 'a',
+  name: 'Test',
+  endpoint: 'https://other.example:8006',
+);
+
+class _ProfileWriteFault implements SharedPreferences {
+  _ProfileWriteFault(this.delegate);
+  final SharedPreferences delegate;
+  int rejectedProfileWrites = 0;
+  bool rejectReportErasure = false;
+  int rejectedReportWrites = 0;
+
+  @override
+  Object? get(String key) => delegate.get(key);
+
+  @override
+  bool containsKey(String key) => delegate.containsKey(key);
+
+  @override
+  Future<bool> setString(String key, String value) async {
+    // Model an ambiguous acknowledgment and the platform's optimistic cache.
+    await delegate.setString(key, value);
+    if (key == 'profile_metadata_v1' && rejectedProfileWrites > 0) {
+      rejectedProfileWrites--;
+      return false;
+    }
+    if (key == 'restore_tests_v1:a' && rejectedReportWrites > 0) {
+      rejectedReportWrites--;
+      return false;
+    }
+    return true;
+  }
+
+  @override
+  Future<bool> remove(String key) async {
+    if (key == 'restore_tests_v1:a' && rejectReportErasure) return false;
+    return delegate.remove(key);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 const _credentials = ApiCredentials(
@@ -88,6 +151,177 @@ void main() {
     repository = ProfileRepository(prefs, vault);
     await repository.save(_profile, _credentials);
   });
+
+  test(
+    'failed replacement token restores reports in process, not on restart',
+    () async {
+      await repository.saveRestoreTest(_profile, archive, _report);
+      vault.failNextReplacement = true;
+      await expectLater(
+        repository.update(_profile, _replacement),
+        throwsStateError,
+      );
+      expect((await vault.retrieve(_profile.id))?.secret, _credentials.secret);
+      expect(repository.readRestoreTests(_profile, [archive]), {
+        archive: _report,
+      });
+      expect(
+        ProfileRepository(prefs, vault).readRestoreTests(_profile, [archive]),
+        isEmpty,
+      );
+      expect(prefs.getString(key), contains(_report.day));
+    },
+  );
+
+  for (final tokenChange in [false, true]) {
+    test(
+      'failed endpoint metadata replacement restores reports after rollback (tokenChange=$tokenChange)',
+      () async {
+        await repository.saveRestoreTest(_profile, archive, _report);
+        final fault = _ProfileWriteFault(prefs)..rejectedProfileWrites = 1;
+        final held = ProfileRepository(fault, vault);
+        final action = tokenChange
+            ? held.update(_moved, _replacement)
+            : held.updateConfigurationMetadata(_moved);
+        await expectLater(action, throwsStateError);
+        expect(held.readProfiles().single.endpoint, _profile.endpoint);
+        expect(held.readRestoreTests(_profile, [archive]), {archive: _report});
+        expect(held.readRestoreTests(_moved, [archive]), isEmpty);
+        expect(
+          ProfileRepository(prefs, vault).readRestoreTests(_profile, [archive]),
+          tokenChange ? isEmpty : {archive: _report},
+        );
+        expect(vault.writes, tokenChange ? 3 : 1);
+      },
+    );
+  }
+
+  test(
+    'failed token rollback retains reports on disk but never exposes them',
+    () async {
+      await repository.saveRestoreTest(_profile, archive, _report);
+      vault.failNextReplacement = true;
+      vault.failRollback = true;
+      await expectLater(
+        repository.update(_profile, _replacement),
+        throwsStateError,
+      );
+      expect((await vault.retrieve(_profile.id))?.secret, _replacement.secret);
+      expect(prefs.getString(key), contains(_report.day));
+      expect(repository.readRestoreTests(_profile, [archive]), isEmpty);
+      final reopened = ProfileRepository(prefs, vault);
+      expect(reopened.readRestoreTests(_profile, [archive]), isEmpty);
+      await reopened.saveRestoreTest(_profile, archive, _correction);
+      expect(reopened.readRestoreTests(_profile, [archive]), {
+        archive: _correction,
+      });
+    },
+  );
+
+  test(
+    'an unacknowledged metadata rollback never exposes quarantined reports',
+    () async {
+      await repository.saveRestoreTest(_profile, archive, _report);
+      final fault = _ProfileWriteFault(prefs)..rejectedProfileWrites = 2;
+      final held = ProfileRepository(fault, vault);
+      await expectLater(
+        held.updateConfigurationMetadata(_moved),
+        throwsStateError,
+      );
+      expect(prefs.getString(key), contains(_report.day));
+      expect(held.readRestoreTests(_profile, [archive]), isEmpty);
+      expect(held.readRestoreTests(_moved, [archive]), isEmpty);
+      expect(vault.writes, 1);
+    },
+  );
+
+  test(
+    'successful token replacement stays committed if report erasure fails',
+    () async {
+      await repository.saveRestoreTest(_profile, archive, _report);
+      final fault = _ProfileWriteFault(prefs)..rejectReportErasure = true;
+      final held = ProfileRepository(fault, vault);
+      await held.update(_profile, _replacement);
+      expect((await vault.retrieve(_profile.id))?.secret, _replacement.secret);
+      expect(held.readRestoreTests(_profile, [archive]), isEmpty);
+      expect(
+        ProfileRepository(prefs, vault).readRestoreTests(_profile, [archive]),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'quarantine hides a pending report write under a replacement token',
+    () async {
+      final fault = _ProfileWriteFault(prefs)
+        ..rejectedReportWrites = 1
+        ..rejectReportErasure = true;
+      final held = ProfileRepository(fault, vault);
+      await expectLater(
+        held.saveRestoreTest(_profile, archive, _report),
+        throwsStateError,
+      );
+      expect(held.readRestoreTests(_profile, [archive]), isEmpty);
+      vault.onReplacement = () => expect(
+        ProfileRepository(prefs, vault).readRestoreTests(_profile, [archive]),
+        isEmpty,
+      );
+      await held.update(_profile, _replacement);
+      expect(
+        ProfileRepository(prefs, vault).readRestoreTests(_profile, [archive]),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'an unacknowledged quarantine aborts the edit without replacing reports',
+    () async {
+      await repository.saveRestoreTest(_profile, archive, _report);
+      final fault = _ProfileWriteFault(prefs)..rejectedReportWrites = 1;
+      final held = ProfileRepository(fault, vault);
+      await expectLater(held.update(_profile, _replacement), throwsStateError);
+      expect(vault.writes, 1);
+      expect(
+        ProfileRepository(prefs, vault).readRestoreTests(_profile, [archive]),
+        {archive: _report},
+      );
+    },
+  );
+
+  test(
+    'reports stay read-only until app restart after token rollback',
+    () async {
+      final second = _archive(index: 1);
+      await repository.saveRestoreTest(_profile, archive, _report);
+      vault.failNextReplacement = true;
+      await expectLater(
+        repository.update(_profile, _replacement),
+        throwsStateError,
+      );
+      expect(repository.canEditRestoreTests(_profile.id), isFalse);
+      await expectLater(
+        repository.saveRestoreTest(_profile, second, _correction),
+        throwsStateError,
+      );
+      await expectLater(
+        repository.saveRestoreTest(_profile, archive, null),
+        throwsStateError,
+      );
+      expect(repository.readRestoreTests(_profile, [archive, second]), {
+        archive: _report,
+      });
+      expect(prefs.getString(key), contains(_report.day));
+      final reopened = ProfileRepository(prefs, vault);
+      expect(reopened.canEditRestoreTests(_profile.id), isTrue);
+      expect(reopened.readRestoreTests(_profile, [archive, second]), isEmpty);
+      await reopened.saveRestoreTest(_profile, second, _correction);
+      expect(reopened.readRestoreTests(_profile, [archive, second]), {
+        second: _correction,
+      });
+    },
+  );
 
   test('changing certificate trust invalidates old local reports', () async {
     await repository.saveRestoreTest(_profile, archive, _report);
