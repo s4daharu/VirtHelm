@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -9,6 +10,46 @@ final class RfbFrame {
   final int width;
   final int height;
   Uint32List? _pixels;
+
+  final _revocationListeners = <void Function()>{};
+
+  bool get isAvailable => _pixels != null;
+
+  /// Makes one bounded, detached copy for a raster upload. Callers own it
+  /// and must discard it on revocation; it cannot change this frame.
+  Uint8List? copyRgba() {
+    final pixels = _pixels;
+    if (pixels == null) return null;
+    final rgba = Uint8List(pixels.length * 4);
+    for (var i = 0, offset = 0; i < pixels.length; i++, offset += 4) {
+      final argb = pixels[i];
+      rgba[offset] = (argb >>> 16) & 0xff;
+      rgba[offset + 1] = (argb >>> 8) & 0xff;
+      rgba[offset + 2] = argb & 0xff;
+      rgba[offset + 3] = argb >>> 24;
+    }
+    return rgba;
+  }
+
+  /// The frame becomes unreadable synchronously. Listeners are called later,
+  /// outside the decoder's update, and can be detached before notification.
+  void Function() onRevoked(void Function() listener) {
+    final callback = Zone.current.bindCallbackGuarded(listener);
+    _revocationListeners.add(callback);
+    if (!isAvailable) scheduleMicrotask(_notifyRevoked);
+    return () => _revocationListeners.remove(callback);
+  }
+
+  void _revoke() {
+    _pixels = null;
+    if (_revocationListeners.isNotEmpty) scheduleMicrotask(_notifyRevoked);
+  }
+
+  void _notifyRevoked() {
+    for (final listener in _revocationListeners.toList()) {
+      if (_revocationListeners.remove(listener)) listener();
+    }
+  }
 
   int? argbAt(int x, int y) => x < 0 || x >= width || y < 0 || y >= height
       ? null
@@ -169,7 +210,7 @@ final class RfbFramebuffer {
 
     final previous = _frame;
     final back = previous?._pixels;
-    previous?._pixels = null;
+    previous?._revoke();
     if (back == null) {
       _staging = Uint32List.fromList(buffer);
     } else {
@@ -196,7 +237,7 @@ final class RfbFramebuffer {
     _partial.fillRange(0, _partial.length, 0);
     final front = _frame?._pixels;
     if (front != null) front.fillRange(0, front.length, 0);
-    _frame?._pixels = null;
+    _frame?._revoke();
     _frame = null;
     final back = _staging;
     if (back != null) back.fillRange(0, back.length, 0);

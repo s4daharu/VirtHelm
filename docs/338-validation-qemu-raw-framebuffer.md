@@ -36,3 +36,6 @@ publication and revocation through the full synthetic proxy/upgrade/close
 sequence. No production route, platform rendering, live transport,
 credential handling, input or clipboard is added. Live PVE 8.4/9.2 and
 physical Android acceptance remain gated.
+
+The [local viewer fixture](343-validation-qemu-fixture-viewer.md) paints
+these synthetic frames without mounting a route in the app.
