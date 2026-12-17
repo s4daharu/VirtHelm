@@ -122,6 +122,12 @@ typedef GuestCreateReviewScope = ({
   Inventory inventory,
   GuestCreateRequest request,
 });
+typedef GuestCloneReviewScope = ({
+  ForegroundReadSession session,
+  Inventory inventory,
+  Guest source,
+  GuestCloneRequest request,
+});
 typedef GuestMigrationScope = ({
   GuestConfigObservation source,
   String targetNode,
@@ -1403,7 +1409,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  static bool _snapshotCreateNodeOnline(Inventory inventory, String node) {
+  static bool _isExactOnlineNode(Inventory inventory, String node) {
     if (!Node.isExactTargetName(node)) return false;
     final matches = inventory.nodes
         .where((item) => item.name.trim() == node)
@@ -1444,7 +1450,7 @@ class AppController extends ChangeNotifier {
             scope;
     bool reviewing() => current() && (isOpen?.call() ?? true);
     if (gateway is! GuestSnapshotCreateGateway || !reviewing()) return null;
-    if (!_snapshotCreateNodeOnline(scope.observation, guest.node)) {
+    if (!_isExactOnlineNode(scope.observation, guest.node)) {
       return const GuestSnapshotCreateReadiness.blocked(
         'The guest node is not uniquely online. Refresh and check again.',
       );
@@ -2542,36 +2548,34 @@ class AppController extends ChangeNotifier {
     required Guest source,
   }) async {
     final gateway = _gateway;
-    final GuestCloneGateway? cloneGateway = gateway is GuestCloneGateway
-        ? gateway as GuestCloneGateway
-        : null;
-    bool current() =>
-        !_disposed && generation == _generation && active?.id == profileId;
-    Guest? currentSource() {
-      final matches = inventory?.guests.where(
-        (item) =>
-            item.node == source.node &&
-            item.kind == source.kind &&
-            item.vmid == source.vmid &&
-            item.isTemplate,
-      );
-      if (matches == null || matches.length != 1) return null;
-      return matches.single;
-    }
-
-    if (!current() ||
-        cloneGateway == null ||
-        deviceNetworkState == DeviceNetworkState.unavailable ||
-        currentSource() == null) {
+    final session = _foregroundReadSession;
+    final snapshot = inventory;
+    if (gateway is! GuestCloneGateway ||
+        session == null ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
+        snapshot == null ||
+        !identical(_matchingCloneTemplate(snapshot, source), source) ||
+        !_isExactOnlineNode(snapshot, source.node)) {
       return null;
     }
 
+    bool current() =>
+        session == _foregroundReadSession &&
+        identical(gateway, _gateway) &&
+        identical(snapshot, inventory) &&
+        !refreshing &&
+        isInventoryWriteSafe;
+    if (!current()) return null;
     try {
-      final result = await cloneGateway.nextFreeVmid();
-      if (!current() || currentSource() == null) return null;
+      final result = await (gateway as GuestCloneGateway).nextFreeVmid();
+      if (!current() || snapshot.guests.any((guest) => guest.vmid == result)) {
+        return null;
+      }
       return result;
     } on PveFailure catch (error) {
-      if (error.status == 401 && current()) {
+      if (!current()) return null;
+      if (error.status == 401) {
         await _recordAuthenticatedReadLoss(generation, error.message);
       }
       rethrow;
@@ -4389,7 +4393,9 @@ class AppController extends ChangeNotifier {
     return (session: session, inventory: snapshot, request: request);
   }
 
-  static bool _completeCreatePermissions(GuestPermissionSnapshot permissions) =>
+  static bool _completeProvisioningPermissions(
+    GuestPermissionSnapshot permissions,
+  ) =>
       permissions.exactPathReported &&
       !permissions.truncated &&
       permissions.malformedPrivileges == 0;
@@ -4467,7 +4473,7 @@ class AppController extends ChangeNotifier {
           await (qemu?.permissionsForVmid(draft.vmid) ??
               lxc!.permissionsForVmid(draft.vmid));
       if (!reviewing()) return null;
-      if (!_completeCreatePermissions(permissions)) {
+      if (!_completeProvisioningPermissions(permissions)) {
         return GuestCreateReadiness.blocked(issue);
       }
       final missing = _missingCreatePrivileges(permissions, lxc: lxc != null);
@@ -4494,7 +4500,7 @@ class AppController extends ChangeNotifier {
           '/storage/${draft.rootfsStorage}',
         );
         if (!reviewing()) return null;
-        if (!_completeCreatePermissions(rootfs) ||
+        if (!_completeProvisioningPermissions(rootfs) ||
             !rootfs.has('Datastore.AllocateSpace')) {
           return GuestCreateReadiness.blocked(issue);
         }
@@ -4505,7 +4511,7 @@ class AppController extends ChangeNotifier {
             '/storage/${draft.templateStorage}',
           );
           if (!reviewing()) return null;
-          if (!_completeCreatePermissions(template) ||
+          if (!_completeProvisioningPermissions(template) ||
               (!template.has('Datastore.Audit') &&
                   !template.has('Datastore.AllocateSpace'))) {
             return GuestCreateReadiness.blocked(issue);
@@ -4642,7 +4648,7 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during create verification.',
         );
       }
-      if (!_completeCreatePermissions(permissions)) {
+      if (!_completeProvisioningPermissions(permissions)) {
         throw const PveFailure(
           'Could not verify the destination permissions.',
           status: 403,
@@ -4834,7 +4840,7 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during container verification.',
         );
       }
-      if (!_completeCreatePermissions(destinationPermissions)) {
+      if (!_completeProvisioningPermissions(destinationPermissions)) {
         throw const PveFailure(
           'Could not verify the destination permissions.',
           status: 403,
@@ -4860,7 +4866,7 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during container verification.',
         );
       }
-      if (!_completeCreatePermissions(rootfsPermissions) ||
+      if (!_completeProvisioningPermissions(rootfsPermissions) ||
           !rootfsPermissions.has('Datastore.AllocateSpace')) {
         throw const PveFailure(
           'The active token does not report Datastore.AllocateSpace on the root filesystem storage.',
@@ -4876,7 +4882,7 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during container verification.',
         );
       }
-      if (!_completeCreatePermissions(templatePermissions) ||
+      if (!_completeProvisioningPermissions(templatePermissions) ||
           (!templatePermissions.has('Datastore.Audit') &&
               !templatePermissions.has('Datastore.AllocateSpace'))) {
         throw const PveFailure(
@@ -4935,10 +4941,130 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  static Guest? _matchingCloneTemplate(Inventory inventory, Guest source) {
+    if (!source.isTemplate || (source.kind != 'qemu' && source.kind != 'lxc')) {
+      return null;
+    }
+    final matches = inventory.guests
+        .where((guest) => guest.vmid == source.vmid)
+        .take(2);
+    if (matches.length != 1) return null;
+    final current = matches.single;
+    return current.isTemplate &&
+            current.kind == source.kind &&
+            current.node == source.node &&
+            current.name == source.name &&
+            current.status == source.status
+        ? current
+        : null;
+  }
+
+  GuestCloneReviewScope? guestCloneReviewScope({
+    required String profileId,
+    required int generation,
+    required Guest source,
+    required GuestCloneRequest request,
+  }) {
+    final session = _foregroundReadSession;
+    final snapshot = inventory;
+    if (session == null ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
+        snapshot == null ||
+        refreshing ||
+        !isInventoryWriteSafe ||
+        _gateway is! GuestCloneGateway ||
+        request.validationError != null ||
+        !identical(_matchingCloneTemplate(snapshot, source), source)) {
+      return null;
+    }
+    return (
+      session: session,
+      inventory: snapshot,
+      source: source,
+      request: request,
+    );
+  }
+
+  /// Evidence for the selected same-node full clone. Queries do not reserve a
+  /// source or VMID, submit a task, or establish datastore/network permission.
+  Future<GuestCreateReadiness?> inspectGuestCloneReadiness(
+    GuestCloneReviewScope scope, {
+    bool Function()? isOpen,
+  }) async {
+    final gateway = _gateway;
+    final session = scope.session.connection;
+    final source = scope.source;
+    final request = scope.request;
+    bool current() =>
+        identical(gateway, _gateway) &&
+        guestCloneReviewScope(
+              profileId: session.profileId,
+              generation: session.generation,
+              source: source,
+              request: request,
+            ) ==
+            scope;
+    bool open() => current() && (isOpen?.call() ?? true);
+    if (gateway is! GuestCloneGateway || !open()) return null;
+    if (!_isExactOnlineNode(scope.inventory, source.node)) {
+      return const GuestCreateReadiness.blocked(
+        'The template node is not uniquely online.',
+      );
+    }
+    if (scope.inventory.guests.any((guest) => guest.vmid == request.newVmid)) {
+      return const GuestCreateReadiness.blocked(
+        'This destination VMID is already present in the current inventory.',
+      );
+    }
+    bool blocked() =>
+        isGuestActionBlocked(source) ||
+        isProvisioningTargetBlocked(source.kind, source.node, request.newVmid);
+    if (blocked()) {
+      return const GuestCreateReadiness.blocked(
+        'The template or destination VMID has a pending or uncertain task. Check Tasks.',
+      );
+    }
+
+    bool reviewing() => open() && !blocked();
+    final reader = gateway as GuestCloneGateway;
+    var issue = 'Could not verify VM.Clone on the source template.';
+    try {
+      final sourcePermissions = await reader.permissionsForVmid(source.vmid);
+      if (!reviewing()) return null;
+      if (!_completeProvisioningPermissions(sourcePermissions) ||
+          !sourcePermissions.has('VM.Clone')) {
+        return GuestCreateReadiness.blocked(issue);
+      }
+      issue = 'Could not verify VM.Allocate for the destination VMID.';
+      final targetPermissions = await reader.permissionsForVmid(
+        request.newVmid,
+      );
+      if (!reviewing()) return null;
+      if (!_completeProvisioningPermissions(targetPermissions) ||
+          !targetPermissions.has('VM.Allocate')) {
+        return GuestCreateReadiness.blocked(issue);
+      }
+
+      issue =
+          'The server could not confirm this VMID is available. Check it or choose another.';
+      await reader.assertVmidAvailable(request.newVmid);
+      return reviewing() ? const GuestCreateReadiness.passed() : null;
+    } on PveFailure catch (error) {
+      if (!current()) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        return null;
+      }
+      return reviewing() ? GuestCreateReadiness.blocked(issue) : null;
+    }
+  }
+
   Future<void> runTemplateClone(
     Guest source,
     GuestCloneRequest request, {
     required String profileId,
+    bool Function()? isOpen,
   }) async {
     final gateway = _gateway;
     final GuestCloneGateway? cloneGateway = gateway is GuestCloneGateway
@@ -4955,7 +5081,8 @@ class AppController extends ChangeNotifier {
         'Connection changed; return to the template before cloning.',
       );
     }
-    if (!_foreground ||
+    final session = _foregroundReadSession;
+    if (session == null ||
         gateway == null ||
         cloneGateway == null ||
         !isInventoryWriteSafe ||
@@ -4967,19 +5094,10 @@ class AppController extends ChangeNotifier {
     }
 
     final snapshot = inventory!;
-    final sourceMatches = snapshot.guests
-        .where(
-          (item) =>
-              item.kind == source.kind &&
-              item.vmid == source.vmid &&
-              item.node == source.node,
-        )
-        .toList();
-    if (sourceMatches.length != 1 ||
-        !identical(sourceMatches.single, source) ||
-        !source.isTemplate) {
+    if (!identical(_matchingCloneTemplate(snapshot, source), source) ||
+        !_isExactOnlineNode(snapshot, source.node)) {
       throw const PveFailure(
-        'Template inventory changed. Refresh and review the source again.',
+        'Template or node inventory changed. Refresh and review the source again.',
       );
     }
     if (snapshot.guests.any((item) => item.vmid == normalized.newVmid)) {
@@ -4991,54 +5109,52 @@ class AppController extends ChangeNotifier {
     final key = _guestKey(source);
     final destinationKey = _provisioningVmidKey(normalized.newVmid);
     final keys = {key, destinationKey};
-    if (keys.any(_uncertainGuestOperations.contains)) {
+    final blockedKeys = {...keys, _provisioningVmidKey(source.vmid)};
+    if (blockedKeys.any(_uncertainGuestOperations.contains)) {
       throw const PveFailure(
         'An earlier clone has an unknown outcome. Verify server task history '
         'and inventory before reconnecting and trying again.',
         mayHaveExecuted: true,
       );
     }
-    if (keys.any(_pendingGuestOperations.contains)) {
+    if (blockedKeys.any(_pendingGuestOperations.contains)) {
       throw const PveFailure(
         'An operation is already pending for this template or destination VMID. Check Tasks.',
       );
+    }
+
+    void requireCurrent() {
+      if (generation != _generation ||
+          active?.id != profileId ||
+          _disposed ||
+          session != _foregroundReadSession ||
+          !identical(gateway, _gateway) ||
+          !identical(snapshot, inventory) ||
+          refreshing ||
+          !isInventoryWriteSafe ||
+          !(isOpen?.call() ?? true)) {
+        throw const PveFailure(
+          'Connection, inventory, or clone review changed during verification.',
+        );
+      }
     }
 
     _pendingGuestOperations.addAll(keys);
     _notify();
     var postAttempted = false;
     try {
+      requireCurrent();
       final live = await gateway.inventory();
-      if (generation != _generation ||
-          active?.id != profileId ||
-          _disposed ||
-          !_foreground ||
-          deviceNetworkState == DeviceNetworkState.unavailable) {
-        throw const PveFailure('Connection changed; clone canceled.');
-      }
-      if (!identical(snapshot, inventory) ||
-          refreshing ||
-          !isInventoryWriteSafe) {
-        throw const PveFailure(
-          'Inventory changed during clone verification. Refresh and review again.',
-        );
-      }
+      requireCurrent();
       if (live.malformedGuestRecords != 0) {
         throw const PveFailure(
           'Live inventory verification is incomplete. Clone was not submitted.',
         );
       }
-      final liveSources = live.guests
-          .where(
-            (item) =>
-                item.kind == source.kind &&
-                item.vmid == source.vmid &&
-                item.node == source.node,
-          )
-          .toList();
-      if (liveSources.length != 1 || !liveSources.single.isTemplate) {
+      if (_matchingCloneTemplate(live, source) == null ||
+          !_isExactOnlineNode(live, source.node)) {
         throw const PveFailure(
-          'The source is no longer a confirmed template. Clone was not submitted.',
+          'The template or node changed. Refresh and review the source again.',
         );
       }
       if (live.guests.any((item) => item.vmid == normalized.newVmid)) {
@@ -5050,7 +5166,9 @@ class AppController extends ChangeNotifier {
       final sourcePermissions = await cloneGateway.permissionsForVmid(
         source.vmid,
       );
-      if (!sourcePermissions.has('VM.Clone')) {
+      requireCurrent();
+      if (!_completeProvisioningPermissions(sourcePermissions) ||
+          !sourcePermissions.has('VM.Clone')) {
         throw const PveFailure(
           'The active token does not report VM.Clone on this template.',
           status: 403,
@@ -5059,7 +5177,9 @@ class AppController extends ChangeNotifier {
       final destinationPermissions = await cloneGateway.permissionsForVmid(
         normalized.newVmid,
       );
-      if (!destinationPermissions.has('VM.Allocate')) {
+      requireCurrent();
+      if (!_completeProvisioningPermissions(destinationPermissions) ||
+          !destinationPermissions.has('VM.Allocate')) {
         throw const PveFailure(
           'The active token does not report VM.Allocate for the destination VMID.',
           status: 403,
@@ -5069,18 +5189,7 @@ class AppController extends ChangeNotifier {
       // This is a last-moment server-side collision check. A successful GET is
       // still followed by exactly one clone POST; the POST remains authoritative.
       await cloneGateway.assertVmidAvailable(normalized.newVmid);
-      if (generation != _generation ||
-          active?.id != profileId ||
-          _disposed ||
-          !_foreground ||
-          deviceNetworkState == DeviceNetworkState.unavailable ||
-          !identical(snapshot, inventory) ||
-          refreshing ||
-          !isInventoryWriteSafe) {
-        throw const PveFailure(
-          'Connection or inventory changed during clone verification.',
-        );
-      }
+      requireCurrent();
 
       postAttempted = true;
       final upid = await cloneGateway.cloneTemplate(source, normalized);
@@ -5106,6 +5215,8 @@ class AppController extends ChangeNotifier {
       if (_foreground) _startPolling();
     } catch (error) {
       if (generation == _generation &&
+          session == _foregroundReadSession &&
+          identical(gateway, _gateway) &&
           error is PveFailure &&
           error.status == 401) {
         message = error.message;
@@ -5487,7 +5598,7 @@ class AppController extends ChangeNotifier {
       );
     }
 
-    if (!_snapshotCreateNodeOnline(inventorySnapshot, source.node)) {
+    if (!_isExactOnlineNode(inventorySnapshot, source.node)) {
       throw const PveFailure(
         'The guest node is not uniquely online. Refresh and review again.',
       );
@@ -5548,7 +5659,7 @@ class AppController extends ChangeNotifier {
         );
       }
       final liveSource = liveSources.single;
-      if (!_snapshotCreateNodeOnline(live, liveSource.node)) {
+      if (!_isExactOnlineNode(live, liveSource.node)) {
         throw const PveFailure(
           'The guest node is no longer uniquely online. Snapshot was not submitted.',
         );

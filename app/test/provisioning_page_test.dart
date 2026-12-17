@@ -30,6 +30,63 @@ class _Controller extends AppController {
   int readinessReads = 0;
   int foregroundEpoch = 0;
   final _configuration = Object();
+  Completer<GuestCreateReadiness?>? cloneReadiness;
+  int cloneReadinessReads = 0;
+  GuestCloneRequest? submittedClone;
+  Completer<void>? cloneSubmitGate;
+
+  @override
+  GuestCloneReviewScope? guestCloneReviewScope({
+    required String profileId,
+    required int generation,
+    required Guest source,
+    required GuestCloneRequest request,
+  }) {
+    final observed = inventory;
+    if (observed == null ||
+        generation != testGeneration ||
+        profileId != active?.id ||
+        !observed.guests.any((guest) => identical(source, guest))) {
+      return null;
+    }
+    return (
+      session: (
+        connection: (
+          profileId: profileId,
+          generation: generation,
+          networkEpoch: 0,
+          authEpoch: 0,
+          configuration: _configuration,
+        ),
+        foregroundEpoch: foregroundEpoch,
+      ),
+      inventory: observed,
+      source: source,
+      request: request,
+    );
+  }
+
+  @override
+  Future<GuestCreateReadiness?> inspectGuestCloneReadiness(
+    GuestCloneReviewScope scope, {
+    bool Function()? isOpen,
+  }) async {
+    cloneReadinessReads++;
+    return cloneReadiness?.future ?? const GuestCreateReadiness.passed();
+  }
+
+  @override
+  Future<void> runTemplateClone(
+    Guest source,
+    GuestCloneRequest request, {
+    required String profileId,
+    bool Function()? isOpen,
+  }) async {
+    expect(isOpen?.call(), isTrue);
+    submissions++;
+    submittedClone = request.normalized();
+    await cloneSubmitGate?.future;
+  }
 
   @override
   GuestCreateReviewScope? guestCreateReviewScope({
@@ -226,6 +283,115 @@ void main() {
     await tester.tap(find.byKey(key));
     await tester.pumpAndSettle();
   }
+
+  for (final ready in [false, true]) {
+    testWidgets('clone readiness gates VMID approval: ready=$ready', (
+      tester,
+    ) async {
+      final gate = controller.cloneReadiness =
+          Completer<GuestCreateReadiness?>();
+      await open(tester, clone: true);
+      await review(tester, clone: true);
+      final input = find.byKey(const Key('clone-confirm-vmid'));
+      final submit = find.byKey(const Key('clone-confirm-submit'));
+      expect(find.textContaining('Checking destination'), findsOneWidget);
+      expect(input, findsNothing);
+      expect(submit, findsNothing);
+      expect(controller.submissions, 0);
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(controller.cloneReadinessReads, 1);
+      gate.complete(
+        ready
+            ? const GuestCreateReadiness.passed()
+            : const GuestCreateReadiness.blocked(
+                'Source template VM.Clone could not be verified.',
+              ),
+      );
+      await tester.pumpAndSettle();
+      if (!ready) {
+        expect(
+          find.text('Source template VM.Clone could not be verified.'),
+          findsOneWidget,
+        );
+        expect(input, findsNothing);
+        expect(submit, findsNothing);
+        expect(controller.submissions, 0);
+        return;
+      }
+      expect(
+        find.textContaining('VM.Clone on the source and VM.Allocate'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('not reserved'), findsOneWidget);
+      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      await tester.ensureVisible(input);
+      await tester.enterText(input, '902');
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      await tester.enterText(input, '901');
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(controller.submittedClone?.newVmid, 901);
+      expect(controller.submissions, 1);
+    });
+  }
+
+  testWidgets('queued clone approval expires when the reviewed draft changes', (
+    tester,
+  ) async {
+    await open(tester, clone: true);
+    await review(tester, clone: true);
+    final input = find.byKey(const Key('clone-confirm-vmid'));
+    final submit = find.byKey(const Key('clone-confirm-submit'));
+    await tester.ensureVisible(input);
+    await tester.enterText(input, '901');
+    await tester.pumpAndSettle();
+    final queued = tester.widget<FilledButton>(submit).onPressed!;
+    tester
+            .widget<TextField>(
+              find.byKey(const Key('clone-name-field'), skipOffstage: false),
+            )
+            .controller!
+            .text =
+        'changed-template-copy';
+    queued();
+    await tester.pumpAndSettle();
+    expect(find.text('Confirmation expired'), findsOneWidget);
+    expect(submit, findsNothing);
+    expect(controller.submissions, 0);
+  });
+
+  testWidgets('a clone receipt cannot pop a different route', (tester) async {
+    final gate = controller.cloneSubmitGate = Completer<void>();
+    await open(tester, clone: true);
+    await review(tester, clone: true);
+    final input = find.byKey(const Key('clone-confirm-vmid'));
+    final submit = find.byKey(const Key('clone-confirm-submit'));
+    await tester.ensureVisible(input);
+    await tester.enterText(input, '901');
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(controller.submissions, 1);
+
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute(
+          builder: (_) => const Scaffold(body: Text('Different active route')),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Different active route'), findsOneWidget);
+    expect(controller.submissions, 1);
+  });
 
   for (final lxc in [false, true]) {
     testWidgets(

@@ -40,14 +40,17 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
     if (!_currentSession) return null;
     final inventory = widget.controller.inventory;
     if (inventory == null) return null;
-    final matches = inventory.guests.where(
-      (guest) =>
-          guest.node == widget.source.node &&
-          guest.kind == widget.source.kind &&
-          guest.vmid == widget.source.vmid &&
-          guest.isTemplate,
-    );
-    return matches.length == 1 ? matches.single : null;
+    final matches = inventory.guests
+        .where((guest) => guest.vmid == widget.source.vmid)
+        .take(2);
+    if (matches.length != 1) return null;
+    final guest = matches.single;
+    return guest.node == widget.source.node &&
+            guest.kind == widget.source.kind &&
+            guest.name == widget.source.name &&
+            guest.isTemplate
+        ? guest
+        : null;
   }
 
   @override
@@ -81,18 +84,25 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
   }
 
   Future<void> _loadSuggestedVmid() async {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
     final source = _currentSource;
-    if (!mounted || source == null) {
+    if (source == null || route?.isCurrent != true) {
       if (mounted) setState(() => _loadingSuggestion = false);
       return;
     }
+    bool stillVisible() =>
+        mounted &&
+        _currentSession &&
+        route?.isCurrent == true &&
+        identical(_currentSource, source);
     try {
       final vmid = await widget.controller.suggestTemplateCloneVmid(
         profileId: widget.profileId,
         generation: widget.generation,
         source: source,
       );
-      if (!mounted || !_currentSession) return;
+      if (!stillVisible()) return;
       setState(() {
         _loadingSuggestion = false;
         if (vmid != null && _vmidController.text.trim().isEmpty) {
@@ -103,18 +113,22 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
         }
       });
     } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
+      if (!stillVisible()) return;
       setState(() {
         _loadingSuggestion = false;
         _suggestionError = error.message;
       });
     } catch (_) {
-      if (!mounted || !_currentSession) return;
+      if (!stillVisible()) return;
       setState(() {
         _loadingSuggestion = false;
         _suggestionError =
             'Could not load a suggested VMID. Enter an unused VMID manually.';
       });
+    } finally {
+      if (mounted && _currentSession && _loadingSuggestion) {
+        setState(() => _loadingSuggestion = false);
+      }
     }
   }
 
@@ -132,21 +146,28 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
 
   Future<bool> _confirm(Guest source, GuestCloneRequest request) async {
     FocusScope.of(context).unfocus();
-    final reviewedInventory = widget.controller.inventory;
-    bool canSubmit() =>
-        identical(widget.controller.inventory, reviewedInventory) &&
-        (reviewedInventory?.guests.every(
-              (guest) => guest.vmid != request.newVmid,
-            ) ??
-            false) &&
-        widget.controller.isInventoryWriteSafe &&
-        !widget.controller.refreshing &&
-        !widget.controller.isGuestActionBlocked(source) &&
-        !widget.controller.isProvisioningTargetBlocked(
-          source.kind,
-          source.node,
-          request.newVmid,
+    GuestCloneReviewScope? currentScope() =>
+        widget.controller.guestCloneReviewScope(
+          profileId: widget.profileId,
+          generation: widget.generation,
+          source: source,
+          request: request,
         );
+    final reviewed = currentScope();
+    bool canSubmit() {
+      final current = _request()?.normalized();
+      return reviewed != null &&
+          currentScope() == reviewed &&
+          current?.newVmid == request.newVmid &&
+          current?.name == request.name &&
+          !widget.controller.isGuestActionBlocked(source) &&
+          !widget.controller.isProvisioningTargetBlocked(
+            source.kind,
+            source.node,
+            request.newVmid,
+          );
+    }
+
     final confirmed =
         await showDialog<bool>(
           context: context,
@@ -156,6 +177,15 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
             isCurrent: () =>
                 mounted && _currentSession && _currentSource != null,
             canSubmit: canSubmit,
+            loadReadiness: (isOpen) => reviewed == null
+                ? Future<GuestCreateReadiness?>.value()
+                : widget.controller.inspectGuestCloneReadiness(
+                    reviewed,
+                    isOpen: () => isOpen() && canSubmit(),
+                  ),
+            readinessSummary:
+                'VM.Clone on the source and VM.Allocate on the destination were reported. '
+                'Proxmox reported the VMID available; it is not reserved.',
             vmid: request.newVmid,
             title: 'Confirm full template clone',
             keyPrefix: 'clone',
@@ -166,7 +196,7 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
             impact: 'Full clone uses storage.',
             details: [
               Text(
-                'Source: ${source.kind.toUpperCase()} ${source.vmid} '
+                'Source: ${source.name} (${source.kind.toUpperCase()} ${source.vmid}) '
                 'on ${source.node}\n\n'
                 'VirtHelm will request one full clone on the same node. '
                 'Proxmox will choose the destination storage using its '
@@ -174,10 +204,8 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
               ),
               const SizedBox(height: 12),
               const Text(
-                'Preflight checks VM.Clone on the source, VM.Allocate '
-                'on the destination VMID, a fresh clean inventory, and '
-                'server-side VMID availability. Proxmox remains the '
-                'final authority for datastore and network permissions.',
+                'These checks do not verify storage capacity or network and '
+                'datastore permissions. Proxmox makes the final decision.',
               ),
             ],
           ),
@@ -187,7 +215,11 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
   }
 
   Future<void> _reviewAndSubmit() async {
-    if (_submitting || !_currentSession) return;
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    bool stillVisible() =>
+        mounted && _currentSession && route?.isCurrent == true;
+    if (_submitting || !stillVisible()) return;
     final source = _currentSource;
     if (source == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -207,25 +239,33 @@ class _TemplateClonePageState extends State<TemplateClonePage> {
       );
       return;
     }
-    final confirmed = await _confirm(source, request.normalized());
-    if (!confirmed || !mounted || !_currentSession) return;
+    final draft = request.normalized();
+    bool currentApproval() {
+      if (!stillVisible()) return false;
+      final latest = _request()?.normalized();
+      return latest?.newVmid == draft.newVmid && latest?.name == draft.name;
+    }
+
+    final confirmed = await _confirm(source, draft);
+    if (!confirmed || !currentApproval()) return;
 
     setState(() => _submitting = true);
     try {
       await widget.controller.runTemplateClone(
         source,
-        request,
+        draft,
         profileId: widget.profileId,
+        isOpen: currentApproval,
       );
-      if (!mounted || !_currentSession) return;
+      if (!mounted || !stillVisible()) return;
       Navigator.pop(context, true);
     } on PveFailure catch (error) {
-      if (!mounted || !_currentSession) return;
+      if (!mounted || !stillVisible()) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(error.message)));
     } catch (_) {
-      if (!mounted || !_currentSession) return;
+      if (!mounted || !stillVisible()) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not submit template clone.')),
       );

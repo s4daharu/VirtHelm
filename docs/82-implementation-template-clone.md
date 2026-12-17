@@ -1,5 +1,8 @@
 # Guarded template clone workflow — 2026-11-09
 
+Follow-up: [read-only clone readiness](359-implementation-template-clone-readiness.md)
+checks the selected source and destination before typed approval.
+
 This increment implements the first **GUEST-015 / M4 provisioning mutation**: a deliberately constrained full clone from a QEMU or LXC template. It builds directly on template discovery, exact-guest permission hints, clean live inventory guards, and the existing single-shot UPID task lifecycle.
 
 ## Reviewed contract

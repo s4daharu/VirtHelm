@@ -45,6 +45,15 @@ final class _CloneServer implements HttpClientAdapter {
   final finishInventory = Completer<void>();
   bool allow = false;
   bool wrongPermissionPath = false;
+  bool partialSource = false;
+  bool partialDestination = false;
+  bool sourceRenamed = false;
+  bool ambiguousNode = false;
+  int? permissionStatus;
+  final sourceRead = Completer<void>();
+  Completer<void>? holdSourcePermission;
+  final suggestionRead = Completer<void>();
+  Completer<void>? holdSuggestion;
   bool occupied = false;
   String? mismatch;
   final permissionPaths = <String>[];
@@ -78,6 +87,8 @@ final class _CloneServer implements HttpClientAdapter {
       _permissions when path == '/vms/101' => const {'path': '/vms/101'},
       _permissions when path == '/vms/901' => const {'path': '/vms/901'},
       _permissions => reject(key),
+      _ when key == nextId && uri.queryParameters.isEmpty =>
+        const <String, String>{},
       _ when key == nextId => const {'vmid': '901'},
       'GET /api2/json/nodes/lab-a/tasks' => const {
         'limit': '20',
@@ -126,11 +137,13 @@ final class _CloneServer implements HttpClientAdapter {
         }
         data = [
           {'type': 'node', 'node': 'lab-a', 'status': 'online'},
+          if (ambiguousNode)
+            {'type': 'node', 'node': 'lab-a ', 'status': 'online'},
           {
             'type': kind,
             'node': 'lab-a',
             'vmid': 101,
-            'name': 'Synthetic guest',
+            'name': sourceRenamed ? 'Renamed template' : 'Synthetic guest',
             'status': 'stopped',
             'template': 1,
           },
@@ -147,16 +160,31 @@ final class _CloneServer implements HttpClientAdapter {
       case 'GET /api2/json/nodes/lab-a/tasks':
         data = const [];
       case _permissions:
+        if (path == '/vms/101') {
+          if (!sourceRead.isCompleted) sourceRead.complete();
+          await holdSourcePermission?.future;
+        }
+        if (permissionStatus case final status?) {
+          return ResponseBody.fromString('fixture-raw-error', status);
+        }
         data = path == '/vms/101'
             ? {
-                '/vms/101': {'VM.Clone': 1},
+                '/vms/101': {
+                  'VM.Clone': 1,
+                  if (partialSource) 'VM.Audit': 'malformed',
+                },
               }
             : {
                 (wrongPermissionPath ? '/vms/902' : '/vms/901'): {
                   'VM.Allocate': 1,
+                  if (partialDestination) 'VM.Audit': 'malformed',
                 },
               };
       case _ when key == nextId:
+        if (holdSuggestion case final gate? when uri.queryParameters.isEmpty) {
+          if (!suggestionRead.isCompleted) suggestionRead.complete();
+          await gate.future;
+        }
         data = occupied ? 902 : 901;
       case _ when allow && key == submit:
         if (loseReply) {
@@ -192,6 +220,12 @@ final class _CloneServer implements HttpClientAdapter {
   void close({bool force = false}) => _closed = true;
 
   void release() {
+    if (holdSourcePermission case final gate? when !gate.isCompleted) {
+      gate.complete();
+    }
+    if (holdSuggestion case final gate? when !gate.isCompleted) {
+      gate.complete();
+    }
     if (!finishTask.isCompleted) finishTask.complete();
     if (!finishInventory.isCompleted) finishInventory.complete();
   }
@@ -231,8 +265,223 @@ Future<void> _run(AppController controller) => controller.runTemplateClone(
   profileId: _profile.id,
 );
 
+GuestCloneReviewScope? _scope(AppController controller, {int? generation}) =>
+    controller.guestCloneReviewScope(
+      profileId: _profile.id,
+      generation: generation ?? controller.connectionGeneration,
+      source: controller.inventory!.guests.single,
+      request: const GuestCloneRequest(newVmid: 901, name: 'clone-copy'),
+    );
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('clone VMID suggestion cannot survive a configuration edit', () async {
+    final server = _CloneServer('qemu', '8.4.0')
+      ..holdSuggestion = Completer<void>();
+    final controller = await _open(server);
+    final start = server.requests.length;
+    final suggestion = controller.suggestTemplateCloneVmid(
+      profileId: _profile.id,
+      generation: controller.connectionGeneration,
+      source: controller.inventory!.guests.single,
+    );
+    await server.suggestionRead.future.timeout(const Duration(seconds: 4));
+    await controller.repository.update(_profile, _credentials);
+    server.holdSuggestion!.complete();
+    expect(await suggestion, isNull);
+    expect(server.requests.skip(start), [server.nextId]);
+  });
+
+  for (final (kind, version) in [('qemu', '8.4.0'), ('lxc', '9.2.0')]) {
+    test(
+      '$kind clone readiness checks both ACL paths and VMID without reserving either guest',
+      () async {
+        final server = _CloneServer(kind, version);
+        final controller = await _open(server);
+        final start = server.requests.length;
+        expect(_scope(controller, generation: -1), isNull);
+        final evidence = await controller.inspectGuestCloneReadiness(
+          _scope(controller)!,
+        );
+        expect(evidence?.ready, isTrue);
+        expect(server.requests.skip(start), [
+          _permissions,
+          _permissions,
+          server.nextId,
+        ]);
+        expect(server.permissionPaths, ['/vms/101', '/vms/901']);
+        expect(
+          controller.isProvisioningTargetBlocked(kind, 'lab-a', 101),
+          isFalse,
+        );
+        expect(
+          controller.isProvisioningTargetBlocked(kind, 'lab-a', 901),
+          isFalse,
+        );
+        expect(controller.tasks, isEmpty);
+        server.occupied = true;
+        await expectLater(_run(controller), throwsA(isA<PveFailure>()));
+        expect(server.requests, isNot(contains(server.submit)));
+      },
+    );
+  }
+
+  for (final issue in [
+    'source ACL',
+    'destination ACL',
+    'destination path',
+    'VMID',
+  ]) {
+    test(
+      'clone readiness blocks $issue before approval or reservation',
+      () async {
+        final server = _CloneServer('qemu', '9.2.0')
+          ..partialSource = issue == 'source ACL'
+          ..partialDestination = issue == 'destination ACL'
+          ..wrongPermissionPath = issue == 'destination path'
+          ..occupied = issue == 'VMID';
+        final controller = await _open(server);
+        final start = server.requests.length;
+        final result = await controller.inspectGuestCloneReadiness(
+          _scope(controller)!,
+        );
+        expect(result?.ready, isFalse);
+        expect(
+          result?.blocker,
+          contains(switch (issue) {
+            'source ACL' => 'VM.Clone',
+            'VMID' => 'VMID',
+            _ => 'VM.Allocate',
+          }),
+        );
+        expect(server.requests.skip(start), [
+          _permissions,
+          if (issue != 'source ACL') _permissions,
+          if (issue == 'VMID') server.nextId,
+        ]);
+        expect(controller.tasks, isEmpty);
+      },
+    );
+  }
+
+  for (final issue in [
+    'renamed template',
+    'ambiguous node',
+    'source ACL',
+    'destination ACL',
+  ]) {
+    test(
+      'clone final check rejects changed $issue after a passing review',
+      () async {
+        final server = _CloneServer('lxc', '9.2.0');
+        final controller = await _open(server);
+        final evidence = await controller.inspectGuestCloneReadiness(
+          _scope(controller)!,
+        );
+        expect(evidence?.ready, isTrue);
+        server
+          ..sourceRenamed = issue == 'renamed template'
+          ..ambiguousNode = issue == 'ambiguous node'
+          ..partialSource = issue == 'source ACL'
+          ..partialDestination = issue == 'destination ACL';
+        final start = server.requests.length;
+        await expectLater(_run(controller), throwsA(isA<PveFailure>()));
+        expect(server.requests.skip(start), [
+          _inventory,
+          if (issue.endsWith('ACL')) _permissions,
+          if (issue == 'destination ACL') _permissions,
+        ]);
+        expect(
+          controller.isProvisioningTargetBlocked('lxc', 'lab-a', 901),
+          isFalse,
+        );
+        expect(controller.tasks, isEmpty);
+      },
+    );
+  }
+
+  for (final change in [
+    'closed',
+    'background',
+    'authentication',
+    'configuration edit',
+  ]) {
+    test(
+      'clone preview discards delayed source permissions after $change',
+      () async {
+        final server = _CloneServer('qemu', '9.2.0')
+          ..holdSourcePermission = Completer<void>();
+        final controller = await _open(server);
+        final start = server.requests.length;
+        var open = true;
+        final result = controller.inspectGuestCloneReadiness(
+          _scope(controller)!,
+          isOpen: () => open,
+        );
+        await server.sourceRead.future.timeout(const Duration(seconds: 4));
+        switch (change) {
+          case 'closed':
+            open = false;
+          case 'background':
+            controller.setForeground(false);
+          case 'authentication':
+            server.permissionStatus = 401;
+          case 'configuration edit':
+            await controller.repository.update(_profile, _credentials);
+        }
+        server.holdSourcePermission!.complete();
+        expect(await result, isNull);
+        expect(server.requests.skip(start), [_permissions]);
+        if (change == 'authentication') {
+          expect(controller.isInventoryWriteSafe, isFalse);
+        }
+      },
+    );
+  }
+
+  test('clone final check stops after the confirmed page is covered', () async {
+    final server = _CloneServer('qemu', '9.2.0')
+      ..holdSourcePermission = Completer<void>();
+    final controller = await _open(server);
+    final start = server.requests.length;
+    var open = true;
+    final result = controller.runTemplateClone(
+      controller.inventory!.guests.single,
+      const GuestCloneRequest(newVmid: 901, name: 'clone-copy'),
+      profileId: _profile.id,
+      isOpen: () => open,
+    );
+    await server.sourceRead.future.timeout(const Duration(seconds: 4));
+    open = false;
+    server.holdSourcePermission!.complete();
+    await expectLater(result, throwsA(isA<PveFailure>()));
+    expect(server.requests.skip(start), [_inventory, _permissions]);
+    expect(
+      controller.isProvisioningTargetBlocked('qemu', 'lab-a', 901),
+      isFalse,
+    );
+  });
+
+  test(
+    'clone final check stops after a configuration edit during source ACL',
+    () async {
+      final server = _CloneServer('lxc', '8.4.0')
+        ..holdSourcePermission = Completer<void>();
+      final controller = await _open(server);
+      final start = server.requests.length;
+      final result = _run(controller);
+      await server.sourceRead.future.timeout(const Duration(seconds: 4));
+      await controller.repository.update(_profile, _credentials);
+      server.holdSourcePermission!.complete();
+      await expectLater(result, throwsA(isA<PveFailure>()));
+      expect(server.requests.skip(start), [_inventory, _permissions]);
+      expect(
+        controller.isProvisioningTargetBlocked('lxc', 'lab-a', 901),
+        isFalse,
+      );
+    },
+  );
 
   for (final version in ['8.4.0', '9.2.0']) {
     for (final kind in ['qemu', 'lxc']) {

@@ -20,6 +20,7 @@ class ProvisioningConfirmationDialog extends StatefulWidget {
     required this.keyPrefix,
     required this.submitLabel,
     this.loadReadiness,
+    this.readinessSummary,
     this.checksTemplateStorage = false,
   });
 
@@ -35,6 +36,7 @@ class ProvisioningConfirmationDialog extends StatefulWidget {
   final String submitLabel;
   final Future<GuestCreateReadiness?> Function(bool Function() isOpen)?
   loadReadiness;
+  final String? readinessSummary;
   final bool checksTemplateStorage;
 
   @override
@@ -176,8 +178,9 @@ class _ProvisioningConfirmationDialogState
                         : !canApprove
                         ? check.data?.blocker ??
                               'Could not verify the destination. Close the review and try again.'
-                        : 'Proxmox reported the VMID available and the required destination permissions. '
-                              'The VMID is not reserved.',
+                        : widget.readinessSummary ??
+                              'Proxmox reported the VMID available and the required destination permissions. '
+                                  'The VMID is not reserved.',
                   ),
                 ),
                 if (canApprove && widget.checksTemplateStorage)
@@ -186,7 +189,7 @@ class _ProvisioningConfirmationDialogState
                   ),
                 if (canApprove)
                   const Text(
-                    'Checks run again before submission. A check does not guarantee that creation will succeed.',
+                    'Checks run again before submission. They do not guarantee success.',
                   ),
                 const SizedBox(height: 12),
               ],
