@@ -272,6 +272,60 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'snapshot skips final reads if its reservation listener backgrounds the app',
+    () async {
+      final server = _SnapshotServer('qemu', '9.2.0', _Operation.delete);
+      final controller = await _open(server);
+      final guest = controller.inventory!.guests.single;
+      final readiness = await controller.inspectGuestSnapshotCreateReadiness(
+        _reviewScope(controller),
+      );
+      expect(readiness?.blocker, isNull);
+      final start = server.requests.length;
+      var backgrounded = false;
+      controller.addListener(() {
+        if (!backgrounded && controller.isGuestActionBlocked(guest)) {
+          backgrounded = true;
+          controller.setForeground(false);
+        }
+      });
+
+      await expectLater(
+        _create(controller, 'approved_snapshot'),
+        throwsA(isA<PveFailure>()),
+      );
+      expect(backgrounded, isTrue);
+      expect(server.requests.skip(start), isEmpty);
+      expect(controller.tasks, isEmpty);
+      expect(controller.isGuestActionBlocked(guest), isFalse);
+    },
+  );
+
+  test('snapshot stops staged reads after leaving the guest page', () async {
+    final server = _SnapshotServer('qemu', '9.2.0', _Operation.delete)
+      ..holdPermission = Completer<void>();
+    final controller = await _open(server);
+    final guest = controller.inventory!.guests.single;
+    final start = server.requests.length;
+    var isOpen = true;
+
+    final result = controller.runGuestSnapshotCreate(
+      guest,
+      const GuestSnapshotCreateRequest(name: 'before_change'),
+      profileId: _profile.id,
+      generation: controller.connectionGeneration,
+      isOpen: () => isOpen,
+    );
+    await server.permissionRead.future.timeout(const Duration(seconds: 4));
+    isOpen = false;
+    server.holdPermission!.complete();
+    await expectLater(result, throwsA(isA<PveFailure>()));
+    expect(server.requests.skip(start), [_inventory, _permissions]);
+    expect(controller.tasks, isEmpty);
+    expect(controller.isGuestActionBlocked(guest), isFalse);
+  });
+
+  test(
     'snapshot list denial distinguishes VM.Audit from VM.Snapshot',
     () async {
       final server = _SnapshotServer('lxc', '9.2.0', _Operation.delete)

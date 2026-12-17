@@ -178,6 +178,7 @@ class _Controller extends AppController {
     GuestSnapshotCreateRequest request, {
     required String profileId,
     required int generation,
+    bool Function()? isOpen,
   }) async {
     snapshotMutations++;
     createdSnapshot = request.normalized().name;
@@ -557,6 +558,33 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Confirmation expired'), findsOneWidget);
       expect(submit, findsNothing);
+      expect(controller.snapshotMutations, 0);
+    },
+  );
+
+  testWidgets(
+    'approved snapshot does not start after the guest route is covered',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      await _openDialog(tester, 'snapshot');
+      final input = find.byKey(const Key('guest-snapshot-name'));
+      final submit = find.byKey(const Key('guest-snapshot-create-submit'));
+      await tester.ensureVisible(input);
+      await tester.enterText(input, 'new_snapshot');
+      await tester.pumpAndSettle();
+      final approve = tester.widget<FilledButton>(submit).onPressed!;
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+
+      approve();
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: Text('Different active page')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Different active page'), findsOneWidget);
       expect(controller.snapshotMutations, 0);
     },
   );

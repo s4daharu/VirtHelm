@@ -845,10 +845,10 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   Future<void> _openSnapshotCreate(Guest source) async {
-    if (!_currentSession ||
-        submitting ||
-        source.isTemplate ||
-        ModalRoute.of(context)?.isCurrent != true) {
+    if (!mounted) return;
+    final pageRoute = ModalRoute.of(context);
+    bool isOpen() => mounted && _currentSession && pageRoute?.isCurrent == true;
+    if (!isOpen() || submitting || source.isTemplate) {
       return;
     }
     if (!source.isRunning && !source.isStopped) {
@@ -888,7 +888,7 @@ class _GuestPageState extends State<GuestPage> {
         connection: _operationConnectionContext(),
       ),
     );
-    if (!mounted || snapshotName == null || blockedReason() != null) return;
+    if (!isOpen() || snapshotName == null || blockedReason() != null) return;
 
     setState(() => submitting = true);
     try {
@@ -897,11 +897,13 @@ class _GuestPageState extends State<GuestPage> {
         GuestSnapshotCreateRequest(name: snapshotName),
         profileId: widget.profileId,
         generation: widget.generation,
+        isOpen: isOpen,
       );
       if (!mounted || !_currentSession) return;
       setState(() {
         _snapshots.clear();
       });
+      if (!isOpen()) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -910,7 +912,7 @@ class _GuestPageState extends State<GuestPage> {
         ),
       );
     } catch (error) {
-      if (!mounted || !_currentSession) return;
+      if (!mounted || !isOpen()) return;
       final message = error is PveFailure
           ? error.message
           : 'Could not submit snapshot.';

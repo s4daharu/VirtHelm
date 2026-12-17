@@ -5544,6 +5544,7 @@ class AppController extends ChangeNotifier {
     GuestSnapshotCreateRequest request, {
     required String profileId,
     required int generation,
+    bool Function()? isOpen,
   }) async {
     final gateway = _gateway;
     final GuestSnapshotCreateGateway? snapshotGateway =
@@ -5630,12 +5631,18 @@ class AppController extends ChangeNotifier {
         deviceNetworkState != DeviceNetworkState.unavailable &&
         identical(inventorySnapshot, inventory) &&
         !refreshing &&
-        isInventoryWriteSafe;
+        isInventoryWriteSafe &&
+        (isOpen?.call() ?? true);
 
     _pendingGuestOperations.addAll(keys);
     _notify();
     var postAttempted = false;
     try {
+      // Reserving the guest notifies synchronous listeners. Recheck scope
+      // before starting I/O, not just when the read returns.
+      if (!stillCurrent()) {
+        throw const PveFailure('Review changed; snapshot canceled.');
+      }
       final live = await gateway.inventory();
       if (!stillCurrent()) {
         throw const PveFailure('Connection changed; snapshot canceled.');
