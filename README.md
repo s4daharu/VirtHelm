@@ -1,5 +1,11 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.292 [cancels snapshot creation when its review is no longer current](docs/361-fix-snapshot-create-review-scope.md)
+and lets you [clear individual active Tasks filters](docs/363-implementation-task-filter-removal.md) without
+resetting the rest. It also [keeps Backup Server browsing within the visible datastore](docs/362-fix-pbs-content-datastore-scope.md).
+The existing live console, terminal, bulk execution, and device acceptance
+gates are unchanged.
+
 VirtHelm 0.1.291 adds [reported disk media](docs/357-implementation-node-disk-media.md) without querying SMART,
 [read-only PBS prune job summaries](docs/358-implementation-pbs-prune-job-summaries.md), and
 [full-template-clone readiness before typed approval](docs/359-implementation-template-clone-readiness.md).

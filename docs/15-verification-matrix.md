@@ -281,3 +281,15 @@ running jobs. Live PBS 4.2 ACL and scheduling acceptance remain open.
 validate synthetic text and an offline recovery fixture respectively.
 Neither enables real terminal traffic, batch submission, or production
 restart recovery.
+
+[Snapshot-create review scope](361-fix-snapshot-create-review-scope.md) rejects a stale approving
+route before the first final verification read. Synthetic navigation and
+scope fixtures do not replace live Proxmox and physical Android checks.
+
+[Clear individual Tasks filters](363-implementation-task-filter-removal.md) checks immediate local removal
+without resetting other filters or issuing a read; physical TalkBack
+acceptance remains open.
+
+[PBS visible datastore browsing](362-fix-pbs-content-datastore-scope.md) scopes namespace, group and
+snapshot reads to the current visible datastore without adding an API
+route. Live PBS 4.2 ACL and physical Android acceptance remain open.
