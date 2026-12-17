@@ -204,6 +204,10 @@ void main() {
     (tester) async {
       await open(tester);
       expect(find.text('Test lab'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(field).enableIMEPersonalizedLearning,
+        isFalse,
+      );
       for (final value in ['  wEb  ', '202']) {
         await query(tester, value);
         expect(tester.getTopLeft(web).dy, lessThan(tester.getTopLeft(vm).dy));

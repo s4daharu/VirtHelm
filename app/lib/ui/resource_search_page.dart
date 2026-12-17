@@ -176,6 +176,7 @@ class _SearchResultsState extends State<_SearchResults> {
         autofocus: true,
         autocorrect: false,
         enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
         textInputAction: TextInputAction.search,
         onChanged: _filter,
         decoration: InputDecoration(
