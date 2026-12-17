@@ -2119,6 +2119,50 @@ class AppController extends ChangeNotifier {
     return nodes.length == 1 && nodes.single.status == 'online' ? scope : null;
   }
 
+  GuestFirewallScope? _guestFirewallRulesScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+  }) {
+    if (_gateway is! GuestFirewallRulesGateway) return null;
+    final scope = guestFirewallScope(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+    );
+    if (scope == null || !isGuestFirewallRulesTarget(scope.guest)) return null;
+    final node = scope.guest.node;
+    final matches = scope.observation.nodes
+        .where((item) => item.name.trim() == node)
+        .take(2);
+    return matches.length == 1 &&
+            matches.single.name == node &&
+            matches.single.status == 'online'
+        ? scope
+        : null;
+  }
+
+  bool canInspectGuestFirewallRules(GuestFirewallScope scope) =>
+      _guestFirewallRulesScope(
+        profileId: scope.session.profileId,
+        generation: scope.session.generation,
+        guest: scope.guest,
+      ) ==
+      scope;
+
+  Future<FirewallRules?> inspectGuestFirewallRules(
+    GuestFirewallScope scope,
+  ) async {
+    final gateway = _gateway;
+    if (gateway is! GuestFirewallRulesGateway) return null;
+    final result = await _readGuestRuntime(
+      scope,
+      _guestFirewallRulesScope,
+      (gateway as GuestFirewallRulesGateway).guestFirewallRules,
+    );
+    return result?.report;
+  }
+
   GuestConfigObservation? _guestConfigObservation({
     required String profileId,
     required int generation,

@@ -13,6 +13,9 @@ bool isGuestFirewallTarget(Guest guest) =>
     guest.vmid <= 999999999 &&
     _nodeName.hasMatch(guest.node);
 
+bool isGuestFirewallRulesTarget(Guest guest) =>
+    isGuestFirewallTarget(guest) && Node.isExactTargetName(guest.node);
+
 enum GuestFirewallOption {
   enabled('Guest firewall', 'enable'),
   input('Input policy', 'policy_in', isPolicy: true),

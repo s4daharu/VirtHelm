@@ -122,6 +122,10 @@ abstract class GuestNetworkGateway {
   Future<GuestNetworkInventory> guestNetworkAddresses(Guest guest);
 }
 
+abstract class GuestFirewallRulesGateway {
+  Future<FirewallRules> guestFirewallRules(Guest guest);
+}
+
 abstract class GuestFirewallGateway {
   Future<GuestFirewall> guestFirewall(Guest guest);
 }
@@ -265,6 +269,7 @@ class DioPveGateway
         GuestNetworkGateway,
         GuestNotesGateway,
         GuestFirewallGateway,
+        GuestFirewallRulesGateway,
         GuestBackupGateway,
         GuestSnapshotCreateGateway,
         GuestSnapshotMutationGateway,
@@ -1560,6 +1565,14 @@ class DioPveGateway
       throw const PveFailure('Unexpected guest firewall response.');
     }
     return GuestFirewall.fromOptions(raw);
+  }
+
+  @override
+  Future<FirewallRules> guestFirewallRules(Guest guest) async {
+    if (!isGuestFirewallRulesTarget(guest)) {
+      throw const PveFailure('Invalid guest for firewall rules.');
+    }
+    return _readFirewallRules('${_guestPath(guest)}/firewall/rules');
   }
 
   @override

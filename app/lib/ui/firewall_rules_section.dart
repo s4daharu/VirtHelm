@@ -2,48 +2,34 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/node_firewall.dart';
 import '../core/firewall_rules.dart';
 import 'components.dart';
 
 enum FirewallRulesTarget {
-  node('node', 'Node', 'on this node'),
-  datacenter('datacenter', 'Datacenter', 'at /');
+  node('node', 'Node', 'Sys.Audit on this node'),
+  datacenter('datacenter', 'Datacenter', 'Sys.Audit at /'),
+  guest('guest', 'Guest', 'VM.Audit on this guest');
 
-  const FirewallRulesTarget(this.label, this.title, this.aclLocation);
+  const FirewallRulesTarget(this.label, this.title, this.acl);
   final String label;
   final String title;
-  final String aclLocation;
-
-  bool canRead(AppController controller, NodeObservationScope scope) =>
-      switch (this) {
-        node => controller.canInspectNodeFirewallRules(scope),
-        datacenter => controller.canInspectDatacenterFirewallRules(scope),
-      };
-
-  Future<FirewallRules?> read(
-    AppController controller,
-    NodeObservationScope scope,
-  ) => switch (this) {
-    node => controller.inspectNodeFirewallRules(scope),
-    datacenter => controller.inspectDatacenterFirewallRules(scope),
-  };
+  final String acl;
 }
 
 /// Each target has independent state in the enclosing observation.
 class FirewallRulesSection extends StatefulWidget {
   const FirewallRulesSection({
     super.key,
-    required this.controller,
-    required this.scope,
     required this.target,
+    required this.isCurrent,
+    required this.read,
   });
 
-  final AppController controller;
-  final NodeObservationScope scope;
   final FirewallRulesTarget target;
+  final bool Function() isCurrent;
+  final Future<FirewallRules?> Function() read;
 
   @override
   State<FirewallRulesSection> createState() => _FirewallRulesSectionState();
@@ -61,10 +47,10 @@ class _FirewallRulesSectionState extends State<FirewallRulesSection>
   String? _error;
 
   Future<void> _read() async {
-    final controller = widget.controller;
-    final scope = widget.scope;
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     final target = widget.target;
-    if (_reading || !target.canRead(controller, scope)) return;
+    final isCurrent = widget.isCurrent;
+    if (_reading || !isCurrent()) return;
     setState(() {
       _reading = true;
       _result = null;
@@ -73,26 +59,26 @@ class _FirewallRulesSectionState extends State<FirewallRulesSection>
     FirewallRules? result;
     String? message;
     try {
-      result = await target.read(controller, scope);
+      result = await widget.read();
       if (result == null) message = 'No current rule result.';
     } on PveFailure catch (error) {
       message = error.status == 403
-          ? 'Rule permission denied. Proxmox checks Sys.Audit ${target.aclLocation}.'
+          ? 'Rule permission denied. Proxmox checks ${target.acl}.'
           : 'Could not read ${target.label} firewall rules.';
     } catch (_) {
       message = 'Could not read ${target.label} firewall rules.';
     }
     if (!mounted ||
-        !identical(widget.controller, controller) ||
-        widget.scope != scope ||
         widget.target != target ||
-        !target.canRead(controller, scope)) {
+        !isCurrent() ||
+        !widget.isCurrent()) {
       return;
     }
+    final visible = ModalRoute.of(context)?.isCurrent == true;
     setState(() {
       _reading = false;
-      _result = result;
-      _error = message;
+      _result = visible ? result : null;
+      _error = visible ? message : null;
     });
   }
 
@@ -123,7 +109,7 @@ class _FirewallRulesSectionState extends State<FirewallRulesSection>
   Widget build(BuildContext context) {
     super.build(context);
     final target = widget.target;
-    if (!target.canRead(widget.controller, widget.scope)) {
+    if (!widget.isCurrent()) {
       return const SizedBox.shrink();
     }
     final result = _result;

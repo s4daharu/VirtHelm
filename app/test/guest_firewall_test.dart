@@ -100,4 +100,119 @@ void main() {
       throwsA(isA<PveFailure>()),
     );
   });
+  test(
+    'Guest firewall rule wire reads keep QEMU and LXC paths exact',
+    () async {
+      final requests = <RequestOptions>[];
+      final http = Dio();
+      Object? body = [
+        {
+          'pos': 0,
+          'type': 'in',
+          'action': 'ACCEPT',
+          'enable': 1,
+          'source': 'private-address',
+          'dport': 'private-port',
+          'comment': 'private-note',
+        },
+        {
+          'pos': 1,
+          'type': 'group',
+          'action': 'private-group',
+          'digest': 'private-digest',
+        },
+      ];
+      var status = 200;
+      http.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requests.add(request);
+            final response = Response<dynamic>(
+              requestOptions: request,
+              statusCode: status,
+              data: {'data': body},
+            );
+            if (status == 200) {
+              handler.resolve(response);
+            } else {
+              handler.reject(
+                DioException.badResponse(
+                  statusCode: status,
+                  requestOptions: request,
+                  response: response,
+                ),
+              );
+            }
+          },
+        ),
+      );
+      final gateway = DioPveGateway(
+        const ConnectionProfile(
+          id: 'fixture',
+          name: 'Fixture',
+          endpoint: 'https://pve.invalid:8006',
+        ),
+        const ApiCredentials(
+          tokenId: 'reader@pve!fixture',
+          secret: 'synthetic',
+        ),
+        http: http,
+      );
+      addTearDown(gateway.close);
+      Guest guest(
+        String kind, {
+        bool template = false,
+        String node = 'pve-lab',
+        int id = 101,
+      }) => Guest(
+        kind: kind,
+        node: node,
+        vmid: id,
+        name: 'Fixture',
+        status: 'stopped',
+        isTemplate: template,
+      );
+      for (final kind in ['qemu', 'lxc']) {
+        final report = await gateway.guestFirewallRules(guest(kind));
+        expect(report.rows.map((row) => row.position), [0, 1]);
+        expect(report.rows.toString(), isNot(contains('private')));
+        expect(
+          requests.last.uri.path,
+          '/api2/json/nodes/pve-lab/$kind/101/firewall/rules',
+        );
+      }
+      for (final invalid in [
+        guest('qemu', template: true),
+        guest('lxc', node: '../wrong'),
+        guest('lxc', node: 'LOCALHOST'),
+        guest('qemu', node: 'Unknown'),
+        guest('qemu', id: 99),
+        guest('docker'),
+      ]) {
+        await expectLater(
+          gateway.guestFirewallRules(invalid),
+          throwsA(isA<PveFailure>()),
+        );
+      }
+      expect(requests, hasLength(2));
+      body = {'unexpected': []};
+      await expectLater(
+        gateway.guestFirewallRules(guest('qemu')),
+        throwsA(isA<PveFailure>()),
+      );
+      for (final code in [403, 503]) {
+        status = code;
+        await expectLater(
+          gateway.guestFirewallRules(guest('lxc')),
+          throwsA(isA<PveFailure>().having((f) => f.status, 'status', code)),
+        );
+      }
+      expect(requests, hasLength(5));
+      for (final request in requests) {
+        expect(request.method, 'GET');
+        expect(request.uri.queryParameters, isEmpty);
+        expect(request.data, isNull);
+      }
+    },
+  );
 }

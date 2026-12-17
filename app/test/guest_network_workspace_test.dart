@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
+import 'package:virthelm/core/firewall_rules.dart';
 import 'package:virthelm/core/guest_filesystems.dart';
 import 'package:virthelm/core/guest_network.dart';
 import 'package:virthelm/core/guest_firewall.dart';
@@ -13,6 +14,8 @@ import 'package:virthelm/core/guest_os.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/ui/firewall_rules_section.dart';
+import 'package:virthelm/ui/guest_firewall_page.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/theme.dart';
 
@@ -50,17 +53,19 @@ class _Gateway
         GuestFilesystemGateway,
         GuestOsGateway,
         GuestNotesGateway,
-        GuestFirewallGateway {
+        GuestFirewallGateway,
+        GuestFirewallRulesGateway {
   _Gateway(this.release);
   final String release;
   List<Guest> guests = const [_vm];
+  List<Node> nodes = const [Node(name: 'pve-lab', status: 'online')];
   final reads = <Guest>[];
   final pending = <Completer<GuestNetworkInventory>>[];
   @override
   Future<String> version() async => release;
   @override
   Future<Inventory> inventory() async => Inventory(
-    nodes: const [Node(name: 'pve-lab', status: 'online')],
+    nodes: List.unmodifiable(nodes),
     guests: List.unmodifiable(guests),
     fetchedAt: DateTime.now(),
   );
@@ -119,6 +124,17 @@ class _Gateway
     return response.future;
   }
 
+  final guestRuleReads = <Guest>[];
+  final pendingGuestRules = <Completer<FirewallRules>>[];
+
+  @override
+  Future<FirewallRules> guestFirewallRules(Guest guest) {
+    guestRuleReads.add(guest);
+    final pending = Completer<FirewallRules>();
+    pendingGuestRules.add(pending);
+    return pending.future;
+  }
+
   @override
   void close() {}
   @override
@@ -146,6 +162,7 @@ GuestNetworkInventory _network(String ip, {bool lxc = false}) {
 Future<(AppController, _Gateway)> _fixture({
   String release = '9.2.26',
   Guest guest = _vm,
+  List<Node>? nodes,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final repo = ProfileRepository(
@@ -161,6 +178,7 @@ Future<(AppController, _Gateway)> _fixture({
     const ApiCredentials(tokenId: 'fixture@pve!app', secret: 'synthetic'),
   );
   final gateway = _Gateway(release)..guests = [guest];
+  if (nodes != null) gateway.nodes = nodes;
   final controller = AppController(
     repository: repo,
     gatewayFactory: (_, _) => gateway,
@@ -179,6 +197,13 @@ GuestNetworkScope? _scope(AppController controller, {Guest guest = _vm}) =>
 
 GuestNotesScope? _notesScope(AppController controller, Guest guest) =>
     controller.guestNotesScope(
+      profileId: controller.active!.id,
+      generation: controller.connectionGeneration,
+      guest: guest,
+    );
+
+GuestFirewallScope? _firewallScope(AppController controller, Guest guest) =>
+    controller.guestFirewallScope(
       profileId: controller.active!.id,
       generation: controller.connectionGeneration,
       guest: guest,
@@ -398,6 +423,69 @@ void main() {
       expect(current(), isNull);
       expect(await controller.inspectGuestFirewall(scope), isNull);
       expect(gateway.firewallReads, [_vm]);
+    },
+  );
+
+  test(
+    'Guest firewall rules reject nonliteral or ambiguous current node observations',
+    () async {
+      for (final name in ['localhost', 'Unknown', 'pve-lab']) {
+        final guest = Guest(
+          node: name,
+          vmid: 101,
+          kind: 'lxc',
+          name: 'Fixture',
+          status: 'stopped',
+        );
+        final (controller, gateway) = await _fixture(
+          guest: guest,
+          nodes: [
+            Node(name: name, status: 'online'),
+            if (name == 'pve-lab')
+              const Node(name: ' pve-lab ', status: 'online'),
+          ],
+        );
+        final optionsScope = _firewallScope(controller, guest)!;
+        expect(controller.canInspectGuestFirewallRules(optionsScope), isFalse);
+        expect(
+          await controller.inspectGuestFirewallRules(optionsScope),
+          isNull,
+        );
+        expect(gateway.guestRuleReads, isEmpty);
+      }
+    },
+  );
+
+  test(
+    'Guest firewall rules ignore late auth loss after guest migration',
+    () async {
+      final (controller, gateway) = await _fixture(release: '8.4.22');
+      final oldScope = _firewallScope(controller, _vm)!;
+      final pending = controller.inspectGuestFirewallRules(oldScope);
+      const moved = Guest(
+        node: 'other-node',
+        vmid: 101,
+        kind: 'qemu',
+        name: 'Fixture VM',
+        status: 'running',
+      );
+      gateway.guests = const [moved];
+      gateway.nodes = [
+        ...gateway.nodes,
+        const Node(name: 'other-node', status: 'online'),
+      ];
+      await controller.refresh();
+      gateway.pendingGuestRules.single.completeError(
+        const PveFailure('late rejection', status: 401),
+      );
+      expect(await pending, isNull);
+      expect(await controller.inspectGuestFirewallRules(oldScope), isNull);
+      expect(controller.message, isNull);
+      final newScope = _firewallScope(controller, moved)!;
+      final current = controller.inspectGuestFirewallRules(newScope);
+      gateway.pendingGuestRules.last.complete(FirewallRules.fromRows([]));
+      expect((await current)?.rows, isEmpty);
+      expect(gateway.guestRuleReads, [_vm, moved]);
     },
   );
 
@@ -650,6 +738,7 @@ void main() {
       await tester.tap(entry.hitTestable());
       await tester.pump();
       expect(gateway.firewallReads, [_container]);
+      expect(gateway.guestRuleReads, isEmpty);
       gateway.pendingFirewall.single.completeError(
         const PveFailure('raw error', status: 403),
       );
@@ -683,6 +772,134 @@ void main() {
       expect(find.text('Enabled'), findsNothing);
       expect(find.text('Disabled'), findsNothing);
       expect(gateway.firewallReads, [_container, _container, _container]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('A dismissed firewall rule button cannot initiate a stale read', (
+    tester,
+  ) async {
+    final navigator = GlobalKey<NavigatorState>();
+    var reads = 0;
+    await tester.pumpWidget(
+      MaterialApp(navigatorKey: navigator, home: const Scaffold()),
+    );
+    unawaited(
+      navigator.currentState!.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            body: FirewallRulesSection(
+              target: FirewallRulesTarget.guest,
+              isCurrent: () => true,
+              read: () async {
+                reads++;
+                return FirewallRules.fromRows([]);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final button = find.byKey(const Key('load-guest-firewall-rules'));
+    final tap = tester.widget<TextButton>(button).onPressed!;
+    navigator.currentState!.pop();
+    tap();
+    await tester.pumpAndSettle();
+    expect(reads, 0);
+    tap();
+    await tester.pumpAndSettle();
+    expect(reads, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Guest firewall rule summaries load only on demand and redact on foreground loss',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final (controller, gateway) = (await tester.runAsync(
+        () => _fixture(guest: _container),
+      ))!;
+      final scope = _firewallScope(controller, _container)!;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: GuestFirewallPage(controller: controller, scope: scope),
+        ),
+      );
+      await tester.pump();
+      expect(gateway.firewallReads, [_container]);
+      expect(gateway.guestRuleReads, isEmpty);
+      gateway.pendingFirewall.single.complete(
+        GuestFirewall.fromOptions({'enable': true}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Enabled'), findsOneWidget);
+      final button = find.byKey(const Key('load-guest-firewall-rules'));
+      final scroll = find.byType(Scrollable);
+      await tester.scrollUntilVisible(
+        button.hitTestable(),
+        140,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(button.hitTestable());
+      await tester.pump();
+      gateway.pendingGuestRules.single.complete(
+        FirewallRules.fromRows([
+          {
+            'pos': 0,
+            'type': 'in',
+            'action': 'DROP',
+            'enable': 1,
+            'comment': 'fixture private comment',
+          },
+        ]),
+      );
+      await tester.pumpAndSettle();
+      final row = find.textContaining('Inbound · Drop');
+      await tester.scrollUntilVisible(
+        row.hitTestable(),
+        130,
+        scrollable: scroll,
+      );
+      expect(row.hitTestable(), findsOneWidget);
+      expect(find.textContaining('fixture private'), findsNothing);
+      await tester.scrollUntilVisible(
+        button.hitTestable(),
+        -130,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(button.hitTestable());
+      await tester.pump();
+      gateway.pendingGuestRules.last.completeError(
+        const PveFailure('fixture raw rule denial', status: 403),
+      );
+      await tester.pumpAndSettle();
+      expect(row, findsNothing);
+      expect(find.textContaining('VM.Audit on this guest'), findsOneWidget);
+      expect(find.textContaining('fixture raw'), findsNothing);
+      expect(gateway.firewallReads, [_container]);
+      await tester.tap(button.hitTestable());
+      await tester.pump();
+      controller.setForeground(false);
+      gateway.pendingGuestRules.last.complete(
+        FirewallRules.fromRows([
+          {'pos': 0, 'type': 'out', 'action': 'ACCEPT', 'enable': 1},
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(button, findsNothing);
+      expect(find.textContaining('Outbound · Accept'), findsNothing);
+      expect(gateway.guestRuleReads, [_container, _container, _container]);
       expect(tester.takeException(), isNull);
     },
   );

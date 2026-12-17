@@ -147,6 +147,8 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
   @override
   Widget build(BuildContext context) {
     final current = _current;
+    final controller = widget.controller;
+    final scope = widget.scope;
     final result = current ? _result : null;
     return Scaffold(
       appBar: AppBar(
@@ -196,14 +198,26 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
                     ],
                   ),
                 ),
-              for (final target in FirewallRulesTarget.values)
-                if (target.canRead(widget.controller, widget.scope))
-                  FirewallRulesSection(
-                    key: ValueKey((widget.controller, widget.scope, target)),
-                    controller: widget.controller,
-                    scope: widget.scope,
-                    target: target,
-                  ),
+              if (controller.canInspectNodeFirewallRules(scope))
+                FirewallRulesSection(
+                  key: ValueKey((controller, scope, FirewallRulesTarget.node)),
+                  target: FirewallRulesTarget.node,
+                  isCurrent: () =>
+                      controller.canInspectNodeFirewallRules(scope),
+                  read: () => controller.inspectNodeFirewallRules(scope),
+                ),
+              if (controller.canInspectDatacenterFirewallRules(scope))
+                FirewallRulesSection(
+                  key: ValueKey((
+                    controller,
+                    scope,
+                    FirewallRulesTarget.datacenter,
+                  )),
+                  target: FirewallRulesTarget.datacenter,
+                  isCurrent: () =>
+                      controller.canInspectDatacenterFirewallRules(scope),
+                  read: () => controller.inspectDatacenterFirewallRules(scope),
+                ),
               if (widget.controller.canInspectDatacenterFirewall(
                 widget.scope,
               )) ...[

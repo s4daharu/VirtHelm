@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/guest_firewall.dart';
 import 'components.dart';
+import 'firewall_rules_section.dart';
 
 class GuestFirewallPage extends StatefulWidget {
   const GuestFirewallPage({
@@ -90,6 +91,8 @@ class _GuestFirewallPageState extends State<GuestFirewallPage> {
   @override
   Widget build(BuildContext context) {
     final current = _current;
+    final controller = widget.controller;
+    final scope = widget.scope;
     final result = current ? _result : null;
     return Scaffold(
       appBar: AppBar(
@@ -148,6 +151,14 @@ class _GuestFirewallPageState extends State<GuestFirewallPage> {
                         ),
                     ],
                   ),
+                ),
+              if (controller.canInspectGuestFirewallRules(scope))
+                FirewallRulesSection(
+                  key: ValueKey((controller, scope, FirewallRulesTarget.guest)),
+                  target: FirewallRulesTarget.guest,
+                  isCurrent: () =>
+                      controller.canInspectGuestFirewallRules(scope),
+                  read: () => controller.inspectGuestFirewallRules(scope),
                 ),
             ],
           ],
