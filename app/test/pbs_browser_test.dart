@@ -923,11 +923,66 @@ void main() {
         9007199254740991,
       ]);
       expect(snapshots.malformed, 2);
+      expect(snapshots.disputedEpochMicros, {
+        const Duration(seconds: 102).inMicroseconds,
+      });
       expect(adapter.requests.map((request) => request.method), [
         'GET',
         'GET',
         'GET',
       ]);
+    },
+  );
+
+  test(
+    'PBS marks a duplicate timestamp even when the second row is in the omitted tail',
+    () async {
+      Map<String, Object?> row(int time, {String namespace = 'tenant/books'}) =>
+          {
+            'ns': namespace,
+            'backup-type': 'ct',
+            'backup-id': '101',
+            'backup-time': time,
+            'protected': false,
+          };
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/snapshots' => _response([
+            for (var time = 1; time <= pbsMaxVisibleRows; time++) row(time),
+            row(2),
+            row(3, namespace: 'tenant/sibling'),
+          ]),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await browser.open();
+      final snapshots = await browser.snapshots('vault', 'tenant/books', (
+        type: 'ct',
+        id: '101',
+        count: null,
+      ));
+      expect(snapshots.truncated, isTrue);
+      expect(snapshots.disputedEpochMicros, {
+        const Duration(seconds: 2).inMicroseconds,
+      });
+      expect(
+        snapshots.items
+            .singleWhere((row) => row.time.second == 2 && row.time.minute == 0)
+            .protected,
+        isNull,
+      );
+      expect(
+        snapshots.items
+            .singleWhere((row) => row.time.second == 3 && row.time.minute == 0)
+            .protected,
+        isFalse,
+      );
     },
   );
 

@@ -1,5 +1,7 @@
 import 'package:virthelm/core/models.dart';
 
+part 'restore_qemu_post_dispatch.dart';
+
 typedef RestoreFixtureReceipt = ({int id, String kind, String node, int vmid});
 
 enum RestoreFixtureTask { running, succeeded, failed, unknown }
@@ -62,13 +64,15 @@ final class RestoreRehearsal {
   Duration? _trackingStarted;
   Duration _lastElapsed = Duration.zero;
   RestoreFixtureReceipt? _receipt;
+  QemuRestorePostDispatch? _qemuEvidence;
+  bool _confirmedWithSeparateReview = false;
   bool _expired = false;
   int _intentCount = 0;
   RestoreRehearsalState _state = RestoreRehearsalState.reviewing;
 
   RestoreRehearsalState get state {
     _scopeCurrent();
-    return _state;
+    return _qemuEvidence?._rehearsalState ?? _state;
   }
 
   int get intentCount => _intentCount;
@@ -87,6 +91,7 @@ final class RestoreRehearsal {
         _identity(_review) != _identity(refreshed)) {
       return false;
     }
+    _confirmedWithSeparateReview = !identical(refreshed, _review);
     _state = RestoreRehearsalState.confirmed;
     return true;
   }
@@ -111,8 +116,37 @@ final class RestoreRehearsal {
     return true;
   }
 
+  /// Model one inert QEMU intent, then use only exact wire-shaped fixture
+  /// observations. There is no corresponding code path in the application.
+  QemuRestorePostDispatch? submitQemuEvidence({
+    required int observation,
+    required int preSubmitServerSecond,
+    required String fixtureUser,
+    required String fixtureToken,
+  }) {
+    if (_review.sourceArchive.kind != 'qemu' ||
+        !_confirmedWithSeparateReview ||
+        observation < 0 ||
+        observation >= _maxQemuObservation ||
+        !_plausibleQemuSecond(preSubmitServerSecond) ||
+        !_qemuFixtureUser.hasMatch(fixtureUser) ||
+        !_qemuFixtureToken.hasMatch(fixtureToken) ||
+        !submit(observation: observation)) {
+      return null;
+    }
+    return _qemuEvidence = QemuRestorePostDispatch._(
+      this,
+      preSubmitServerSecond,
+      fixtureUser,
+      fixtureToken,
+      observation,
+    );
+  }
+
   void acceptReceipt(RestoreFixtureReceipt? receipt) {
-    if (!_scopeCurrent() || _state != RestoreRehearsalState.awaitingReceipt) {
+    if (_qemuEvidence != null ||
+        !_scopeCurrent() ||
+        _state != RestoreRehearsalState.awaitingReceipt) {
       return;
     }
     if (receipt == null ||
@@ -132,7 +166,8 @@ final class RestoreRehearsal {
     RestoreFixtureTask result, {
     required int observation,
   }) {
-    if (!_scopeCurrent() ||
+    if (_qemuEvidence != null ||
+        !_scopeCurrent() ||
         _state != RestoreRehearsalState.tracking ||
         !_advance(observation)) {
       return;
@@ -152,7 +187,8 @@ final class RestoreRehearsal {
     required bool complete,
     required int observation,
   }) {
-    if (!_scopeCurrent() ||
+    if (_qemuEvidence != null ||
+        !_scopeCurrent() ||
         _state != RestoreRehearsalState.taskSucceeded ||
         !_advance(observation) ||
         !complete) {
@@ -171,6 +207,7 @@ final class RestoreRehearsal {
 
   void expire() {
     _expired = true;
+    _qemuEvidence?._retire();
     _state = switch (_state) {
       RestoreRehearsalState.reviewing ||
       RestoreRehearsalState.confirmed => RestoreRehearsalState.expired,

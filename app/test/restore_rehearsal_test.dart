@@ -85,7 +85,10 @@ RestoreRehearsal _sharedReady(
 RestoreRehearsal _ready({String kind = 'qemu', Duration Function()? elapsed}) {
   final plan = _plan(kind: kind);
   final run = _rehearse(plan, elapsed: elapsed);
-  expect(run.confirm('901', refreshed: plan, observation: 5), isTrue);
+  expect(
+    run.confirm('901', refreshed: _plan(kind: kind), observation: 5),
+    isTrue,
+  );
   return run;
 }
 
@@ -110,7 +113,494 @@ Guest _guest({
   isTemplate: template,
 );
 
+const _serverSecond = 0x6955b900;
+const _fixtureUser = 'fictional@pve';
+const _fixtureToken = 'restore-fixture';
+const _fixtureUpid =
+    'UPID:lab:00000014:100000000:6955B900:qmrestore:901:fictional@pve!restore-fixture:';
+const _online = [Node(name: 'lab', status: 'online')];
+
+QemuRestoreFixtureGuest _observedGuest({
+  String node = 'lab',
+  String kind = 'qemu',
+  String status = 'stopped',
+  bool? template = false,
+}) => (
+  node: node,
+  vmid: 901,
+  kind: kind,
+  status: status,
+  reportedTemplate: template,
+);
+
+typedef _FixtureField = ({String name, Object? value});
+
+final class _UnexpectedStatusObject {
+  @override
+  bool operator ==(Object other) => true;
+
+  @override
+  int get hashCode => 0;
+}
+
+List<_FixtureField> _data(Object? value) => [(name: 'data', value: value)];
+
+List<_FixtureField> _status({
+  String status = 'stopped',
+  Object? exitStatus = 'OK',
+  Map<String, Object?> overrides = const {},
+}) {
+  final fields = {
+    'upid': _fixtureUpid,
+    'node': 'lab',
+    'type': 'qmrestore',
+    'id': '901',
+    'user': _fixtureUser,
+    'tokenid': _fixtureToken,
+    'pid': 0x14,
+    'pstart': 0x100000000,
+    'starttime': _serverSecond,
+    'status': status,
+    'exitstatus': ?exitStatus,
+    ...overrides,
+  };
+  return [
+    for (final entry in fields.entries) (name: entry.key, value: entry.value),
+  ];
+}
+
+QemuRestorePostDispatch _exact(
+  RestoreRehearsal run, {
+  int firstServerSecond = _serverSecond - 1,
+}) => run.submitQemuEvidence(
+  observation: 5,
+  preSubmitServerSecond: firstServerSecond,
+  fixtureUser: _fixtureUser,
+  fixtureToken: _fixtureToken,
+)!;
+
+QemuRestorePostDispatch _accepted(RestoreRehearsal run) {
+  final exact = _exact(run);
+  expect(
+    exact.observeReceipt(
+      exact.receiptRead,
+      observation: 6,
+      observedServerSecond: _serverSecond + 1,
+      fields: _data(_fixtureUpid),
+    ),
+    isTrue,
+  );
+  return exact;
+}
+
+QemuRestorePostDispatch _workerOk(RestoreRehearsal run) {
+  final exact = _accepted(run);
+  final read = exact.beginStatusRead(observation: 7)!;
+  expect(exact.observeStatus(read, observation: 8, fields: _status()), isTrue);
+  expect(exact.workerEvidence, QemuRestoreWorkerEvidence.reportedOk);
+  expect(exact.matchingTargetObserved, isFalse);
+  return exact;
+}
+
+void _exactQemuEvidenceTests() {
+  test(
+    'reviewed QEMU wire evidence stays exclusive with legacy fixture events',
+    () {
+      final run = _ready();
+      final exact = _accepted(run);
+      expect(run.state, RestoreRehearsalState.tracking);
+      run.acceptReceipt(_receipt());
+      run.observeTask(
+        _receipt(),
+        RestoreFixtureTask.succeeded,
+        observation: 20,
+      );
+      run.observeInventory([_guest()], complete: true, observation: 21);
+      expect(run.state, RestoreRehearsalState.tracking);
+      expect(run.intentCount, 1);
+      final running = exact.beginStatusRead(observation: 7)!;
+      expect(
+        exact.observeStatus(
+          running,
+          observation: 8,
+          fields: _status(status: 'running', exitStatus: null),
+        ),
+        isTrue,
+      );
+      expect(exact.workerEvidence, QemuRestoreWorkerEvidence.running);
+      expect(exact.beginTargetRead(observation: 9), isNull);
+      final ok = exact.beginStatusRead(observation: 9)!;
+      expect(
+        exact.observeStatus(ok, observation: 10, fields: _status()),
+        isTrue,
+      );
+      expect(run.state, RestoreRehearsalState.taskSucceeded);
+      expect(exact.matchingTargetObserved, isFalse);
+      expect(run.submit(observation: 10), isFalse);
+    },
+  );
+
+  test(
+    'unreviewed kind or missing modeled server time cannot start exact mode',
+    () {
+      for (final (run, second) in [
+        (_ready(kind: 'lxc'), _serverSecond),
+        (_ready(), 0),
+      ]) {
+        expect(
+          run.submitQemuEvidence(
+            observation: 5,
+            preSubmitServerSecond: second,
+            fixtureUser: _fixtureUser,
+            fixtureToken: _fixtureToken,
+          ),
+          isNull,
+        );
+        expect(run.intentCount, 0);
+      }
+    },
+  );
+
+  test(
+    'the same preflight object cannot launch exact mode under a new sequence',
+    () {
+      final plan = _plan();
+      final run = _rehearse(plan);
+      expect(run.confirm('901', refreshed: plan, observation: 5), isTrue);
+      expect(
+        run.submitQemuEvidence(
+          observation: 5,
+          preSubmitServerSecond: _serverSecond,
+          fixtureUser: _fixtureUser,
+          fixtureToken: _fixtureToken,
+        ),
+        isNull,
+      );
+      expect(run.intentCount, 0);
+    },
+  );
+
+  test(
+    'direct receipt rejects noncanonical scope, worker, identity and envelope',
+    () {
+      for (final fields in [
+        null,
+        _data(42),
+        _data(_fixtureUpid.replaceFirst(':lab:', ':elsewhere:')),
+        _data(_fixtureUpid.replaceFirst(':qmrestore:', ':qmcreate:')),
+        _data(_fixtureUpid.replaceFirst(':901:', ':0901:')),
+        _data(_fixtureUpid.replaceFirst(_fixtureToken, 'different')),
+        _data(_fixtureUpid.replaceFirst('00000014', '14')),
+        _data(_fixtureUpid.replaceFirst('100000000', '0000000000')),
+        _data(_fixtureUpid.replaceFirst('6955B900', '6955B9')),
+        _data(_fixtureUpid.substring(0, _fixtureUpid.length - 1)),
+        _data(_fixtureUpid.padRight(513, 'X')),
+        [..._data('another receipt'), ..._data(_fixtureUpid)],
+        [..._data(_fixtureUpid), (name: 'other', value: 'ignored?')],
+      ]) {
+        final run = _ready();
+        final exact = _exact(run);
+        expect(
+          exact.observeReceipt(
+            exact.receiptRead,
+            observation: 6,
+            observedServerSecond: _serverSecond,
+            fields: fields,
+          ),
+          isFalse,
+        );
+        expect(exact.workerEvidence, QemuRestoreWorkerEvidence.unknown);
+        expect(exact.beginStatusRead(observation: 7), isNull);
+        expect(run.intentCount, 1);
+      }
+    },
+  );
+
+  test('receipt must fit a bounded ordered modeled server-time bracket', () {
+    for (final (first, observed) in <(int, int?)>[
+      (_serverSecond + 1, _serverSecond + 2), // Old worker.
+      (_serverSecond, _serverSecond + 1), // Cannot order within same second.
+      (_serverSecond - 3, _serverSecond - 1), // Future worker.
+      (_serverSecond, _serverSecond - 1), // Clock contradiction.
+      (_serverSecond, _serverSecond + 31), // Unbounded observation.
+      (_serverSecond, null), // No server observation.
+    ]) {
+      final exact = _exact(_ready(), firstServerSecond: first);
+      expect(
+        exact.observeReceipt(
+          exact.receiptRead,
+          observation: 6,
+          observedServerSecond: observed,
+          fields: _data(_fixtureUpid),
+        ),
+        isFalse,
+      );
+      expect(exact.workerEvidence, QemuRestoreWorkerEvidence.unknown);
+    }
+  });
+
+  test('receipt and status tickets are exact owner-bound and single-use', () {
+    final first = _exact(_ready());
+    final second = _exact(_ready());
+    bool receipt(QemuRestorePostDispatch input) => first.observeReceipt(
+      input.receiptRead,
+      observation: 6,
+      observedServerSecond: _serverSecond,
+      fields: _data(_fixtureUpid),
+    );
+    expect(receipt(second), isFalse);
+    expect(first.workerEvidence, QemuRestoreWorkerEvidence.awaitingReceipt);
+    expect(receipt(first), isTrue);
+    expect(receipt(first), isFalse);
+    expect(first.workerEvidence, QemuRestoreWorkerEvidence.receiptMatched);
+    expect(
+      second.observeReceipt(
+        second.receiptRead,
+        observation: 6,
+        observedServerSecond: _serverSecond,
+        fields: _data(_fixtureUpid),
+      ),
+      isTrue,
+    );
+    expect(first.beginStatusRead(observation: 6), isNull);
+    final owned = first.beginStatusRead(observation: 7)!;
+    final foreign = second.beginStatusRead(observation: 7)!;
+    expect(first.beginStatusRead(observation: 8), isNull);
+    expect(
+      first.observeStatus(foreign, observation: 8, fields: _status()),
+      isFalse,
+    );
+    expect(
+      first.observeStatus(owned, observation: 8, fields: _status()),
+      isTrue,
+    );
+    expect(
+      first.observeStatus(owned, observation: 9, fields: _status()),
+      isFalse,
+    );
+  });
+
+  test(
+    'status must echo exact UPID, worker, target, split actor and process fields',
+    () {
+      for (final bad in <Map<String, Object?>>[
+        {'upid': _fixtureUpid.replaceFirst('00000014', '00000015')},
+        {'node': 'elsewhere'},
+        {'type': 'qmcreate'},
+        {'id': '0901'},
+        {'user': 'fictional@pve!restore-fixture'},
+        {'tokenid': null},
+        {'tokenid': 'other'},
+        {'pid': 0x15},
+        {'pstart': 0x100000001},
+        {'starttime': _serverSecond + 1},
+        {'pid': '20'},
+        {'pid': 20.0},
+        {'node': _UnexpectedStatusObject()},
+        {'status': _UnexpectedStatusObject()},
+      ]) {
+        final exact = _accepted(_ready());
+        final status = exact.beginStatusRead(observation: 7)!;
+        expect(
+          exact.observeStatus(
+            status,
+            observation: 8,
+            fields: _status(overrides: bad),
+          ),
+          isFalse,
+        );
+        expect(exact.workerEvidence, QemuRestoreWorkerEvidence.unknown);
+        expect(exact.beginTargetRead(observation: 9), isNull);
+      }
+    },
+  );
+
+  test('denied, skipped and duplicated status cannot yield worker success', () {
+    for (final fields in [
+      null,
+      <_FixtureField>[],
+      [..._status(), (name: 'status', value: 'stopped')],
+      _status(status: 'running', exitStatus: 'OK'),
+      _status(exitStatus: null),
+    ]) {
+      final exact = _accepted(_ready());
+      final status = exact.beginStatusRead(observation: 7)!;
+      expect(
+        exact.observeStatus(status, observation: 8, fields: fields),
+        isFalse,
+      );
+      expect(exact.workerEvidence, QemuRestoreWorkerEvidence.unknown);
+      expect(exact.beginStatusRead(observation: 9), isNull);
+    }
+  });
+
+  test(
+    'warnings, unverified sentinels and non-OK are distinct from exact OK',
+    () {
+      for (final (exit, wanted) in [
+        ('WARNINGS: 2', QemuRestoreWorkerEvidence.reportedWarnings),
+        ('WARNINGS: 0', QemuRestoreWorkerEvidence.unknown),
+        ('WARNINGS: 2 trailing', QemuRestoreWorkerEvidence.unknown),
+        ('warnings: 2', QemuRestoreWorkerEvidence.unknown),
+        ('unexpected status', QemuRestoreWorkerEvidence.unknown),
+        (
+          'unable to get last line from task log - PRIVATE',
+          QemuRestoreWorkerEvidence.unknown,
+        ),
+        ('ok', QemuRestoreWorkerEvidence.unknown),
+        ('OK\n', QemuRestoreWorkerEvidence.unknown),
+        (
+          'synthetic worker reported a fault',
+          QemuRestoreWorkerEvidence.reportedNonOk,
+        ),
+      ]) {
+        final exact = _accepted(_ready());
+        final status = exact.beginStatusRead(observation: 7)!;
+        exact.observeStatus(
+          status,
+          observation: 8,
+          fields: _status(exitStatus: exit),
+        );
+        expect(exact.workerEvidence, wanted);
+        expect(exact.beginTargetRead(observation: 9), isNull);
+      }
+    },
+  );
+
+  test(
+    'stale status sequence and expired owner cannot start target follow-up',
+    () {
+      for (final expire in [false, true]) {
+        final run = _ready();
+        final exact = _accepted(run);
+        final status = exact.beginStatusRead(observation: 7)!;
+        if (expire) run.expire();
+        expect(
+          exact.observeStatus(status, observation: 7, fields: _status()),
+          isFalse,
+        );
+        expect(exact.workerEvidence, QemuRestoreWorkerEvidence.unknown);
+        expect(exact.beginTargetRead(observation: 8), isNull);
+      }
+    },
+  );
+
+  test(
+    'worker reported OK does not establish target from partial or stale reads',
+    () {
+      final exact = _workerOk(_ready());
+      final foreign = _workerOk(_ready());
+      expect(exact.beginTargetRead(observation: 8), isNull);
+      final stale = exact.beginTargetRead(observation: 9)!;
+      final unrelated = foreign.beginTargetRead(observation: 9)!;
+      bool confirm(
+        QemuRestoreTargetRead read,
+        int sequence, {
+        QemuRestoreInventoryScope scope =
+            QemuRestoreInventoryScope.independentlyComplete,
+        List<Node> nodes = _online,
+        List<QemuRestoreFixtureGuest>? guests,
+      }) => exact.observeTarget(
+        read,
+        observation: sequence,
+        scope: scope,
+        nodes: nodes,
+        guests: guests ?? [_observedGuest()],
+      );
+      expect(confirm(unrelated, 10), isFalse);
+      expect(confirm(stale, 9), isFalse);
+      expect(confirm(stale, 10), isFalse);
+      final partial = exact.beginTargetRead(observation: 10)!;
+      expect(
+        confirm(partial, 11, scope: QemuRestoreInventoryScope.partial),
+        isFalse,
+      );
+      final denied = exact.beginTargetRead(observation: 12)!;
+      expect(
+        confirm(denied, 13, scope: QemuRestoreInventoryScope.denied),
+        isFalse,
+      );
+      final duplicateGuest = exact.beginTargetRead(observation: 14)!;
+      expect(
+        confirm(
+          duplicateGuest,
+          15,
+          guests: [
+            _observedGuest(),
+            _observedGuest(node: 'other'),
+          ],
+        ),
+        isFalse,
+      );
+      final duplicateNode = exact.beginTargetRead(observation: 16)!;
+      expect(
+        confirm(
+          duplicateNode,
+          17,
+          nodes: [
+            ..._online,
+            const Node(name: 'lab ', status: 'online'),
+          ],
+        ),
+        isFalse,
+      );
+      final template = exact.beginTargetRead(observation: 18)!;
+      expect(
+        confirm(template, 19, guests: [_observedGuest(template: true)]),
+        isFalse,
+      );
+      final running = exact.beginTargetRead(observation: 20)!;
+      expect(
+        confirm(running, 21, guests: [_observedGuest(status: 'running')]),
+        isFalse,
+      );
+      expect(exact.workerEvidence, QemuRestoreWorkerEvidence.reportedOk);
+      expect(exact.matchingTargetObserved, isFalse);
+      final unknownTemplate = exact.beginTargetRead(observation: 22)!;
+      expect(
+        confirm(unknownTemplate, 23, guests: [_observedGuest(template: null)]),
+        isFalse,
+      );
+      final wrongKind = exact.beginTargetRead(observation: 24)!;
+      expect(
+        confirm(wrongKind, 25, guests: [_observedGuest(kind: 'lxc')]),
+        isFalse,
+      );
+      final exactTarget = exact.beginTargetRead(observation: 26)!;
+      expect(confirm(exactTarget, 27), isTrue);
+      expect(exact.matchingTargetObserved, isTrue);
+      expect(confirm(exactTarget, 28), isFalse);
+    },
+  );
+
+  test(
+    'scope expiry preserves worker statement without accepting a pending target',
+    () {
+      var elapsed = Duration.zero;
+      final run = _ready(elapsed: () => elapsed);
+      final exact = _workerOk(run);
+      final pending = exact.beginTargetRead(observation: 9)!;
+      elapsed = _trackingWindow;
+      expect(
+        exact.observeTarget(
+          pending,
+          observation: 10,
+          scope: QemuRestoreInventoryScope.independentlyComplete,
+          nodes: _online,
+          guests: [_observedGuest()],
+        ),
+        isFalse,
+      );
+      expect(exact.workerEvidence, QemuRestoreWorkerEvidence.reportedOk);
+      expect(exact.matchingTargetObserved, isFalse);
+      expect(run.state, RestoreRehearsalState.taskSucceeded);
+      expect(run.intentCount, 1);
+    },
+  );
+}
+
 void main() {
+  _exactQemuEvidenceTests();
   test('a fresh exact review and typed alternate VMID are both required', () {
     final review = _plan();
     final run = _rehearse(review);

@@ -140,6 +140,44 @@ capacity and uncertain-outcome gates remain unresolved. The
 [disaster recovery plan](26-backup-disaster-recovery-pbs.md) and
 [release acceptance limits](278-release-acceptance-handoff.md) still apply.
 
+## Fixture-only QEMU post-dispatch evidence
+
+The existing [offline rehearsal](377-validation-offline-restore-rehearsal.md)
+now has one exclusive QEMU branch for this source sample. The caller supplies
+only fictional fields. There is no HTTP client, dispatch or task-history
+lookup, persisted receipt, cleanup, retry, hold release, or app entry point.
+
+- A one-use rehearsal ticket compares an exact one-member result containing
+  the direct [QEMU worker][q92receipt], specifically the full
+  [canonical UPID][upid92], target node, alternate VMID and synthetic API
+  token principal. The modeled server-time bracket is bounded to 30 seconds.
+  The encoded start must be strictly after the pre-submit sample second and no
+  later than the receipt sample second. The device wall clock is never used to
+  infer a worker's start. Ticket ownership, sequence and the bracket do not
+  prove authenticated origin.
+- A separately started, same-owner status observation requires exact
+  [worker echo][task92], split user and token, integer PID, process start and
+  start time corroborating that same UPID. Duplicate, malformed, stale,
+  absent or denied information is not a match. Only exact stopped/OK records
+  worker-reported OK. [Warnings and unreadable results][upidresult] remain
+  distinct, and free-form result text is never retained or returned.
+- Worker-reported OK does not confirm the target. A later independently
+  started and completed, modeled complete observation may separately report
+  one stopped, explicitly non-template QEMU guest on the exact online node.
+  An unknown template marker, scope loss, denied/partial rows or competing
+  node/VMID claims cannot supply this evidence. A matching target might be
+  unrelated or replaced. There is no archive, startup or recovery proof.
+
+Run the observed/denied/stale cases with
+`flutter test --no-pub test/restore_rehearsal_test.dart` in `app/`.
+This does not close the installed-package, trusted cluster identity,
+isolation, capacity or durable interlock gates. A separate design still
+must choose a trusted cross-profile/alias identity and independent
+prior-initialization/freshness authority, including credential-change and
+deletion policy. Android Keystore/SQLite interruption and the actual
+disposable PVE worker, task and target behavior need separately authorized
+runtime acceptance. A host fixture or signed compile cannot prove either.
+
 [release84]: https://www.proxmox.com/en/about/company-details/press-releases/proxmox-virtual-environment-8-4
 [release92]: https://www.proxmox.com/en/about/company-details/press-releases/proxmox-virtual-environment-9-2
 [release93]: https://www.proxmox.com/en/about/company-details/press-releases/proxmox-virtual-environment-9-3

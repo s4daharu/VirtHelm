@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../core/models.dart' show formatBytes;
 import '../core/pbs_browser.dart';
 import '../core/pbs_endpoint_presets.dart';
+import '../core/pbs_snapshot_comparison.dart';
 import 'components.dart';
+import 'pbs_snapshot_comparison_panel.dart';
 
 class OpenPbsBrowserButton extends StatelessWidget {
   const OpenPbsBrowserButton({super.key, this.presetRepository});
@@ -97,8 +99,27 @@ typedef _Row = ({
   VoidCallback? open,
   PbsVerification? verification,
   PbsJobOutcome? jobOutcome,
+  int? snapshotEpochMicros,
 });
 typedef _BrowsePosition = ({String query, int visible});
+
+final class _SnapshotComparisonScope {
+  const _SnapshotComparisonScope({
+    required this.sequence,
+    required this.routeEpoch,
+    required this.store,
+    required this.namespace,
+    required this.group,
+    required this.window,
+  });
+
+  final int sequence;
+  final int routeEpoch;
+  final String store;
+  final String namespace;
+  final PbsGroup group;
+  final PbsSnapshotPairWindow window;
+}
 
 const _pageSize = 40;
 
@@ -126,6 +147,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   PbsVerification? _verification;
   PbsJobOutcome? _jobOutcome;
   PbsGarbageCollectionStatus? _gc;
+  _SnapshotComparisonScope? _snapshotComparison;
+  final _selectedSnapshots = <int>{};
+  int _comparisonEpoch = 0;
   bool _partial = false;
   bool _busy = false;
   int _sequence = 0;
@@ -169,6 +193,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     // Invalidate queued actions and requests before Navigator can uncover us.
     _sequence++;
     _formEpoch++;
+    _retireSnapshotComparison();
     final gateway = _gateway;
     _gateway = null;
     gateway?.close();
@@ -198,6 +223,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     WidgetsBinding.instance.removeObserver(this);
     _ownerRoute?._onRetire = null;
     _sequence++;
+    _retireSnapshotComparison();
     _gateway?.close();
     _address.dispose();
     _token.dispose();
@@ -236,6 +262,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   }) {
     final gateway = _gateway;
     _sequence++;
+    _retireSnapshotComparison();
     gateway?.close();
     if (clearAddress) _address.clear();
     _clearCredentialForm();
@@ -261,6 +288,51 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
 
   bool _formCurrent(int epoch) =>
       _routeLive && _formEpoch == epoch && _version == null && !_busy;
+
+  void _retireSnapshotComparison() {
+    _comparisonEpoch++;
+    _snapshotComparison = null;
+    _selectedSnapshots.clear();
+  }
+
+  bool _comparisonCurrent(_SnapshotComparisonScope comparison) =>
+      _routeLive &&
+      _gateway != null &&
+      _level == _PbsLevel.snapshots &&
+      !_busy &&
+      _error == null &&
+      identical(comparison, _snapshotComparison) &&
+      _sequence == comparison.sequence &&
+      _ownerRoute?._coverEpoch == comparison.routeEpoch &&
+      _store == comparison.store &&
+      _namespace == comparison.namespace &&
+      _group == comparison.group;
+
+  void _toggleSnapshot(
+    _SnapshotComparisonScope comparison,
+    int epoch,
+    int time,
+  ) {
+    if (!_comparisonCurrent(comparison) ||
+        _comparisonEpoch != epoch ||
+        !comparison.window.canSelect(time) ||
+        (!_selectedSnapshots.contains(time) &&
+            _selectedSnapshots.length >= 2)) {
+      return;
+    }
+    setState(() {
+      _comparisonEpoch++;
+      if (!_selectedSnapshots.remove(time)) _selectedSnapshots.add(time);
+    });
+  }
+
+  void _clearComparison(_SnapshotComparisonScope comparison, int epoch) {
+    if (!_comparisonCurrent(comparison) || _comparisonEpoch != epoch) return;
+    setState(() {
+      _comparisonEpoch++;
+      _selectedSnapshots.clear();
+    });
+  }
 
   void _addressEdited(String _) {
     if (!_formCurrent(_formEpoch)) return;
@@ -321,6 +393,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             title: row.title,
             verification: row.verification,
             jobOutcome: row.jobOutcome,
+            snapshotEpochMicros: row.snapshotEpochMicros,
             subtitle: row.subtitle,
             searchNamespace: row.searchNamespace,
             // A queued tap must not reuse a row with a different parent, a
@@ -350,6 +423,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         identical(gateway, _gateway);
     final level = _level;
     setState(() {
+      _retireSnapshotComparison();
       _busy = true;
       _error = null;
       _rows = const [];
@@ -371,6 +445,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 searchNamespace: null,
                 subtitle: null,
                 jobOutcome: null,
+                snapshotEpochMicros: null,
                 verification: null,
                 open: () => _open(_PbsLevel.namespaces, store: value),
               ),
@@ -388,6 +463,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 searchNamespace: null,
                 subtitle: null,
                 jobOutcome: null,
+                snapshotEpochMicros: null,
                 verification: null,
                 open: () => _open(_PbsLevel.groups, namespace: value),
               ),
@@ -407,6 +483,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     ? null
                     : '${value.count} reported snapshots',
                 jobOutcome: null,
+                snapshotEpochMicros: null,
                 verification: null,
                 open: () => _open(_PbsLevel.snapshots, group: value),
               ),
@@ -429,6 +506,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     'Some details could not be confirmed.',
                 ].join('\n'),
                 jobOutcome: value.report.outcome,
+                snapshotEpochMicros: null,
                 verification: null,
                 open: null,
               ),
@@ -446,6 +524,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 searchNamespace: _nsLabel(value.namespace),
                 subtitle: _pruneJobSubtitle(value),
                 jobOutcome: value.report.outcome,
+                snapshotEpochMicros: null,
                 verification: null,
                 open: null,
               ),
@@ -457,23 +536,40 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           if (!current()) return;
           setState(() => _gc = result);
         case _PbsLevel.snapshots:
-          final result = await gateway.snapshots(_store!, _namespace!, _group!);
-          if (!current()) return;
-          setState(
-            () => _setRows(
+          final store = _store!;
+          final namespace = _namespace!;
+          final group = _group!;
+          final result = await gateway.snapshots(store, namespace, group);
+          if (!current() ||
+              _level != level ||
+              _store != store ||
+              _namespace != namespace ||
+              _group != group) {
+            return;
+          }
+          setState(() {
+            _snapshotComparison = _SnapshotComparisonScope(
+              sequence: request,
+              routeEpoch: routeEpoch,
+              store: store,
+              namespace: namespace,
+              group: group,
+              window: PbsSnapshotPairWindow(result),
+            );
+            _setRows(
               result,
               (value) => (
-                title:
-                    '${value.time.toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC',
+                title: _utcTimestamp(value.time),
                 searchNamespace: null,
                 subtitle: _snapshotSubtitle(value),
                 verification: value.verification,
                 jobOutcome: null,
+                snapshotEpochMicros: value.time.microsecondsSinceEpoch,
                 open: null,
               ),
               current,
-            ),
-          );
+            );
+          });
       }
     } on PbsFailure catch (error) {
       if (!current()) return;
@@ -533,6 +629,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     final position = _parentPositions.removeLast();
     _filter.text = position.query;
     setState(() {
+      _retireSnapshotComparison();
       _busy = false;
       _level = previous;
       _verification = null;
@@ -1063,6 +1160,15 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
 
   Widget _browserPane() {
     final sequence = _sequence;
+    final loadedComparison = _snapshotComparison;
+    final comparison =
+        loadedComparison != null &&
+            loadedComparison.window.comparableCount >= 2 &&
+            _comparisonCurrent(loadedComparison)
+        ? loadedComparison
+        : null;
+    final comparisonEpoch = _comparisonEpoch;
+    final pair = comparison?.window.compare(_selectedSnapshots);
     final query = _filter.text.trim().toLowerCase();
     final jobView =
         _level == _PbsLevel.verificationJobs || _level == _PbsLevel.pruneJobs;
@@ -1243,18 +1349,33 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             )
           else if (matches.isEmpty)
             const MessageCard(text: 'No matches in the loaded results.'),
-          for (final row in matches.take(_visible))
-            Card(
-              child: ListTile(
-                leading: Icon(_level.icon),
-                title: Text(row.title),
-                subtitle: row.subtitle == null ? null : Text(row.subtitle!),
-                trailing: row.open == null
-                    ? null
-                    : const Icon(Icons.chevron_right_rounded),
-                onTap: row.open,
-              ),
+          if (comparison != null) ...[
+            const SizedBox(height: 8),
+            const SectionHeading(title: 'Compare recovery points'),
+            Text(
+              _selectedSnapshots.isEmpty
+                  ? 'Select two snapshots from this loaded response.'
+                  : '${_selectedSnapshots.length} of 2 points selected.',
             ),
+            if (_selectedSnapshots.isNotEmpty)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton(
+                  key: const Key('pbs-clear-snapshot-comparison'),
+                  onPressed: () =>
+                      _clearComparison(comparison, comparisonEpoch),
+                  child: const Text('Clear selection'),
+                ),
+              ),
+            if (pair != null)
+              PbsSnapshotComparisonPanel(
+                key: const Key('pbs-snapshot-comparison'),
+                pair: pair,
+                partial: _partial,
+              ),
+          ],
+          for (final row in matches.take(_visible))
+            _resultCard(row, comparison, comparisonEpoch),
           if (matches.length > _visible)
             OutlinedButton(
               onPressed: () => setState(() => _visible += _pageSize),
@@ -1262,6 +1383,53 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             ),
         ],
       ],
+    );
+  }
+
+  Widget _resultCard(
+    _Row row,
+    _SnapshotComparisonScope? comparison,
+    int epoch,
+  ) {
+    final tile = ListTile(
+      leading: Icon(_level.icon),
+      title: Text(row.title),
+      subtitle: row.subtitle == null ? null : Text(row.subtitle!),
+      trailing: row.open == null
+          ? null
+          : const Icon(Icons.chevron_right_rounded),
+      onTap: row.open,
+    );
+    final time = row.snapshotEpochMicros;
+    if (comparison == null ||
+        time == null ||
+        !comparison.window.canSelect(time)) {
+      return Card(child: tile);
+    }
+    final selected = _selectedSnapshots.contains(time);
+    return Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          tile,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Semantics(
+              label: 'Recovery point ${row.title}',
+              selected: selected,
+              child: TextButton(
+                key: ValueKey('pbs-compare-snapshot-$time'),
+                onPressed: selected || _selectedSnapshots.length < 2
+                    ? () => _toggleSnapshot(comparison, epoch, time)
+                    : null,
+                child: Text(
+                  selected ? 'Remove from comparison' : 'Select to compare',
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

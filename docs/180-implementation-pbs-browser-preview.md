@@ -27,9 +27,10 @@ protection does not prove integrity or recoverability.
   reopening it. The disconnected form can keep an explicitly saved
   [local address preset](pbs-endpoint-presets.md), not a saved PBS session
   or token. A persistent, separately secured PBS profile is deferred.
-- The browser adds only five GET endpoints: version, datastore list,
-  namespace list, groups and snapshots filtered by exact namespace and
-  group. It does not fetch backup contents, edit, verify, prune or restore.
+- The snapshot browsing path uses only five GET endpoints: version,
+  datastore list, namespace list, groups and snapshots filtered by exact
+  namespace and group. It does not fetch backup contents, edit, run
+  verification or pruning, or restore.
 
 [Back or Up cancels a pending child read](205-fix-pbs-pending-navigation.md)
 and reloads the immediate parent without reconnecting.
@@ -44,6 +45,10 @@ group or snapshot metadata is ignored. Responses are
 capped at 1 MiB and the preview displays at most 250 rows per response.
 [Bounded identity checks](281-fix-pbs-preview-conflicts.md) include later rows
 before reporting counts or snapshot metadata.
+Within one loaded backup group, [compare two recovery points](pbs-snapshot-comparison.md)
+by their reported dates, protection, verification and optional sizes
+without reading PBS again. The comparison cannot select a disputed
+timestamp or establish which archive is restorable.
 **Show more** pages through the bounded local result; it does not imply
 the server exposes a pagination cursor or a complete audit inventory.
 

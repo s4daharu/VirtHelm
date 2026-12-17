@@ -13,7 +13,8 @@ typedef _Session = ({String version, PbsRows<String> stores});
 class _Browser implements PbsBrowserGateway {
   final calls = <String>[];
   Completer<_Session>? pendingOpen;
-  Completer<PbsRows<PbsSnapshot>>? pendingSnapshots;
+  Completer<PbsSnapshotRows>? pendingSnapshots;
+  PbsSnapshotRows? snapshotRows;
   PbsRows<String> stores = const PbsRows(items: ['lab-vault']);
   PbsRows<String> namespaceRows = const PbsRows(items: ['tenant/books']);
   int cancellations = 0;
@@ -38,14 +39,15 @@ class _Browser implements PbsBrowserGateway {
   }
 
   @override
-  Future<PbsRows<PbsSnapshot>> snapshots(
+  Future<PbsSnapshotRows> snapshots(
     String store,
     String ns,
     PbsGroup group,
   ) async {
     calls.add('snapshots/$store/$ns/${group.type}/${group.id}');
     return pendingSnapshots?.future ??
-        PbsRows(
+        snapshotRows ??
+        PbsSnapshotRows(
           items: [
             (
               time: DateTime.utc(2026, 12, 5, 12),
@@ -211,7 +213,273 @@ Future<void> _startOfPbsForm(WidgetTester tester) async {
 String _value(WidgetTester tester, String id) =>
     tester.widget<TextFormField>(find.byKey(Key(id))).controller!.text;
 
+final _earlyPoint = DateTime.utc(2026, 12, 5, 12);
+final _latePoint = DateTime.utc(2026, 12, 7, 14);
+
+PbsSnapshotRows _samplePair() => PbsSnapshotRows(
+  truncated: true,
+  items: [
+    (
+      time: _latePoint,
+      protected: false,
+      verification: PbsVerification.notReported,
+      reportedSizeBytes: null,
+    ),
+    (
+      time: _earlyPoint,
+      protected: null,
+      verification: PbsVerification.passed,
+      reportedSizeBytes: 1024,
+    ),
+  ],
+);
+
+Finder _comparePoint(DateTime time) =>
+    find.byKey(ValueKey('pbs-compare-snapshot-${time.microsecondsSinceEpoch}'));
+
+Future<void> _near(
+  WidgetTester tester,
+  Finder target,
+  String list,
+  double step,
+) async {
+  if (target.hitTestable().evaluate().isEmpty) {
+    await tester.scrollUntilVisible(
+      target.hitTestable(),
+      step,
+      scrollable: _scroll(list),
+    );
+  }
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tapPbsRow(WidgetTester tester, String label, String list) async {
+  final row = find.text(label);
+  await _bring(tester, row, list);
+  await tester.tap(row);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openRecoveryPoints(WidgetTester tester, _Browser browser) async {
+  await _mount(tester, browser);
+  await _fill(tester);
+  await tester.pumpAndSettle();
+  await _tapPbsRow(tester, 'lab-vault', 'pbs-stores');
+  await _tapPbsRow(tester, 'tenant/books', 'pbs-namespaces');
+  await _tapPbsRow(tester, 'ct/101', 'pbs-groups');
+}
+
+Future<void> _selectPoint(WidgetTester tester, DateTime time) async {
+  final button = _comparePoint(time);
+  await _bring(tester, button, 'pbs-snapshots');
+  await tester.tap(button.hitTestable());
+  await tester.pumpAndSettle();
+}
+
+void _pairedRecoveryPointTests() {
+  const snapshots = 'pbs-snapshots';
+  final pair = find.byKey(const Key('pbs-snapshot-comparison'));
+  final clear = find.byKey(const Key('pbs-clear-snapshot-comparison'));
+  final reload = find.byKey(const Key('pbs-reload'));
+
+  testWidgets(
+    'PBS compares two chosen reported points, privately and without I/O at 320dp/200%',
+    (tester) async {
+      final browser = _Browser()..snapshotRows = _samplePair();
+      await _openRecoveryPoints(tester, browser);
+      final knownCalls = List<String>.of(browser.calls);
+      await _selectPoint(tester, _latePoint);
+      expect(pair, findsNothing);
+      await _selectPoint(tester, _earlyPoint);
+      tester.state<ScrollableState>(_scroll(snapshots)).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      final later = find.text('Later selected point');
+      await _bring(tester, later, snapshots);
+      expect(pair, findsOneWidget);
+      expect(find.text('Earlier selected point'), findsOneWidget);
+      expect(find.text('Reported verification: Passed'), findsOneWidget);
+      expect(find.text('Reported verification: Not reported'), findsOneWidget);
+      expect(find.text('Reported protection: Off'), findsOneWidget);
+      expect(find.text('Reported protection: Not reported'), findsOneWidget);
+      expect(find.text('Reported size: Not reported'), findsOneWidget);
+      expect(
+        find.text('Reported timestamps are 2 days, 2 hours apart.'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('This loaded response is partial'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('does not test a restore'), findsOneWidget);
+      expect(find.textContaining('audit@pbs'), findsNothing);
+      expect(find.textContaining('example-secret'), findsNothing);
+      expect(browser.calls, knownCalls);
+      await _near(tester, clear, snapshots, -180);
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(pair, findsNothing);
+      expect(browser.calls, knownCalls);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PBS keeps disputed timestamps browse-only and caps the selection at two',
+    (tester) async {
+      final third = DateTime.utc(2026, 12, 8, 12);
+      final disputed = DateTime.utc(2026, 12, 9, 12);
+      PbsSnapshot point(DateTime time) => (
+        time: time,
+        protected: null,
+        verification: PbsVerification.unrecognized,
+        reportedSizeBytes: null,
+      );
+      final browser = _Browser()
+        ..snapshotRows = PbsSnapshotRows(
+          items: [..._samplePair().items, point(third), point(disputed)],
+          malformed: 1,
+          disputedEpochMicros: {disputed.microsecondsSinceEpoch},
+        );
+      await _openRecoveryPoints(tester, browser);
+      final baseline = List<String>.of(browser.calls);
+      await _selectPoint(tester, _latePoint);
+      await _selectPoint(tester, _earlyPoint);
+      final thirdControl = _comparePoint(third);
+      await _bring(tester, thirdControl, snapshots);
+      expect(tester.widget<TextButton>(thirdControl).onPressed, isNull);
+      await _bring(tester, find.text('2026-12-09 12:00:00 UTC'), snapshots);
+      expect(_comparePoint(disputed), findsNothing);
+      expect(browser.calls, baseline);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final authRejected in [false, true]) {
+    testWidgets(
+      'reload retires the exact pairing and stale selections: authRejected=$authRejected',
+      (tester) async {
+        final browser = _Browser()..snapshotRows = _samplePair();
+        await _openRecoveryPoints(tester, browser);
+        final old = _comparePoint(_latePoint);
+        await _bring(tester, old, snapshots);
+        final staleTap = tester.widget<TextButton>(old).onPressed!;
+        await tester.tap(old);
+        await tester.pumpAndSettle();
+        final incoming = browser.pendingSnapshots =
+            Completer<PbsSnapshotRows>();
+        await _near(tester, reload, snapshots, -180);
+        await tester.tap(reload);
+        await tester.pump();
+        staleTap();
+        expect(pair, findsNothing);
+        expect(clear, findsNothing);
+        if (authRejected) {
+          incoming.completeError(
+            const PbsFailure(PbsFailureKind.authentication),
+          );
+        } else {
+          incoming.complete(_samplePair());
+        }
+        await tester.pumpAndSettle();
+        staleTap();
+        await tester.pumpAndSettle();
+        expect(browser.closed, authRejected);
+        expect(pair, findsNothing);
+        expect(clear, findsNothing);
+        if (authRejected) {
+          expect(find.byKey(const Key('pbs-connect-list')), findsOneWidget);
+        } else {
+          expect(find.byKey(const Key(snapshots)), findsOneWidget);
+          await _selectPoint(tester, _earlyPoint);
+          expect(pair, findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'leaving a PBS namespace cannot carry a pair to a sibling with the same group and dates',
+    (tester) async {
+      final browser = _Browser()
+        ..snapshotRows = _samplePair()
+        ..namespaceRows = const PbsRows(
+          items: ['tenant/books', 'tenant/other'],
+        );
+      await _openRecoveryPoints(tester, browser);
+      final button = _comparePoint(_latePoint);
+      await _bring(tester, button, snapshots);
+      final staleTap = tester.widget<TextButton>(button).onPressed!;
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      final up = find.byKey(const Key('pbs-up'));
+      await _near(tester, up, snapshots, -180);
+      await tester.tap(up);
+      await tester.pumpAndSettle();
+      await _near(tester, up, 'pbs-groups', -180);
+      await tester.tap(up);
+      await tester.pumpAndSettle();
+      await _tapPbsRow(tester, 'tenant/other', 'pbs-namespaces');
+      await _tapPbsRow(tester, 'ct/101', 'pbs-groups');
+      final calls = List<String>.of(browser.calls);
+      expect(calls.last, 'snapshots/lab-vault/tenant/other/ct/101');
+      staleTap();
+      await tester.pumpAndSettle();
+      expect(clear, findsNothing);
+      expect(pair, findsNothing);
+      await _selectPoint(tester, _earlyPoint);
+      expect(pair, findsNothing);
+      expect(browser.calls, calls);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final background in [false, true]) {
+    testWidgets(
+      'PBS cover or background retires in-memory comparison: background=$background',
+      (tester) async {
+        final browser = _Browser()..snapshotRows = _samplePair();
+        await _openRecoveryPoints(tester, browser);
+        final button = _comparePoint(_latePoint);
+        await _bring(tester, button, snapshots);
+        final staleTap = tester.widget<TextButton>(button).onPressed!;
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        final context = tester.element(button);
+        final navigator = Navigator.of(context);
+        final calls = List<String>.of(browser.calls);
+        if (background) {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+        } else {
+          unawaited(
+            showGeneralDialog<void>(
+              context: context,
+              transitionDuration: Duration.zero,
+              pageBuilder: (_, _, _) => const SizedBox(),
+            ),
+          );
+          navigator.pop();
+        }
+        staleTap();
+        await tester.pumpAndSettle();
+        expect(browser.closed, isTrue);
+        expect(browser.calls, calls);
+        expect(pair, findsNothing);
+        expect(clear, findsNothing);
+        expect(find.byKey(const Key('pbs-connect-list')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+}
+
 void main() {
+  _pairedRecoveryPointTests();
   testWidgets(
     'PBS preset save, use and forget are local at 320dp and 200% text',
     (tester) async {
@@ -1122,10 +1390,9 @@ void main() {
     'snapshot reports filter all loaded rows locally, not job health',
     (tester) async {
       final browser = _Browser();
-      final response = browser.pendingSnapshots =
-          Completer<PbsRows<PbsSnapshot>>();
+      final response = browser.pendingSnapshots = Completer<PbsSnapshotRows>();
       response.complete(
-        PbsRows(
+        PbsSnapshotRows(
           truncated: true,
           items: [
             for (var i = 0; i < 43; i++)
@@ -1494,7 +1761,7 @@ void main() {
     testWidgets('$action supersedes slow PBS snapshots without disconnecting', (
       tester,
     ) async {
-      final late = Completer<PbsRows<PbsSnapshot>>();
+      final late = Completer<PbsSnapshotRows>();
       final browser = _Browser()..pendingSnapshots = late;
       await _mount(tester, browser);
       await _fill(tester);
@@ -1536,7 +1803,7 @@ void main() {
 
       if (systemBack) {
         late.complete(
-          PbsRows(
+          PbsSnapshotRows(
             items: [
               (
                 time: DateTime.utc(2026, 12, 5),

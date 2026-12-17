@@ -102,6 +102,19 @@ typedef PbsSnapshot = ({
   int? reportedSizeBytes,
 });
 
+/// The normal browse list keeps previously discovered timestamps visible.
+/// A comparison must not promote timestamps disputed by the bounded scan.
+final class PbsSnapshotRows extends PbsRows<PbsSnapshot> {
+  const PbsSnapshotRows({
+    required super.items,
+    super.malformed,
+    super.truncated,
+    this.disputedEpochMicros = const {},
+  });
+
+  final Set<int> disputedEpochMicros;
+}
+
 const _maxExactSnapshotBytes = 9007199254740991;
 
 int? _snapshotSizeBytes(Object? raw) =>
@@ -224,7 +237,7 @@ abstract interface class PbsBrowserGateway {
   Future<PbsRows<PbsVerificationJob>> verificationJobs(String datastore);
   Future<PbsRows<PbsPruneJob>> pruneJobs(String datastore);
   Future<PbsRows<PbsGroup>> groups(String datastore, String namespace);
-  Future<PbsRows<PbsSnapshot>> snapshots(
+  Future<PbsSnapshotRows> snapshots(
     String datastore,
     String namespace,
     PbsGroup group,
@@ -361,7 +374,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
   }
 
   @override
-  Future<PbsRows<PbsSnapshot>> snapshots(
+  Future<PbsSnapshotRows> snapshots(
     String datastore,
     String namespace,
     PbsGroup group,
@@ -370,6 +383,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
     if (!_backupTypes.contains(group.type) || _safeId(group.id, 128) == null) {
       throw const PbsFailure(PbsFailureKind.invalid);
     }
+    final disputed = <int>{};
     final result = _rows(
       await _get(
         ['admin', 'datastore', selected, 'snapshots'],
@@ -400,19 +414,23 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
         );
       },
       (snapshot) => snapshot.time,
-      onDuplicate: (snapshot) => (
-        time: snapshot.time,
-        protected: null,
-        verification: PbsVerification.unrecognized,
-        reportedSizeBytes: null,
-      ),
+      onDuplicate: (snapshot) {
+        disputed.add(snapshot.time.microsecondsSinceEpoch);
+        return (
+          time: snapshot.time,
+          protected: null,
+          verification: PbsVerification.unrecognized,
+          reportedSizeBytes: null,
+        );
+      },
     );
-    return PbsRows(
+    return PbsSnapshotRows(
       items: List.unmodifiable(
         result.items.toList()..sort((a, b) => b.time.compareTo(a.time)),
       ),
       malformed: result.malformed,
       truncated: result.truncated,
+      disputedEpochMicros: Set.unmodifiable(disputed),
     );
   }
 
