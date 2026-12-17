@@ -88,6 +88,7 @@ class _PreviewPageState extends State<_PreviewPage>
   RfbFramebuffer? _decoder;
   _Pattern? _pattern;
   Object _action = Object();
+  QemuFixtureViewport _viewport = const QemuFixtureViewport.fit();
   bool _resumed = false;
   bool _uncovered = false;
   bool _unavailable = false;
@@ -146,8 +147,22 @@ class _PreviewPageState extends State<_PreviewPage>
     if (_canPreview && identical(action, _action)) setState(_drop);
   }
 
+  void _changeViewport(Object action, QemuFixtureViewport next) {
+    if (!_canPreview ||
+        !identical(action, _action) ||
+        _decoder?.frame?.isAvailable != true ||
+        identical(_viewport, next)) {
+      return;
+    }
+    setState(() {
+      _action = Object();
+      _viewport = next;
+    });
+  }
+
   void _drop() {
     _action = Object();
+    _viewport = const QemuFixtureViewport.fit();
     _decoder?.close();
     _decoder = null;
     _pattern = null;
@@ -165,6 +180,7 @@ class _PreviewPageState extends State<_PreviewPage>
   Widget build(BuildContext context) {
     final pattern = _pattern;
     final action = _action;
+    final viewport = _viewport;
     final status = pattern != null
         ? 'Sample ${pattern.index + 1} of ${_Pattern.values.length}: ${pattern.label}'
         : _unavailable
@@ -177,44 +193,116 @@ class _PreviewPageState extends State<_PreviewPage>
       child: Scaffold(
         appBar: AppBar(title: const Text('Offline preview')),
         body: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  const Text('Synthetic display only. No guest input.'),
-                  const SizedBox(height: 12),
-                  AspectRatio(
-                    aspectRatio: 4 / 3,
-                    child: RepaintBoundary(
-                      key: const Key('console-fixture-surface'),
-                      child: QemuConsoleFixtureView(frame: _decoder?.frame),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Semantics(liveRegion: true, child: Text(status)),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+          child: LayoutBuilder(
+            builder: (context, page) => Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                // This short fixed layout should not dispose and re-decode
+                // the current frame just because its controls were scrolled to.
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      FilledButton(
-                        onPressed: _canPreview ? () => _showNext(action) : null,
-                        child: Text(
-                          pattern == null ? 'Load sample' : 'Next sample',
+                      const Text('Synthetic display only. No guest input.'),
+                      const SizedBox(height: 12),
+                      Align(
+                        child: ConstrainedBox(
+                          // A 4:3 surface this wide uses at most three quarters
+                          // of a short page's height without stretching the raster.
+                          constraints: BoxConstraints(maxWidth: page.maxHeight),
+                          child: AspectRatio(
+                            aspectRatio: 4 / 3,
+                            child: RepaintBoundary(
+                              key: const Key('console-fixture-surface'),
+                              child: QemuConsoleFixtureView(
+                                frame: _decoder?.frame,
+                                viewport: viewport,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                      if (pattern != null)
-                        OutlinedButton(
-                          onPressed: _canPreview
-                              ? () => _clearIfCurrent(action)
-                              : null,
-                          child: const Text('Clear preview'),
+                      const SizedBox(height: 12),
+                      Semantics(liveRegion: true, child: Text(status)),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton(
+                            onPressed: _canPreview
+                                ? () => _showNext(action)
+                                : null,
+                            child: Text(
+                              pattern == null ? 'Load sample' : 'Next sample',
+                            ),
+                          ),
+                          if (pattern != null)
+                            OutlinedButton(
+                              onPressed: _canPreview
+                                  ? () => _clearIfCurrent(action)
+                                  : null,
+                              child: const Text('Clear preview'),
+                            ),
+                        ],
+                      ),
+                      if (pattern != null) ...[
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            OutlinedButton(
+                              onPressed: _canPreview
+                                  ? () => _changeViewport(
+                                      action,
+                                      viewport.zoomed
+                                          ? const QemuFixtureViewport.fit()
+                                          : const QemuFixtureViewport.zoom(),
+                                    )
+                                  : null,
+                              child: Text(
+                                viewport.zoomed ? 'Fit display' : 'Zoom to 2×',
+                              ),
+                            ),
+                            if (viewport.zoomed)
+                              for (final direction in QemuFixturePan.values)
+                                Tooltip(
+                                  message: direction.label,
+                                  excludeFromSemantics: true,
+                                  child: IconButton(
+                                    constraints: const BoxConstraints.tightFor(
+                                      width: 48,
+                                      height: 48,
+                                    ),
+                                    icon: Icon(
+                                      direction.icon,
+                                      semanticLabel: direction.label,
+                                      textDirection: TextDirection.ltr,
+                                    ),
+                                    onPressed:
+                                        _canPreview &&
+                                            viewport.canPan(direction)
+                                        ? () => _changeViewport(
+                                            action,
+                                            viewport.pan(direction),
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                          ],
                         ),
+                        const SizedBox(height: 4),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(viewport.description),
+                        ),
+                      ],
                     ],
                   ),
-                ],
+                ),
               ),
             ),
           ),

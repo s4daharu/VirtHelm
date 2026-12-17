@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/console_fixture_main.dart' as entry;
 import 'package:virthelm/ui/qemu_console_fixture_demo.dart';
@@ -13,12 +14,23 @@ const _open = 'Open offline preview';
 const _load = 'Load sample';
 const _next = 'Next sample';
 const _clear = 'Clear preview';
+const _zoom = 'Zoom to 2×';
+const _fit = 'Fit display';
 const _surface = Key('console-fixture-surface');
 
+Future<void> _reveal(WidgetTester tester, Finder control) async {
+  if (control.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(control, 80);
+  }
+  await tester.ensureVisible(control);
+  await tester.pump();
+  expect(control.hitTestable(), findsOneWidget);
+}
+
 Future<void> _tap(WidgetTester tester, String label) async {
-  final button = find.text(label, skipOffstage: false);
-  await tester.ensureVisible(button);
-  await tester.tap(button);
+  final control = find.text(label, skipOffstage: false);
+  await _reveal(tester, control);
+  await tester.tap(control);
   await tester.pumpAndSettle();
 }
 
@@ -36,19 +48,65 @@ Future<void> _waitForImage(WidgetTester tester) async {
   expect(find.text('Display unavailable'), findsNothing);
 }
 
-Future<List<int>> _leftMiddlePixel(WidgetTester tester) async {
+Future<List<int>> _pixel(
+  WidgetTester tester, {
+  double xFraction = 0.13,
+  double yFraction = 0.55,
+}) async {
   final boundary = tester.renderObject<RenderRepaintBoundary>(
     find.byKey(_surface),
   );
   final image = boundary.toImageSync();
   try {
     final data = (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-    final x = (image.width * 0.13).floor();
-    final y = (image.height * 0.55).floor();
+    final x = (image.width * xFraction).floor();
+    final y = (image.height * yFraction).floor();
     return data.buffer.asUint8List(4 * (y * image.width + x), 4).toList();
   } finally {
     image.dispose();
   }
+}
+
+Future<void> _expectCenterPixel(WidgetTester tester, List<int> rgba) async {
+  await tester.ensureVisible(find.byKey(_surface));
+  await tester.pump();
+  await tester.runAsync(
+    () async =>
+        expect(await _pixel(tester, xFraction: 0.5, yFraction: 0.5), rgba),
+  );
+}
+
+Finder _pan(String label) => find.descendant(
+  of: find.byTooltip(label),
+  matching: find.byType(IconButton),
+);
+
+Future<void> _tapPan(WidgetTester tester, String label) async {
+  final control = _pan(label);
+  await _reveal(tester, control);
+  await tester.tap(control);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _activatePanWithKeyboard(WidgetTester tester, String label) async {
+  final control = _pan(label);
+  await _reveal(tester, control);
+  final button = tester.element(control);
+  for (var i = 0; i < 12; i++) {
+    var focused = false;
+    FocusManager.instance.primaryFocus?.context?.visitAncestorElements((e) {
+      focused = identical(e, button);
+      return !focused;
+    });
+    if (focused) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      return;
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+  }
+  fail('Tab traversal never reached "$label".');
 }
 
 void main() {
@@ -103,8 +161,7 @@ void main() {
           'Synthetic guest display, 64 by 40',
         );
         await tester.runAsync(
-          () async =>
-              expect(await _leftMiddlePixel(tester), [0x24, 0x49, 0x69, 0xff]),
+          () async => expect(await _pixel(tester), [0x24, 0x49, 0x69, 0xff]),
         );
 
         await _tap(tester, _next);
@@ -113,8 +170,7 @@ void main() {
         await _waitForImage(tester);
         expect(find.text('Sample 2 of 2: Checkerboard'), findsOneWidget);
         await tester.runAsync(
-          () async =>
-              expect(await _leftMiddlePixel(tester), [0x72, 0x43, 0x81, 0xff]),
+          () async => expect(await _pixel(tester), [0x72, 0x43, 0x81, 0xff]),
         );
         final current = tester.widget<QemuConsoleFixtureView>(viewer).frame!;
         await _tap(tester, _clear);
@@ -127,6 +183,115 @@ void main() {
       }
     },
   );
+
+  testWidgets('fit and labeled pan controls move only local pixels', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(const QemuConsoleFixtureDemo());
+      await _tap(tester, _open);
+      expect(find.text(_zoom), findsNothing);
+      await _tap(tester, _load);
+      await _waitForImage(tester);
+      final viewer = find.byType(QemuConsoleFixtureView);
+      final frame = tester.widget<QemuConsoleFixtureView>(viewer).frame!;
+      final rasterOwner = tester.state(viewer);
+
+      await tester.runAsync(
+        () async => expect(
+          await _pixel(tester, xFraction: 0.5, yFraction: 0.04),
+          [0, 0, 0, 255], // Fit letterboxes above the source.
+        ),
+      );
+      await _tap(tester, _zoom);
+      await _reveal(tester, find.text(_fit));
+      expect(find.text(_fit), findsOneWidget);
+      await _reveal(tester, _pan('Pan left'));
+      final left = find.bySemanticsLabel('Pan left');
+      expect(left, findsOneWidget);
+      expect(
+        tester
+            .getSemantics(left)
+            .getSemanticsData()
+            .hasAction(ui.SemanticsAction.tap),
+        isTrue,
+      );
+      expect(find.bySemanticsLabel('Pan up'), findsOneWidget);
+
+      await _tapPan(tester, 'Pan left');
+      expect(tester.widget<IconButton>(_pan('Pan left')).onPressed, isNull);
+      await _expectCenterPixel(tester, [0x24, 0x49, 0x69, 0xff]);
+
+      await _activatePanWithKeyboard(tester, 'Pan right');
+      await _expectCenterPixel(tester, [0x49, 0xa7, 0xae, 0xff]);
+      await _tapPan(tester, 'Pan right');
+      expect(tester.widget<IconButton>(_pan('Pan right')).onPressed, isNull);
+      await _expectCenterPixel(tester, [0xe9, 0xdf, 0xaa, 0xff]);
+
+      expect(tester.widget<QemuConsoleFixtureView>(viewer).frame, same(frame));
+      expect(frame.isAvailable, isTrue);
+
+      tester.view.physicalSize = const Size(720, 320);
+      await tester.pumpAndSettle();
+      final resized = tester.getSize(find.byKey(_surface));
+      expect(resized.aspectRatio, closeTo(4 / 3, 0.001));
+      expect(resized.height, lessThan(225));
+      await _expectCenterPixel(tester, [0xe9, 0xdf, 0xaa, 0xff]);
+      await _tap(tester, _fit);
+      expect(find.byTooltip('Pan left'), findsNothing);
+      await _expectCenterPixel(tester, [0x49, 0xa7, 0xae, 0xff]);
+      expect(tester.state(viewer), same(rasterOwner));
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('zoom is retired with the sample and after foreground loss', (
+    tester,
+  ) async {
+    final viewer = find.byType(QemuConsoleFixtureView);
+    await tester.pumpWidget(const QemuConsoleFixtureDemo());
+    await _tap(tester, _open);
+    await _tap(tester, _load);
+    await _tap(tester, _zoom);
+    final oldPan = tester.widget<IconButton>(_pan('Pan right')).onPressed!;
+    final first = tester.widget<QemuConsoleFixtureView>(viewer).frame!;
+
+    await _tap(tester, _next);
+    expect(first.isAvailable, isFalse);
+    expect(
+      tester.widget<QemuConsoleFixtureView>(viewer).viewport.zoomed,
+      isFalse,
+    );
+    oldPan();
+    await tester.pump();
+    expect(
+      tester.widget<QemuConsoleFixtureView>(viewer).viewport.zoomed,
+      isFalse,
+    );
+
+    await _tap(tester, _zoom);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text(_load), findsOneWidget);
+    expect(find.text(_fit), findsNothing);
+    await _tap(tester, _load);
+    expect(
+      tester.widget<QemuConsoleFixtureView>(viewer).viewport.zoomed,
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'background, a non-opaque route, and back revoke the actual frame',

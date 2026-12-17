@@ -8,19 +8,111 @@ import '../core/rfb_framebuffer.dart';
 typedef QemuFixtureImageDecoder =
     Future<ui.Image?> Function(RfbFrame frame, bool Function() isCurrent);
 
+enum QemuFixturePan {
+  left('Pan left', Icons.arrow_back),
+  right('Pan right', Icons.arrow_forward),
+  up('Pan up', Icons.arrow_upward),
+  down('Pan down', Icons.arrow_downward);
+
+  const QemuFixturePan(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+enum _ViewportAnchor {
+  start,
+  center,
+  end;
+
+  double get alignment => index - 1.0;
+  _ViewportAnchor step(int delta) =>
+      values[(index + delta).clamp(0, values.length - 1)];
+}
+
+/// A display transform only; it does not change or copy the framebuffer.
+@immutable
+final class QemuFixtureViewport {
+  const QemuFixtureViewport.fit()
+    : this._(false, _ViewportAnchor.center, _ViewportAnchor.center);
+
+  const QemuFixtureViewport.zoom()
+    : this._(true, _ViewportAnchor.center, _ViewportAnchor.center);
+
+  const QemuFixtureViewport._(this.zoomed, this._horizontal, this._vertical);
+
+  final bool zoomed;
+  final _ViewportAnchor _horizontal;
+  final _ViewportAnchor _vertical;
+
+  bool canPan(QemuFixturePan direction) =>
+      zoomed &&
+      switch (direction) {
+        QemuFixturePan.left => _horizontal != _ViewportAnchor.start,
+        QemuFixturePan.right => _horizontal != _ViewportAnchor.end,
+        QemuFixturePan.up => _vertical != _ViewportAnchor.start,
+        QemuFixturePan.down => _vertical != _ViewportAnchor.end,
+      };
+
+  QemuFixtureViewport pan(QemuFixturePan direction) {
+    if (!canPan(direction)) return this;
+    final (horizontal, vertical) = switch (direction) {
+      QemuFixturePan.left => (_horizontal.step(-1), _vertical),
+      QemuFixturePan.right => (_horizontal.step(1), _vertical),
+      QemuFixturePan.up => (_horizontal, _vertical.step(-1)),
+      QemuFixturePan.down => (_horizontal, _vertical.step(1)),
+    };
+    return QemuFixtureViewport._(true, horizontal, vertical);
+  }
+
+  String get description {
+    if (!zoomed) return 'Fit to display.';
+    final horizontal = switch (_horizontal) {
+      _ViewportAnchor.start => 'left',
+      _ViewportAnchor.center => null,
+      _ViewportAnchor.end => 'right',
+    };
+    final vertical = switch (_vertical) {
+      _ViewportAnchor.start => 'top',
+      _ViewportAnchor.center => null,
+      _ViewportAnchor.end => 'bottom',
+    };
+    final position = [?vertical, ?horizontal].join(' ');
+    return '2× zoom. View: ${position.isEmpty ? 'center' : position}.';
+  }
+
+  Rect _destination(Size image, Size viewport) {
+    final fitted = applyBoxFit(BoxFit.contain, image, viewport).destination;
+    if (!zoomed) {
+      return Alignment.center.inscribe(fitted, Offset.zero & viewport);
+    }
+    final scaled = fitted * 2;
+    // A small axis remains centered. Pan never exposes an empty edge of an
+    // overflowing axis.
+    return Alignment(
+      scaled.width > viewport.width ? _horizontal.alignment : 0,
+      scaled.height > viewport.height ? _vertical.alignment : 0,
+    ).inscribe(scaled, Offset.zero & viewport);
+  }
+}
+
 /// A display-only fixture surface. It has no route, input or network access.
 final class QemuConsoleFixtureView extends StatefulWidget {
-  const QemuConsoleFixtureView({super.key, required this.frame})
-    : _imageDecoder = _decodeRgba;
+  const QemuConsoleFixtureView({
+    super.key,
+    required this.frame,
+    this.viewport = const QemuFixtureViewport.fit(),
+  }) : _imageDecoder = _decodeRgba;
 
   @visibleForTesting
   const QemuConsoleFixtureView.forTest({
     super.key,
     required this.frame,
     required this._imageDecoder,
+    this.viewport = const QemuFixtureViewport.fit(),
   });
 
   final RfbFrame? frame;
+  final QemuFixtureViewport viewport;
   final QemuFixtureImageDecoder _imageDecoder;
 
   @override
@@ -33,7 +125,7 @@ class _QemuConsoleFixtureViewState extends State<QemuConsoleFixtureView>
   final _retired = Expando<bool>();
   VoidCallback? _listenCancel;
   Object _request = Object();
-  _FramePaint? _paint;
+  _FrameRaster? _raster;
   bool _busy = false;
   bool _failed = false;
   bool _routeEnabled = false;
@@ -101,8 +193,8 @@ class _QemuConsoleFixtureViewState extends State<QemuConsoleFixtureView>
     _listenCancel = null;
     _source = null;
     _request = Object();
-    _paint?.dispose();
-    _paint = null;
+    _raster?.dispose();
+    _raster = null;
     _failed = false;
   }
 
@@ -111,7 +203,7 @@ class _QemuConsoleFixtureViewState extends State<QemuConsoleFixtureView>
     if (_busy ||
         frame == null ||
         !frame.isAvailable ||
-        _paint != null ||
+        _raster != null ||
         _failed) {
       return;
     }
@@ -137,7 +229,7 @@ class _QemuConsoleFixtureViewState extends State<QemuConsoleFixtureView>
     }
     setState(() {
       _failed = image == null;
-      if (image != null) _paint = _FramePaint(frame, image);
+      if (image != null) _raster = _FrameRaster(frame, image);
     });
   }
 
@@ -150,7 +242,7 @@ class _QemuConsoleFixtureViewState extends State<QemuConsoleFixtureView>
 
   @override
   Widget build(BuildContext context) {
-    final paint = _paint;
+    final raster = _raster;
     final frame = _source;
     final status = widget.frame == null
         ? 'Waiting for frame'
@@ -159,7 +251,7 @@ class _QemuConsoleFixtureViewState extends State<QemuConsoleFixtureView>
         : _failed
         ? 'Display unavailable'
         : 'Preparing display';
-    final show = paint != null && frame != null && frame.isAvailable;
+    final show = raster != null && frame != null && frame.isAvailable;
     return Semantics(
       container: true,
       label: 'Console preview',
@@ -182,7 +274,11 @@ class _QemuConsoleFixtureViewState extends State<QemuConsoleFixtureView>
                 width: width,
                 height: height,
                 child: show
-                    ? ClipRect(child: CustomPaint(painter: paint))
+                    ? ClipRect(
+                        child: CustomPaint(
+                          painter: _FramePaint(raster, widget.viewport),
+                        ),
+                      )
                     : Center(
                         child: Padding(
                           padding: const EdgeInsets.all(12),
@@ -202,36 +298,44 @@ class _QemuConsoleFixtureViewState extends State<QemuConsoleFixtureView>
   }
 }
 
-final class _FramePaint extends CustomPainter {
-  _FramePaint(this._frame, this._image);
+final class _FrameRaster {
+  _FrameRaster(this.frame, this.image);
 
-  final RfbFrame _frame;
-  ui.Image? _image;
+  final RfbFrame frame;
+  ui.Image? image;
+
+  void dispose() {
+    final released = image;
+    image = null;
+    released?.dispose();
+  }
+}
+
+final class _FramePaint extends CustomPainter {
+  _FramePaint(this.raster, this.viewport);
+
+  final _FrameRaster raster;
+  final QemuFixtureViewport viewport;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final image = _image;
+    final image = raster.image;
     // Even if a layout triggers painting before the parent rebuilds, a
     // revoked raster can no longer be drawn.
-    if (image == null || !_frame.isAvailable || size.isEmpty) return;
+    if (image == null || !raster.frame.isAvailable || size.isEmpty) return;
     final source = Size(image.width.toDouble(), image.height.toDouble());
-    final fitted = applyBoxFit(BoxFit.contain, source, size).destination;
     canvas.drawImageRect(
       image,
       Offset.zero & source,
-      Alignment.center.inscribe(fitted, Offset.zero & size),
+      viewport._destination(source, size),
       Paint()..filterQuality = FilterQuality.none,
     );
   }
 
   @override
-  bool shouldRepaint(_FramePaint oldDelegate) => !identical(this, oldDelegate);
-
-  void dispose() {
-    final image = _image;
-    _image = null;
-    image?.dispose();
-  }
+  bool shouldRepaint(_FramePaint oldDelegate) =>
+      !identical(raster, oldDelegate.raster) ||
+      !identical(viewport, oldDelegate.viewport);
 }
 
 Future<ui.Image?> _decodeRgba(RfbFrame frame, bool Function() isCurrent) async {
