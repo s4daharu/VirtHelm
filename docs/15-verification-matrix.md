@@ -317,3 +317,16 @@ is introduced. Physical Android accessibility acceptance remains open.
 
 [Offline QEMU viewport controls](371-validation-qemu-fixture-zoom.md) use only synthetic output in the
 opt-in debug preview. This does not enable live console transport or input.
+
+[Restore-plan source archive revalidation](373-fix-restore-plan-source-revalidation.md) keeps incomplete,
+malformed, and changed archive evidence from confirming the source, while
+destination findings stay separate. Synthetic GET-only fixtures do not
+establish live restore, archive integrity, or PVE ACL acceptance.
+
+[Saved guest view name search](374-implementation-saved-guest-view-name-search.md) narrows the current profile's saved
+views locally without querying the server. Physical Android accessibility
+remains unverified.
+
+[Offline console interruption and restart](375-validation-qemu-fixture-interruption.md) uses synthetic
+output in the default-off debug preview. This adds no live session,
+transport, or guest input.

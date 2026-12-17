@@ -1,5 +1,10 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.295 [rechecks the selected archive in read-only restore planning](docs/373-fix-restore-plan-source-revalidation.md)
+and [searches saved guest views by name](docs/374-implementation-saved-guest-view-name-search.md). The [offline console
+preview](docs/375-validation-qemu-fixture-interruption.md) now exercises interruption and restart with synthetic
+output only. Live restore and console access remain disabled.
+
 VirtHelm 0.1.294 [flags incomplete backup comparisons](docs/369-fix-backup-comparison-scan-scope.md) and
 stops remaining reads when you leave the review. It also adds a [Last observed
 filter for Incidents History](docs/370-implementation-incidents-history-last-observed.md). The [offline QEMU demo](docs/371-validation-qemu-fixture-zoom.md)
