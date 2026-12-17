@@ -10,12 +10,13 @@ GuestRestorePlanPreflight _plan({
   String kind = 'qemu',
   DateTime? created,
   int target = 901,
+  String node = 'lab',
   String storage = 'target',
   String source = 'archive',
   bool clean = true,
 }) => GuestRestorePlanPreflight(
   sourceArchive: GuestBackupArchive(
-    node: 'lab',
+    node: node,
     storage: source,
     volid: '$source:backup/fixture-$kind-101',
     kind: kind,
@@ -23,7 +24,7 @@ GuestRestorePlanPreflight _plan({
     createdAt: created ?? _created,
     sizeBytes: 100,
   ),
-  targetNode: 'lab',
+  targetNode: node,
   targetVmid: target,
   targetStorage: storage,
   status: GuestRestorePlanStatus.preflightComplete,
@@ -42,12 +43,42 @@ RestoreRehearsal _rehearse(
   int reviewObservation = 4,
   Duration Function()? elapsed,
   Duration trackingWindow = _trackingWindow,
+  RestoreFixtureReservations? reservations,
+  RestoreFixtureOrigin? origin,
 }) => RestoreRehearsal(
   plan,
   reviewObservation: reviewObservation,
   elapsed: elapsed ?? () => Duration.zero,
   trackingWindow: trackingWindow,
+  reservations: reservations ?? RestoreFixtureReservations(capacity: 1),
+  origin: origin ?? RestoreFixtureOrigin(),
 );
+
+RestoreRehearsal _sharedReady(
+  RestoreFixtureReservations reservations,
+  RestoreFixtureOrigin origin, {
+  GuestRestorePlanPreflight? plan,
+  int observation = 5,
+  Duration Function()? elapsed,
+}) {
+  final review = plan ?? _plan();
+  final run = _rehearse(
+    review,
+    reviewObservation: observation - 1,
+    elapsed: elapsed,
+    reservations: reservations,
+    origin: origin,
+  );
+  expect(
+    run.confirm(
+      review.targetVmid.toString(),
+      refreshed: review,
+      observation: observation,
+    ),
+    isTrue,
+  );
+  return run;
+}
 
 RestoreRehearsal _ready({String kind = 'qemu', Duration Function()? elapsed}) {
   final plan = _plan(kind: kind);
@@ -165,6 +196,181 @@ void main() {
       expect(run.intentCount, 1);
     });
   }
+
+  for (final (label, first, second) in [
+    ('guest kind', _plan(kind: 'qemu'), _plan(kind: 'lxc')),
+    ('node', _plan(node: 'lab-b'), _plan(node: 'lab-a')),
+    ('source', _plan(source: 'archive-a'), _plan(source: 'archive-b')),
+    ('target storage', _plan(storage: 'disk-a'), _plan(storage: 'disk-b')),
+  ]) {
+    test(
+      'confirmed contenders share one cluster VMID regardless of $label',
+      () {
+        final reservations = RestoreFixtureReservations(capacity: 2);
+        final origin = RestoreFixtureOrigin();
+        final winner = _sharedReady(reservations, origin, plan: first);
+        final loser = _sharedReady(reservations, origin, plan: second);
+
+        expect(winner.submit(observation: 5), isTrue);
+        expect(loser.submit(observation: 5), isFalse);
+        expect(loser.state, RestoreRehearsalState.reservationBlocked);
+        expect(winner.intentCount, 1);
+        expect(loser.intentCount, 0);
+      },
+    );
+  }
+
+  test('a contender cannot adopt the winner’s receipt', () {
+    final reservations = RestoreFixtureReservations(capacity: 2);
+    final origin = RestoreFixtureOrigin();
+    final winner = _sharedReady(reservations, origin);
+    final loser = _sharedReady(reservations, origin);
+    expect(winner.submit(observation: 5), isTrue);
+    expect(loser.submit(observation: 5), isFalse);
+
+    final receipt = _receipt();
+    winner.acceptReceipt(receipt);
+    loser.acceptReceipt(receipt);
+    winner.observeTask(receipt, RestoreFixtureTask.succeeded, observation: 6);
+    loser.observeTask(receipt, RestoreFixtureTask.succeeded, observation: 6);
+    loser.observeInventory([_guest()], complete: true, observation: 7);
+    expect(winner.state, RestoreRehearsalState.taskSucceeded);
+    expect(loser.state, RestoreRehearsalState.reservationBlocked);
+    expect(loser.confirm('901', refreshed: _plan(), observation: 8), isFalse);
+    expect(loser.submit(observation: 8), isFalse);
+    expect(loser.intentCount, 0);
+  });
+
+  test('the same VMID is independent across synthetic origins', () {
+    final reservations = RestoreFixtureReservations(capacity: 2);
+    final originA = RestoreFixtureOrigin();
+    final originB = RestoreFixtureOrigin();
+
+    expect(_sharedReady(reservations, originA).submit(observation: 5), isTrue);
+    expect(_sharedReady(reservations, originB).submit(observation: 5), isTrue);
+    for (final origin in [originA, originB]) {
+      final fresh = _sharedReady(reservations, origin, observation: 10);
+      expect(fresh.submit(observation: 10), isFalse);
+      expect(fresh.intentCount, 0);
+    }
+  });
+
+  test('distinct VMIDs share the configured capacity without eviction', () {
+    final reservations = RestoreFixtureReservations(capacity: 2);
+    final origin = RestoreFixtureOrigin();
+
+    for (final target in [901, 902]) {
+      final run = _sharedReady(
+        reservations,
+        origin,
+        plan: _plan(target: target),
+      );
+      expect(run.submit(observation: 5), isTrue);
+    }
+    final overflow = _sharedReady(
+      reservations,
+      RestoreFixtureOrigin(),
+      plan: _plan(target: 903),
+    );
+    expect(overflow.submit(observation: 5), isFalse);
+    expect(overflow.state, RestoreRehearsalState.reservationBlocked);
+    expect(overflow.intentCount, 0);
+
+    final replay = _sharedReady(reservations, origin, observation: 10);
+    expect(replay.submit(observation: 10), isFalse);
+    expect(replay.intentCount, 0);
+  });
+
+  test('a reservation ledger with no capacity records no intent', () {
+    for (final capacity in [0, -1]) {
+      final run = _sharedReady(
+        RestoreFixtureReservations(capacity: capacity),
+        RestoreFixtureOrigin(),
+      );
+      expect(run.submit(observation: 5), isFalse);
+      expect(run.state, RestoreRehearsalState.reservationBlocked);
+      expect(run.intentCount, 0);
+    }
+  });
+
+  test('a pre-submit expiry or stale submission does not consume capacity', () {
+    final reservations = RestoreFixtureReservations(capacity: 1);
+    final origin = RestoreFixtureOrigin();
+    final expired = _sharedReady(reservations, origin)..expire();
+    expect(expired.submit(observation: 5), isFalse);
+    final stale = _sharedReady(reservations, origin, observation: 6);
+    expect(stale.submit(observation: 5), isFalse);
+    expect(expired.intentCount + stale.intentCount, 0);
+
+    final run = _sharedReady(reservations, origin, observation: 7);
+    expect(run.submit(observation: 7), isTrue);
+    expect(run.intentCount, 1);
+  });
+
+  for (final result in [
+    RestoreFixtureTask.unknown,
+    RestoreFixtureTask.failed,
+    RestoreFixtureTask.succeeded,
+  ]) {
+    test('fresh empty inventory cannot release a $result reservation', () {
+      final reservations = RestoreFixtureReservations(capacity: 2);
+      final origin = RestoreFixtureOrigin();
+      final run = _sharedReady(reservations, origin);
+      expect(run.submit(observation: 5), isTrue);
+      final receipt = _receipt();
+      run.acceptReceipt(receipt);
+      run.observeTask(receipt, result, observation: 6);
+      final expected = switch (result) {
+        RestoreFixtureTask.unknown => RestoreRehearsalState.unknown,
+        RestoreFixtureTask.failed => RestoreRehearsalState.taskFailed,
+        RestoreFixtureTask.succeeded => RestoreRehearsalState.taskSucceeded,
+        _ => throw StateError('Not a closed fixture result'),
+      };
+      expect(run.state, expected);
+      run.observeInventory([], complete: true, observation: 7);
+      expect(run.state, expected);
+
+      final fresh = _sharedReady(reservations, origin, observation: 8);
+      expect(fresh.submit(observation: 8), isFalse);
+      expect(fresh.intentCount, 0);
+      expect(run.intentCount, 1);
+    });
+  }
+
+  test('unanswered deadline keeps the target reserved after scope closes', () {
+    final reservations = RestoreFixtureReservations(capacity: 2);
+    final origin = RestoreFixtureOrigin();
+    var elapsed = Duration.zero;
+    final run = _sharedReady(reservations, origin, elapsed: () => elapsed);
+    expect(run.submit(observation: 5), isTrue);
+    elapsed = _trackingWindow;
+    expect(run.state, RestoreRehearsalState.unknown);
+
+    final fresh = _sharedReady(reservations, origin, observation: 6);
+    expect(fresh.submit(observation: 6), isFalse);
+    expect(fresh.intentCount, 0);
+    expect(run.intentCount, 1);
+  });
+
+  test('a once-observed target is not cleanup evidence', () {
+    final reservations = RestoreFixtureReservations(capacity: 2);
+    final origin = RestoreFixtureOrigin();
+    final run = _sharedReady(reservations, origin);
+    expect(run.submit(observation: 5), isTrue);
+    final receipt = _receipt();
+    run.acceptReceipt(receipt);
+    run.observeTask(receipt, RestoreFixtureTask.succeeded, observation: 6);
+    run.observeInventory([_guest()], complete: true, observation: 7);
+    expect(run.state, RestoreRehearsalState.targetObserved);
+
+    run.observeInventory([], complete: true, observation: 8);
+    run.expire();
+    expect(run.state, RestoreRehearsalState.targetObserved);
+    final fresh = _sharedReady(reservations, origin, observation: 9);
+    expect(fresh.submit(observation: 9), isFalse);
+    expect(fresh.intentCount, 0);
+    expect(run.intentCount, 1);
+  });
 
   for (final entry in {
     'another node': _guest(node: 'other'),

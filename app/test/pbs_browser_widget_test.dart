@@ -161,6 +161,167 @@ void main() {
     ('pbs-verification-jobs', 'pbs-verificationJobs', 'verify'),
     ('pbs-prune-jobs', 'pbs-pruneJobs', 'prune'),
   ]) {
+    testWidgets('$action jobs filter by last reported outcome without reads', (
+      tester,
+    ) async {
+      PbsJobReport report(PbsJobOutcome outcome) => (
+        outcome: outcome,
+        endedAt: outcome == PbsJobOutcome.notReported
+            ? null
+            : DateTime.utc(2026),
+        nextAt: null,
+        incomplete: outcome == PbsJobOutcome.unrecognized,
+      );
+      final jobs = <PbsVerificationJob>[
+        for (var i = 0; i < 40; i++)
+          (
+            id: 'routine-$i',
+            namespace: '',
+            report: report(PbsJobOutcome.completed),
+          ),
+        for (final outcome in PbsJobOutcome.values.skip(1))
+          (
+            id: 'sample-${outcome.name}',
+            namespace: 'team/cold',
+            report: report(outcome),
+          ),
+        (
+          id: 'other-team',
+          namespace: 'team/warm',
+          report: report(PbsJobOutcome.warnings),
+        ),
+      ];
+      final browser = _Browser();
+      void respond(List<PbsVerificationJob> visible, {bool partial = false}) {
+        browser.verifyRows = PbsRows(items: visible, truncated: partial);
+        browser.pruneRows = PbsRows(
+          items: [
+            for (final job in visible)
+              (
+                id: job.id,
+                namespace: job.namespace,
+                scheduling: PbsPruneScheduling.disabled,
+                report: job.report,
+              ),
+          ],
+          truncated: partial,
+        );
+      }
+
+      respond(jobs, partial: true);
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      final store = find.text('lab-vault');
+      await _bring(tester, store, 'pbs-stores');
+      await tester.tap(store);
+      await tester.pumpAndSettle();
+      Future<void> openJobs() async {
+        final open = find.byKey(Key(view));
+        await _bring(tester, open, 'pbs-namespaces');
+        await tester.tap(open);
+        await tester.pumpAndSettle();
+      }
+
+      await openJobs();
+      final control = find.byKey(const Key('pbs-job-outcome-filter'));
+      await _bring(tester, control, list);
+      final query = find.byKey(const Key('pbs-filter'));
+      Future<void> backTo(Finder target) async {
+        await tester.scrollUntilVisible(
+          target.hitTestable(),
+          -160,
+          scrollable: _scroll(list),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> choose(String name) async {
+        await backTo(control);
+        await tester.tap(control);
+        await tester.pumpAndSettle();
+        final item = find.byKey(ValueKey('pbs-job-outcome-$name'));
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      final reads = browser.calls.toList();
+      for (final (state, summary) in [
+        ('warnings', 'Completed with warnings'),
+        ('other', 'Other result reported'),
+        ('notReported', 'Not reported'),
+        ('unrecognized', 'Could not be confirmed'),
+      ]) {
+        await choose(state);
+        final target = find.text('sample-$state');
+        await _bring(tester, target, list);
+        expect(find.textContaining('Last result: $summary'), findsWidgets);
+        expect(find.text('routine-0'), findsNothing);
+        expect(find.text('Show more'), findsNothing);
+      }
+      await choose('warnings');
+      await backTo(query);
+      await tester.enterText(query, ' TEAM/COLD ');
+      await tester.pumpAndSettle();
+      await _bring(tester, find.text('sample-warnings'), list);
+      expect(find.text('other-team'), findsNothing);
+      await backTo(query);
+      await tester.enterText(query, 'missing');
+      await tester.pumpAndSettle();
+      await _bring(
+        tester,
+        find.text('No matches in the loaded results.'),
+        list,
+      );
+      await backTo(find.textContaining('Some response rows were omitted'));
+      expect(browser.calls, reads);
+
+      // On a refreshed result, counts and rows must come only from the
+      // new response. Keep the user's local choice until they leave.
+      final reload = find.byKey(const Key('pbs-reload'));
+      await backTo(reload);
+      respond([jobs.first]);
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      await _bring(tester, query, list);
+      await tester.enterText(query, '');
+      await tester.pumpAndSettle();
+      await _bring(
+        tester,
+        find.text('No matches in the loaded results.'),
+        list,
+      );
+      expect(find.text('sample-warnings'), findsNothing);
+      expect(
+        find.textContaining('Some response rows were omitted'),
+        findsNothing,
+      );
+      await choose('all');
+      await _bring(tester, find.text('routine-0'), list);
+      expect(browser.calls.length, reads.length + 1);
+
+      // The same job browser opened again starts without an outcome filter.
+      respond(jobs);
+      await backTo(reload);
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      await _bring(tester, control, list);
+      await choose('unrecognized');
+      final obsoleteSelect = tester
+          .widget<PopupMenuButton<String>>(control)
+          .onSelected!;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await openJobs();
+      obsoleteSelect('warnings');
+      await tester.pumpAndSettle();
+      await _bring(tester, find.text('routine-0'), list);
+      expect(find.text('sample-unrecognized'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('$action job filters search loaded namespaces, not summaries', (
       tester,
     ) async {

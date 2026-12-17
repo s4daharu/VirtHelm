@@ -30,6 +30,23 @@ enum _ReportedContentFilter {
   }
 }
 
+enum _ReportedStatusFilter {
+  any('Any status', null),
+  active('Active', 'active'),
+  inactive('Inactive', 'inactive'),
+  disabled('Disabled', 'disabled'),
+  enabled('Enabled', 'enabled'),
+  unknown('Unknown', 'unknown');
+
+  const _ReportedStatusFilter(this.label, this.state);
+  final String label;
+  final String? state;
+
+  bool includes(StoragePool row) => state == null || row.stateLabel == state;
+}
+
+typedef _NodeChoice = ({String? node});
+
 class StorageBrowserPage extends StatefulWidget {
   const StorageBrowserPage({
     super.key,
@@ -48,6 +65,9 @@ class StorageBrowserPage extends StatefulWidget {
 
 class _StorageBrowserPageState extends State<StorageBrowserPage> {
   _ReportedContentFilter _selection = _ReportedContentFilter.all;
+  _ReportedStatusFilter _status = _ReportedStatusFilter.any;
+  String? _node;
+  int _filterRevision = 0;
 
   @override
   void didUpdateWidget(covariant StorageBrowserPage oldWidget) {
@@ -56,6 +76,9 @@ class _StorageBrowserPageState extends State<StorageBrowserPage> {
         oldWidget.profileId != widget.profileId ||
         oldWidget.generation != widget.generation) {
       _selection = _ReportedContentFilter.all;
+      _status = _ReportedStatusFilter.any;
+      _node = null;
+      _filterRevision++;
     }
   }
 
@@ -65,6 +88,14 @@ class _StorageBrowserPageState extends State<StorageBrowserPage> {
     final profileId = widget.profileId;
     final generation = widget.generation;
     final selection = _selection;
+    final status = _status;
+    final node = _node;
+    final revision = _filterRevision;
+    final filtered =
+        selection != _ReportedContentFilter.all ||
+        status != _ReportedStatusFilter.any ||
+        node != null;
+
     bool current() =>
         mounted &&
         identical(widget.controller, controller) &&
@@ -72,6 +103,14 @@ class _StorageBrowserPageState extends State<StorageBrowserPage> {
         widget.generation == generation &&
         controller.active?.id == profileId &&
         controller.connectionGeneration == generation;
+    void changeFilter(VoidCallback change) {
+      if (!current() || _filterRevision != revision) return;
+      setState(() {
+        change();
+        _filterRevision++;
+      });
+    }
+
     return InventoryBrowserPage<StoragePool>(
       key: ValueKey((controller, profileId, generation)),
       controller: controller,
@@ -82,30 +121,79 @@ class _StorageBrowserPageState extends State<StorageBrowserPage> {
       listHeading: 'Storage entries',
       searchLabel: 'Search storage',
       emptyTitle: 'No storage entries available',
-      noMatchHelp: selection == _ReportedContentFilter.all
-          ? 'Search by storage name, node, type or content, such as backup.'
-          : 'Try another search or choose All storage to clear the content filter.',
-      includes: selection == _ReportedContentFilter.all
-          ? null
-          : selection.includes,
-      filterControl: InputDecorator(
-        decoration: const InputDecoration(labelText: 'Reported content'),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<_ReportedContentFilter>(
-            key: const Key('storage-content-filter'),
+      noMatchHelp: filtered
+          ? 'Try another search or clear a filter using All storage, All nodes or Any status.'
+          : 'Search by storage name, node, type or content, such as backup.',
+      includes: filtered
+          ? (row) =>
+                selection.includes(row) &&
+                status.includes(row) &&
+                (node == null || row.node == node)
+          : null,
+      filterControl: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _StorageFilterControl<_ReportedContentFilter>(
+            fieldKey: const Key('storage-content-filter'),
+            title: 'Reported content',
             value: selection,
-            isExpanded: true,
-            itemHeight: null,
-            items: [
-              for (final option in _ReportedContentFilter.values)
-                DropdownMenuItem(value: option, child: Text(option.label)),
-            ],
-            onChanged: (option) {
-              if (option == null || option == _selection || !current()) return;
-              setState(() => _selection = option);
-            },
+            choices: _ReportedContentFilter.values,
+            label: (option) => option.label,
+            onSelected: (option) => changeFilter(() => _selection = option),
           ),
-        ),
+          ExpansionTile(
+            key: const Key('storage-refine-filters'),
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            leading: const Icon(Icons.filter_alt_outlined),
+            title: const Text('Refine by node or status'),
+            subtitle: Text('${node ?? 'All nodes'} • ${status.label}'),
+            children: [
+              AnimatedBuilder(
+                animation: controller,
+                builder: (context, _) {
+                  final nodes = <String>{
+                    // Hold a selected node when it drops out of the snapshot.
+                    // Keep the filter exact until the operator clears it.
+                    ?node,
+                    for (final row in controller.storages) row.node,
+                  }.toList()..sort();
+                  return _StorageFilterControl<_NodeChoice>(
+                    fieldKey: const Key('storage-node-filter'),
+                    title: 'Exact node',
+                    value: (node: node),
+                    choices: [
+                      (node: null),
+                      for (final name in nodes) (node: name),
+                    ],
+                    label: (choice) => choice.node ?? 'All nodes',
+                    onSelected: (choice) {
+                      final name = choice.node;
+                      if (name != null &&
+                          !controller.storages.any((row) => row.node == name)) {
+                        return;
+                      }
+                      changeFilter(() => _node = name);
+                    },
+                  );
+                },
+              ),
+              const SizedBox(height: 8),
+              _StorageFilterControl<_ReportedStatusFilter>(
+                fieldKey: const Key('storage-status-filter'),
+                title: 'Reported status',
+                value: status,
+                choices: _ReportedStatusFilter.values,
+                label: (option) => option.label,
+                onSelected: (option) => changeFilter(() => _status = option),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Matches status in the loaded snapshot, not live availability.',
+              ),
+            ],
+          ),
+        ],
       ),
       icon: Icons.storage_outlined,
       intro:
@@ -142,7 +230,7 @@ class _StorageBrowserPageState extends State<StorageBrowserPage> {
               !isCurrent() ||
               !current() ||
               ModalRoute.of(context)?.isCurrent != true ||
-              _selection != selection ||
+              _filterRevision != revision ||
               !controller.storages.any((row) => identical(row, storage))) {
             return;
           }
@@ -160,6 +248,47 @@ class _StorageBrowserPageState extends State<StorageBrowserPage> {
       ),
     );
   }
+}
+
+class _StorageFilterControl<T extends Object> extends StatelessWidget {
+  const _StorageFilterControl({
+    required this.fieldKey,
+    required this.title,
+    required this.value,
+    required this.choices,
+    required this.label,
+    required this.onSelected,
+  });
+
+  final Key fieldKey;
+  final String title;
+  final T value;
+  final List<T> choices;
+  final String Function(T) label;
+  final ValueChanged<T> onSelected;
+
+  @override
+  Widget build(BuildContext context) => InputDecorator(
+    decoration: InputDecoration(labelText: title),
+    child: Semantics(
+      label: title,
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          key: fieldKey,
+          value: value,
+          isExpanded: true,
+          itemHeight: null,
+          items: [
+            for (final option in choices)
+              DropdownMenuItem(value: option, child: Text(label(option))),
+          ],
+          onChanged: (option) {
+            if (option != null && option != value) onSelected(option);
+          },
+        ),
+      ),
+    ),
+  );
 }
 
 class StorageInventoryTile extends StatelessWidget {

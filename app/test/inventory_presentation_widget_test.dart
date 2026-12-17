@@ -555,6 +555,228 @@ void main() {
   );
 
   testWidgets(
+    'Storage refines by exact node and reported state with independent clearing',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      const profile = ConnectionProfile(
+        id: 'lab',
+        name: 'Fixture',
+        endpoint: 'https://fixture.invalid',
+      );
+      final controller = _ReadCountingInventoryController(
+        ProfileRepository(prefs, _Vault()),
+      )..active = profile;
+      addTearDown(controller.dispose);
+      const active = StoragePool(
+        node: 'pve1',
+        id: 'shared',
+        type: 'nfs',
+        active: true,
+        contentTypes: ['backup'],
+      );
+      const otherNode = StoragePool(
+        node: 'pve10',
+        id: 'shared',
+        type: 'nfs',
+        active: true,
+        contentTypes: ['backup'],
+      );
+      const disabled = StoragePool(
+        node: 'pve1',
+        id: 'shared-old',
+        type: 'dir',
+        active: true,
+        enabled: false,
+        contentTypes: ['backup'],
+      );
+      const unknown = StoragePool(
+        node: 'pve1',
+        id: 'shared-unknown',
+        type: 'dir',
+        contentTypes: ['backup'],
+      );
+      const nonBackup = StoragePool(
+        node: 'pve1',
+        id: 'shared-iso',
+        type: 'dir',
+        active: true,
+        contentTypes: ['iso'],
+      );
+      controller.storages = const [
+        active,
+        otherNode,
+        disabled,
+        unknown,
+        nonBackup,
+      ];
+      controller.storageMessage = 'Storage could not be read from one node.';
+
+      Future<void> mount(String profileId) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: virthelmTheme(Brightness.dark, highContrast: true),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: StorageBrowserPage(
+              controller: controller,
+              profileId: profileId,
+              generation: controller.connectionGeneration,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await mount('lab');
+      final scroll = find
+          .descendant(
+            of: find.byKey(const Key('storage-browser-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final node = find.byKey(const Key('storage-node-filter'));
+      final status = find.byKey(const Key('storage-status-filter'));
+      final content = find.byKey(const Key('storage-content-filter'));
+      final search = find.byKey(const Key('storage-browser-search'));
+      final refine = find.byKey(const Key('storage-refine-filters'));
+
+      Future<void> tap(Finder finder) async {
+        expect(finder, findsOneWidget);
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        expect(finder.hitTestable(), findsOneWidget);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> choose(Finder dropdown, String label) async {
+        expect(dropdown, findsOneWidget);
+        final bounds = tester.getRect(dropdown);
+        expect(bounds.height, greaterThanOrEqualTo(48));
+        expect(bounds.left, greaterThanOrEqualTo(0));
+        expect(bounds.right, lessThanOrEqualTo(320));
+        await tap(dropdown);
+        await tap(find.text(label).last);
+      }
+
+      Future<void> expectCount(int visible, int total) async {
+        final count = find.text('$visible OF $total VISIBLE');
+        await tester.ensureVisible(count);
+        await tester.pumpAndSettle();
+        expect(count.hitTestable(), findsOneWidget);
+      }
+
+      await tap(refine);
+      await choose(node, 'pve1');
+      final nodeMenu = tester.widget<DropdownButton<({String? node})>>(node);
+      final staleNodeChanged = nodeMenu.onChanged!;
+      final pve10Value = nodeMenu.items!
+          .firstWhere((item) => (item.child as Text).data == 'pve10')
+          .value;
+      await choose(status, 'Active');
+      await choose(content, 'Backup archives');
+      await tester.ensureVisible(search);
+      await tester.enterText(search, ' SHARED ');
+      await tester.pumpAndSettle();
+      await expectCount(1, 5);
+      final match = find.widgetWithText(StorageInventoryTile, 'shared');
+      await tester.scrollUntilVisible(match, 150, scrollable: scroll);
+      expect(tester.widget<StorageInventoryTile>(match).storage, same(active));
+      final staleRowTap = tester.widget<StorageInventoryTile>(match).onTap!;
+
+      await choose(status, 'Disabled');
+      staleNodeChanged(pve10Value);
+      staleRowTap();
+      await tester.pumpAndSettle();
+      expect(find.byType(StoragePage), findsNothing);
+      await expectCount(1, 5);
+      await tester.scrollUntilVisible(
+        find.text(disabled.id),
+        150,
+        scrollable: scroll,
+      );
+      await choose(status, 'Unknown');
+      await expectCount(1, 5);
+      await tester.scrollUntilVisible(
+        find.text(unknown.id),
+        150,
+        scrollable: scroll,
+      );
+      await choose(status, 'Active');
+      staleRowTap();
+      await tester.pumpAndSettle();
+      expect(find.byType(StoragePage), findsNothing);
+
+      await choose(node, 'All nodes');
+      await expectCount(2, 5);
+      // A queued menu selection cannot choose a node that just disappeared.
+      final pendingNodeChange = tester
+          .widget<DropdownButton<({String? node})>>(node)
+          .onChanged!;
+      final fullSnapshot = controller.storages;
+      controller.storages = const [active, disabled, unknown, nonBackup];
+      controller.notifyListeners();
+      pendingNodeChange(pve10Value);
+      await tester.pumpAndSettle();
+      await expectCount(1, 4);
+      controller.storages = fullSnapshot;
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      await expectCount(2, 5);
+      await choose(node, 'pve10');
+      await expectCount(1, 5);
+      // Losing the selected row never silently broadens the search.
+      controller.storages = const [active, disabled, unknown, nonBackup];
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      await expectCount(0, 4);
+      await tester.scrollUntilVisible(
+        find.text('No matching entries'),
+        130,
+        scrollable: scroll,
+      );
+      expect(find.text('Storage data is incomplete'), findsOneWidget);
+
+      await choose(node, 'All nodes');
+      await expectCount(1, 4);
+      await choose(status, 'Any status');
+      await expectCount(3, 4);
+      expect(tester.widget<TextField>(search).controller!.text, ' SHARED ');
+      expect(controller.refreshes, 0);
+      expect(prefs.getKeys(), isEmpty);
+
+      await choose(node, 'pve1');
+      controller.active = const ConnectionProfile(
+        id: 'other',
+        name: 'Other fixture',
+        endpoint: 'https://other.invalid',
+      );
+      controller.storages = const [otherNode];
+      controller.notifyListeners();
+      staleNodeChanged(pve10Value);
+      await tester.pumpAndSettle();
+      expect(find.text('Storage view expired'), findsOneWidget);
+      expect(node, findsNothing);
+      expect(search, findsNothing);
+      await mount('other');
+      await expectCount(1, 1);
+      await tap(refine);
+      expect(find.text('pve1'), findsNothing);
+      expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'Storage browser opens the exact node and redacts an expired view',
     (tester) async {
       var now = DateTime.now();

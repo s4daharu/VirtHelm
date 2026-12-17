@@ -4,11 +4,13 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
+import '../core/backup_recovery_points.dart';
 import '../core/guest_history_comparison.dart';
 import '../core/guest_network.dart';
 import '../core/models.dart';
 import '../core/restore_test_record.dart';
 import '../core/snapshot_ancestry.dart';
+import 'backup_recovery_point_history.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
 import 'guest_migration_dialog.dart';
@@ -3995,6 +3997,19 @@ class _GuestPageState extends State<GuestPage> {
     );
     final backupArchives =
         visibleBackupArchives?.archives ?? const <GuestBackupArchive>[];
+    final observedAt = backupArchivesLoadedAt;
+    final recoveryPoints =
+        !loadingBackupArchives &&
+            visibleBackupArchives != null &&
+            backupArchives.isNotEmpty &&
+            guest != null &&
+            observedAt != null
+        ? BackupRecoveryPoints.fromInventory(
+            guest: guest,
+            inventory: visibleBackupArchives,
+            observedAt: observedAt,
+          )
+        : null;
     final restoreTargetStorages = _restoreTargetStorageIds(guest);
     final visibleRestorePlan =
         guest != null &&
@@ -4132,6 +4147,14 @@ class _GuestPageState extends State<GuestPage> {
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
+        if (recoveryPoints != null) ...[
+          BackupRecoveryPointHistory(
+            key: ObjectKey(visibleBackupArchives),
+            storage: visibleBackupArchives.storage,
+            points: recoveryPoints,
+          ),
+          const SizedBox(height: 8),
+        ],
         if (!canEditReports)
           const Text(
             'Restart VirtHelm before editing restore test reports. Any reports '

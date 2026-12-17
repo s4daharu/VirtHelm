@@ -383,6 +383,11 @@ Future<_Controller> _openGuest(
   return controller;
 }
 
+Finder _recoveryScroll() => find.descendant(
+  of: find.byKey(const Key('guest-recovery-list')),
+  matching: find.byType(Scrollable),
+);
+
 Future<void> _openDialog(WidgetTester tester, String operation) async {
   if (operation == 'migration' || operation == 'destination') {
     await tester.tap(find.byKey(const Key('guest-migrate')));
@@ -679,7 +684,13 @@ void main() {
         ],
       );
       await _openDialog(tester, 'archives');
-      expect(find.textContaining('future.vma.zst'), findsOneWidget);
+      final archive = find.textContaining('future.vma.zst');
+      await tester.scrollUntilVisible(
+        archive,
+        110,
+        scrollable: _recoveryScroll(),
+      );
+      expect(archive, findsOneWidget);
       expect(find.textContaining('Latest •'), findsNothing);
       expect(find.textContaining('Created just now'), findsNothing);
       expect(find.byKey(const Key('restore-test-0')), findsNothing);
@@ -776,7 +787,7 @@ void main() {
     controller.archiveOverride = _datedArchives;
     await _openDialog(tester, 'archives');
     final record = find.byKey(const Key('restore-test-0'));
-    await tester.ensureVisible(record);
+    await tester.scrollUntilVisible(record, 110, scrollable: _recoveryScroll());
     await tester.pumpAndSettle();
     final open = tester.widget<TextButton>(record).onPressed!;
     open();
@@ -815,6 +826,11 @@ void main() {
     (tester) async {
       final controller = await _openGuest(tester);
       await _openDialog(tester, 'archives');
+      await tester.scrollUntilVisible(
+        find.textContaining('synthetic.vma.zst'),
+        110,
+        scrollable: _recoveryScroll(),
+      );
       expect(find.byKey(const Key('restore-test-0')), findsNothing);
       await selectRecoverySection(tester, 'evidence');
       expect(find.textContaining('No dated archive'), findsOneWidget);
@@ -826,7 +842,13 @@ void main() {
       );
       await tester.tap(find.byKey(const Key('guest-load-backup-archives')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('newer.vma.zst'), findsOneWidget);
+      final archive = find.textContaining('newer.vma.zst');
+      await tester.scrollUntilVisible(
+        archive,
+        110,
+        scrollable: _recoveryScroll(),
+      );
+      expect(archive, findsOneWidget);
       expect(find.byKey(const Key('restore-test-0')), findsNothing);
     },
   );
@@ -2021,6 +2043,134 @@ void main() {
     },
   );
 
+  testWidgets('recovery-point history compares dated archives on one storage', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 690);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _openGuest(tester, largeText: true);
+    final older = DateTime.utc(2024, 3, 1);
+    final middle = DateTime.utc(2024, 3, 2, 12);
+    final newest = DateTime.utc(2024, 3, 5);
+    controller.archiveOverride = GuestBackupArchiveInventory(
+      storage: 'backup',
+      archives: [
+        for (final (suffix, date) in [
+          ('newest', newest),
+          ('oldest', older),
+          ('middle', middle),
+          ('same-date-copy', newest),
+          ('missing-date', null),
+        ])
+          GuestBackupArchive(
+            node: 'pve1',
+            storage: 'backup',
+            volid: 'backup:backup/vzdump-qemu-101-$suffix.vma.zst',
+            kind: 'qemu',
+            vmid: 101,
+            createdAt: date,
+          ),
+      ],
+      truncated: true,
+    );
+    await _openDialog(tester, 'archives');
+    final scroll = find.descendant(
+      of: find.byKey(const Key('guest-recovery-list')),
+      matching: find.byType(Scrollable),
+    );
+    final history = find.text('Recovery-point history');
+    await tester.scrollUntilVisible(
+      history.hitTestable(),
+      110,
+      scrollable: scroll,
+    );
+    await tester.pumpAndSettle();
+    expect(history.hitTestable(), findsOneWidget);
+    await tester.tap(history);
+    await tester.pumpAndSettle();
+    final gap = find.text('Longest observed gap: 2d 12h');
+    await tester.scrollUntilVisible(gap.hitTestable(), 110, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(find.text('3 distinct dated points'), findsOneWidget);
+    expect(
+      find.text('Oldest dated point: 2024-03-01 00:00:00 UTC'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Newest dated point: 2024-03-05 00:00:00 UTC'),
+      findsOneWidget,
+    );
+    expect(find.text('From 2024-03-02 12:00:00 UTC'), findsOneWidget);
+    expect(find.text('To 2024-03-05 00:00:00 UTC'), findsOneWidget);
+    expect(find.text('Volumes without a usable date: 1'), findsOneWidget);
+    expect(
+      find.textContaining('Other recovery points may be missing'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('not proof of missed jobs'), findsOneWidget);
+    expect(controller.archiveReads, ['backup']);
+    expect(controller.restoreRequests, isEmpty);
+    expect(controller.backups, isEmpty);
+    expect(tester.takeException(), isNull);
+
+    // Losing the read scope removes the summary; recovery does not resurrect it.
+    for (final access in [false, true]) {
+      controller.setArchiveAccess(access);
+      await tester.pumpAndSettle();
+      expect(history, findsNothing);
+      expect(gap, findsNothing);
+    }
+    expect(controller.archiveReads, ['backup']);
+  });
+
+  testWidgets('recovery-point history does not guess a gap or cross storage', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    controller.archiveOverride = GuestBackupArchiveInventory(
+      storage: 'backup',
+      archives: [_datedArchives.archives.first],
+    );
+    await _openDialog(tester, 'archives');
+    final scroll = find.descendant(
+      of: find.byKey(const Key('guest-recovery-list')),
+      matching: find.byType(Scrollable),
+    );
+    final history = find.text('Recovery-point history');
+    await tester.scrollUntilVisible(
+      history.hitTestable(),
+      110,
+      scrollable: scroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(history);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Need two distinct dated points to calculate a gap.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Longest observed gap'), findsNothing);
+
+    controller.storages = [...controller.storages, _secondBackup];
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    final picker = find.byKey(const Key('guest-backup-archive-storage'));
+    await tester.scrollUntilVisible(
+      picker.hitTestable(),
+      -110,
+      scrollable: scroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('pbs-secondary').hitTestable().last);
+    await tester.pumpAndSettle();
+    expect(history, findsNothing);
+    expect(controller.archiveReads, ['backup']);
+  });
+
   testWidgets('restore target conflicts are shown before any server reads', (
     tester,
   ) async {
@@ -2459,13 +2609,29 @@ void main() {
         'vzdump-qemu-101-synthetic.vma.zst',
       );
       final load = find.byKey(const Key('guest-load-backup-archives'));
+      final scroll = find.descendant(
+        of: find.byKey(const Key('guest-recovery-list')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        oldArchive.hitTestable(),
+        110,
+        scrollable: scroll,
+      );
       expect(oldArchive, findsOneWidget);
+      await tester.scrollUntilVisible(
+        load.hitTestable(),
+        -110,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
       expect(find.text('Refresh archives'), findsOneWidget);
       final pending = controller.archiveGate =
           Completer<GuestBackupArchiveInventory?>();
       await tester.tap(load);
       await tester.pump();
       expect(oldArchive, findsNothing);
+      expect(find.text('Recovery-point history'), findsNothing);
       expect(find.text('Checking archives…'), findsOneWidget);
 
       final picker = find.byKey(const Key('guest-recovery-sections'));

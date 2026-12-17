@@ -4,9 +4,29 @@ typedef RestoreFixtureReceipt = ({int id, String kind, String node, int vmid});
 
 enum RestoreFixtureTask { running, succeeded, failed, unknown }
 
+/// Opaque identity for a synthetic cluster. Reuse the same object for all
+/// rehearsals of that origin, including replacement rehearsal instances.
+final class RestoreFixtureOrigin {}
+
+/// Bounded claims within one offline fixture universe, not a server lock.
+/// Accepted claims remain for the ledger's lifetime: no modeled outcome or
+/// absence in an inventory proves that a target can be safely reused.
+final class RestoreFixtureReservations {
+  RestoreFixtureReservations({required this._capacity});
+
+  final int _capacity;
+  final _claims = <(RestoreFixtureOrigin, int)>{};
+
+  // A VMID belongs to the entire synthetic origin, regardless of guest kind,
+  // archive, node or datastore. A nonpositive capacity admits no claims.
+  bool _claim(RestoreFixtureOrigin origin, int targetVmid) =>
+      _claims.length < _capacity && _claims.add((origin, targetVmid));
+}
+
 enum RestoreRehearsalState {
   reviewing,
   confirmed,
+  reservationBlocked,
   awaitingReceipt,
   tracking,
   unknown,
@@ -27,6 +47,8 @@ final class RestoreRehearsal {
     required int reviewObservation,
     required this._elapsed,
     required this._trackingWindow,
+    required this._reservations,
+    required this._origin,
   }) : _lastObservation = reviewObservation {
     if (reviewObservation < 0 || _trackingWindow <= Duration.zero) expire();
   }
@@ -34,6 +56,8 @@ final class RestoreRehearsal {
   final GuestRestorePlanPreflight _review;
   final Duration Function() _elapsed;
   final Duration _trackingWindow;
+  final RestoreFixtureReservations _reservations;
+  final RestoreFixtureOrigin _origin;
   int _lastObservation;
   Duration? _trackingStarted;
   Duration _lastElapsed = Duration.zero;
@@ -74,6 +98,10 @@ final class RestoreRehearsal {
     final started = _elapsed();
     if (observation != _lastObservation || started.isNegative) {
       expire();
+      return false;
+    }
+    if (!_reservations._claim(_origin, _review.targetVmid)) {
+      _state = RestoreRehearsalState.reservationBlocked;
       return false;
     }
     _trackingStarted = started;

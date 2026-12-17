@@ -62,6 +62,7 @@ typedef _Row = ({
   String? searchNamespace,
   VoidCallback? open,
   PbsVerification? verification,
+  PbsJobOutcome? jobOutcome,
 });
 typedef _BrowsePosition = ({String query, int visible});
 
@@ -86,6 +87,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   String? _error;
   List<_Row> _rows = const [];
   PbsVerification? _verification;
+  PbsJobOutcome? _jobOutcome;
   PbsGarbageCollectionStatus? _gc;
   bool _partial = false;
   bool _busy = false;
@@ -136,6 +138,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _group = null;
       _level = _PbsLevel.stores;
       _verification = null;
+      _jobOutcome = null;
       _busy = false;
       _error = error;
       _partial = false;
@@ -186,6 +189,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           return (
             title: row.title,
             verification: row.verification,
+            jobOutcome: row.jobOutcome,
             subtitle: row.subtitle,
             searchNamespace: row.searchNamespace,
             // A queued tap must not reuse a row with a different parent, a
@@ -229,6 +233,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 title: value,
                 searchNamespace: null,
                 subtitle: null,
+                jobOutcome: null,
                 verification: null,
                 open: () => _open(_PbsLevel.namespaces, store: value),
               ),
@@ -245,6 +250,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 title: _nsLabel(value),
                 searchNamespace: null,
                 subtitle: null,
+                jobOutcome: null,
                 verification: null,
                 open: () => _open(_PbsLevel.groups, namespace: value),
               ),
@@ -263,6 +269,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 subtitle: value.count == null
                     ? null
                     : '${value.count} reported snapshots',
+                jobOutcome: null,
                 verification: null,
                 open: () => _open(_PbsLevel.snapshots, group: value),
               ),
@@ -284,6 +291,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                   if (value.report.incomplete)
                     'Some details could not be confirmed.',
                 ].join('\n'),
+                jobOutcome: value.report.outcome,
                 verification: null,
                 open: null,
               ),
@@ -300,6 +308,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 title: value.id,
                 searchNamespace: _nsLabel(value.namespace),
                 subtitle: _pruneJobSubtitle(value),
+                jobOutcome: value.report.outcome,
                 verification: null,
                 open: null,
               ),
@@ -322,6 +331,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 searchNamespace: null,
                 subtitle: _snapshotSubtitle(value),
                 verification: value.verification,
+                jobOutcome: null,
                 open: null,
               ),
               current,
@@ -389,6 +399,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _busy = false;
       _level = previous;
       _verification = null;
+      _jobOutcome = null;
       _group = null;
       if (previous != _PbsLevel.groups) _namespace = null;
       if (previous == _PbsLevel.stores) _store = null;
@@ -496,46 +507,54 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     ),
   );
 
-  Widget _verificationFilter() {
+  Widget _reportFilter<T extends Enum>({
+    required String prefix,
+    required String title,
+    required String tooltip,
+    required List<T> values,
+    required T? selected,
+    required String Function(T) label,
+    required ValueChanged<T?> update,
+  }) {
     final sequence = _sequence;
-    String label(PbsVerification? value) => switch (value) {
-      null => 'All results',
-      PbsVerification.passed => 'Passed',
-      PbsVerification.failed => 'Failed',
-      PbsVerification.notReported => 'Not reported',
-      PbsVerification.unrecognized => 'Unrecognized',
-    };
+    final level = _level;
+    String choiceLabel(T? value) =>
+        value == null ? 'All results' : label(value);
     return PopupMenuButton<String>(
-      key: const Key('pbs-verification-filter'),
-      tooltip: 'Filter by reported verification',
+      key: Key('$prefix-filter'),
+      tooltip: tooltip,
       onSelected: (name) {
-        if (!mounted ||
-            sequence != _sequence ||
-            _level != _PbsLevel.snapshots) {
-          return;
-        }
+        if (!mounted || sequence != _sequence || _level != level) return;
         setState(() {
-          _verification = PbsVerification.values.asNameMap()[name];
+          update(values.asNameMap()[name]);
           _visible = _pageSize;
         });
       },
       itemBuilder: (_) => [
-        for (final state in <PbsVerification?>[null, ...PbsVerification.values])
+        for (final state in <T?>[null, ...values])
           CheckedPopupMenuItem<String>(
-            key: ValueKey('pbs-verification-${state?.name ?? 'all'}'),
+            key: ValueKey('$prefix-${state?.name ?? 'all'}'),
             value: state?.name ?? 'all',
-            checked: _verification == state,
-            child: Text(label(state)),
+            checked: selected == state,
+            child: Text(choiceLabel(state)),
           ),
       ],
       child: ListTile(
         contentPadding: EdgeInsets.zero,
-        title: const Text('Verification'),
-        subtitle: Text(label(_verification)),
+        title: Text(title),
+        subtitle: Text(choiceLabel(selected)),
         trailing: const Icon(Icons.arrow_drop_down),
       ),
     );
   }
+
+  String _jobOutcomeLabel(PbsJobOutcome value) => switch (value) {
+    PbsJobOutcome.completed => 'Completed',
+    PbsJobOutcome.warnings => 'Completed with warnings',
+    PbsJobOutcome.other => 'Other result reported',
+    PbsJobOutcome.notReported => 'Not reported',
+    PbsJobOutcome.unrecognized => 'Could not be confirmed',
+  };
 
   String _utcTimestamp(DateTime value) =>
       '${value.toUtc().toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC';
@@ -543,15 +562,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   List<String> _jobReportLines(PbsJobReport status, {bool showNext = true}) {
     String timestamp(DateTime? value) =>
         value == null ? 'Not reported' : _utcTimestamp(value);
-    final result = switch (status.outcome) {
-      PbsJobOutcome.completed => 'Completed',
-      PbsJobOutcome.warnings => 'Completed with warnings',
-      PbsJobOutcome.other => 'Other result reported',
-      PbsJobOutcome.notReported => 'Not reported',
-      PbsJobOutcome.unrecognized => 'Could not be confirmed',
-    };
     return [
-      'Last result: $result',
+      'Last result: ${_jobOutcomeLabel(status.outcome)}',
       'Last completion: ${timestamp(status.endedAt)}',
       if (showNext) 'Next time reported by PBS: ${timestamp(status.nextAt)}',
     ];
@@ -609,6 +621,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         .where(
           (row) =>
               (_verification == null || row.verification == _verification) &&
+              (_jobOutcome == null || row.jobOutcome == _jobOutcome) &&
               (query.isEmpty ||
                   row.title.toLowerCase().contains(query) ||
                   (row.searchNamespace?.toLowerCase().contains(query) ??
@@ -746,7 +759,30 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           ],
           if (_level == _PbsLevel.snapshots &&
               (_rows.length > 1 || _verification != null))
-            _verificationFilter(),
+            _reportFilter<PbsVerification>(
+              prefix: 'pbs-verification',
+              title: 'Verification',
+              tooltip: 'Filter by reported verification',
+              values: PbsVerification.values,
+              selected: _verification,
+              label: (value) => switch (value) {
+                PbsVerification.passed => 'Passed',
+                PbsVerification.failed => 'Failed',
+                PbsVerification.notReported => 'Not reported',
+                PbsVerification.unrecognized => 'Unrecognized',
+              },
+              update: (value) => _verification = value,
+            ),
+          if (jobView && (_rows.length > 1 || _jobOutcome != null))
+            _reportFilter<PbsJobOutcome>(
+              prefix: 'pbs-job-outcome',
+              title: 'Last job result',
+              tooltip: 'Filter by last reported job result',
+              values: PbsJobOutcome.values,
+              selected: _jobOutcome,
+              label: _jobOutcomeLabel,
+              update: (value) => _jobOutcome = value,
+            ),
           if (_rows.isEmpty)
             MessageCard(
               text: _partial
