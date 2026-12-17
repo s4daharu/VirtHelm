@@ -11,6 +11,7 @@ import 'incident_history.dart';
 import 'models.dart';
 import 'offline_inventory.dart';
 import 'offline_overview.dart';
+import 'profile_portability.dart';
 import 'restore_test_record.dart';
 
 abstract class CredentialVault {
@@ -38,6 +39,19 @@ class SecureCredentialVault implements CredentialVault {
 
   @override
   Future<void> remove(String id) => _storage.delete(key: _key(id));
+}
+
+/// A local display write did not return confirmation. A non-null snapshot
+/// contains values re-read from the platform, not its optimistic cache.
+class DisplayPreferencesWriteUnconfirmed implements Exception {
+  const DisplayPreferencesWriteUnconfirmed(this.reloaded);
+
+  final PortableUiPreferences? reloaded;
+}
+
+/// The queued portability permit was retired before any platform write.
+class DisplayPreferencesWriteStale implements Exception {
+  const DisplayPreferencesWriteStale();
 }
 
 class ProfileRepository {
@@ -174,12 +188,13 @@ class ProfileRepository {
     }
   });
 
-  Future<void> setThemePreference(AppThemePreference value) =>
-      _mutate(() async {
-        if (!await _prefs.setString(_themeKey, value.name)) {
-          throw StateError('Could not save appearance preference.');
-        }
-      });
+  Future<void> setThemePreference(
+    AppThemePreference value, {
+    bool Function()? authorize,
+  }) => _writeDisplayPreference(
+    () => _prefs.setString(_themeKey, value.name),
+    authorize: authorize,
+  );
 
   Future<void> setAutoRefreshPreference(AutoRefreshPreference value) =>
       _mutate(() async {
@@ -188,23 +203,60 @@ class ProfileRepository {
         }
       });
 
-  Future<void> setShowNodeMetrics(bool value) => _mutate(() async {
-    if (!await _prefs.setBool(_nodeMetricsKey, value)) {
-      throw StateError('Could not save display preference.');
+  Future<void> setShowNodeMetrics(bool value, {bool Function()? authorize}) =>
+      _writeDisplayPreference(
+        () => _prefs.setBool(_nodeMetricsKey, value),
+        authorize: authorize,
+      );
+
+  Future<void> setHighContrast(bool value, {bool Function()? authorize}) =>
+      _writeDisplayPreference(
+        () => _prefs.setBool(_highContrastKey, value),
+        authorize: authorize,
+      );
+
+  Future<void> setReduceMotion(bool value, {bool Function()? authorize}) =>
+      _writeDisplayPreference(
+        () => _prefs.setBool(_reduceMotionKey, value),
+        authorize: authorize,
+      );
+
+  Future<void> _writeDisplayPreference(
+    Future<bool> Function() write, {
+    bool Function()? authorize,
+  }) => _mutate(() async {
+    // This runs after waiting in the shared queue, immediately before the
+    // optimistic cache and platform are touched. Staleness is not failure.
+    if (authorize != null && !authorize()) {
+      throw const DisplayPreferencesWriteStale();
     }
+    try {
+      if (await write()) return;
+    } catch (_) {
+      // The platform result may be unknown; never retry the write.
+    }
+    PortableUiPreferences? reloaded;
+    try {
+      reloaded = await _readDisplayPreferencesFromPlatform();
+    } catch (_) {
+      // Legacy SharedPreferences may still contain an optimistic value.
+      // Do not promote that cached value to observed device state.
+    }
+    throw DisplayPreferencesWriteUnconfirmed(reloaded);
   });
 
-  Future<void> setHighContrast(bool value) => _mutate(() async {
-    if (!await _prefs.setBool(_highContrastKey, value)) {
-      throw StateError('Could not save contrast preference.');
-    }
-  });
+  Future<PortableUiPreferences> reloadDisplayPreferences() =>
+      _mutate(_readDisplayPreferencesFromPlatform);
 
-  Future<void> setReduceMotion(bool value) => _mutate(() async {
-    if (!await _prefs.setBool(_reduceMotionKey, value)) {
-      throw StateError('Could not save motion preference.');
-    }
-  });
+  Future<PortableUiPreferences> _readDisplayPreferencesFromPlatform() async {
+    await _prefs.reload();
+    return (
+      theme: themePreference,
+      highContrast: highContrast,
+      reduceMotion: reduceMotion,
+      showNodeMetrics: showNodeMetrics,
+    );
+  }
 
   ForegroundNotificationPolicy readForegroundNotificationPolicy(
     String profileId,

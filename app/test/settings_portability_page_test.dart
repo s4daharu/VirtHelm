@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/app_preferences.dart';
@@ -19,12 +21,25 @@ const proposed = (
 const inputKey = Key('settings-portability-input');
 const previewKey = Key('settings-portability-preview');
 
-Widget fixture(PortableUiPreferences settings) => MaterialApp(
+Widget fixture(
+  PortableUiPreferences settings, {
+  Future<PortableSettingsApplyOutcome> Function(
+    PortableSetting,
+    PortableSettingsPreview,
+    PortableSettingsApplyPermit,
+  )?
+  apply,
+  Future<PortableSettingsObservation?> Function()? readCurrent,
+}) => MaterialApp(
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)),
     child: child!,
   ),
-  home: SettingsPortabilityPage(current: settings),
+  home: SettingsPortabilityPage(
+    current: settings,
+    onApply: apply,
+    readCurrent: readCurrent,
+  ),
 );
 
 Future<void> preview(WidgetTester tester, String source) async {
@@ -45,6 +60,96 @@ Future<void> see(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets(
+    'input changed during a delayed local read does not publish an old comparison',
+    (tester) async {
+      final loading = Completer<PortableSettingsObservation?>();
+      await tester.pumpWidget(
+        fixture(current, readCurrent: () => loading.future),
+      );
+      await preview(tester, exportPortableSettings(proposed));
+      final editor = tester.widget<EditableText>(
+        find.descendant(
+          of: find.byKey(inputKey),
+          matching: find.byType(EditableText),
+        ),
+      );
+      editor.controller.text = exportPortableSettings(current);
+      loading.complete((preferences: current, revision: 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Pasted input changed. Preview again.'), findsOneWidget);
+      expect(find.text('Proposed: Dark'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'old buttons are stale and one pending Apply cannot be duplicated',
+    (tester) async {
+      final saving = Completer<PortableSettingsApplyOutcome>();
+      final actions = <PortableSetting>[];
+      Future<PortableSettingsApplyOutcome> apply(
+        PortableSetting field,
+        PortableSettingsPreview review,
+        PortableSettingsApplyPermit permit,
+      ) {
+        actions.add(field);
+        return saving.future;
+      }
+
+      await tester.pumpWidget(fixture(current, apply: apply));
+      await preview(tester, exportPortableSettings(proposed));
+      final button = find.byKey(
+        const ValueKey('settings-portability-apply-theme'),
+      );
+      final stale = tester.widget<OutlinedButton>(button).onPressed!;
+      unawaited(
+        showDialog<void>(
+          context: tester.element(button),
+          builder: (_) => const AlertDialog(title: Text('Another route')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      stale();
+      expect(
+        actions,
+        isEmpty,
+        reason: 'the comparison is covered by another route',
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      const revised = (
+        theme: AppThemePreference.light,
+        highContrast: false,
+        reduceMotion: false,
+        showNodeMetrics: true,
+      );
+      await tester.pumpWidget(fixture(revised, apply: apply));
+      await tester.pumpAndSettle();
+      stale();
+      expect(actions, isEmpty);
+      await preview(tester, exportPortableSettings(proposed));
+      final fresh = tester.widget<OutlinedButton>(button).onPressed!;
+      fresh();
+      fresh();
+      await tester.pumpAndSettle();
+      expect(actions, [PortableSetting.theme]);
+      expect(find.text('Saving Theme…'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('settings-portability-apply-highContrast')),
+        findsNothing,
+      );
+      saving.complete(PortableSettingsApplyOutcome.unconfirmed);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Could not confirm saving Theme. Preview again before trying another change.',
+        ),
+        findsOneWidget,
+      );
+      expect(button, findsNothing);
+    },
+  );
+
   testWidgets(
     'previews bounded appearance diffs only, then invalidates stale results at 320dp 200%',
     (tester) async {

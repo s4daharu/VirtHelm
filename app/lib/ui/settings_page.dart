@@ -462,16 +462,16 @@ class _SettingsTabState extends State<SettingsTab> {
     final owner = controller;
     unawaited(
       Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
+        SettingsPortabilityRoute(
           builder: (_) => AnimatedBuilder(
             animation: owner,
             builder: (_, _) => SettingsPortabilityPage(
-              current: (
-                theme: owner.themePreference,
-                highContrast: owner.highContrast,
-                reduceMotion: owner.reduceMotion,
-                showNodeMetrics: owner.showNodeMetrics,
-              ),
+              current: owner.displayPreferences,
+              currentKnown: owner.displayPreferencesKnown,
+              currentRevision: owner.displayPreferenceRevision,
+              displayBusy: owner.displayPreferencesBusy,
+              readCurrent: owner.readPortableUiPreferences,
+              onApply: owner.applyPortableUiSetting,
             ),
           ),
         ),

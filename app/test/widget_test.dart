@@ -4941,8 +4941,8 @@ void main() {
   ) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
-    final controller = AppController(
-      repository: ProfileRepository(prefs, _EmptyVault()),
+    final controller = _TaskInspectionController(
+      ProfileRepository(prefs, _EmptyVault()),
     );
     addTearDown(controller.dispose);
     const profile = ConnectionProfile(

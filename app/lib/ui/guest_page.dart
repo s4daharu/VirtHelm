@@ -87,6 +87,7 @@ class _GuestRead<T> {
 class _GuestPageState extends State<GuestPage> {
   _RecoverySection _recoverySection = _RecoverySection.snapshots;
   bool submitting = false;
+  int _powerTargetRevision = 0;
   bool loadingMetrics = false;
   GuestMetricTimeframe metricTimeframe = GuestMetricTimeframe.hour;
   GuestMetricSeries? metricSeries;
@@ -171,6 +172,7 @@ class _GuestPageState extends State<GuestPage> {
         oldWidget.guest.vmid != widget.guest.vmid ||
         oldWidget.guest.node != widget.guest.node ||
         oldWidget.guest.kind != widget.guest.kind) {
+      _powerTargetRevision++;
       _clearHistory();
       _snapshots.clear();
       _clearArchiveRead();
@@ -1936,8 +1938,48 @@ class _GuestPageState extends State<GuestPage> {
         : 'Latest visible task: $state • ${formatAge(when)}.';
   }
 
+  ForegroundReadSession? get _powerAuthorization {
+    final scope = widget.controller.taskInspectionSession;
+    return scope != null &&
+            scope.connection.profileId == widget.profileId &&
+            scope.connection.generation == widget.generation
+        ? scope
+        : null;
+  }
+
   Future<void> execute(Guest guest, GuestAction action) async {
-    if (submitting || !_currentSession) return;
+    if (!mounted || submitting || !_currentSession) return;
+    final pageRoute = ModalRoute.of(context);
+    if (pageRoute?.isCurrent != true) return;
+    final controller = widget.controller;
+    final profileId = widget.profileId;
+    final generation = widget.generation;
+    final connection = controller.active;
+    final observation = controller.inventory;
+    final authorization = _powerAuthorization;
+    final targetRevision = _powerTargetRevision;
+    bool exactTarget(Guest? target) =>
+        target != null &&
+        target.node == guest.node &&
+        target.kind == guest.kind &&
+        target.vmid == guest.vmid;
+    if (authorization == null || !exactTarget(widget.guest)) return;
+    bool sameConnection() =>
+        mounted &&
+        identical(widget.controller, controller) &&
+        widget.profileId == profileId &&
+        widget.generation == generation &&
+        _currentSession &&
+        controller.active?.endpoint == connection?.endpoint &&
+        controller.active?.allowInvalidCertificates ==
+            connection?.allowInvalidCertificates &&
+        _powerAuthorization == authorization;
+    bool sameReviewTarget() =>
+        sameConnection() &&
+        targetRevision == _powerTargetRevision &&
+        exactTarget(widget.guest);
+    bool ownsPage() => sameReviewTarget() && pageRoute?.isCurrent == true;
+
     final isForce = action == GuestAction.stop;
     final tlsWarning =
         widget.controller.active?.allowInvalidCertificates == true
@@ -1947,7 +1989,12 @@ class _GuestPageState extends State<GuestPage> {
         'Target: ${widget.controller.active?.name ?? 'Unknown connection'} / '
         '${guest.node} / ${guest.kind.toUpperCase()} ${guest.vmid}.';
     var invalidated = false;
+    var explicitlyApproved = false;
     String? confirmationBlock() {
+      if (!sameReviewTarget()) {
+        return 'Connection or guest changed. Reopen the guest.';
+      }
+      if (submitting) return 'Another action is being submitted.';
       final current = currentGuest();
       final guard = _guardReason(
         current,
@@ -1955,6 +2002,8 @@ class _GuestPageState extends State<GuestPage> {
       );
       if (guard != null) return guard;
       if (invalidated ||
+          observation == null ||
+          !identical(controller.inventory, observation) ||
           !identical(current, guest) ||
           !action.allowedFor(guest)) {
         return 'Guest or inventory changed. Cancel and review the action again.';
@@ -1962,12 +2011,28 @@ class _GuestPageState extends State<GuestPage> {
       return null;
     }
 
+    void finishReview(BuildContext dialogContext, bool approve) {
+      if (!dialogContext.mounted ||
+          ModalRoute.of(dialogContext)?.isCurrent != true) {
+        return;
+      }
+      if (approve) {
+        if (confirmationBlock() != null) {
+          invalidated = true;
+          return;
+        }
+        explicitlyApproved = true;
+      }
+      Navigator.of(dialogContext).pop(approve);
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AnimatedBuilder(
         animation: widget.controller,
         builder: (context, _) {
-          if (!_currentSession) {
+          if (!sameReviewTarget()) {
+            invalidated = true;
             return AlertDialog(
               title: const Text('Connection changed'),
               content: const Text(
@@ -1976,7 +2041,7 @@ class _GuestPageState extends State<GuestPage> {
               ),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, false),
+                  onPressed: () => finishReview(dialogContext, false),
                   child: const Text('Dismiss'),
                 ),
               ],
@@ -1999,16 +2064,12 @@ class _GuestPageState extends State<GuestPage> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
+                onPressed: () => finishReview(dialogContext, false),
                 child: const Text('Cancel'),
               ),
               FilledButton(
                 onPressed: blocked == null
-                    ? () {
-                        if (confirmationBlock() == null) {
-                          Navigator.pop(dialogContext, true);
-                        }
-                      }
+                    ? () => finishReview(dialogContext, true)
                     : null,
                 child: Text(isForce ? 'Force stop' : 'Confirm'),
               ),
@@ -2018,19 +2079,15 @@ class _GuestPageState extends State<GuestPage> {
       ),
     );
     if (confirmed != true ||
-        !mounted ||
-        !_currentSession ||
+        !explicitlyApproved ||
+        !ownsPage() ||
         confirmationBlock() != null) {
       return;
     }
     setState(() => submitting = true);
     try {
-      await widget.controller.runAction(
-        guest,
-        action,
-        profileId: widget.profileId,
-      );
-      if (mounted) {
+      await controller.runAction(guest, action, profileId: profileId);
+      if (mounted && ownsPage() && exactTarget(currentGuest())) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Task submitted. Check Tasks for its final result.'),
@@ -2038,7 +2095,7 @@ class _GuestPageState extends State<GuestPage> {
         );
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && ownsPage() && exactTarget(currentGuest())) {
         final msg = e is PveFailure ? e.message : 'Could not submit action.';
         ScaffoldMessenger.of(
           context,
@@ -4648,7 +4705,12 @@ class _GuestPageState extends State<GuestPage> {
     ColorScheme scheme,
   ) {
     final primary = _primaryAction(guest);
-    final canSubmit = allowed && guest != null && primary.allowedFor(guest);
+    final powerAuthorized = _powerAuthorization != null;
+    final canReviewPower = allowed && powerAuthorized && guest != null;
+    final canSubmit = canReviewPower && primary.allowedFor(guest);
+    final notice =
+        guardReason ??
+        (powerAuthorized ? null : 'Reconnect before using power actions.');
     final hasMigrationTarget =
         guest != null && _migrationTargets(guest).isNotEmpty;
     final powerButton = FilledButton.icon(
@@ -4702,7 +4764,7 @@ class _GuestPageState extends State<GuestPage> {
         ),
         PopupMenuButton<GuestAction>(
           key: const Key('guest-more-actions'),
-          enabled: allowed && guest != null,
+          enabled: canReviewPower,
           tooltip: 'More power actions',
           onSelected: (action) {
             if (guest != null) execute(guest, action);
@@ -4713,7 +4775,7 @@ class _GuestPageState extends State<GuestPage> {
             ))
               PopupMenuItem<GuestAction>(
                 value: action,
-                enabled: allowed && guest != null && action.allowedFor(guest),
+                enabled: canReviewPower && action.allowedFor(guest),
                 child: Row(
                   children: [
                     Icon(
@@ -4732,8 +4794,8 @@ class _GuestPageState extends State<GuestPage> {
       ],
     );
     return _actionFooter(
-      notice: guardReason,
-      warning: guardReason != null,
+      notice: notice,
+      warning: notice != null,
       scheme: scheme,
       controls: LayoutBuilder(
         builder: (context, constraints) {

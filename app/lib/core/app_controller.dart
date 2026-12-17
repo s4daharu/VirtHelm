@@ -39,6 +39,7 @@ import 'node_versions.dart';
 import 'notification_navigation.dart';
 import 'offline_inventory.dart';
 import 'offline_overview.dart';
+import 'profile_portability.dart';
 import 'profile_repository.dart';
 import 'pve_api.dart';
 import 'sdn_inventory.dart';
@@ -3301,13 +3302,169 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> setThemePreference(AppThemePreference value) async {
-    if (_disposed) return;
-    await repository.setThemePreference(value);
-    if (_disposed) return;
-    themePreference = value;
-    _notify();
+  int _displayPreferenceWork = 0;
+  int _displayPreferenceRevision = 0;
+  bool _displayPreferencesKnown = true;
+  final _usedPortableReviews = Expando<bool>();
+
+  int get displayPreferenceRevision => _displayPreferenceRevision;
+  bool get displayPreferencesKnown => _displayPreferencesKnown;
+  bool get displayPreferencesBusy => _displayPreferenceWork != 0;
+
+  PortableUiPreferences get displayPreferences => (
+    theme: themePreference,
+    highContrast: highContrast,
+    reduceMotion: reduceMotion,
+    showNodeMetrics: showNodeMetrics,
+  );
+
+  PortableSettingsObservation get _displayObservation =>
+      (preferences: displayPreferences, revision: _displayPreferenceRevision);
+
+  void _replaceObservedDisplayPreferences(PortableUiPreferences value) {
+    themePreference = value.theme;
+    highContrast = value.highContrast;
+    reduceMotion = value.reduceMotion;
+    showNodeMetrics = value.showNodeMetrics;
+    _displayPreferencesKnown = true;
+    _displayPreferenceRevision++;
   }
+
+  /// The import review uses the current local observation. Only uncertainty
+  /// calls for a new local read; it never activates or refreshes a connection.
+  Future<PortableSettingsObservation?> readPortableUiPreferences() async {
+    if (_disposed || displayPreferencesBusy) return null;
+    if (_displayPreferencesKnown) return _displayObservation;
+    _displayPreferenceWork++;
+    try {
+      final observed = await repository.reloadDisplayPreferences();
+      if (_disposed) return null;
+      _replaceObservedDisplayPreferences(observed);
+      return _displayObservation;
+    } catch (_) {
+      return null;
+    } finally {
+      _displayPreferenceWork--;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<PortableSettingsApplyOutcome> applyPortableUiSetting(
+    PortableSetting field,
+    PortableSettingsPreview review,
+    PortableSettingsApplyPermit permit,
+  ) async {
+    final previouslyUsed = _usedPortableReviews[review] == true;
+    _usedPortableReviews[review] = true;
+    if (displayPreferencesBusy) {
+      permit.retire();
+      return PortableSettingsApplyOutcome.busy;
+    }
+    bool reviewedDisplayIsCurrent() =>
+        !_disposed &&
+        _displayPreferencesKnown &&
+        review.observationRevision == _displayPreferenceRevision &&
+        review.isBasedOn(displayPreferences);
+    if (previouslyUsed ||
+        !reviewedDisplayIsCurrent() ||
+        !review.changedFields.contains(field) ||
+        !permit.allows(field)) {
+      permit.retire();
+      return PortableSettingsApplyOutcome.stale;
+    }
+    // Sample the one-shot route permit again at the write boundary. Busy
+    // includes this request, so it must not be part of this second check.
+    bool authorize() => permit.consume(field) && reviewedDisplayIsCurrent();
+    final value = review.proposed;
+    try {
+      await _saveDisplayPreference(
+        () => switch (field) {
+          PortableSetting.theme => repository.setThemePreference(
+            value.theme,
+            authorize: authorize,
+          ),
+          PortableSetting.highContrast => repository.setHighContrast(
+            value.highContrast,
+            authorize: authorize,
+          ),
+          PortableSetting.reduceMotion => repository.setReduceMotion(
+            value.reduceMotion,
+            authorize: authorize,
+          ),
+          PortableSetting.showNodeMetrics => repository.setShowNodeMetrics(
+            value.showNodeMetrics,
+            authorize: authorize,
+          ),
+        },
+        () {
+          switch (field) {
+            case PortableSetting.theme:
+              themePreference = value.theme;
+            case PortableSetting.highContrast:
+              highContrast = value.highContrast;
+            case PortableSetting.reduceMotion:
+              reduceMotion = value.reduceMotion;
+            case PortableSetting.showNodeMetrics:
+              showNodeMetrics = value.showNodeMetrics;
+          }
+        },
+        portability: true,
+      );
+    } on DisplayPreferencesWriteStale {
+      return PortableSettingsApplyOutcome.stale;
+    } catch (_) {
+      return PortableSettingsApplyOutcome.unconfirmed;
+    } finally {
+      permit.retire();
+    }
+    return !_disposed &&
+            _displayPreferencesKnown &&
+            field.valueIn(displayPreferences) == field.valueIn(value)
+        ? PortableSettingsApplyOutcome.saved
+        : PortableSettingsApplyOutcome.unconfirmed;
+  }
+
+  Future<void> _saveDisplayPreference(
+    Future<void> Function() write,
+    VoidCallback accept, {
+    bool portability = false,
+  }) async {
+    if (_disposed) return;
+    var confirmed = false;
+    _displayPreferenceWork++;
+    try {
+      await write();
+      if (_disposed) return;
+      accept();
+      _displayPreferenceRevision++;
+      confirmed = true;
+    } on DisplayPreferencesWriteUnconfirmed catch (problem) {
+      if (!_disposed) {
+        if (problem.reloaded case final observed?) {
+          _replaceObservedDisplayPreferences(observed);
+        } else {
+          _displayPreferencesKnown = false;
+          _displayPreferenceRevision++;
+        }
+      }
+      rethrow;
+    } finally {
+      _displayPreferenceWork--;
+      if (!_disposed) {
+        if (confirmed && !portability) {
+          _notify(); // Preserve the normal settings-action notification path.
+        } else {
+          notifyListeners();
+        }
+      }
+    }
+  }
+
+  Future<void> setThemePreference(AppThemePreference value) =>
+      _saveDisplayPreference(
+        () => repository.setThemePreference(value),
+        () => themePreference = value,
+      );
 
   Future<void> setAutoRefreshPreference(AutoRefreshPreference value) async {
     if (_disposed) return;
@@ -3318,29 +3475,20 @@ class AppController extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> setShowNodeMetrics(bool value) async {
-    if (_disposed) return;
-    await repository.setShowNodeMetrics(value);
-    if (_disposed) return;
-    showNodeMetrics = value;
-    _notify();
-  }
+  Future<void> setShowNodeMetrics(bool value) => _saveDisplayPreference(
+    () => repository.setShowNodeMetrics(value),
+    () => showNodeMetrics = value,
+  );
 
-  Future<void> setHighContrast(bool value) async {
-    if (_disposed) return;
-    await repository.setHighContrast(value);
-    if (_disposed) return;
-    highContrast = value;
-    _notify();
-  }
+  Future<void> setHighContrast(bool value) => _saveDisplayPreference(
+    () => repository.setHighContrast(value),
+    () => highContrast = value,
+  );
 
-  Future<void> setReduceMotion(bool value) async {
-    if (_disposed) return;
-    await repository.setReduceMotion(value);
-    if (_disposed) return;
-    reduceMotion = value;
-    _notify();
-  }
+  Future<void> setReduceMotion(bool value) => _saveDisplayPreference(
+    () => repository.setReduceMotion(value),
+    () => reduceMotion = value,
+  );
 
   Future<bool> setNotificationLockScreenPrivacy(
     IncidentNotificationLockScreenPrivacy value,

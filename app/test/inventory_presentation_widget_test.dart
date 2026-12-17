@@ -37,6 +37,29 @@ class _ReadCountingInventoryController extends AppController {
   }
 }
 
+class _PowerAuthorizedInventoryController extends AppController {
+  _PowerAuthorizedInventoryController({
+    required super.repository,
+    required super.inventoryClock,
+  });
+
+  final _configuration = Object();
+
+  @override
+  ForegroundReadSession? get taskInspectionSession => active == null
+      ? null
+      : (
+          connection: (
+            profileId: active!.id,
+            generation: connectionGeneration,
+            networkEpoch: 0,
+            authEpoch: 0,
+            configuration: _configuration,
+          ),
+          foregroundEpoch: 0,
+        );
+}
+
 const _guest = Guest(
   node: 'lab-node',
   vmid: 101,
@@ -53,16 +76,22 @@ const _storage = StoragePool(
   enabled: true,
 );
 
-Future<AppController> _controller(DateTime Function() now) async {
+Future<AppController> _controller(
+  DateTime Function() now, {
+  bool powerAuthorized = false,
+}) async {
   SharedPreferences.setMockInitialValues({});
+  final repository = ProfileRepository(
+    await SharedPreferences.getInstance(),
+    _Vault(),
+  );
   final controller =
-      AppController(
-          repository: ProfileRepository(
-            await SharedPreferences.getInstance(),
-            _Vault(),
-          ),
-          inventoryClock: now,
-        )
+      (powerAuthorized
+            ? _PowerAuthorizedInventoryController(
+                repository: repository,
+                inventoryClock: now,
+              )
+            : AppController(repository: repository, inventoryClock: now))
         ..active = const ConnectionProfile(
           id: 'lab',
           name: 'A long connection name',
@@ -1405,7 +1434,7 @@ void main() {
     tester,
   ) async {
     final now = DateTime.now();
-    final controller = await _controller(() => now);
+    final controller = await _controller(() => now, powerAuthorized: true);
     const primary = Key('guest-primary-action');
     final overview = find.byKey(const Key('guest-overview-list'));
     final status = find.byType(StatusChip);
@@ -1580,7 +1609,7 @@ void main() {
     tester,
   ) async {
     var now = DateTime.now();
-    final controller = await _controller(() => now);
+    final controller = await _controller(() => now, powerAuthorized: true);
     const primary = Key('guest-primary-action');
 
     await tester.pumpWidget(
@@ -1672,7 +1701,7 @@ void main() {
     tester,
   ) async {
     var now = DateTime.now();
-    final controller = await _controller(() => now);
+    final controller = await _controller(() => now, powerAuthorized: true);
     controller.setForeground(false);
     controller.setForeground(true);
     await tester.pumpWidget(

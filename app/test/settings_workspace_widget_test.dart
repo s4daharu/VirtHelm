@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// Use the pinned platform interface to hold a real queued preferences write.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/app_preferences.dart';
 import 'package:virthelm/core/foreground_notifications.dart';
@@ -16,6 +20,30 @@ const _lab = ConnectionProfile(
   name: 'Home lab',
   endpoint: 'https://example.invalid',
 );
+
+class _HeldPreferenceStore extends InMemorySharedPreferencesStore {
+  _HeldPreferenceStore() : super.withData({});
+  final entered = Completer<void>();
+  final release = Completer<void>();
+  final writes = <String>[];
+  int reads = 0;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    writes.add(key);
+    if (key == 'flutter.ui_refresh_v1') {
+      entered.complete();
+      await release.future;
+    }
+    return super.setValue(type, key, value);
+  }
+
+  @override
+  Future<Map<String, Object>> getAll() {
+    reads++;
+    return super.getAll();
+  }
+}
 
 class _EmptyVault implements CredentialVault {
   @override
@@ -68,10 +96,11 @@ Future<_SettingsController> _mount(
   double scale = 1,
   Brightness brightness = Brightness.light,
   bool connected = true,
+  SharedPreferences? prefs,
 }) async {
-  SharedPreferences.setMockInitialValues({});
+  if (prefs == null) SharedPreferences.setMockInitialValues({});
   final repository = ProfileRepository(
-    await SharedPreferences.getInstance(),
+    prefs ?? await SharedPreferences.getInstance(),
     _EmptyVault(),
   );
   final controller = _SettingsController(repository);
@@ -125,9 +154,102 @@ Future<void> _tapCentered(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  testWidgets(
+    'covering and uncovering a queued review permanently retires Apply',
+    (tester) async {
+      final previous = SharedPreferencesStorePlatform.instance;
+      final store = _HeldPreferenceStore();
+      SharedPreferencesStorePlatform.instance = store;
+      SharedPreferences.resetStatic();
+      addTearDown(() {
+        SharedPreferencesStorePlatform.instance = previous;
+        SharedPreferences.resetStatic();
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final controller = await _mount(tester, connected: false, prefs: prefs);
+      await _open(tester, 'appearance');
+      final entry = find.byKey(const Key('settings-appearance-portability'));
+      await tester.scrollUntilVisible(
+        entry,
+        160,
+        scrollable: _list('settings-detail-list'),
+      );
+      await _tapCentered(tester, entry);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('settings-portability-input')),
+        jsonEncode({
+          'format': 'virthelm-ui-settings',
+          'version': 1,
+          'preferences': {
+            'theme': 'dark',
+            'highContrast': false,
+            'reduceMotion': false,
+            'showNodeMetrics': true,
+          },
+        }),
+      );
+      await tester.pumpAndSettle();
+      await _tapCentered(
+        tester,
+        find.byKey(const Key('settings-portability-preview')),
+      );
+      await tester.pumpAndSettle();
+      final apply = find.byKey(
+        const ValueKey('settings-portability-apply-theme'),
+      );
+      final routeContext = tester.element(
+        find.byKey(const Key('settings-portability-input')),
+      );
+      final blocked = controller.repository.setAutoRefreshPreference(
+        AutoRefreshPreference.every30Seconds,
+      );
+      await tester.pump();
+      await store.entered.future;
+
+      await _tapCentered(tester, apply);
+      await tester.pumpAndSettle();
+      expect(find.text('Saving Theme…'), findsOneWidget);
+      expect(store.writes, ['flutter.ui_refresh_v1']);
+      unawaited(
+        showDialog<void>(
+          context: routeContext,
+          builder: (_) => const AlertDialog(title: Text('Cover review')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Cover review'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Saving Theme…'), findsOneWidget);
+      store.release.complete();
+      await blocked;
+      await tester.pumpAndSettle();
+      expect(store.writes, ['flutter.ui_refresh_v1']);
+      expect(
+        store.reads,
+        1,
+        reason: 'a stale permit does not trigger read-back',
+      );
+      expect(
+        prefs.getString('ui_theme_v1'),
+        isNull,
+        reason: 'no optimistic cache write',
+      );
+      expect(controller.themePreference, AppThemePreference.system);
+      expect(
+        find.text(
+          'Current settings changed or this preview expired. Preview again.',
+        ),
+        findsOneWidget,
+      );
+      expect(apply, findsNothing);
+    },
+  );
+
   for (final connected in [false, true]) {
     testWidgets(
-      'appearance portability stays local and read-only (connected: $connected)',
+      'appearance preview is read-only and Apply changes one field (connected: $connected)',
       (tester) async {
         _viewport(tester, 320);
         final controller = await _mount(tester, scale: 2, connected: connected);
@@ -206,14 +328,45 @@ void main() {
         await Scrollable.ensureVisible(tester.element(change), alignment: 0.4);
         await tester.pumpAndSettle();
         expect(change.hitTestable(), findsOneWidget);
-        expect(find.text('Apply'), findsNothing);
-        expect(stored(), before);
+        expect(find.text('Apply all'), findsNothing);
+        expect(stored(), before, reason: 'paste and preview are read-only');
         expect(controller.active, activeBefore);
         expect(controller.connectionGeneration, generationBefore);
         expect(controller.themePreference, AppThemePreference.light);
         expect(controller.showNodeMetrics, isFalse);
         expect(controller.highContrast, isFalse);
+        final (field, key, value, label) = connected
+            ? ('theme', 'ui_theme_v1', 'dark', 'Theme')
+            : (
+                'showNodeMetrics',
+                'ui_node_metrics_v1',
+                true,
+                'Show node metrics',
+              );
+        final apply = find.byKey(ValueKey('settings-portability-apply-$field'));
+        await _tapCentered(tester, apply);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            '$label saved. Preview again before applying another setting.',
+          ),
+          findsOneWidget,
+        );
+        expect(stored(), {...before, key: value});
+        expect(
+          controller.themePreference,
+          connected ? AppThemePreference.dark : AppThemePreference.light,
+        );
+        expect(controller.showNodeMetrics, !connected);
+        expect(controller.highContrast, isFalse);
+        expect(controller.reduceMotion, isFalse);
+        expect(controller.active, activeBefore);
+        expect(controller.connectionGeneration, generationBefore);
         expect(controller.policyWrites, 0);
+        expect(
+          find.byKey(const ValueKey('settings-portability-apply-highContrast')),
+          findsNothing,
+        );
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('settings-back')), findsOneWidget);

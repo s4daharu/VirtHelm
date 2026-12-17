@@ -36,6 +36,40 @@ enum PortableSetting {
   };
 }
 
+/// A live local observation. Its revision is never serialized in the export.
+typedef PortableSettingsObservation = ({
+  PortableUiPreferences preferences,
+  int revision,
+});
+
+/// One user action for one allowlisted field. Its page can retire it before
+/// the serial write begins, even if the page is later visible again.
+final class PortableSettingsApplyPermit {
+  PortableSettingsApplyPermit(this.field, bool Function() isCurrent)
+    : _isCurrent = isCurrent;
+
+  final PortableSetting field;
+  bool Function()? _isCurrent;
+
+  bool allows(PortableSetting requested) {
+    try {
+      return requested == field && (_isCurrent?.call() ?? false);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool consume(PortableSetting requested) {
+    final allowed = allows(requested);
+    retire();
+    return allowed;
+  }
+
+  void retire() => _isCurrent = null;
+}
+
+enum PortableSettingsApplyOutcome { saved, stale, busy, unconfirmed }
+
 sealed class PortableSettingsResult {
   const PortableSettingsResult();
 }
@@ -49,10 +83,15 @@ enum PortableSettingsIssue implements PortableSettingsResult {
 
 /// In-memory comparison, never an instruction to change settings.
 final class PortableSettingsPreview extends PortableSettingsResult {
-  const PortableSettingsPreview._(this.current, this.proposed);
+  const PortableSettingsPreview._(
+    this.current,
+    this.proposed,
+    this.observationRevision,
+  );
 
   final PortableUiPreferences current;
   final PortableUiPreferences proposed;
+  final int? observationRevision;
 
   Iterable<PortableSetting> get changedFields => PortableSetting.values.where(
     (field) => field.valueIn(current) != field.valueIn(proposed),
@@ -94,6 +133,7 @@ bool portableSettingsFits(String source) =>
 PortableSettingsResult previewPortableSettings(
   String source, {
   required PortableUiPreferences current,
+  int? observationRevision,
 }) {
   if (!portableSettingsFits(source)) return PortableSettingsIssue.tooLarge;
   try {
@@ -127,7 +167,7 @@ PortableSettingsResult previewPortableSettings(
       highContrast: highContrast,
       reduceMotion: reduceMotion,
       showNodeMetrics: showNodeMetrics,
-    ));
+    ), observationRevision);
   } on FormatException {
     return PortableSettingsIssue.invalidDocument;
   }

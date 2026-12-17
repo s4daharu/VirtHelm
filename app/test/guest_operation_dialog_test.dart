@@ -50,6 +50,25 @@ class _Controller extends AppController {
   @override
   bool isGuestActionBlocked(Guest guest) => blockActions;
 
+  ForegroundReadSession? powerSession;
+
+  @override
+  ForegroundReadSession? get taskInspectionSession => powerSession;
+
+  Completer<void>? powerGate;
+  final submittedPower = <(Guest, GuestAction, String)>[];
+
+  @override
+  Future<void> runAction(
+    Guest guest,
+    GuestAction action, {
+    required String profileId,
+  }) async {
+    submittedPower.add((guest, action, profileId));
+    final gate = powerGate;
+    if (gate != null) await gate.future;
+  }
+
   final reservedRestoreVmids = <int>{};
 
   @override
@@ -319,6 +338,7 @@ Future<_Controller> _openGuest(
   bool largeText = false,
   bool template = false,
   bool running = false,
+  ValueNotifier<Guest?>? displayedGuest,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
@@ -330,6 +350,16 @@ Future<_Controller> _openGuest(
     endpoint: 'https://pve.example:8006',
     allowInvalidCertificates: true,
     lastServerVersion: '9.2.0',
+  );
+  controller.powerSession = (
+    connection: (
+      profileId: controller.active!.id,
+      generation: controller.connectionGeneration,
+      networkEpoch: 0,
+      authEpoch: 0,
+      configuration: Object(),
+    ),
+    foregroundEpoch: 0,
   );
   controller.inventory = Inventory.fromResources([
     {'type': 'node', 'node': 'pve1', 'status': 'online'},
@@ -361,6 +391,13 @@ Future<_Controller> _openGuest(
       contentTypes: ['images'],
     ),
   ];
+  final initialGuest = controller.inventory!.guests.single;
+  Widget page(Guest guest) => GuestPage(
+    controller: controller,
+    guest: guest,
+    profileId: 'a',
+    generation: controller.connectionGeneration,
+  );
   await tester.pumpWidget(
     MaterialApp(
       builder: largeText
@@ -371,12 +408,12 @@ Future<_Controller> _openGuest(
               child: child!,
             )
           : null,
-      home: GuestPage(
-        controller: controller,
-        guest: controller.inventory!.guests.single,
-        profileId: 'a',
-        generation: controller.connectionGeneration,
-      ),
+      home: displayedGuest == null
+          ? page(initialGuest)
+          : ValueListenableBuilder<Guest?>(
+              valueListenable: displayedGuest,
+              builder: (_, target, _) => page(target ?? initialGuest),
+            ),
     ),
   );
   await tester.pumpAndSettle();
@@ -1063,6 +1100,268 @@ void main() {
       expect(controller.backups, isEmpty);
     },
   );
+
+  testWidgets('power review cannot open without foreground authorization', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester, running: true);
+    final primary = find.byKey(const Key('guest-primary-action'));
+    final queuedPress = tester.widget<FilledButton>(primary).onPressed!;
+    controller.powerSession = null;
+    // A pressed button can arrive before the disabled footer renders.
+    queuedPress();
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.widget<FilledButton>(primary).onPressed, isNull);
+    expect(find.text('Reconnect before using power actions.'), findsOneWidget);
+    expect(controller.submittedPower, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final scenario in [
+    (
+      label: 'an equivalent refreshed guest',
+      vmid: 101,
+      kind: 'qemu',
+      node: 'pve1',
+      show: true,
+      error: false,
+    ),
+    (
+      label: 'a different VMID',
+      vmid: 102,
+      kind: 'qemu',
+      node: 'pve1',
+      show: false,
+      error: false,
+    ),
+    (
+      label: 'a different node',
+      vmid: 101,
+      kind: 'qemu',
+      node: 'pve2',
+      show: false,
+      error: true,
+    ),
+    (
+      label: 'a different guest kind',
+      vmid: 101,
+      kind: 'lxc',
+      node: 'pve1',
+      show: false,
+      error: false,
+    ),
+  ]) {
+    testWidgets(
+      'power feedback stays scoped with ${scenario.label} on the same route',
+      (tester) async {
+        final displayed = ValueNotifier<Guest?>(null);
+        addTearDown(displayed.dispose);
+        final controller = await _openGuest(
+          tester,
+          running: true,
+          displayedGuest: displayed,
+        );
+        final started = controller.inventory!.guests.single;
+        final routeState = tester.state(find.byType(GuestPage));
+        final gate = controller.powerGate = Completer<void>();
+        await tester.tap(find.byKey(const Key('guest-primary-action')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(controller.submittedPower, [
+          (started, GuestAction.shutdown, 'a'),
+        ]);
+
+        final replacement = Guest(
+          node: scenario.node,
+          vmid: scenario.vmid,
+          kind: scenario.kind,
+          name: 'Replacement observation',
+          status: 'stopped',
+        );
+        final before = controller.inventory!;
+        controller.inventory = Inventory(
+          nodes: before.nodes,
+          guests: [replacement],
+          fetchedAt: before.fetchedAt,
+        );
+        displayed.value = replacement;
+        controller.notifyListeners();
+        await tester.pump();
+        expect(tester.state(find.byType(GuestPage)), same(routeState));
+
+        if (scenario.error) {
+          gate.completeError(
+            const PveFailure('Synthetic old guest power error'),
+          );
+        } else {
+          gate.complete();
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('Replacement observation'), findsWidgets);
+        expect(
+          find.byType(SnackBar),
+          scenario.show ? findsOneWidget : findsNothing,
+        );
+        if (scenario.show) {
+          expect(
+            find.text('Task submitted. Check Tasks for its final result.'),
+            findsOneWidget,
+          );
+        }
+        expect(controller.submittedPower, hasLength(1));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('power approval is bound to the reviewed inventory object', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester, running: true);
+    await tester.tap(find.byKey(const Key('guest-primary-action')));
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(FilledButton, 'Confirm');
+    final retired = tester.widget<FilledButton>(confirm).onPressed!;
+    final before = controller.inventory!;
+    controller.inventory = Inventory(
+      nodes: before.nodes,
+      guests: before.guests,
+      fetchedAt: before.fetchedAt,
+    );
+    expect(controller.inventory!.guests.single, same(before.guests.single));
+    // The pressed-but-not-yet-dispatched callback precedes the rebuild.
+    retired();
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(controller.submittedPower, isEmpty);
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('old power review callbacks cannot dismiss a covering route', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester, running: true);
+    final navigator = Navigator.of(tester.element(find.byType(GuestPage)));
+    final selected = controller.inventory!.guests.single;
+    await tester.tap(find.byKey(const Key('guest-primary-action')));
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(FilledButton, 'Confirm');
+    final retiredConfirm = tester.widget<FilledButton>(confirm).onPressed!;
+    final retiredCancel = tester
+        .widget<TextButton>(find.widgetWithText(TextButton, 'Cancel'))
+        .onPressed!;
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              const Scaffold(body: Center(child: Text('New review'))),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    retiredConfirm();
+    retiredCancel();
+    await tester.pumpAndSettle();
+    expect(find.text('New review'), findsOneWidget);
+    expect(controller.submittedPower, isEmpty);
+
+    navigator.pop();
+    await tester.pumpAndSettle();
+    navigator.pop(true);
+    await tester.pumpAndSettle();
+    expect(controller.submittedPower, isEmpty);
+
+    await tester.tap(find.byKey(const Key('guest-primary-action')));
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(controller.submittedPower, [(selected, GuestAction.shutdown, 'a')]);
+    expect(
+      find.text('Task submitted. Check Tasks for its final result.'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('loss of the foreground authorization retires a power review', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester, running: true);
+    final session = (
+      connection: (
+        profileId: 'a',
+        generation: controller.connectionGeneration,
+        networkEpoch: 0,
+        authEpoch: 0,
+        configuration: Object(),
+      ),
+      foregroundEpoch: 0,
+    );
+    controller.powerSession = session;
+    await tester.tap(find.byKey(const Key('guest-primary-action')));
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(FilledButton, 'Confirm');
+    final retired = tester.widget<FilledButton>(confirm).onPressed!;
+    controller.powerSession = null;
+    retired();
+    // Recover in the same frame. The refused queued callback still retires
+    // this review, even though the dialog never saw the interrupted state.
+    controller.powerSession = session;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(controller.submittedPower, isEmpty);
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final returnedReceipt in [true, false]) {
+    testWidgets(
+      'late power ${returnedReceipt ? 'receipt' : 'error'} stays off a sibling page',
+      (tester) async {
+        final controller = await _openGuest(tester, running: true);
+        final navigator = Navigator.of(tester.element(find.byType(GuestPage)));
+        final gate = controller.powerGate = Completer<void>();
+        await tester.tap(find.byKey(const Key('guest-primary-action')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(controller.submittedPower, hasLength(1));
+
+        unawaited(
+          navigator.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  const Scaffold(body: Center(child: Text('Sibling page'))),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        if (returnedReceipt) {
+          gate.complete();
+        } else {
+          gate.completeError(
+            const PveFailure('Synthetic power result unavailable'),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('Sibling page'), findsOneWidget);
+        expect(find.byType(SnackBar), findsNothing);
+        expect(controller.submittedPower, hasLength(1));
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('large power footer reflows and shows each blocker once', (
     tester,
