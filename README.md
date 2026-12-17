@@ -1,5 +1,12 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.291 adds [reported disk media](docs/357-implementation-node-disk-media.md) without querying SMART,
+[read-only PBS prune job summaries](docs/358-implementation-pbs-prune-job-summaries.md), and
+[full-template-clone readiness before typed approval](docs/359-implementation-template-clone-readiness.md).
+The [terminal text preview](docs/355-validation-guest-terminal-text-preview.md) runs only in the opt-in offline debug
+target. The [batch-to-journal handoff](docs/356-validation-batch-power-journal-handoff.md) is tested with synthetic
+operations only. Neither enables live terminal, bulk writes, or durable app recovery.
+
 VirtHelm 0.1.290 adds [guest firewall summaries](docs/351-implementation-guest-firewall-rule-summaries.md),
 [PBS verification job summaries](docs/352-implementation-pbs-verification-job-summaries.md), and
 [QEMU/LXC snapshot creation readiness](docs/353-implementation-snapshot-create-readiness.md).

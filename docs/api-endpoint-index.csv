@@ -80,3 +80,4 @@ GET,/admin/datastore/{store}/groups,pbs_visible_backup_groups,P1,pbs_api_token,s
 GET,/admin/datastore/{store}/snapshots,pbs_selected_group_snapshots,P1,pbs_api_token,source_reference_needs_live_PBS_4.2
 GET,/admin/datastore/{store}/gc,pbs_datastore_gc_status,P1,pbs_api_token,source_reference_needs_live_PBS_4.2
 GET,/admin/verify,pbs_datastore_verification_job_summaries,P1,pbs_api_token,source_reference_needs_live_PBS_4.2
+GET,/admin/prune,pbs_datastore_prune_job_summaries,P1,pbs_api_token,source_reference_needs_live_PBS_4.2

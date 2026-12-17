@@ -267,3 +267,17 @@ The [offline console demo](349-validation-qemu-console-demo.md) is off by defaul
 to an opt-in debug entrypoint. The [anchored disk fixture](350-validation-guest-power-anchored-disk-fixture.md)
 uses actual temporary files and a simulated trust anchor. Neither provides
 live console transport, production write recovery, or physical-device acceptance.
+
+[Passive node disk media](357-implementation-node-disk-media.md) uses the unchanged disk-list GET and
+skips SMART. Tests cover allowlisted media, bounded reported RPM, a local
+filter, exact observation identity, and scope loss. Live ACLs and physical
+Android accessibility remain unverified.
+
+[PBS prune job summaries](358-implementation-pbs-prune-job-summaries.md) read from one visible datastore
+and show bounded server-reported metadata without changing retention or
+running jobs. Live PBS 4.2 ACL and scheduling acceptance remain open.
+
+[Offline terminal preview](355-validation-guest-terminal-text-preview.md) and [batch journal handoff](356-validation-batch-power-journal-handoff.md)
+validate synthetic text and an offline recovery fixture respectively.
+Neither enables real terminal traffic, batch submission, or production
+restart recovery.
