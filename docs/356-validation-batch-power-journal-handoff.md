@@ -25,7 +25,9 @@ guest-power review is unchanged and cannot send a batch command.
 Remaining work stays tied to one route, profile, connection generation,
 configuration and the foreground, network, authorization and inventory
 epochs. The route is checked just before the journal clears a hold as
-well as around synthetic reads. Revocation leaves the hold intact and
+well as around synthetic reads. After the last scope callback, each event
+also rechecks the current journal image and its exact lease, receipt or
+read ticket where applicable. Revocation leaves the hold intact and
 stops the old draft. The hold itself is keyed to profile and VMID, not
 route, generation, or configuration, so reopening or editing that profile
 cannot bypass it. Clearance still requires the exact original configuration.

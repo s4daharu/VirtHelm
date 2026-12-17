@@ -222,13 +222,13 @@ final class PowerBatchExecutionFixture {
       profileId: scope.profileId,
       configurationId: _scope.configurationId,
     );
+    final started = _clock();
+    if (!_current()) return;
     final hold = journal.condition(binding, guest.vmid);
     if (hold != PowerHoldState.clear) {
       _preflights[guest] = _holdFinding(hold);
       return;
     }
-    final started = _clock();
-    if (!_current()) return;
     final inventory = await _step(
       PowerBatchFixtureEvent.recheck,
       guest,
@@ -250,6 +250,10 @@ final class PowerBatchExecutionFixture {
       return;
     }
     if (!_current()) return;
+    if (!journal.canDispatchFixtureSubmit(lease)) {
+      _preflights[guest] = _holdFinding(journal.condition(binding, guest.vmid));
+      return;
+    }
     final upid = await _step(
       PowerBatchFixtureEvent.submit,
       guest,
@@ -259,18 +263,34 @@ final class PowerBatchExecutionFixture {
     _outcomes.recordReceipt(
       scope,
       guest,
-      savedReceipt && _current() ? upid : null,
+      savedReceipt &&
+              upid != null &&
+              _current() &&
+              journal.canDispatchFixturePoll(lease, upid)
+          ? upid
+          : null,
     );
     if (stage(guest) != PowerBatchStage.running) return;
     final task = (node: guest.node, upid: upid!);
+    bool currentReceipt() =>
+        _current() && journal.canDispatchFixturePoll(lease, task.upid);
     ServerTaskStatus? status;
     for (var i = 0; i < 3; i++) {
+      if (!currentReceipt()) {
+        _outcomes.recordStatus(scope, guest, task, null);
+        return;
+      }
       status = await _step(
         PowerBatchFixtureEvent.status,
         guest,
         (script) => i >= script.statuses.length ? null : script.statuses[i],
       );
-      _outcomes.recordStatus(scope, guest, task, _current() ? status : null);
+      _outcomes.recordStatus(
+        scope,
+        guest,
+        task,
+        currentReceipt() ? status : null,
+      );
       if (stage(guest) != PowerBatchStage.running) break;
     }
     if (stage(guest) == PowerBatchStage.running) {
@@ -288,7 +308,9 @@ final class PowerBatchExecutionFixture {
       receipt: task.upid,
       status: status,
     );
-    if (read == null || !_current()) {
+    if (read == null ||
+        !_current() ||
+        !journal.canDispatchFixtureReconciliation(read, binding)) {
       _outcomes.recordJournalReconciliation(scope, guest, committed: false);
       return;
     }

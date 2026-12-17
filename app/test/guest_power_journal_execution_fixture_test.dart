@@ -338,6 +338,79 @@ void main() {
   );
 
   test(
+    'same-route callbacks cannot dispatch from a replaced or unreadable journal',
+    () async {
+      for (final (boundary, removeImage, expected, revision) in [
+        ('preflight', false, '', 0),
+        ('submit', false, 'recheck:101', 1),
+        ('submit', true, 'recheck:101', 1),
+        ('poll', false, 'recheck:101 submit:101', 2),
+        ('reconcile', false, 'recheck:101 submit:101 status:101', 2),
+      ]) {
+        final files = _files();
+        final anchor = PowerRecoveryAnchor();
+        final snapshot = _scope();
+        var sawPreflightClock = false;
+        var sawTicket = false;
+        var replaced = false;
+        final journal = _journal(
+          files.open(anchor),
+          clock: () {
+            sawTicket = true;
+            return _time;
+          },
+        )..initialize();
+        final gateway = PowerBatchFixtureGateway({
+          _vm: _reply(_vm),
+        }, journal: journal);
+        final fixture = _fixture(
+          gateway,
+          [_vm],
+          scope: snapshot,
+          clock: () {
+            sawPreflightClock = true;
+            return _time;
+          },
+          current: () {
+            if (!replaced &&
+                switch (boundary) {
+                  'preflight' => sawPreflightClock,
+                  'submit' => anchor.revision == 1,
+                  'poll' => anchor.revision == 2,
+                  _ => sawTicket,
+                }) {
+              replaced = true;
+              if (removeImage) {
+                files.replacePublishedForFixture(null);
+              } else {
+                _journal(files.open(anchor));
+              }
+            }
+            return snapshot;
+          },
+        );
+        expect(await _run(fixture, [_vm]), isTrue);
+        expect(replaced, isTrue);
+        expect(
+          _events(gateway),
+          expected,
+          reason: '$boundary removeImage=$removeImage',
+        );
+        expect(anchor.revision, revision);
+        final restarted = _journal(files.open(anchor));
+        expect(
+          restarted.condition(_binding, 101),
+          removeImage
+              ? PowerHoldState.unavailable
+              : boundary == 'preflight'
+              ? PowerHoldState.clear
+              : PowerHoldState.blocked,
+        );
+      }
+    },
+  );
+
+  test(
     'a route revocation during journal evidence validation keeps the hold and stops later guests',
     () async {
       final files = _files();

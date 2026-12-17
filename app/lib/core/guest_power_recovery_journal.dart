@@ -161,6 +161,24 @@ final class PowerRecoveryJournal {
         : null;
   }
 
+  _Hold? _leaseHold(PowerRecoveryLease lease) {
+    if (!identical(lease._journal, this)) return null;
+    final hold = _decode()?.holds[lease._key];
+    return hold?.id == lease._id ? hold : null;
+  }
+
+  /// Recheck after a scope callback and immediately before a synthetic event.
+  bool canDispatchFixtureSubmit(PowerRecoveryLease lease) {
+    if (lease._consumed) return false;
+    final hold = _leaseHold(lease);
+    return hold != null && hold.task == null;
+  }
+
+  bool canDispatchFixturePoll(PowerRecoveryLease lease, String receipt) =>
+      lease._consumed &&
+      receipt.length <= 512 &&
+      _leaseHold(lease)?.task == _digest('task', receipt);
+
   /// Retains only the exact task digest. A failed write or unusable receipt
   /// leaves the already-committed hold intact and consumes this callback.
   bool recordReceipt(PowerRecoveryLease lease, String? receipt) {
@@ -225,6 +243,23 @@ final class PowerRecoveryJournal {
         : PowerRecoveryTicket._(this, scope, key, hold, guest, outcomes, read);
   }
 
+  bool _ownsTicket(PowerRecoveryTicket ticket) =>
+      _current && identical(ticket._journal, this) && !ticket._consumed;
+
+  _Journal? _journalForRead(
+    PowerRecoveryTicket ticket,
+    PowerRecoveryScope scope,
+  ) {
+    if (scope != ticket._scope) return null;
+    final journal = _decode();
+    return journal?.holds[ticket._key] == ticket._hold ? journal : null;
+  }
+
+  bool canDispatchFixtureReconciliation(
+    PowerRecoveryTicket ticket,
+    PowerRecoveryScope scope,
+  ) => _ownsTicket(ticket) && _journalForRead(ticket, scope) != null;
+
   /// Evidence may clear only the hold this inventory read was created for.
   /// A bad read or failed storage commit leaves the reservation in place.
   /// A batch owner may also reject its route or scope at the commit boundary.
@@ -234,20 +269,15 @@ final class PowerRecoveryJournal {
     Inventory? fresh, {
     bool Function()? canCommit,
   }) {
-    if (!_current || !identical(ticket._journal, this) || ticket._consumed) {
-      return false;
-    }
+    if (!_ownsTicket(ticket)) return false;
     ticket._consumed = true;
-    if (current != ticket._scope ||
-        fresh == null ||
+    if (fresh == null ||
         fresh.nodes.length > _maxNodes ||
         fresh.guests.length > _maxGuests) {
       return false;
     }
-    final journal = _decode();
-    if (journal == null || journal.holds[ticket._key] != ticket._hold) {
-      return false;
-    }
+    final journal = _journalForRead(ticket, current);
+    if (journal == null) return false;
     final outcomes = ticket._outcomes;
     outcomes.finishInventoryRead(_session, ticket._read, fresh);
     final stage = outcomes.stage(ticket._guest);
