@@ -222,6 +222,48 @@ void main() {
     },
   );
 
+  testWidgets('a configured prune schedule is not evidence of a next run', (
+    tester,
+  ) async {
+    final browser = _Browser()
+      ..pruneRows = const PbsRows(
+        items: [
+          (
+            id: 'schedule-without-next',
+            namespace: '',
+            scheduling: PbsPruneScheduling.enabled,
+            report: (
+              outcome: PbsJobOutcome.notReported,
+              endedAt: null,
+              nextAt: null,
+              incomplete: false,
+            ),
+          ),
+        ],
+      );
+    await _mount(tester, browser);
+    await _fill(tester);
+    await tester.pumpAndSettle();
+    await _bring(tester, find.text('lab-vault'), 'pbs-stores');
+    await tester.tap(find.text('lab-vault'));
+    await tester.pumpAndSettle();
+    final view = find.byKey(const Key('pbs-prune-jobs'));
+    await _bring(tester, view, 'pbs-namespaces');
+    await tester.tap(view);
+    await tester.pumpAndSettle();
+    await _bring(tester, find.text('schedule-without-next'), 'pbs-pruneJobs');
+
+    expect(
+      find.textContaining('Scheduling: Configured, not validated'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Next time reported by PBS: Not reported'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Scheduling: Enabled'), findsNothing);
+  });
+
   testWidgets('a late prune job reply is discarded after Back', (tester) async {
     final pending = Completer<PbsRows<PbsPruneJob>>();
     final browser = _Browser()..pendingPrune = pending;

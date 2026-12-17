@@ -552,7 +552,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   String _pruneJobSubtitle(PbsPruneJob job) => [
     'Configured namespace: ${_nsLabel(job.namespace)}',
     switch (job.scheduling) {
-      PbsPruneScheduling.enabled => 'Scheduling: Enabled in configuration',
+      PbsPruneScheduling.enabled => 'Scheduling: Configured, not validated',
       PbsPruneScheduling.disabled => 'Scheduling: Disabled',
       PbsPruneScheduling.unconfirmed => 'Scheduling: Not confirmed',
     },
