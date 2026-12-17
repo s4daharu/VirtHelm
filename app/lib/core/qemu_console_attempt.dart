@@ -2,6 +2,8 @@ import 'guest_console_checks.dart';
 import 'models.dart';
 import 'pve_ticket_attempt.dart';
 
+part 'qemu_console_exchange.dart';
+
 /// A local reply shape, not an authenticated console or usable VNC ticket.
 enum QemuConsoleReply {
   matchedShape,
@@ -56,7 +58,11 @@ final class QemuConsoleReview {
 }
 
 final class QemuConsoleStep {
-  QemuConsoleStep._();
+  QemuConsoleStep._(this._target, this._started) : _lastChecked = _started;
+  final _Target _target;
+  final Duration _started;
+  Duration _lastChecked;
+  int? _validatedPort;
 }
 
 /// One local proxy attempt. No I/O, cookies, credential storage or retries.
@@ -68,9 +74,7 @@ final class QemuConsoleAttemptGuard {
   final PveTicketAttemptGuard _tickets;
   final Duration Function() _now;
   static const _window = Duration(seconds: 10);
-  _Target? _target;
   QemuConsoleStep? _active;
-  Duration _started = Duration.zero;
 
   QemuConsoleStep? begin(QemuConsoleReview review) {
     final target = review._target;
@@ -81,9 +85,7 @@ final class QemuConsoleAttemptGuard {
     }
     final now = _now();
     if (now.isNegative) return null;
-    _started = now;
-    _target = target;
-    return _active = QemuConsoleStep._();
+    return _active = QemuConsoleStep._(target, now);
   }
 
   /// Null means cancelled, stale, expired or already consumed.
@@ -95,14 +97,9 @@ final class QemuConsoleAttemptGuard {
     required Object? reply,
   }) {
     if (!identical(step, _active)) return null;
-    final target = _target!;
-    final elapsed = _now() - _started;
+    final target = step._target;
     reset();
-    if (elapsed.isNegative ||
-        elapsed >= _window ||
-        current._target != target ||
-        responseOrigin != current.scope.origin ||
-        !_tickets.matchesCompleteReply(target.ticketStep, current.scope)) {
+    if (responseOrigin != current.scope.origin || !_matches(step, current)) {
       return null;
     }
     if (status == 401) {
@@ -110,9 +107,34 @@ final class QemuConsoleAttemptGuard {
       return QemuConsoleReply.authenticationRequired;
     }
     if (status == 403) return QemuConsoleReply.permissionDenied;
-    return status == 200 && _matchesProxy(reply, target, current.scope.username)
-        ? QemuConsoleReply.matchedShape
-        : QemuConsoleReply.invalid;
+    if (status != 200) return QemuConsoleReply.invalid;
+    step._validatedPort = _matchingProxyPort(
+      reply,
+      target,
+      current.scope.username,
+    );
+    return step._validatedPort == null
+        ? QemuConsoleReply.invalid
+        : QemuConsoleReply.matchedShape;
+  }
+
+  bool _matches(
+    QemuConsoleStep step,
+    QemuConsoleReview current, {
+    bool upgraded = false,
+  }) {
+    final now = _now();
+    if (now < step._lastChecked ||
+        (!upgraded && now - step._started >= _window) ||
+        current._target != step._target ||
+        !_tickets.matchesCompleteReply(
+          step._target.ticketStep,
+          current.scope,
+        )) {
+      return false;
+    }
+    step._lastChecked = now;
+    return true;
   }
 
   void cancel(QemuConsoleStep step) {
@@ -121,7 +143,6 @@ final class QemuConsoleAttemptGuard {
 
   void reset() {
     _active = null;
-    _target = null;
   }
 }
 
@@ -137,11 +158,11 @@ final _upid = RegExp(
 final _password = RegExp(r'^[!-~]{8}$');
 final _ticket = RegExp(r'PVEVNC:[0-9A-F]{8}::([A-Za-z0-9+/]+={0,2})$');
 
-bool _matchesProxy(Object? reply, _Target target, String username) {
-  if (reply is! Map || reply.length != 1) return false;
+int? _matchingProxyPort(Object? reply, _Target target, String username) {
+  if (reply is! Map || reply.length != 1) return null;
   final data = reply['data'];
   if (data is! Map || data.length != 6 || data['user'] != username) {
-    return false;
+    return null;
   }
   final port = data['port'];
   final cert = data['cert'];
@@ -161,16 +182,19 @@ bool _matchesProxy(Object? reply, _Target target, String username) {
       ticket is! String ||
       ticket.length > 512 ||
       !ticket.startsWith('$password:')) {
-    return false;
+    return null;
   }
   // Colons can occur in the password itself. Check the prefix by length.
   final envelope = _ticket.matchAsPrefix(ticket, password.length + 1);
-  if (envelope == null || envelope[1]!.length % 4 != 0) return false;
+  if (envelope == null || envelope[1]!.length % 4 != 0) return null;
   // Only the single-node case is reviewed. Do not infer the guest node
   // from the worker for a forwarded proxy.
   final worker = _upid.firstMatch(upid);
-  return worker != null &&
-      worker[1] == target.node &&
-      worker[2] == target.vmid.toString() &&
-      worker[3] == username;
+  if (worker == null ||
+      worker[1] != target.node ||
+      worker[2] != target.vmid.toString() ||
+      worker[3] != username) {
+    return null;
+  }
+  return port;
 }

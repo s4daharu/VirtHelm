@@ -29,17 +29,50 @@ const _data = {
 const _reply = {'data': _data};
 
 class _Fixture {
+  _Fixture({this.scope = _scope});
+  final PveTicketScope scope;
   Duration now = Duration.zero;
+  final closed = <QemuConsoleIntent>[];
+  late final exchange = QemuConsoleExchange(
+    tickets,
+    onClose: closed.add,
+    monotonicNow: () => now,
+  );
+
+  QemuConsoleIntent? proxyReply(
+    QemuConsoleIntent intent, {
+    Object? reply = _reply,
+    int status = 200,
+  }) => exchange.acceptProxy(
+    intent,
+    current: review(),
+    responseOrigin: scope.origin,
+    status: status,
+    reply: reply,
+  );
+
+  bool upgradeReply(
+    QemuConsoleIntent intent, {
+    QemuConsoleReview? current,
+    String origin = 'wss://pve.example:8006',
+    int status = 101,
+  }) => exchange.acceptUpgradeShape(
+    intent,
+    current: current ?? review(),
+    responseOrigin: origin,
+    status: status,
+  );
+
   late final tickets = PveTicketAttemptGuard(monotonicNow: () => now);
   late final guard = QemuConsoleAttemptGuard(tickets, monotonicNow: () => now);
-  late PveTicketStep step = tickets.begin(_scope)!;
+  late PveTicketStep step = tickets.begin(scope)!;
 
   void complete() {
     expect(
       tickets.finish(
         step,
-        currentScope: _scope,
-        responseOrigin: _origin,
+        currentScope: scope,
+        responseOrigin: scope.origin,
         status: 200,
         reply: const {
           'data': {
@@ -63,7 +96,7 @@ class _Fixture {
     Object? vga = 'std',
     Map<String, dynamic>? permissions,
   }) => QemuConsoleReview(
-    scope: _scope,
+    scope: scope,
     ticketStep: step,
     version: version,
     guest: Guest(
@@ -364,5 +397,161 @@ void main() {
       }),
       QemuConsoleReply.matchedShape,
     );
+  });
+
+  test('issues one origin-bound intent per stage and redacts diagnostics', () {
+    final f = _Fixture()..complete();
+    final exchange = f.exchange;
+    final proxy = exchange.begin(f.review())!;
+    expect(proxy.method, 'POST');
+    expect(proxy.origin, _origin);
+    expect(proxy.path, '/api2/json/nodes/pve-1/qemu/101/vncproxy');
+    expect(proxy.prepareWebSocket, isTrue);
+    expect(proxy.proxyPort, isNull);
+    expect(exchange.begin(f.review()), isNull);
+    final upgrade = f.proxyReply(
+      proxy,
+      reply: {
+        'data': {..._data, 'port': 5999},
+      },
+    )!;
+    expect(upgrade.method, 'GET');
+    expect(upgrade.origin, 'wss://pve.example:8006');
+    expect(upgrade.path, '/api2/json/nodes/pve-1/qemu/101/vncwebsocket');
+    expect(upgrade.prepareWebSocket, isFalse);
+    expect(upgrade.proxyPort, 5999);
+    for (final intent in [proxy, upgrade]) {
+      expect(intent.toString(), isNot(contains('pve')));
+      expect(intent.path, isNot(contains('?')));
+      expect(intent.origin, isNot(contains(_ticket)));
+    }
+
+    expect(f.proxyReply(proxy, status: 401), isNull);
+    exchange.close(proxy);
+    expect(f.upgradeReply(upgrade), isTrue);
+    expect(f.upgradeReply(upgrade, status: 401), isFalse);
+    expect(exchange.recheck(upgrade, f.review()), isTrue);
+    expect(exchange.begin(f.review()), isNull);
+    expect(f.closed, isEmpty);
+    exchange.close(upgrade);
+    exchange.close(upgrade);
+    expect(f.closed, [upgrade]);
+    final retry = exchange.begin(f.review())!;
+    expect(retry, isNot(same(proxy)));
+    expect(retry.method, 'POST');
+    expect(f.upgradeReply(upgrade), isFalse);
+    expect(f.proxyReply(retry), isNotNull);
+  });
+
+  test(
+    'refuses redirects, wrong ports and non-upgrade replies, without replay',
+    () {
+      final f = _Fixture()..complete();
+      for (final origin in [
+        'ws://pve.example:8006',
+        'wss://other.example:8006',
+        'wss://pve.example:5900',
+        'wss://pve.example:8006/',
+      ]) {
+        final upgrade = f.proxyReply(f.exchange.begin(f.review())!)!;
+        expect(f.upgradeReply(upgrade, origin: origin, status: 401), isFalse);
+        expect(f.closed.last, same(upgrade));
+      }
+      for (final status in [200, 302, 403, 500, 401]) {
+        final upgrade = f.proxyReply(f.exchange.begin(f.review())!)!;
+        expect(f.upgradeReply(upgrade, status: status), isFalse);
+        expect(f.closed.last, same(upgrade));
+        expect(f.upgradeReply(upgrade), isFalse);
+      }
+      expect(f.exchange.begin(f.review()), isNull);
+    },
+  );
+
+  test(
+    'invalid proxy replies and cancellation release the exact pending handle',
+    () {
+      final f = _Fixture()..complete();
+      final a = f.exchange.begin(f.review())!;
+      expect(f.proxyReply(a, reply: {}), isNull);
+      final b = f.exchange.begin(f.review())!;
+      f.exchange.reset();
+      final c = f.exchange.begin(f.review())!;
+      expect(f.proxyReply(b, status: 401), isNull);
+      expect(f.closed, [a, b]);
+      final upgrade = f.proxyReply(c)!;
+      f.exchange.reset();
+      expect(f.upgradeReply(upgrade), isFalse);
+      expect(f.closed, [a, b, upgrade]);
+    },
+  );
+
+  test('a shared setup deadline never restarts after the proxy reply', () {
+    final f = _Fixture()..complete();
+    final a = f.exchange.begin(f.review())!;
+    f.now = const Duration(seconds: 9);
+    final upgrade = f.proxyReply(a)!;
+    f.now = const Duration(seconds: 10);
+    expect(f.upgradeReply(upgrade), isFalse);
+    expect(f.closed, [upgrade]);
+    final next = f.proxyReply(f.exchange.begin(f.review())!)!;
+    expect(f.upgradeReply(next), isTrue);
+    f.now = const Duration(seconds: 25);
+    expect(f.exchange.recheck(next, f.review()), isTrue);
+    f.now = const Duration(minutes: 2);
+    expect(f.exchange.recheck(next, f.review()), isFalse);
+    expect(f.closed, [upgrade, next]);
+  });
+
+  test('current guest and ticket scope are required through teardown', () {
+    final f = _Fixture()..complete();
+    final a = f.exchange.begin(f.review())!;
+    expect(f.exchange.recheck(a, f.review(permissions: {})), isFalse);
+    final b = f.proxyReply(f.exchange.begin(f.review())!)!;
+    expect(f.upgradeReply(b, current: f.review(vmid: 102)), isFalse);
+    final c = f.proxyReply(f.exchange.begin(f.review())!)!;
+    expect(f.upgradeReply(c), isTrue);
+    f.tickets.reset();
+    expect(f.exchange.recheck(c, f.review()), isFalse);
+    expect(f.closed, [a, b, c]);
+  });
+
+  test('keeps explicit HTTPS port 443 and IPv6 authority on upgrade', () {
+    final f = _Fixture(
+      scope: (
+        origin: 'https://[2001:db8::1]:443',
+        username: _user,
+        profileId: 'a',
+        connectionGeneration: 1,
+        networkEpoch: 1,
+        allowsInvalidCertificates: false,
+      ),
+    )..complete();
+    final proxy = f.exchange.begin(f.review())!;
+    expect(proxy.origin, 'https://[2001:db8::1]:443');
+    final upgrade = f.proxyReply(proxy)!;
+    expect(upgrade.origin, 'wss://[2001:db8::1]:443');
+    expect(f.upgradeReply(upgrade, origin: upgrade.origin), isTrue);
+  });
+
+  test('a setup-clock regression retires the pending upgrade', () {
+    final f = _Fixture()..complete();
+    var clock = Duration.zero;
+    final exchange = QemuConsoleExchange(
+      f.tickets,
+      onClose: f.closed.add,
+      monotonicNow: () => clock,
+    );
+    final proxy = exchange.begin(f.review())!;
+    clock = const Duration(seconds: 4);
+    final upgrade = exchange.acceptProxy(
+      proxy,
+      current: f.review(),
+      responseOrigin: _origin,
+      status: 200,
+      reply: _reply,
+    )!;
+    clock = const Duration(seconds: 3);
+    expect(exchange.recheck(upgrade, f.review()), isFalse);
+    expect(f.closed, [upgrade]);
   });
 }
