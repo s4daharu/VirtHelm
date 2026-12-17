@@ -148,6 +148,7 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 | [Scheduled storage identity](246-fix-scheduled-storage-identity.md) rejects coerced, aliased and wrong-node rows | Native JVM identity fixtures and worker integration type-check | Live Proxmox and Android WorkManager acceptance remain open |
 | [Native scheduled CI gate](247-validation-native-scheduled-ci.md) runs both production-helper fixture sets before automatic signed release | Offline same-Gradle JVM fixtures and workflow wiring assertions | Android WorkManager runtime and live acceptance remain open |
 | [Manual release checks](248-validation-manual-release-checks.md) run native and benchmark checks before loading signing credentials | Offline execution of the real workflow command with success and failure stubs; native fixtures run separately | A manual signed dispatch and live/device acceptance are not exercised |
+| [Restore destination evidence](339-implementation-restore-destination-evidence.md) rejects known VMID conflicts and withdraws stale checks without reserving a target | AUTO synthetic inventory/storage refresh, local reservation and in-flight read-only evidence checks | Live PVE ACL and restore execution remain unverified |
 | [Backup archive identity](249-fix-backup-archive-identity.md) omits all copies of duplicates and guards restore planning against truncation | Synthetic gateway and controller fixtures | No live archive/restore execution or physical Android evidence |
 | [Backup archive read scope](250-fix-backup-archive-read-session.md) expires results and open review when evidence becomes stale | Synthetic controller recovery/late 401 and widget restore-dialog fixtures | Physical Android and live storage ACL tests are outstanding |
 | [Guest snapshot read scope](251-fix-guest-snapshot-read-scope.md) clears stale listings, ancestry and reviews | Synthetic read recovery, late status and large-text widgets | Physical Android and live snapshot ACL evidence remain open |
@@ -220,3 +221,12 @@ explicit-only reconnect. It adds no live transport. The
 [bulk reconciliation fixture](334-implementation-guest-power-outcomes.md)
 checks independent task identity, unknown outcomes, and fresh inventory
 evidence with no batch mutation path.
+
+[Node firewall rule summaries](340-implementation-node-firewall-rule-summaries.md) use an
+explicit scoped GET with no automatic retry. Local tests check denial, partial
+data, duplicate positions, redaction and expiry at 320 dp and 200% text.
+They do not establish live ACL behavior or rule enforcement.
+
+The [Raw framebuffer fixture](338-validation-qemu-raw-framebuffer.md) parses
+bounded fragments and revokes frames when the simulated exchange expires or
+invalidates. No console transport, negotiation, user input or UI is enabled.

@@ -155,8 +155,11 @@
       "GET-only smoke testing against one PVE 9.2.26 server exercised HTTP schemas and actual gateway parsers, including server-side free/occupied VMID checks. No mutations were attempted; 8.4, restricted ACL, backend variants, physical-device and production gates remain open."
     ],
     "full_premium_scope_complete": false,
+    "qemu_framebuffer_fixture": "docs/338-validation-qemu-raw-framebuffer.md",
+    "restore_preview_destination_freshness": "docs/339-implementation-restore-destination-evidence.md",
+    "node_firewall_rule_summaries": "docs/340-implementation-node-firewall-rule-summaries.md",
     "fixture_first_roadmap_checkpoint": "docs/336-fixture-first-roadmap-checkpoint.md",
-    "current_flutter_tests_defined": 980,
+    "current_flutter_tests_defined": 997,
     "global_resource_search": "docs/327-implementation-global-inventory-search.md",
     "qemu_console_reply_fixture": "docs/329-validation-qemu-console-contract.md",
     "bulk_power_readiness": "docs/330-implementation-guest-power-checks.md",
