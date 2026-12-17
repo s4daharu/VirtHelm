@@ -2,7 +2,9 @@
 
 The `QemuConsoleFixtureView` widget displays a synthetic
 [Raw framebuffer](338-validation-qemu-raw-framebuffer.md) using a real
-Flutter image. It is not mounted anywhere in the app. The display keeps
+Flutter image. It is not mounted in standard VirtHelm navigation. The
+[standalone demo](349-validation-qemu-console-demo.md) uses only
+generated test patterns and an explicit debug opt-in. The display keeps
 the source aspect ratio, letterboxes over black, and exposes a single
 screen-reader label with display dimensions or a clear status. It has
 no interactive guest controls.
@@ -25,6 +27,6 @@ with 200% text scaling, check the accessibility status and cleared
 surface, and use controlled image completions to check replacement and
 unmount disposal. Additional checks exercise background/TickerMode and
 an actual non-opaque Navigator dialog. No live WebSocket, credentials,
-viewer route, keyboard, pointer, clipboard, screenshot/export action
+production viewer route, keyboard, pointer, clipboard, screenshot/export action
 or host shell is enabled. Physical Android and both live PVE lab gates
 remain unchanged.
