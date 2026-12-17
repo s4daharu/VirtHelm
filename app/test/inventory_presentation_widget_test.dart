@@ -416,6 +416,128 @@ void main() {
     },
   );
 
+  testWidgets('node favorites reorder Home without hiding unhealthy nodes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _controller(DateTime.now);
+    await controller.repository.save(
+      controller.active!,
+      const ApiCredentials(tokenId: 'me@pve!test', secret: 'test'),
+    );
+    const name = 'lab-node-with-a-long-name-19';
+    controller.inventory = Inventory(
+      nodes: const [
+        Node(name: 'one', status: 'online'),
+        Node(name: 'two', status: 'online'),
+        Node(name: 'three', status: 'online'),
+        Node(name: name, status: 'online'),
+        Node(name: 'down', status: 'offline'),
+      ],
+      guests: const [],
+      fetchedAt: DateTime.now(),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: AnimatedBuilder(
+          animation: controller,
+          builder: (_, _) => ShellPage(controller: controller),
+        ),
+      ),
+    );
+    final home = find
+        .descendant(
+          of: find.byKey(const Key('home-overview-list')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final browse = find.byKey(const Key('browse-nodes'));
+    await tester.scrollUntilVisible(browse, 170, scrollable: home);
+    await tester.pumpAndSettle();
+    expect(find.text(name), findsNothing);
+    await tester.tap(browse);
+    await tester.pumpAndSettle();
+    final search = find.byKey(const Key('node-browser-search'));
+    await tester.enterText(search, 'name-19');
+    await tester.pumpAndSettle();
+    final star = find.byTooltip('Add $name to node favorites');
+    expect(star, findsOneWidget);
+    await tester.ensureVisible(star);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(star).shortestSide, greaterThanOrEqualTo(48));
+    await tester.tap(star);
+    await tester.pumpAndSettle();
+    expect(find.byType(NodePage), findsNothing);
+    expect(find.text('1 OF 5 VISIBLE'), findsOneWidget);
+    final remove = find.byTooltip('Remove $name from node favorites');
+    expect(remove, findsOneWidget);
+    await tester.enterText(search, '');
+    await tester.pumpAndSettle();
+    expect(find.text('5 OF 5 VISIBLE'), findsOneWidget);
+    // The next lazy row can be outside the viewport at 200% text.
+    expect(
+      tester
+          .widget<NodeInventoryTile>(find.byType(NodeInventoryTile).first)
+          .name,
+      name,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(remove, 150, scrollable: home);
+    expect(
+      tester.getTopLeft(find.text('down')).dy,
+      lessThan(tester.getTopLeft(find.text(name)).dy),
+    );
+    expect(find.text('two'), findsNothing);
+    await Scrollable.ensureVisible(tester.element(remove), alignment: 0.5);
+    await tester.pumpAndSettle();
+    expect(remove.hitTestable(), findsOneWidget);
+    expect(controller.favoriteNodes, {name});
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    expect(controller.favoriteNodes, isEmpty);
+    expect(find.text(name), findsNothing);
+    expect(find.byType(NodePage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('duplicate and malformed node rows cannot be starred', (
+    tester,
+  ) async {
+    final controller = await _controller(DateTime.now);
+    controller.inventory = Inventory(
+      nodes: const [
+        _node,
+        _node,
+        Node(name: 'Unknown', status: 'online'),
+      ],
+      guests: const [],
+      fetchedAt: DateTime.now(),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NodeBrowserPage(
+          controller: controller,
+          profileId: 'lab',
+          generation: controller.connectionGeneration,
+        ),
+      ),
+    );
+    expect(find.text('lab-node'), findsNWidgets(2));
+    expect(find.text('Unknown'), findsOneWidget);
+    expect(find.byTooltip('Add lab-node to node favorites'), findsNothing);
+    expect(find.byTooltip('Add Unknown to node favorites'), findsNothing);
+  });
+
   testWidgets('Browse nodes reflows at 320dp and opens the exact result', (
     tester,
   ) async {
@@ -517,6 +639,10 @@ void main() {
       final widget = tester.widget<NodeInventoryTile>(cached);
       expect(widget.onTap, isNotNull);
       expect(widget.metrics, isNull);
+      expect(
+        find.byTooltip('Add cached-lab-beta to node favorites'),
+        findsNothing,
+      );
       expect(widget.lastObserved, isTrue);
       expect(find.text('1 OF 2 VISIBLE'), findsOneWidget);
       await tester.ensureVisible(cached);

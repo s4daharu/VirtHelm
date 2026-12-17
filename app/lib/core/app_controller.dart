@@ -591,6 +591,8 @@ class AppController extends ChangeNotifier {
 
   Set<String> _favoriteGuests = const {};
   Set<String> get favoriteGuests => _favoriteGuests;
+  Set<String> _favoriteNodes = const {};
+  Set<String> get favoriteNodes => _favoriteNodes;
   List<SavedGuestView> guestSavedViews = [];
   String? storageMessage;
   String? serverTaskMessage;
@@ -2729,6 +2731,40 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  Future<void> setNodeFavorite(
+    Node node,
+    bool favorite, {
+    required String expectedProfileId,
+    required int generation,
+  }) async {
+    final profile = active;
+    final snapshot = inventory;
+    if (profile == null ||
+        snapshot == null ||
+        !Node.canFavoriteName(node.name)) {
+      return;
+    }
+    bool currentSession() =>
+        !_disposed &&
+        active?.id == expectedProfileId &&
+        _generation == generation;
+    bool currentRow() =>
+        currentSession() && _foreground && identical(inventory, snapshot);
+    if (!currentRow()) return;
+    final matching = snapshot.nodes.where((item) => item.name == node.name);
+    if (matching.length != 1 || !identical(matching.single, node)) return;
+
+    await repository.setNodeFavorite(
+      profile,
+      node.name,
+      favorite,
+      canWrite: currentRow,
+    );
+    if (!currentSession()) return;
+    _favoriteNodes = Set.unmodifiable(repository.readNodeFavorites(profile.id));
+    _notify();
+  }
+
   Future<void> setGuestFavorite(
     Guest guest,
     bool favorite, {
@@ -3459,6 +3495,7 @@ class AppController extends ChangeNotifier {
     offlineInventoryEnabled = repository.offlineInventoryEnabled(profile.id);
     cachedOverview = null;
     cachedInventory = null;
+    _favoriteNodes = Set.unmodifiable(repository.readNodeFavorites(profile.id));
     _favoriteGuests = Set.unmodifiable(
       repository.readGuestFavorites(profile.id),
     );
@@ -6106,6 +6143,7 @@ class AppController extends ChangeNotifier {
       _offlineCacheScope = null;
       active = null;
       _favoriteGuests = const {};
+      _favoriteNodes = const {};
       guestSavedViews = [];
       inventory = null;
       cachedOverview = null;

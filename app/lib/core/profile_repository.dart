@@ -844,6 +844,49 @@ class ProfileRepository {
     if (!saved) throw StateError('Could not clear incident history.');
   }
 
+  String _nodeFavoritesKey(String id) => 'node_favorites_v1:$id';
+
+  Set<String> readNodeFavorites(String profileId) {
+    final raw = _prefs.get(_nodeFavoritesKey(profileId));
+    if (raw is! List) return <String>{};
+    return raw.whereType<String>().where(Node.canFavoriteName).toSet();
+  }
+
+  Future<void> setNodeFavorite(
+    ConnectionProfile profile,
+    String name,
+    bool favorite, {
+    bool Function()? canWrite,
+  }) => _mutate(() async {
+    if (canWrite?.call() == false) return;
+    if (!readProfiles().any(
+      (saved) => saved.id == profile.id && saved.endpoint == profile.endpoint,
+    )) {
+      throw StateError('Connection changed or no longer exists.');
+    }
+    if (!Node.canFavoriteName(name)) {
+      throw const FormatException('Invalid node.');
+    }
+    final favorites = readNodeFavorites(profile.id);
+    final changed = favorite ? favorites.add(name) : favorites.remove(name);
+    if (!changed) return;
+    if (favorites.isEmpty) {
+      await _clearNodeFavorites(profile.id);
+    } else if (!await _prefs.setStringList(
+      _nodeFavoritesKey(profile.id),
+      favorites.toList()..sort(),
+    )) {
+      throw StateError('Could not update node favorites.');
+    }
+  });
+
+  Future<void> _clearNodeFavorites(String id) async {
+    final key = _nodeFavoritesKey(id);
+    if (_prefs.containsKey(key) && !await _prefs.remove(key)) {
+      throw StateError('Could not clear node favorites.');
+    }
+  }
+
   Set<String> readGuestFavorites(String profileId) {
     final raw = _storedString(_favoritesKey);
     if (raw == null) return <String>{};
@@ -1084,6 +1127,9 @@ class ProfileRepository {
           // observations before the credential/profile identity is replaced.
           await _clearOfflineOverview(profile.id);
           await _clearOfflineInventory(profile.id);
+          if (profiles[index].endpoint != profile.endpoint) {
+            await _clearNodeFavorites(profile.id);
+          }
           try {
             await vault.store(profile.id, credentials);
             await _writeProfiles(nextProfiles);
@@ -1117,6 +1163,9 @@ class ProfileRepository {
         try {
           await _clearOfflineOverview(profile.id);
           await _clearOfflineInventory(profile.id);
+          if (profiles[index].endpoint != profile.endpoint) {
+            await _clearNodeFavorites(profile.id);
+          }
           await _writeProfiles([...profiles]..[index] = profile);
         } finally {
           _offlineCacheScopes.remove(profile.id);
@@ -1158,6 +1207,9 @@ class ProfileRepository {
     // turn a successful security-sensitive deletion into a reported failure.
     try {
       await _clearGuestFavorites(id);
+    } catch (_) {}
+    try {
+      await _clearNodeFavorites(id);
     } catch (_) {}
     try {
       await _clearGuestViews(id);

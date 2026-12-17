@@ -699,29 +699,16 @@ class _OverviewTab extends StatelessWidget {
                   : 'No nodes are visible to this token. Review permissions.',
             )
           else if (inv != null)
-            for (final node
-                in inv.nodes
-                    .where((node) => node.status != 'online')
-                    .followedBy(
-                      inv.nodes.where((node) => node.status == 'online'),
-                    )
-                    .take(nodePreviewLimit)) ...[
-              NodeInventoryTile(
-                node: node,
-                lastObserved: nodesLastObserved,
-                showMetrics: controller.showNodeMetrics,
-                onTap: profileId == null
-                    ? null
-                    : () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => NodePage(
-                            controller: controller,
-                            node: node,
-                            profileId: profileId,
-                            generation: generation,
-                          ),
-                        ),
-                      ),
+            for (final row in orderedVisibleNodes(
+              inv,
+              controller.favoriteNodes,
+              warningsFirst: true,
+            ).take(nodePreviewLimit)) ...[
+              LiveNodeTile(
+                controller: controller,
+                row: row,
+                profileId: profileId,
+                generation: generation,
               ),
               const SizedBox(height: 8),
             ]

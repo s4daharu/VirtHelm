@@ -4068,6 +4068,132 @@ void main() {
     },
   );
 
+  test(
+    'node favorites follow the current profile, survive activation and clear on deletion',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final vault = _Vault();
+      final repo = ProfileRepository(prefs, vault);
+      final ctl = AppController(
+        repository: repo,
+        gatewayFactory: (_, _) => _Gateway(),
+      );
+      addTearDown(ctl.dispose);
+      await ctl.initialize();
+      await ctl.connect(
+        name: 'A',
+        address: 'https://a.example',
+        tokenId: 'me@pve!test',
+        secret: 'test',
+      );
+      final first = ctl.active!;
+      final original = ctl.inventory!.nodes.single;
+      final generation = ctl.connectionGeneration;
+      await ctl.setNodeFavorite(
+        original,
+        true,
+        expectedProfileId: first.id,
+        generation: generation,
+      );
+      expect(ctl.favoriteNodes, {'pve1'});
+      expect(repo.readGuestFavorites(first.id), isEmpty);
+      expect(vault.storeCalls, 1);
+      await ctl.connect(
+        name: 'B',
+        address: 'https://b.example',
+        tokenId: 'me@pve!test',
+        secret: 'test',
+      );
+      final second = ctl.active!;
+      expect(ctl.favoriteNodes, isEmpty);
+      await ctl.setNodeFavorite(
+        original,
+        true,
+        expectedProfileId: first.id,
+        generation: generation,
+      );
+      expect(repo.readNodeFavorites(second.id), isEmpty);
+      await ctl.activate(first);
+      expect(ctl.favoriteNodes, {'pve1'});
+      await ctl.setNodeFavorite(
+        ctl.inventory!.nodes.single,
+        false,
+        expectedProfileId: first.id,
+        generation: generation,
+      );
+      await ctl.setNodeFavorite(
+        original,
+        false,
+        expectedProfileId: first.id,
+        generation: ctl.connectionGeneration,
+      );
+      expect(repo.readNodeFavorites(first.id), {'pve1'});
+      await ctl.deleteProfile(first.id);
+      expect(repo.readNodeFavorites(first.id), isEmpty);
+      expect(ctl.favoriteNodes, isEmpty);
+      expect(vault.storeCalls, 2);
+    },
+  );
+
+  test(
+    'node favorites isolate malformed values and expire when the endpoint changes',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final vault = _Vault();
+      final repo = ProfileRepository(prefs, vault);
+      const a = ConnectionProfile(
+        id: 'a',
+        name: 'A',
+        endpoint: 'https://a.example',
+      );
+      const b = ConnectionProfile(
+        id: 'b',
+        name: 'B',
+        endpoint: 'https://b.example',
+      );
+      const creds = ApiCredentials(tokenId: 'me@pve!test', secret: 'test');
+      await repo.save(a, creds);
+      await repo.save(b, creds);
+      await prefs.setStringList('node_favorites_v1:a', [
+        'x',
+        '',
+        'Unknown',
+        'a/q',
+        ' x',
+        'x',
+      ]);
+      expect(repo.readNodeFavorites(a.id), {'x'});
+      await Future.wait([
+        repo.setNodeFavorite(a, 'y', true),
+        repo.setNodeFavorite(a, 'z', true),
+        repo.setNodeFavorite(b, 'x', true),
+      ]);
+      expect(repo.readNodeFavorites(a.id), {'x', 'y', 'z'});
+      await repo.updateConfigurationMetadata(
+        const ConnectionProfile(
+          id: 'a',
+          name: 'Edited',
+          endpoint: 'https://else.example',
+        ),
+      );
+      expect(repo.readNodeFavorites(a.id), isEmpty);
+      await expectLater(
+        repo.setNodeFavorite(a, 'stale', true),
+        throwsStateError,
+      );
+      await repo.delete(a.id);
+      await expectLater(
+        repo.setNodeFavorite(a, 'late', true),
+        throwsStateError,
+      );
+      expect(repo.readNodeFavorites(a.id), isEmpty);
+      expect(repo.readNodeFavorites(b.id), {'x'});
+      await repo.setNodeFavorite(b, 'x', false);
+      expect(prefs.containsKey('node_favorites_v1:b'), isFalse);
+      expect(vault.storeCalls, 2);
+    },
+  );
+
   test('controller favorites do not leak across connection profiles', () async {
     final prefs = await SharedPreferences.getInstance();
     final ctl = AppController(

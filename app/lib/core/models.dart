@@ -1564,6 +1564,11 @@ class Node {
   final int? maxMem;
   final int? uptime;
 
+  // Do not persist the placeholder used when a node has no identity.
+  static final _favoriteName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
+  static bool canFavoriteName(String name) =>
+      name != 'Unknown' && _favoriteName.hasMatch(name);
+
   factory Node.fromResource(Map<String, dynamic> json) => Node(
     name: asText(json['node']) ?? asText(json['id']) ?? 'Unknown',
     status: asText(json['status']) ?? 'unknown',

@@ -12,8 +12,39 @@ import 'theme.dart';
 bool nodeInventoryLastObserved(AppController controller) =>
     !controller.isInventoryFresh || controller.refreshing;
 
+// Keep the Home health warning order even when more than three nodes
+// are visible. Full browsing puts starred nodes first without mutating
+// the server inventory or guessing which duplicate row was intended.
+typedef VisibleNode = ({Node node, bool? favorite});
+
+Iterable<VisibleNode> orderedVisibleNodes(
+  Inventory inventory,
+  Set<String> favorites, {
+  bool warningsFirst = false,
+}) {
+  final seen = <String>{};
+  final duplicate = <String>{};
+  for (final node in inventory.nodes) {
+    if (!seen.add(node.name)) duplicate.add(node.name);
+  }
+  final starred = <VisibleNode>[];
+  final others = <VisibleNode>[];
+  for (final node in inventory.nodes) {
+    final favorite =
+        !duplicate.contains(node.name) && Node.canFavoriteName(node.name)
+        ? favorites.contains(node.name)
+        : null;
+    (favorite == true ? starred : others).add((node: node, favorite: favorite));
+  }
+  final ordered = starred.followedBy(others);
+  if (!warningsFirst) return ordered;
+  return ordered
+      .where((row) => row.node.status != 'online')
+      .followedBy(ordered.where((row) => row.node.status == 'online'));
+}
+
 typedef _NodeRow = ({
-  Node? node,
+  VisibleNode? live,
   OfflineInventoryNode? cached,
   OfflineInventorySnapshot? snapshot,
 });
@@ -49,11 +80,14 @@ class NodeBrowserPage extends StatelessWidget {
       return (
         rows: [
           if (inventory != null)
-            for (final node in inventory.nodes)
-              (node: node, cached: null, snapshot: null)
+            for (final row in orderedVisibleNodes(
+              inventory,
+              controller.favoriteNodes,
+            ))
+              (live: row, cached: null, snapshot: null)
           else if (cached != null)
             for (final node in cached.nodes)
-              (node: null, cached: node, snapshot: cached),
+              (live: null, cached: node, snapshot: cached),
         ],
         evidence: nodeInventoryLastObserved(controller)
             ? MessageCard(
@@ -70,14 +104,14 @@ class NodeBrowserPage extends StatelessWidget {
       );
     },
     matches: (row, query) {
-      final name = row.node?.name ?? row.cached!.name;
-      final status = row.node?.status ?? row.cached!.status;
+      final name = row.live?.node.name ?? row.cached!.name;
+      final status = row.live?.node.status ?? row.cached!.status;
       return name.toLowerCase().contains(query) ||
           status.toLowerCase().contains(query);
     },
     rowBuilder: (context, row, isCurrent) {
-      final node = row.node;
-      if (node == null) {
+      final live = row.live;
+      if (live == null) {
         final scope = CachedDetailsScope(
           controller: controller,
           profileId: profileId,
@@ -94,26 +128,95 @@ class NodeBrowserPage extends StatelessWidget {
                 },
         );
       }
-      return NodeInventoryTile(
-        node: node,
-        lastObserved: nodeInventoryLastObserved(controller),
-        showMetrics: controller.showNodeMetrics,
-        onTap: () {
-          if (!isCurrent()) return;
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => NodePage(
-                controller: controller,
-                node: node,
-                profileId: profileId,
-                generation: generation,
-              ),
-            ),
-          );
-        },
+      return LiveNodeTile(
+        controller: controller,
+        row: live,
+        profileId: profileId,
+        generation: generation,
       );
     },
   );
+}
+
+class LiveNodeTile extends StatelessWidget {
+  const LiveNodeTile({
+    super.key,
+    required this.controller,
+    required this.row,
+    required this.profileId,
+    required this.generation,
+  });
+
+  final AppController controller;
+  final VisibleNode row;
+  final String? profileId;
+  final int generation;
+
+  bool get _current =>
+      controller.active?.id == profileId &&
+      controller.connectionGeneration == generation;
+
+  Future<void> _setFavorite(
+    BuildContext context,
+    String id,
+    bool favorite,
+  ) async {
+    try {
+      await controller.setNodeFavorite(
+        row.node,
+        favorite,
+        expectedProfileId: id,
+        generation: generation,
+      );
+    } catch (_) {
+      if (context.mounted && _current) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update node favorites.')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final id = profileId;
+    final (:node, :favorite) = row;
+    return NodeInventoryTile(
+      node: node,
+      lastObserved: nodeInventoryLastObserved(controller),
+      showMetrics: controller.showNodeMetrics,
+      favoriteButton: id == null || favorite == null
+          ? null
+          : IconButton(
+              tooltip: favorite
+                  ? 'Remove ${node.name} from node favorites'
+                  : 'Add ${node.name} to node favorites',
+              icon: Icon(
+                favorite ? Icons.star_rounded : Icons.star_border_rounded,
+              ),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              onPressed: () => _setFavorite(context, id, !favorite),
+            ),
+      onTap: id == null
+          ? null
+          : () {
+              if (!_current ||
+                  controller.inventory?.nodes.contains(node) != true) {
+                return;
+              }
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => NodePage(
+                    controller: controller,
+                    node: node,
+                    profileId: id,
+                    generation: generation,
+                  ),
+                ),
+              );
+            },
+    );
+  }
 }
 
 class NodeInventoryTile extends StatelessWidget {
@@ -122,6 +225,7 @@ class NodeInventoryTile extends StatelessWidget {
     required Node node,
     required this.lastObserved,
     required bool showMetrics,
+    this.favoriteButton,
     this.onTap,
   }) : name = node.name,
        status = node.status,
@@ -136,6 +240,7 @@ class NodeInventoryTile extends StatelessWidget {
        status = node.status,
        lastObserved = true,
        cached = true,
+       favoriteButton = null,
        metrics = null;
 
   final String name;
@@ -143,6 +248,7 @@ class NodeInventoryTile extends StatelessWidget {
   final bool lastObserved;
   final bool cached;
   final Node? metrics;
+  final Widget? favoriteButton;
   final VoidCallback? onTap;
 
   @override
@@ -167,6 +273,7 @@ class NodeInventoryTile extends StatelessWidget {
                   Expanded(
                     child: Text(name, style: theme.textTheme.titleSmall),
                   ),
+                  ?favoriteButton,
                   if (onTap != null) const Icon(Icons.chevron_right_rounded),
                 ],
               ),
