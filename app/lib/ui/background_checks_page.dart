@@ -132,14 +132,23 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
             'Edit this connection and remove the TLS exception first.',
           );
         }
-        final credentials = await widget.controller.repository.vault.retrieve(
-          profile.id,
-        );
-        if (!mounted ||
-            widget.controller.connecting ||
-            !identical(_currentProfile, profile)) {
-          return;
+        final controller = widget.controller;
+        final observation = controller.observeSavedCredential(profile.id);
+        if (observation == null) {
+          throw const BackgroundCheckException(
+            'Check the saved connection before enabling scheduled checks.',
+          );
         }
+        bool stillCurrent() =>
+            mounted &&
+            identical(widget.controller, controller) &&
+            !controller.connecting &&
+            identical(_currentProfile, profile) &&
+            controller.savedCredentialObservationCurrent(observation);
+        final credentials = await controller.readObservedSavedCredential(
+          observation,
+        );
+        if (!stillCurrent()) return;
         if (credentials == null || !credentials.isValid) {
           throw const BackgroundCheckException(
             'Saved API token is unavailable. Edit this connection and enter a replacement token.',
@@ -147,30 +156,34 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
         }
         if (_policy.enabled == false) {
           final granted = await widget.notifier.requestPermission();
-          if (!mounted ||
-              widget.controller.connecting ||
-              !identical(_currentProfile, profile)) {
-            return;
-          }
+          if (!stillCurrent()) return;
           if (!granted) {
             throw const BackgroundCheckException(
               'Android notification permission was not granted. Scheduled checks remain off.',
             );
           }
         }
+        final release = controller.beginScheduledCredentialDispatch(
+          observation,
+        );
+        if (release == null) return;
         final scheduler = widget.scheduler;
         wrotePolicy = true;
-        if (scheduler is ThresholdAwareBackgroundCheckScheduler) {
-          final thresholdScheduler =
-              scheduler as ThresholdAwareBackgroundCheckScheduler;
-          await thresholdScheduler.configureWithThresholdRules(
-            profile,
-            credentials,
-            validated,
-            widget.controller.repository.readThresholdAlertRules(profile.id),
-          );
-        } else {
-          await scheduler.configure(profile, credentials, validated);
+        try {
+          if (scheduler is ThresholdAwareBackgroundCheckScheduler) {
+            final thresholdScheduler =
+                scheduler as ThresholdAwareBackgroundCheckScheduler;
+            await thresholdScheduler.configureWithThresholdRules(
+              profile,
+              credentials,
+              validated,
+              controller.repository.readThresholdAlertRules(profile.id),
+            );
+          } else {
+            await scheduler.configure(profile, credentials, validated);
+          }
+        } finally {
+          release();
         }
       }
       final status = await widget.scheduler.status(profile.id);

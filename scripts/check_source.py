@@ -283,7 +283,11 @@ assert '@drawable/virthelm_icon_background' in files['scripts/android/launcher/m
 assert 'PVEAPIToken=' in files['app/lib/core/models.dart']
 assert 'options.followRedirects = false' in files['app/lib/core/pve_api.dart']
 assert 'SecureCredentialVault' in files['app/lib/core/profile_repository.dart']
-assert 'Future<void> update(ConnectionProfile profile' in files['app/lib/core/profile_repository.dart']
+assert re.search(
+    r'Future<void>\s+update\s*\(\s*ConnectionProfile\s+profile\s*,\s*'
+    r'ApiCredentials\s+credentials\s*,\s*\{\s*Object\?\s+expectedCredentialScope\s*,',
+    files['app/lib/core/profile_repository.dart'],
+)
 assert 'Future<void> updateConnection' in files['app/lib/core/app_controller.dart']
 assert 'verifyConnectionConfiguration' in files['app/lib/core/app_controller.dart']
 assert 'testSavedConnection' in files['app/lib/core/app_controller.dart']

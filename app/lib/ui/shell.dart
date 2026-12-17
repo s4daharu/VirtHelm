@@ -28,6 +28,7 @@ import 'incident_center_tab.dart';
 import 'lxc_create_page.dart';
 import 'node_browser_page.dart';
 import 'qemu_create_page.dart';
+import 'rejected_connection_recovery_page.dart';
 import 'resource_navigation.dart';
 import 'resource_search_page.dart';
 import 'settings_page.dart';
@@ -485,6 +486,7 @@ class _OverviewTab extends StatelessWidget {
     final recentScope = recent.isEmpty ? null : controller.recentResourceScope;
     const storagePreviewLimit = 3;
     final scheme = Theme.of(context).colorScheme;
+    final recoveryScope = controller.rejectedConnectionRecoveryScope;
     final profileId = controller.active?.id;
     final generation = controller.connectionGeneration;
     final cachedScope = cachedInventory == null || profileId == null
@@ -564,6 +566,30 @@ class _OverviewTab extends StatelessWidget {
                             controller.message!,
                             style: TextStyle(color: scheme.onErrorContainer),
                           ),
+                          if (recoveryScope != null)
+                            TextButton(
+                              key: const Key('recover-rejected-connection'),
+                              onPressed: () {
+                                if (ModalRoute.of(context)?.isCurrent != true) {
+                                  return;
+                                }
+                                final profile = controller.active;
+                                final review = controller
+                                    .beginRejectedConnectionRecovery(
+                                      recoveryScope,
+                                    );
+                                if (profile == null || review == null) return;
+                                unawaited(
+                                  Navigator.of(context).push(
+                                    RejectedConnectionRecoveryRoute(
+                                      recovery: review,
+                                      profileName: profile.name,
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: const Text('Replace saved API token'),
+                            ),
                           if (controller.canRetryConnection)
                             TextButton(
                               onPressed: controller.refreshManually,

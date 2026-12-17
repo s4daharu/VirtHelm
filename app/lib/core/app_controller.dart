@@ -41,6 +41,7 @@ import 'offline_inventory.dart';
 import 'offline_overview.dart';
 import 'profile_portability.dart';
 import 'profile_repository.dart';
+import 'rejected_connection_recovery.dart';
 import 'pve_api.dart';
 import 'sdn_inventory.dart';
 import 'storage_content.dart';
@@ -52,6 +53,12 @@ typedef ReadConnectionSession = ({
   int generation,
   int networkEpoch,
   int authEpoch,
+  Object configuration,
+});
+
+typedef SavedCredentialObservation = ({
+  String profileId,
+  int generation,
   Object configuration,
 });
 
@@ -803,6 +810,7 @@ class AppController extends ChangeNotifier {
     final configuration = _offlineCacheScope;
     if (_disposed ||
         !_gatewayValidated ||
+        _awaitingExplicitCredentialRefresh != null ||
         _requiresRecovery ||
         deviceNetworkState == DeviceNetworkState.unavailable ||
         _authRejectedGeneration == _generation ||
@@ -3806,6 +3814,297 @@ class AppController extends ChangeNotifier {
     await _clearOfflineAfterAuth(generation);
   }
 
+  RejectedConnectionScope? _savingRejectedCredential;
+  final _scheduledCredentialDispatch = <String, Object>{};
+  final _credentialRecoveryNeedsReopen = <String>{};
+  ({String profileId, int generation, Object configuration})?
+  _awaitingExplicitCredentialRefresh;
+
+  bool _credentialRecoveryBlocksResume(String profileId) =>
+      _savingRejectedCredential?.profileId == profileId ||
+      _credentialRecoveryNeedsReopen.contains(profileId) ||
+      repository.hasUnconfirmedCredentialReplacement(profileId);
+
+  bool get _hasUnsettledCredentialRecoveryOperation =>
+      _pendingGuestOperations.isNotEmpty ||
+      _uncertainGuestOperations.isNotEmpty ||
+      _taskTargets.isNotEmpty ||
+      tasks.any(
+        (task) =>
+            task.outcome == OperationOutcome.running ||
+            task.outcome == OperationOutcome.unknown,
+      );
+
+  RejectedConnectionScope? get rejectedConnectionRecoveryScope {
+    final profile = active;
+    final configuration = _offlineCacheScope;
+    if (_disposed ||
+        !_foreground ||
+        connecting ||
+        refreshing ||
+        _authRejectedGeneration != _generation ||
+        profile == null ||
+        configuration == null ||
+        deviceNetworkState == DeviceNetworkState.unavailable ||
+        _deletingProfiles.contains(profile.id) ||
+        _scheduledCredentialDispatch.containsKey(profile.id) ||
+        _credentialRecoveryNeedsReopen.contains(profile.id) ||
+        repository.hasUnconfirmedCredentialReplacement(profile.id) ||
+        !identical(configuration, repository.offlineCacheScope(profile.id)) ||
+        _hasUnsettledCredentialRecoveryOperation) {
+      return null;
+    }
+    final matches = repository
+        .readProfiles()
+        .where((saved) => saved.id == profile.id)
+        .toList(growable: false);
+    if (matches.length != 1 ||
+        matches.single.endpoint != profile.endpoint ||
+        matches.single.allowInvalidCertificates !=
+            profile.allowInvalidCertificates) {
+      return null;
+    }
+    return (
+      profileId: profile.id,
+      endpoint: profile.endpoint,
+      allowInvalidCertificates: profile.allowInvalidCertificates,
+      securityConfiguration: configuration,
+      generation: _generation,
+      networkEpoch: _networkEpoch,
+      authEpoch: _offlineAuthEpoch,
+      foregroundEpoch: _foregroundEpoch,
+    );
+  }
+
+  /// The credential-only pathway is available only after a current observed
+  /// PVE 401. Permission denial, network loss, and an unreadable local slot
+  /// do not authorize opening a replacement review.
+  RejectedConnectionRecovery? beginRejectedConnectionRecovery(
+    RejectedConnectionScope expected,
+  ) {
+    final profile = active;
+    if (profile == null ||
+        _savingRejectedCredential != null ||
+        expected != rejectedConnectionRecoveryScope) {
+      return null;
+    }
+    late final RejectedConnectionRecovery review;
+    review = RejectedConnectionRecovery(
+      scope: expected,
+      currentScope: () => rejectedConnectionRecoveryScope,
+      open: (_, candidate) {
+        // Scope matches synchronously immediately before invoking this factory.
+        final gateway = _factory(profile, candidate);
+        return (
+          version: gateway.version,
+          inventory: () async {
+            final observed = await gateway.inventory();
+            if (observed.malformedGuestRecords != 0) {
+              throw const PveFailure('Could not verify replacement inventory.');
+            }
+          },
+          close: gateway.close,
+        );
+      },
+      store: (scope, candidate, permit) async {
+        if (_savingRejectedCredential != null ||
+            rejectedConnectionRecoveryScope != scope) {
+          return CredentialReplacementStoreOutcome.notDispatched;
+        }
+        _savingRejectedCredential = scope;
+        try {
+          final result = await repository.replaceRejectedCredential(
+            scope,
+            candidate,
+            permit,
+          );
+          if (permit.dispatched) {
+            _finishRejectedCredentialReplacement(
+              scope,
+              profile,
+              candidate,
+              result,
+              review,
+            );
+          }
+          return result;
+        } finally {
+          _savingRejectedCredential = null;
+        }
+      },
+    );
+    return review;
+  }
+
+  void _finishRejectedCredentialReplacement(
+    RejectedConnectionScope scope,
+    ConnectionProfile profile,
+    ApiCredentials candidate,
+    CredentialReplacementStoreOutcome result,
+    RejectedConnectionRecovery review,
+  ) {
+    // A permitted platform write may finish after the operator switched
+    // profiles. Do not rebind or present its outcome on the new connection.
+    if (_disposed ||
+        active?.id != scope.profileId ||
+        active?.endpoint != scope.endpoint ||
+        active?.allowInvalidCertificates != scope.allowInvalidCertificates ||
+        _generation != scope.generation ||
+        !identical(_offlineCacheScope, scope.securityConfiguration)) {
+      return;
+    }
+    final canRebind =
+        result == CredentialReplacementStoreOutcome.saved &&
+        !review.retired &&
+        _foreground &&
+        scope.foregroundEpoch == _foregroundEpoch &&
+        scope.networkEpoch == _networkEpoch &&
+        scope.authEpoch == _offlineAuthEpoch &&
+        !_hasUnsettledCredentialRecoveryOperation;
+    final rejected = _gateway;
+    _gateway = null;
+    _gatewayValidated = false;
+    _coldTransportRetry = false;
+    _generation++;
+    _offlineAuthEpoch++;
+    _authRejectedGeneration = null;
+    _offlineCacheScope = repository.offlineCacheScope(scope.profileId);
+    _pollTimer?.cancel();
+    _autoRefreshTimer?.cancel();
+    _inventoryExpiryTimer?.cancel();
+    _refreshFuture = null;
+    refreshing = false;
+    _thresholdAlertEngine.interruptSamples();
+    _clearHealthWidget();
+    inventory = null;
+    cachedOverview = null;
+    cachedInventory = null;
+    storages = [];
+    serverTasks = [];
+    _retainedServerTaskIncidents = const <CockpitIncident>[];
+    storageMessage = null;
+    serverTaskMessage = null;
+    inventoryWarning = null;
+    // Keep the exact active profile, options, tracked local history and every
+    // action fence. This path never calls activate() or any scheduler method.
+    try {
+      rejected?.close();
+    } catch (_) {
+      // The previous gateway is detached regardless of transport cleanup.
+    }
+    if (canRebind) {
+      try {
+        _gateway = _factory(profile, candidate);
+        _gatewayValidated = true; // Verified by the exact prior reads.
+      } catch (_) {
+        _gateway = null;
+      }
+    }
+    _requiresRecovery = true;
+    if (_gatewayValidated) {
+      _credentialRecoveryNeedsReopen.remove(scope.profileId);
+      _awaitingExplicitCredentialRefresh = (
+        profileId: scope.profileId,
+        generation: _generation,
+        configuration: _offlineCacheScope!,
+      );
+    } else {
+      _credentialRecoveryNeedsReopen.add(scope.profileId);
+      _awaitingExplicitCredentialRefresh = null;
+    }
+    message = _gatewayValidated
+        ? 'Replacement token saved. Refresh to load current inventory.'
+        : switch (result) {
+            CredentialReplacementStoreOutcome.saved =>
+              'Replacement token saved. Reopen VirtHelm to verify the connection.',
+            CredentialReplacementStoreOutcome.notSaved =>
+              'The replacement token was not saved. Reopen VirtHelm to check the current connection.',
+            _ =>
+              'Could not confirm the saved token. Reopen VirtHelm to check the current connection.',
+          };
+    _notify();
+  }
+
+  SavedCredentialObservation? observeSavedCredential(String profileId) {
+    final observation = (
+      profileId: profileId,
+      generation: _generation,
+      configuration: repository.offlineCacheScope(profileId),
+    );
+    return savedCredentialObservationCurrent(observation) ? observation : null;
+  }
+
+  bool savedCredentialObservationCurrent(
+    SavedCredentialObservation observation,
+  ) =>
+      !_disposed &&
+      _generation == observation.generation &&
+      !_deletingProfiles.contains(observation.profileId) &&
+      !_credentialRecoveryBlocksResume(observation.profileId) &&
+      identical(
+        repository.offlineCacheScope(observation.profileId),
+        observation.configuration,
+      );
+
+  Future<ApiCredentials?> readObservedSavedCredential(
+    SavedCredentialObservation observation,
+  ) async {
+    void check() => _checkSavedCredentialContext(
+      observation.profileId,
+      observation.configuration,
+      observation.generation,
+    );
+    check();
+    final credential = await repository.vault.retrieve(observation.profileId);
+    check();
+    return credential;
+  }
+
+  /// Reserve only the pending dispatch of an explicitly initiated local
+  /// scheduler configuration, not its independent background execution.
+  VoidCallback? beginScheduledCredentialDispatch(
+    SavedCredentialObservation observation,
+  ) {
+    final id = observation.profileId;
+    if (!savedCredentialObservationCurrent(observation) ||
+        _scheduledCredentialDispatch.containsKey(id)) {
+      return null;
+    }
+    final operation = Object();
+    _scheduledCredentialDispatch[id] = operation;
+    return () {
+      if (identical(_scheduledCredentialDispatch[id], operation)) {
+        _scheduledCredentialDispatch.remove(id);
+        _notify();
+      }
+    };
+  }
+
+  void _checkSavedCredentialContext(
+    String profileId,
+    Object configuration,
+    int generation, {
+    bool deleting = false,
+  }) {
+    if (!deleting) _checkConnectionSetup(generation);
+    final valid = deleting
+        // A deliberate deletion is bound to the exact saved slot, not to
+        // which other profile happens to be selected while I/O is pending.
+        ? !_disposed &&
+              !_credentialRecoveryBlocksResume(profileId) &&
+              identical(repository.offlineCacheScope(profileId), configuration)
+        : savedCredentialObservationCurrent((
+            profileId: profileId,
+            generation: generation,
+            configuration: configuration,
+          ));
+    if (!valid) {
+      throw const PveFailure(
+        'Saved credential recovery is pending or changed. Check the connection before proceeding.',
+      );
+    }
+  }
+
   Future<ConnectionCheckResult> verifyConnectionConfiguration({
     required String name,
     required String address,
@@ -3819,6 +4118,23 @@ class AppController extends ChangeNotifier {
       throw const PveFailure('A connection is already being checked.');
     }
 
+    final generation = _generation;
+    final credentialScope = existingProfileId == null
+        ? null
+        : repository.offlineCacheScope(existingProfileId);
+    void check() {
+      if (existingProfileId != null && credentialScope != null) {
+        _checkSavedCredentialContext(
+          existingProfileId,
+          credentialScope,
+          generation,
+        );
+      } else {
+        _checkConnectionSetup(generation);
+      }
+    }
+
+    check();
     ConnectionProfile profile;
     ApiCredentials? credential;
     if (existingProfileId == null) {
@@ -3850,7 +4166,11 @@ class AppController extends ChangeNotifier {
       final tokenChanged = tokenId.trim().isNotEmpty || secret.isNotEmpty;
       credential = tokenChanged
           ? ApiCredentials(tokenId: tokenId.trim(), secret: secret)
-          : await repository.vault.retrieve(existing.id);
+          : await readObservedSavedCredential((
+              profileId: existing.id,
+              generation: generation,
+              configuration: credentialScope!,
+            ));
       if (credential == null) {
         throw const PveFailure(
           'Saved token unavailable. Enter a replacement token to check this connection.',
@@ -3864,11 +4184,14 @@ class AppController extends ChangeNotifier {
       );
     }
 
-    final generation = _generation;
+    check();
+    if (connecting) {
+      throw const PveFailure('A connection is already being checked.');
+    }
     connecting = true;
     _notify();
     try {
-      return await _checkConnectionCandidate(profile, credential, generation);
+      return await _checkConnectionCandidate(profile, credential, check);
     } finally {
       connecting = false;
       _notify();
@@ -3880,6 +4203,11 @@ class AppController extends ChangeNotifier {
     if (connecting) {
       throw const PveFailure('A connection is already being checked.');
     }
+    final generation = _generation;
+    final credentialScope = repository.offlineCacheScope(profileId);
+    void check() =>
+        _checkSavedCredentialContext(profileId, credentialScope, generation);
+    check();
     final matches = repository.readProfiles().where(
       (profile) => profile.id == profileId,
     );
@@ -3887,26 +4215,37 @@ class AppController extends ChangeNotifier {
       throw const PveFailure('Connection no longer exists.');
     }
     final profile = matches.first;
-    final credential = await repository.vault.retrieve(profile.id);
+    final credential = await readObservedSavedCredential((
+      profileId: profile.id,
+      generation: generation,
+      configuration: credentialScope,
+    ));
+    check();
+    if (connecting) {
+      throw const PveFailure('A connection is already being checked.');
+    }
     if (credential == null || !credential.isValid) {
       throw const PveFailure(
         'Saved token unavailable. Edit this connection and enter a replacement token.',
       );
     }
 
-    final generation = _generation;
     connecting = true;
     _notify();
     try {
       final result = await _checkConnectionCandidate(
         profile,
         credential,
-        generation,
+        check,
       );
       final observed = profile.withServerVersion(result.serverVersion);
       if (observed.lastServerVersion != profile.lastServerVersion) {
         try {
-          await repository.updateMetadata(observed);
+          await repository.updateMetadata(
+            observed,
+            expectedCredentialScope: credentialScope,
+          );
+          check();
           if (!_disposed && generation == _generation) {
             profiles = repository.readProfiles();
             if (active?.id == observed.id) active = observed;
@@ -3917,6 +4256,7 @@ class AppController extends ChangeNotifier {
           // cannot be refreshed locally.
         }
       }
+      check();
       return result;
     } finally {
       connecting = false;
@@ -3927,16 +4267,17 @@ class AppController extends ChangeNotifier {
   Future<ConnectionCheckResult> _checkConnectionCandidate(
     ConnectionProfile profile,
     ApiCredentials credential,
-    int generation,
+    void Function() check,
   ) async {
     PveGateway? candidate;
     try {
+      check();
       candidate = _factory(profile, credential);
       final serverVersion = normalizeServerVersion(await candidate.version());
-      _checkConnectionSetup(generation);
+      check();
       try {
         final snapshot = await candidate.inventory();
-        _checkConnectionSetup(generation);
+        check();
         return ConnectionCheckResult(
           serverVersion: serverVersion,
           inventoryAccessible: true,
@@ -3945,7 +4286,7 @@ class AppController extends ChangeNotifier {
           guestCount: snapshot.guests.length,
         );
       } on PveFailure catch (error) {
-        _checkConnectionSetup(generation);
+        check();
         if (error.status == 401 || error.status == 403) {
           return ConnectionCheckResult(
             serverVersion: serverVersion,
@@ -4029,6 +4370,11 @@ class AppController extends ChangeNotifier {
     if (connecting) {
       throw const PveFailure('A connection is already being checked.');
     }
+    final generation = _generation;
+    final credentialScope = repository.offlineCacheScope(profileId);
+    void check() =>
+        _checkSavedCredentialContext(profileId, credentialScope, generation);
+    check();
     final matches = repository.readProfiles().where(
       (profile) => profile.id == profileId,
     );
@@ -4048,7 +4394,15 @@ class AppController extends ChangeNotifier {
       lastServerVersion: existing.lastServerVersion,
     );
     final tokenChanged = tokenId.trim().isNotEmpty || secret.isNotEmpty;
-    final storedCredentials = await repository.vault.retrieve(existing.id);
+    final storedCredentials = await readObservedSavedCredential((
+      profileId: existing.id,
+      generation: generation,
+      configuration: credentialScope,
+    ));
+    check();
+    if (connecting) {
+      throw const PveFailure('A connection is already being checked.');
+    }
     final credential = tokenChanged
         ? ApiCredentials(tokenId: tokenId.trim(), secret: secret)
         : storedCredentials;
@@ -4063,16 +4417,16 @@ class AppController extends ChangeNotifier {
       );
     }
 
-    final generation = _generation;
     connecting = true;
     _notify();
     PveGateway? candidate;
     try {
+      check();
       candidate = _factory(profile, credential);
       final serverVersion = await candidate.version();
-      _checkConnectionSetup(generation);
+      check();
       await candidate.inventory();
-      _checkConnectionSetup(generation);
+      check();
       final validatedProfile = profile.withServerVersion(serverVersion);
       try {
         await _backgroundCheckScheduler.disable(existing.id, clearPolicy: true);
@@ -4081,11 +4435,18 @@ class AppController extends ChangeNotifier {
           'Could not clear scheduled checks before updating this connection.',
         );
       }
-      _checkConnectionSetup(generation);
+      check();
       if (tokenChanged) {
-        await repository.update(validatedProfile, credential);
+        await repository.update(
+          validatedProfile,
+          credential,
+          expectedCredentialScope: credentialScope,
+        );
       } else {
-        await repository.updateConfigurationMetadata(validatedProfile);
+        await repository.updateConfigurationMetadata(
+          validatedProfile,
+          expectedCredentialScope: credentialScope,
+        );
       }
       if (_disposed) {
         throw const PveFailure(
@@ -4137,7 +4498,12 @@ class AppController extends ChangeNotifier {
     ConnectionProfile profile, {
     String? knownServerVersion,
   }) async {
-    if (_disposed || _deletingProfiles.contains(profile.id)) return;
+    if (_disposed ||
+        _deletingProfiles.contains(profile.id) ||
+        _credentialRecoveryBlocksResume(profile.id)) {
+      return;
+    }
+    _awaitingExplicitCredentialRefresh = null;
     _clearHealthWidget();
     final generation = ++_generation;
     _pollTimer?.cancel();
@@ -4282,12 +4648,39 @@ class AppController extends ChangeNotifier {
   /// Background/internal refresh never starts a new connection.
   Future<void> refreshManually() {
     final profile = active;
+    final pending = _awaitingExplicitCredentialRefresh;
+    if (pending != null) {
+      final foreground = _foregroundEpoch;
+      final network = _networkEpoch;
+      final auth = _offlineAuthEpoch;
+      bool current() =>
+          _foreground &&
+          !_disposed &&
+          pending == _awaitingExplicitCredentialRefresh &&
+          active?.id == pending.profileId &&
+          _generation == pending.generation &&
+          foreground == _foregroundEpoch &&
+          network == _networkEpoch &&
+          auth == _offlineAuthEpoch &&
+          identical(
+            repository.offlineCacheScope(pending.profileId),
+            pending.configuration,
+          );
+      if (!current()) return Future<void>.value();
+      return _refresh(ownsCredentialRefresh: current);
+    }
     if (profile != null && canRetryConnection) return activate(profile);
     return refresh();
   }
 
-  Future<void> refresh() {
+  Future<void> refresh() => _refresh();
+
+  Future<void> _refresh({bool Function()? ownsCredentialRefresh}) {
+    final profileId = active?.id;
     if (_disposed ||
+        (profileId != null && _credentialRecoveryBlocksResume(profileId)) ||
+        (_awaitingExplicitCredentialRefresh != null &&
+            ownsCredentialRefresh?.call() != true) ||
         !_gatewayValidated ||
         deviceNetworkState == DeviceNetworkState.unavailable) {
       return Future<void>.value();
@@ -4295,16 +4688,27 @@ class AppController extends ChangeNotifier {
     final current = _refreshFuture;
     if (current != null) return current;
     late final Future<void> future;
-    future = _refreshOnce().whenComplete(() {
-      if (identical(_refreshFuture, future)) _refreshFuture = null;
-    });
+    future = _refreshOnce(ownsCredentialRefresh: ownsCredentialRefresh)
+        .whenComplete(() {
+          if (identical(_refreshFuture, future)) _refreshFuture = null;
+          if (ownsCredentialRefresh?.call() == true &&
+              !_requiresRecovery &&
+              inventory != null &&
+              message == null) {
+            _awaitingExplicitCredentialRefresh = null;
+            _scheduleInventoryExpiry();
+            _scheduleAutoRefresh();
+            _notify();
+          }
+        });
     _refreshFuture = future;
     return future;
   }
 
-  Future<void> _refreshOnce() async {
+  Future<void> _refreshOnce({bool Function()? ownsCredentialRefresh}) async {
     final gateway = _gateway;
-    if (_disposed || gateway == null) return;
+    bool stillOwnsCredentialRefresh() => ownsCredentialRefresh?.call() ?? true;
+    if (_disposed || gateway == null || !stillOwnsCredentialRefresh()) return;
     final generation = _generation;
     final networkEpoch = _networkEpoch;
     final authEpoch = _offlineAuthEpoch;
@@ -4321,7 +4725,8 @@ class AppController extends ChangeNotifier {
     _notify();
     try {
       final next = await gateway.inventory();
-      if (generation != _generation ||
+      if (!stillOwnsCredentialRefresh() ||
+          generation != _generation ||
           networkEpoch != _networkEpoch ||
           authEpoch != _offlineAuthEpoch ||
           _disposed ||
@@ -4349,7 +4754,8 @@ class AppController extends ChangeNotifier {
         _loadStorage(gateway, nodes, supplementalObservation),
         _loadServerTasks(gateway, nodes, supplementalObservation),
       ]);
-      if (generation != _generation ||
+      if (!stillOwnsCredentialRefresh() ||
+          generation != _generation ||
           networkEpoch != _networkEpoch ||
           authEpoch != _offlineAuthEpoch ||
           _disposed) {
@@ -4426,7 +4832,8 @@ class AppController extends ChangeNotifier {
                 generation: generation,
                 observed: correlationCandidates,
               );
-        if (generation != _generation ||
+        if (!stillOwnsCredentialRefresh() ||
+            generation != _generation ||
             networkEpoch != _networkEpoch ||
             authEpoch != _offlineAuthEpoch ||
             _disposed ||
@@ -4450,7 +4857,8 @@ class AppController extends ChangeNotifier {
         }
       }
     } catch (e) {
-      if (generation != _generation ||
+      if (!stillOwnsCredentialRefresh() ||
+          generation != _generation ||
           networkEpoch != _networkEpoch ||
           authEpoch != _offlineAuthEpoch ||
           _disposed) {
@@ -4574,6 +4982,7 @@ class AppController extends ChangeNotifier {
 
   bool get isInventoryFresh {
     if (_disposed ||
+        _awaitingExplicitCredentialRefresh != null ||
         _requiresRecovery ||
         deviceNetworkState == DeviceNetworkState.unavailable ||
         inventory == null ||
@@ -7467,7 +7876,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> deleteProfile(String id) async {
-    if (_disposed || !_deletingProfiles.add(id)) return;
+    if (_disposed) return;
+    final credentialScope = repository.offlineCacheScope(id);
+    _checkSavedCredentialContext(id, credentialScope, _generation);
+    if (!_deletingProfiles.add(id)) return;
     final deletingActiveProfile = active?.id == id;
     if (deletingActiveProfile) {
       // Revoke the in-memory session immediately, before an asynchronous
@@ -7519,8 +7931,20 @@ class AppController extends ChangeNotifier {
     // silently restoring a session whose credential state is uncertain.
     final generation = _generation;
     try {
+      _checkSavedCredentialContext(
+        id,
+        credentialScope,
+        generation,
+        deleting: true,
+      );
       await _backgroundCheckScheduler.disable(id, clearPolicy: true);
-      await repository.delete(id);
+      _checkSavedCredentialContext(
+        id,
+        credentialScope,
+        generation,
+        deleting: true,
+      );
+      await repository.delete(id, expectedCredentialScope: credentialScope);
       if (_disposed) return;
       profiles = repository.readProfiles();
       if (deletingActiveProfile &&

@@ -12,6 +12,7 @@ import 'models.dart';
 import 'offline_inventory.dart';
 import 'offline_overview.dart';
 import 'profile_portability.dart';
+import 'rejected_connection_recovery.dart';
 import 'restore_test_record.dart';
 
 abstract class CredentialVault {
@@ -89,6 +90,10 @@ class ProfileRepository {
   final _manualCacheRevisions = Expando<Object>();
   Object? offlineCacheRevision(String id) =>
       _manualCacheRevisions[offlineCacheScope(id)];
+
+  // Process-local fence for a dispatched replacement with no reliable store or
+  // read-back acknowledgement. It holds no credential content.
+  final _unconfirmedCredentialReplacements = <String>{};
 
   // Only the matching successful erase or replacement may make a rejected
   // cache readable again. Separate keys allow each cache to recover alone.
@@ -1406,77 +1411,211 @@ class ProfileRepository {
     }
   }
 
-  Future<void> update(ConnectionProfile profile, ApiCredentials credentials) =>
-      _mutate(() async {
-        final profiles = readProfiles();
-        final index = profiles.indexWhere((item) => item.id == profile.id);
-        if (index < 0) {
-          throw StateError('Connection no longer exists.');
+  void _checkOrdinaryCredentialMutation(
+    String profileId,
+    Object? expectedCredentialScope,
+  ) {
+    if (hasUnconfirmedCredentialReplacement(profileId) ||
+        (expectedCredentialScope != null &&
+            !identical(
+              offlineCacheScope(profileId),
+              expectedCredentialScope,
+            ))) {
+      throw StateError('Saved credential recovery must be reconciled first.');
+    }
+  }
+
+  Future<void> update(
+    ConnectionProfile profile,
+    ApiCredentials credentials, {
+    Object? expectedCredentialScope,
+  }) async {
+    _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
+    return _mutate(() async {
+      _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
+      final profiles = readProfiles();
+      final index = profiles.indexWhere((item) => item.id == profile.id);
+      if (index < 0) {
+        throw StateError('Connection no longer exists.');
+      }
+      final previousCredentials = await vault.retrieve(profile.id);
+      final nextProfiles = [...profiles]..[index] = profile;
+      try {
+        // Even a same-endpoint token/ACL change must invalidate old offline
+        // observations before the credential/profile identity is replaced.
+        await _clearOfflineOverview(profile.id);
+        await _clearOfflineInventory(profile.id);
+        if (profiles[index].endpoint != profile.endpoint) {
+          await _clearNodeFavorites(profile.id);
         }
-        final previousCredentials = await vault.retrieve(profile.id);
+        await _replaceProfileIdentity(
+          profileId: profile.id,
+          previousProfiles: profiles,
+          nextProfiles: nextProfiles,
+          previousCredentials: previousCredentials,
+          nextCredentials: credentials,
+        );
+      } finally {
+        // Also invalidate sessions opened while the edit was in flight,
+        // even if the platform write or its rollback did not complete.
+        _offlineCacheScopes.remove(profile.id);
+      }
+    });
+  }
+
+  bool hasUnconfirmedCredentialReplacement(String profileId) =>
+      _unconfirmedCredentialReplacements.contains(profileId);
+
+  bool _matchesReviewedCredentialIdentity(RejectedConnectionScope expected) {
+    if (!identical(
+      _offlineCacheScopes[expected.profileId],
+      expected.securityConfiguration,
+    )) {
+      return false;
+    }
+    final profiles = readProfiles()
+        .where((profile) => profile.id == expected.profileId)
+        .toList(growable: false);
+    return profiles.length == 1 &&
+        profiles.single.endpoint == expected.endpoint &&
+        profiles.single.allowInvalidCertificates ==
+            expected.allowInvalidCertificates;
+  }
+
+  /// Changes only one encrypted vault slot. A permit must still be valid at
+  /// the actual queued dispatch. A failed acknowledgement is never retried.
+  Future<CredentialReplacementStoreOutcome> replaceRejectedCredential(
+    RejectedConnectionScope reviewed,
+    ApiCredentials candidate,
+    CredentialReplacementPermit permit,
+  ) => _mutate(() async {
+    final id = reviewed.profileId;
+    bool current() =>
+        !hasUnconfirmedCredentialReplacement(id) &&
+        _matchesReviewedCredentialIdentity(reviewed);
+    if (!candidate.isValid || !current()) {
+      return CredentialReplacementStoreOutcome.notDispatched;
+    }
+    try {
+      // Authentication loss normally erases these records first. A failed
+      // SharedPreferences remove may only have changed its in-memory cache;
+      // never rotate credentials while a previous ACL's cache survives.
+      await _prefs.reload();
+    } catch (_) {
+      return CredentialReplacementStoreOutcome.notDispatched;
+    }
+    if (!current() ||
+        _prefs.containsKey(_offlineCountsKey(id)) ||
+        _prefs.containsKey(_offlineInventoryKey(id)) ||
+        !permit.consume(reviewed, candidate)) {
+      return CredentialReplacementStoreOutcome.notDispatched;
+    }
+
+    // These are synchronous fences, not platform writes. Invalidate the prior
+    // authorization context before any return or ambiguous platform failure.
+    _unconfirmedCredentialReplacements.add(id);
+    _offlineCacheScopes.remove(id);
+    try {
+      await vault.store(id, candidate);
+      _unconfirmedCredentialReplacements.remove(id);
+      return CredentialReplacementStoreOutcome.saved;
+    } catch (_) {
+      try {
+        final observed = await vault.retrieve(id);
+        _unconfirmedCredentialReplacements.remove(id);
+        return observed?.tokenId == candidate.tokenId &&
+                observed?.secret == candidate.secret
+            ? CredentialReplacementStoreOutcome.saved
+            : CredentialReplacementStoreOutcome.notSaved;
+      } catch (_) {
+        return CredentialReplacementStoreOutcome.unconfirmed;
+      }
+    }
+  });
+
+  /// A separate local inspection can release an uncertain-write fence only
+  /// after a trustworthy read. It neither displays nor retains the token; a
+  /// caller still needs a new scoped server rejection before another review.
+  Future<CredentialSlotObservation> inspectReplacementCredentialSlot(
+    RejectedConnectionScope expected,
+  ) => _mutate(() async {
+    if (!_matchesReviewedCredentialIdentity(expected)) {
+      return CredentialSlotObservation.stale;
+    }
+    try {
+      final observed = await vault.retrieve(expected.profileId);
+      if (!_matchesReviewedCredentialIdentity(expected)) {
+        return CredentialSlotObservation.stale;
+      }
+      if (observed != null && !observed.isValid) {
+        return CredentialSlotObservation.unavailable;
+      }
+      if (_unconfirmedCredentialReplacements.remove(expected.profileId)) {
+        // No earlier rejection/review may be repurposed after the independent
+        // read. The controller must obtain a fresh authenticated observation.
+        _offlineCacheScopes.remove(expected.profileId);
+      }
+      return observed == null
+          ? CredentialSlotObservation.missing
+          : CredentialSlotObservation.present;
+    } catch (_) {
+      return CredentialSlotObservation.unavailable;
+    }
+  });
+
+  /// User edits invalidate offline observations without rewriting an
+  /// unchanged token.
+  Future<void> updateConfigurationMetadata(
+    ConnectionProfile profile, {
+    Object? expectedCredentialScope,
+  }) async {
+    _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
+    return _mutate(() async {
+      _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
+      final profiles = readProfiles();
+      final index = profiles.indexWhere((item) => item.id == profile.id);
+      if (index < 0) throw StateError('Connection no longer exists.');
+      try {
+        await _clearOfflineOverview(profile.id);
+        await _clearOfflineInventory(profile.id);
+        final previous = profiles[index];
         final nextProfiles = [...profiles]..[index] = profile;
-        try {
-          // Even a same-endpoint token/ACL change must invalidate old offline
-          // observations before the credential/profile identity is replaced.
-          await _clearOfflineOverview(profile.id);
-          await _clearOfflineInventory(profile.id);
-          if (profiles[index].endpoint != profile.endpoint) {
-            await _clearNodeFavorites(profile.id);
-          }
+        if (previous.endpoint != profile.endpoint) {
+          await _clearNodeFavorites(profile.id);
+        }
+        if (previous.endpoint != profile.endpoint ||
+            previous.allowInvalidCertificates !=
+                profile.allowInvalidCertificates) {
           await _replaceProfileIdentity(
             profileId: profile.id,
             previousProfiles: profiles,
             nextProfiles: nextProfiles,
-            previousCredentials: previousCredentials,
-            nextCredentials: credentials,
           );
-        } finally {
-          // Also invalidate sessions opened while the edit was in flight,
-          // even if the platform write or its rollback did not complete.
-          _offlineCacheScopes.remove(profile.id);
+        } else {
+          await _writeProfiles(nextProfiles);
         }
-      });
+      } finally {
+        _offlineCacheScopes.remove(profile.id);
+      }
+    });
+  }
 
-  /// User edits invalidate offline observations without rewriting an
-  /// unchanged token.
-  Future<void> updateConfigurationMetadata(ConnectionProfile profile) =>
-      _mutate(() async {
-        final profiles = readProfiles();
-        final index = profiles.indexWhere((item) => item.id == profile.id);
-        if (index < 0) throw StateError('Connection no longer exists.');
-        try {
-          await _clearOfflineOverview(profile.id);
-          await _clearOfflineInventory(profile.id);
-          final previous = profiles[index];
-          final nextProfiles = [...profiles]..[index] = profile;
-          if (previous.endpoint != profile.endpoint) {
-            await _clearNodeFavorites(profile.id);
-          }
-          if (previous.endpoint != profile.endpoint ||
-              previous.allowInvalidCertificates !=
-                  profile.allowInvalidCertificates) {
-            await _replaceProfileIdentity(
-              profileId: profile.id,
-              previousProfiles: profiles,
-              nextProfiles: nextProfiles,
-            );
-          } else {
-            await _writeProfiles(nextProfiles);
-          }
-        } finally {
-          _offlineCacheScopes.remove(profile.id);
-        }
-      });
-
-  Future<void> updateMetadata(ConnectionProfile profile) => _mutate(() async {
-    final profiles = readProfiles();
-    final index = profiles.indexWhere((item) => item.id == profile.id);
-    if (index < 0) {
-      throw StateError('Connection no longer exists.');
-    }
-    final nextProfiles = [...profiles]..[index] = profile;
-    await _writeProfiles(nextProfiles);
-  });
+  Future<void> updateMetadata(
+    ConnectionProfile profile, {
+    Object? expectedCredentialScope,
+  }) async {
+    _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
+    return _mutate(() async {
+      _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
+      final profiles = readProfiles();
+      final index = profiles.indexWhere((item) => item.id == profile.id);
+      if (index < 0) {
+        throw StateError('Connection no longer exists.');
+      }
+      final nextProfiles = [...profiles]..[index] = profile;
+      await _writeProfiles(nextProfiles);
+    });
+  }
 
   Future<void> setActive(String? id) => _mutate(() => _setActive(id));
 
@@ -1487,55 +1626,59 @@ class ProfileRepository {
     if (!saved) throw StateError('Could not update the active profile.');
   }
 
-  Future<void> delete(String id) => _mutate(() async {
-    final remaining = readProfiles()
-        .where((profile) => profile.id != id)
-        .toList();
-    // Delete the encrypted token first; failure stops profile removal.
-    try {
-      await vault.remove(id);
-      await _writeProfiles(remaining);
-    } finally {
-      _offlineCacheScopes.remove(id);
-    }
-    // Favorites contain no credentials and are secondary metadata. Once the
-    // token and profile metadata are gone, stale favorite cleanup must not
-    // turn a successful security-sensitive deletion into a reported failure.
-    try {
-      await _clearGuestFavorites(id);
-    } catch (_) {}
-    final reportsKey = _restoreTestsKey(id);
-    _restoreTestsAfterTokenRollback.remove(reportsKey);
-    try {
-      await _replaceRestoreTests(reportsKey, null);
-    } catch (_) {}
-    try {
-      await _clearNodeFavorites(id);
-    } catch (_) {}
-    try {
-      await _clearGuestViews(id);
-    } catch (_) {}
-    try {
-      await _clearThresholdAlertRules(id);
-    } catch (_) {}
-    try {
-      await _clearIncidentHistory(id);
-    } catch (_) {}
-    try {
-      await _clearForegroundNotificationMetadata(id);
-    } catch (_) {}
-    try {
-      await _clearOfflineOverview(id);
-      await _prefs.remove(_offlineEnabledKey(id));
-    } catch (_) {}
-    try {
-      await _clearOfflineInventory(id);
-      await _prefs.remove(_offlineInventoryEnabledKey(id));
-    } catch (_) {}
-    if (activeId == id) {
-      await _setActive(remaining.isEmpty ? null : remaining.first.id);
-    }
-  });
+  Future<void> delete(String id, {Object? expectedCredentialScope}) async {
+    _checkOrdinaryCredentialMutation(id, expectedCredentialScope);
+    return _mutate(() async {
+      _checkOrdinaryCredentialMutation(id, expectedCredentialScope);
+      final remaining = readProfiles()
+          .where((profile) => profile.id != id)
+          .toList();
+      // Delete the encrypted token first; failure stops profile removal.
+      try {
+        await vault.remove(id);
+        await _writeProfiles(remaining);
+      } finally {
+        _offlineCacheScopes.remove(id);
+      }
+      // Favorites contain no credentials and are secondary metadata. Once the
+      // token and profile metadata are gone, stale favorite cleanup must not
+      // turn a successful security-sensitive deletion into a reported failure.
+      try {
+        await _clearGuestFavorites(id);
+      } catch (_) {}
+      final reportsKey = _restoreTestsKey(id);
+      _restoreTestsAfterTokenRollback.remove(reportsKey);
+      try {
+        await _replaceRestoreTests(reportsKey, null);
+      } catch (_) {}
+      try {
+        await _clearNodeFavorites(id);
+      } catch (_) {}
+      try {
+        await _clearGuestViews(id);
+      } catch (_) {}
+      try {
+        await _clearThresholdAlertRules(id);
+      } catch (_) {}
+      try {
+        await _clearIncidentHistory(id);
+      } catch (_) {}
+      try {
+        await _clearForegroundNotificationMetadata(id);
+      } catch (_) {}
+      try {
+        await _clearOfflineOverview(id);
+        await _prefs.remove(_offlineEnabledKey(id));
+      } catch (_) {}
+      try {
+        await _clearOfflineInventory(id);
+        await _prefs.remove(_offlineInventoryEnabledKey(id));
+      } catch (_) {}
+      if (activeId == id) {
+        await _setActive(remaining.isEmpty ? null : remaining.first.id);
+      }
+    });
+  }
 }
 
 enum OfflineCacheClearResult { expired, cleared, unconfirmed }
