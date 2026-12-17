@@ -57,6 +57,7 @@ typedef ForegroundReadSession = ({
   int foregroundEpoch,
 });
 
+typedef RecentResourceScope = ({ForegroundReadSession session, int revision});
 typedef ClusterObservationSession = ForegroundReadSession;
 typedef MaintenanceReviewScope = ({
   ForegroundReadSession session,
@@ -671,6 +672,62 @@ class AppController extends ChangeNotifier {
       !refreshing &&
       storageMessage == null &&
       _hasCurrentStorageRows;
+
+  // Navigation shortcuts are memory-only references into one foreground
+  // inventory, never identifiers that can be rebound to a later snapshot.
+  final _recentResources = <Object>[];
+  RecentResourceScope? _recentScope;
+
+  RecentResourceScope? get recentResourceScope {
+    final session = _foregroundReadSession;
+    if (session == null ||
+        !isInventoryFresh ||
+        refreshing ||
+        inventoryWarning != null) {
+      return null;
+    }
+    return (session: session, revision: _inventoryRevision);
+  }
+
+  bool containsCurrentResource(Object target) {
+    final snapshot = inventory;
+    if (snapshot == null) return false;
+    final Iterable<Object> matches = switch (target) {
+      Node node => snapshot.nodes.where((row) => row.name == node.name),
+      Guest guest => snapshot.guests.where((row) => row.vmid == guest.vmid),
+      StoragePool pool when hasCurrentCapacityStorage => storages.where(
+        (row) => row.node == pool.node && row.id == pool.id,
+      ),
+      _ => const [],
+    };
+    final rows = matches.iterator;
+    return rows.moveNext() &&
+        identical(rows.current, target) &&
+        !rows.moveNext();
+  }
+
+  List<Object> get recentResources {
+    if (_recentScope == null || _recentScope != recentResourceScope) {
+      return const [];
+    }
+    return List.unmodifiable(_recentResources.where(containsCurrentResource));
+  }
+
+  void rememberResource(RecentResourceScope scope, Object target) {
+    if (scope != recentResourceScope || !containsCurrentResource(target)) {
+      return;
+    }
+    if (scope != _recentScope) _recentResources.clear();
+    _recentScope = scope;
+    if (_recentResources.isNotEmpty &&
+        identical(_recentResources.first, target)) {
+      return;
+    }
+    _recentResources.removeWhere((row) => identical(row, target));
+    _recentResources.insert(0, target);
+    if (_recentResources.length > 3) _recentResources.removeLast();
+    _notify();
+  }
 
   BackupDestinationReport? inspectBackupDestination(
     BackupScheduleSession session,
@@ -2910,6 +2967,10 @@ class AppController extends ChangeNotifier {
 
   void _notify() {
     if (_disposed) return;
+    if (_recentScope != null && _recentScope != recentResourceScope) {
+      _recentResources.clear();
+      _recentScope = null;
+    }
     _syncHealthWidget();
     notifyListeners();
   }
@@ -6282,6 +6343,8 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _clearHealthWidget();
     _disposed = true;
+    _recentResources.clear();
+    _recentScope = null;
     _incidentTriage.clear();
     incidentHistory = const <IncidentHistoryEntry>[];
     _generation++;

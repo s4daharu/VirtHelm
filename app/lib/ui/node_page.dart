@@ -65,6 +65,12 @@ class _NodePageState extends State<NodePage> {
   @override
   void initState() {
     super.initState();
+    widget.controller.rememberVisibleResource(
+      context,
+      widget.node,
+      profileId: widget.profileId,
+      generation: widget.generation,
+    );
     widget.controller.addListener(_checkHistoryScope);
   }
 

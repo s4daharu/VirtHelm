@@ -133,6 +133,12 @@ class _GuestPageState extends State<GuestPage> {
   @override
   void initState() {
     super.initState();
+    widget.controller.rememberVisibleResource(
+      context,
+      widget.guest,
+      profileId: widget.profileId,
+      generation: widget.generation,
+    );
     widget.controller.addListener(_expireGuestReads);
   }
 

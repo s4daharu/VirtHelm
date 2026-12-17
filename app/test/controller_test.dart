@@ -4194,6 +4194,156 @@ void main() {
     },
   );
 
+  for (final (label, type) in [
+    ('pve1', NodePage),
+    ('local-lvm', StoragePage),
+    ('Web', GuestPage),
+  ]) {
+    testWidgets(
+      'Home recent shortcuts reopen $type at 200% text and expire on background',
+      (tester) async {
+        final (controller, gateway) = await _auditController();
+        addTearDown(controller.dispose);
+        final reads = gateway.inventoryCalls;
+        tester.view.physicalSize = const Size(320, 880);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: AnimatedBuilder(
+              animation: controller,
+              builder: (_, _) => ShellPage(controller: controller),
+            ),
+          ),
+        );
+        final scroll = find
+            .descendant(
+              of: find.byKey(const Key('home-overview-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        final shortcut = find.byKey(const Key('home-recent-0'));
+        expect(shortcut, findsNothing);
+        final target = find.text(label).hitTestable();
+        await tester.scrollUntilVisible(target, 160, scrollable: scroll);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+        expect(find.byType(type), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          shortcut.hitTestable(),
+          -160,
+          scrollable: scroll,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: shortcut, matching: find.textContaining(label)),
+          findsOneWidget,
+        );
+        expect(tester.getSize(shortcut).height, greaterThanOrEqualTo(48));
+        await tester.tap(shortcut);
+        await tester.pumpAndSettle();
+        expect(find.byType(type), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('home-recent-1')), findsNothing);
+        final tap = tester.widget<OutlinedButton>(shortcut).onPressed!;
+        controller.setForeground(false);
+        tap();
+        await tester.pumpAndSettle();
+        expect(find.byType(type), findsNothing);
+        expect(shortcut, findsNothing);
+        expect(gateway.inventoryCalls, reads);
+        expect(gateway.submissions, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  test(
+    'recent shortcuts use distinct exact targets, reset on refresh, and never cross sessions',
+    () async {
+      final (controller, gateway) = await _auditController();
+      addTearDown(controller.dispose);
+      final first = controller.inventory!.nodes.first;
+      final second = controller.inventory!.nodes.last;
+      final guest = controller.inventory!.guests.single;
+      final pool = controller.storages.first;
+      final initial = controller.recentResourceScope!;
+      final calls = gateway.inventoryCalls;
+      void visit(Object target) => controller.rememberResource(initial, target);
+      visit(first);
+      visit(second);
+      visit(guest);
+      visit(pool);
+      expect(controller.recentResources, [pool, guest, second]);
+      visit(guest);
+      expect(controller.recentResources, [guest, pool, second]);
+      visit(Node(name: first.name, status: first.status));
+      visit(Object());
+      expect(controller.recentResources, [guest, pool, second]);
+      expect(gateway.inventoryCalls, calls);
+      controller.storageMessage = 'Incomplete data';
+      expect(controller.recentResources, [guest, second]);
+      await controller.refresh();
+      expect(controller.recentResources, isEmpty);
+      visit(controller.inventory!.nodes.first);
+      expect(controller.recentResources, isEmpty);
+      final refreshed = controller.recentResourceScope!;
+      controller.rememberResource(refreshed, controller.inventory!.nodes.first);
+      expect(controller.recentResources, hasLength(1));
+      await controller.activate(controller.active!);
+      controller.rememberResource(refreshed, controller.inventory!.nodes.first);
+      expect(controller.recentResources, isEmpty);
+      final reconnected = controller.recentResourceScope!;
+      controller.rememberResource(reconnected, controller.storages.first);
+      expect(controller.recentResources, hasLength(1));
+      await controller.connect(
+        name: 'Other',
+        address: 'https://other.example',
+        tokenId: 'me@pve!test',
+        secret: 'test',
+      );
+      controller.rememberResource(reconnected, controller.storages.first);
+      expect(controller.recentResources, isEmpty);
+      controller.rememberResource(
+        controller.recentResourceScope!,
+        controller.storages.first,
+      );
+      expect(controller.recentResources, hasLength(1));
+      controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      expect(controller.recentResources, isEmpty);
+      expect(controller.recentResourceScope, isNull);
+    },
+  );
+
+  test(
+    'recent shortcuts reject ambiguous resources and incomplete inventory',
+    () async {
+      final (controller, _) = await _auditController();
+      addTearDown(controller.dispose);
+      final node = controller.inventory!.nodes.first;
+      controller.inventory = Inventory(
+        nodes: [node, node],
+        guests: const [],
+        fetchedAt: DateTime.now(),
+      );
+      controller.rememberResource(controller.recentResourceScope!, node);
+      expect(controller.recentResources, isEmpty);
+      controller.inventoryWarning = 'Incomplete';
+      expect(controller.recentResourceScope, isNull);
+    },
+  );
+
   test('controller favorites do not leak across connection profiles', () async {
     final prefs = await SharedPreferences.getInstance();
     final ctl = AppController(

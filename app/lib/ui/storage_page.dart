@@ -47,6 +47,12 @@ class _StoragePageState extends State<StoragePage> {
   @override
   void initState() {
     super.initState();
+    widget.controller.rememberVisibleResource(
+      context,
+      widget.storage,
+      profileId: widget.profileId,
+      generation: widget.generation,
+    );
     widget.controller.addListener(_checkHistoryScope);
   }
 

@@ -459,6 +459,8 @@ class _OverviewTab extends StatelessWidget {
     const nodePreviewLimit = 3;
     final nodeCount = inv?.nodes.length ?? cachedInventory?.nodes.length ?? 0;
     final nodesLastObserved = nodeInventoryLastObserved(controller);
+    final recent = controller.recentResources;
+    final recentScope = recent.isEmpty ? null : controller.recentResourceScope;
     const storagePreviewLimit = 3;
     final scheme = Theme.of(context).colorScheme;
     final profileId = controller.active?.id;
@@ -608,6 +610,58 @@ class _OverviewTab extends StatelessWidget {
               controller: controller,
               onTap: onOpenIncidents,
             ),
+          ],
+          if (profileId != null && inv != null && recent.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            const SectionHeading(
+              title: 'Recently opened',
+              trailing: 'THIS SNAPSHOT',
+            ),
+            for (final (index, target) in recent.indexed) ...[
+              const SizedBox(height: 8),
+              OutlinedButton(
+                key: Key('home-recent-$index'),
+                style: OutlinedButton.styleFrom(
+                  alignment: Alignment.centerLeft,
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                ),
+                onPressed: () {
+                  if (controller.recentResourceScope != recentScope ||
+                      !controller.recentResources.contains(target)) {
+                    return;
+                  }
+                  _openCurrentResource(
+                    context,
+                    controller,
+                    profileId: profileId,
+                    generation: generation,
+                    inventory: inv,
+                    storageRows: storageRows,
+                    target: target,
+                  );
+                },
+                child: Row(
+                  children: [
+                    const Icon(Icons.history_rounded),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(switch (target) {
+                        Node node => 'Node · ${node.name}',
+                        Guest guest =>
+                          '${guest.kind.toUpperCase()} ${guest.vmid} · ${guest.name} · ${guest.node}',
+                        StoragePool pool =>
+                          'Storage · ${pool.id} · ${pool.node}',
+                        _ => throw StateError('Unknown resource'),
+                      }),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
           if (controller.clusterStatusSession case final session?) ...[
             const SizedBox(height: 14),
@@ -799,7 +853,7 @@ class _OverviewTab extends StatelessWidget {
               storageCurrent: controller.hasCurrentCapacityStorage,
               onOpen: profileId == null
                   ? null
-                  : (signal) => _openCapacityResource(
+                  : (signal) => _openCurrentResource(
                       context,
                       controller,
                       profileId: profileId,
@@ -2157,7 +2211,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
   }
 }
 
-void _openCapacityResource(
+void _openCurrentResource(
   BuildContext context,
   AppController controller, {
   required String profileId,
@@ -2171,15 +2225,14 @@ void _openCapacityResource(
       !controller.isInventoryFresh ||
       controller.inventoryWarning != null ||
       controller.refreshing ||
-      !identical(controller.inventory, inventory)) {
+      !identical(controller.inventory, inventory) ||
+      !controller.containsCurrentResource(target)) {
     return;
   }
 
   final Widget page;
   switch (target) {
     case final Node node:
-      final matches = inventory.nodes.where((row) => row.name == node.name);
-      if (!_isExactCapacityTarget(matches, node)) return;
       page = NodePage(
         controller: controller,
         node: node,
@@ -2187,8 +2240,6 @@ void _openCapacityResource(
         generation: generation,
       );
     case final Guest guest:
-      final matches = inventory.guests.where((row) => row.vmid == guest.vmid);
-      if (!_isExactCapacityTarget(matches, guest)) return;
       page = GuestPage(
         controller: controller,
         guest: guest,
@@ -2200,10 +2251,6 @@ void _openCapacityResource(
           !identical(controller.storages, storageRows)) {
         return;
       }
-      final matches = storageRows.where(
-        (row) => row.node == storage.node && row.id == storage.id,
-      );
-      if (!_isExactCapacityTarget(matches, storage)) return;
       page = StoragePage(
         controller: controller,
         storage: storage,
@@ -2214,11 +2261,6 @@ void _openCapacityResource(
       return;
   }
   Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
-}
-
-bool _isExactCapacityTarget<T>(Iterable<T> matches, T target) {
-  final rows = matches.take(2).toList(growable: false);
-  return rows.length == 1 && identical(rows.single, target);
 }
 
 void _openTaskDetails(
