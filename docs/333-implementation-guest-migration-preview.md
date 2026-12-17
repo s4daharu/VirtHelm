@@ -45,6 +45,26 @@ or configuration change during these checks prevents submission.
 The POST payload, TLS policy, UPID validation, unknown-outcome
 lockout and reconciliation are unchanged.
 
+## Open safety gate: HA request acceptance is not placement
+
+The [QEMU worker](https://github.com/proxmox/qemu-server/blob/2f13e34784c5e0fee0df5d7e9669e732f57ef359/src/PVE/API2/Qemu.pm#L5527-L5549)
+and [LXC worker](https://github.com/proxmox/pve-container/blob/44a1c931b6e66ce55b75e49b0daf0028d8426e88/src/PVE/API2/LXC.pm#L1786-L1809)
+can return a `hamigrate` task that calls HA Manager. Its
+[migration handler](https://github.com/proxmox/pve-ha-manager/blob/c86bca477f4e10763c470526ca33f8e2d656593b/src/PVE/API2/HA/Resources.pm#L455-L481)
+queues a cluster resource manager command. A successful worker exit therefore
+proves request acceptance, **not** that the guest reached the destination.
+The current task tracker reports the worker outcome and can release the lock
+after a clean refresh even if the source is still visible. Verify placement
+in Proxmox before acting again. This preview adds no HA migration mode.
+
+Next fixture: return `hamigrate` with a successful worker exit before the
+guest moves. Distinguish request acceptance from placement throughout task
+and incident reporting. Keep guest and VMID actions blocked for source-only,
+missing, duplicate or mismatched rows. Require a clean post-terminal inventory
+with the exact guest on the selected destination before clearing that hold.
+
+## Verification boundary
+
 Synthetic parser, controller, wire-adapter and guest-route tests cover allowed
 and conflicting targets, lifecycle and ACL loss, cancellation, version gating,
 HA and local-resource blockers, large text and changed final evidence.
