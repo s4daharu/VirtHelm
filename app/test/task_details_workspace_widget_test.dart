@@ -112,6 +112,37 @@ TaskInspection _page(int start) => TaskInspection(
 );
 
 void main() {
+  testWidgets('HA migration worker OK only labels request acceptance', (
+    tester,
+  ) async {
+    final controller = await _controller();
+    const upid = 'UPID:pve-lab:A:B:C:hamigrate:101:fixture@pve:';
+    const historical = RecentServerTask(
+      upid: upid,
+      node: 'pve-lab',
+      operation: 'hamigrate',
+      status: 'stopped',
+      exitStatus: 'OK',
+    );
+    controller.serverTasks = const [historical];
+    expect(historical.operationLabel, 'HA migration request');
+    expect(historical.stateLabel, 'succeeded'); // Worker filter semantics.
+    await tester.pumpWidget(_workspace(controller, upid));
+    controller.replies.single.complete(_page(0));
+    await tester.pumpAndSettle();
+    expect(find.text('Request accepted'), findsOneWidget);
+    expect(find.text('Succeeded'), findsNothing);
+    expect(find.textContaining('does not confirm placement'), findsOneWidget);
+    final evidence = find.text('Task evidence');
+    await tester.ensureVisible(evidence);
+    await tester.tap(evidence);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Recent server history: Request accepted'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets(
     'open task route drops stale logs after a same-profile epoch change',
     (tester) async {

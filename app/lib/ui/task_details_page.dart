@@ -212,7 +212,11 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
       controller.tasks,
       controller.serverTasks,
     ).evidenceFor(widget.node, widget.upid);
-    final label = status == null
+    final isTerminalHaWorker =
+        status?.isDone == true && isHaMigrationWorker(widget.node, widget.upid);
+    final label = isTerminalHaWorker
+        ? (status!.succeeded ? 'Request accepted' : 'Request unconfirmed')
+        : status == null
         ? 'Unavailable'
         : !status.isDone
         ? status.status
@@ -247,6 +251,13 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                                 : null,
                           ),
                         ),
+                        if (isTerminalHaWorker) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            evidence.session?.detail ??
+                                'The HA worker exit does not confirm placement.',
+                          ),
+                        ],
                         if (status?.exitStatus case final exit?) ...[
                           const SizedBox(height: 8),
                           Text('Exit: $exit'),
@@ -395,12 +406,12 @@ class _TaskAuditCard extends StatelessWidget {
       title: const Text('Task evidence'),
       children: [
         if (local != null) ...[
-          Text('Tracked in this session: ${local.outcome.name}'),
+          Text('Tracked in this session: ${local.outcomeLabel}'),
           Text('Session recorded: ${_utc(local.startedAt)}'),
         ],
         if (server != null) ...[
           if (local != null) const SizedBox(height: 8),
-          Text('Recent server history: ${server.stateLabel}'),
+          Text('Recent server history: ${server.workerStateLabel}'),
           Text('Actor: ${server.actor ?? 'Not reported'}'),
           if (server.startedAt case final time?)
             Text('Server start: ${_utc(time)}'),

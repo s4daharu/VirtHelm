@@ -25,6 +25,10 @@ TaskIdentity? taskIdentity(String node, String upid) {
   return (node: node, upid: upid);
 }
 
+/// A successful HA worker queued a request; it did not prove guest placement.
+bool isHaMigrationWorker(String node, String upid) =>
+    taskIdentity(node, upid) != null && upid.split(':')[5] == 'hamigrate';
+
 Map<TaskIdentity, T?> _unique<T>(
   Iterable<T> rows,
   TaskIdentity? Function(T) identify,

@@ -540,7 +540,14 @@ class RecentServerTask {
     return 'failed';
   }
 
+  String get workerStateLabel => operation != 'hamigrate' || !isDone
+      ? stateLabel
+      : exitStatus == 'OK'
+      ? 'Request accepted'
+      : 'Request unconfirmed';
+
   String get operationLabel => switch (operation) {
+    'hamigrate' => 'HA migration request',
     'qmstart' => 'Start VM',
     'qmshutdown' => 'Shut down VM',
     'qmstop' => 'Force stop VM',
@@ -2110,7 +2117,13 @@ class GuestMigrationPreflight {
   }
 }
 
-enum OperationOutcome { running, succeeded, failed, unknown }
+enum OperationOutcome {
+  running,
+  verifyingPlacement,
+  succeeded,
+  failed,
+  unknown,
+}
 
 class TrackedTask {
   const TrackedTask({
@@ -2127,6 +2140,10 @@ class TrackedTask {
   final DateTime startedAt;
   final OperationOutcome outcome;
   final String? detail;
+
+  String get outcomeLabel => outcome == OperationOutcome.verifyingPlacement
+      ? 'Checking placement'
+      : outcome.name;
 
   TrackedTask withOutcome(OperationOutcome next, {String? detail}) =>
       TrackedTask(

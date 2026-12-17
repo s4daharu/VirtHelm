@@ -43,6 +43,7 @@ import 'profile_repository.dart';
 import 'pve_api.dart';
 import 'sdn_inventory.dart';
 import 'storage_content.dart';
+import 'task_audit.dart';
 import 'zfs_pools.dart';
 
 typedef ReadConnectionSession = ({
@@ -145,6 +146,18 @@ final class GuestBackupScanScope {
   final List<StoragePool> _storages;
   final String? _storageMessage;
 }
+
+typedef _HaMigrationDestination = ({
+  int vmid,
+  String kind,
+  String name,
+  String node,
+});
+typedef _HaPlacementCheck = ({
+  _HaMigrationDestination destination,
+  ForegroundReadSession session,
+  Set<String> targets,
+});
 
 enum _GuestSnapshotLifecycleAction { delete, rollback }
 
@@ -650,6 +663,7 @@ class AppController extends ChangeNotifier {
   final Set<String> _pendingGuestOperations = {};
   final Set<String> _uncertainGuestOperations = {};
   final Map<String, Set<String>> _taskTargets = {};
+  final _haMigrationDestinations = <String, _HaMigrationDestination>{};
   final Set<String> _deletingProfiles = {};
 
   /// Identifies the active connection session, even across reconnects.
@@ -3773,6 +3787,7 @@ class AppController extends ChangeNotifier {
     _pendingGuestOperations.clear();
     _uncertainGuestOperations.clear();
     _taskTargets.clear();
+    _haMigrationDestinations.clear();
     message = null;
     refreshing = false;
     _notify();
@@ -5057,6 +5072,14 @@ class AppController extends ChangeNotifier {
           mayHaveExecuted: true,
         );
       }
+      if (isHaMigrationWorker(liveSource.node, upid)) {
+        _haMigrationDestinations[upid] = (
+          vmid: liveSource.vmid,
+          kind: liveSource.kind,
+          name: liveSource.name,
+          node: normalized.targetNode,
+        );
+      }
       _taskTargets[upid] = keys;
       tasks.insert(
         0,
@@ -6254,11 +6277,13 @@ class AppController extends ChangeNotifier {
     if (pending.isEmpty) return;
     final generation = _generation;
     final networkEpoch = _networkEpoch;
+    final foregroundEpoch = _foregroundEpoch;
     _pollingGeneration = generation;
     final gateway = _gateway!;
-    var finished = false;
+    var finishedOrdinaryTask = false;
     String? authenticationFailure;
     final completedTargets = <String>[];
+    final haChecks = <String, _HaPlacementCheck>{};
     try {
       for (final pendingTask in pending) {
         if (generation != _generation ||
@@ -6266,8 +6291,11 @@ class AppController extends ChangeNotifier {
             _disposed ||
             !_foreground ||
             deviceNetworkState == DeviceNetworkState.unavailable) {
-          return;
+          break;
         }
+        final upid = pendingTask.upid;
+        final destination = _haMigrationDestinations[upid];
+        final haSession = destination == null ? null : _foregroundReadSession;
         if (DateTime.now().difference(pendingTask.startedAt) >=
             taskVerificationTtl) {
           final index = tasks.indexWhere(
@@ -6280,12 +6308,13 @@ class AppController extends ChangeNotifier {
                   'Task verification timed out. Verify server task history and guest state before another action.',
             );
           }
-          final targets = _taskTargets.remove(pendingTask.upid);
+          _haMigrationDestinations.remove(upid);
+          final targets = _taskTargets.remove(upid);
           if (targets != null) {
             _pendingGuestOperations.removeAll(targets);
             _uncertainGuestOperations.addAll(targets);
           }
-          finished = true;
+          finishedOrdinaryTask = true;
           _notify();
           continue;
         }
@@ -6295,22 +6324,51 @@ class AppController extends ChangeNotifier {
               networkEpoch != _networkEpoch ||
               !_foreground ||
               deviceNetworkState == DeviceNetworkState.unavailable) {
-            return;
+            break;
+          }
+          if (destination != null &&
+              (haSession == null || haSession != _foregroundReadSession)) {
+            continue;
           }
           if (!status.isDone) continue;
           final index = tasks.indexWhere((t) => t.upid == pendingTask.upid);
           if (index < 0) continue;
-          final result = status.succeeded
+          if (destination != null && haSession != null && status.succeeded) {
+            // A worker OK is only HA command acceptance.
+            final targets = _taskTargets[upid];
+            if (targets == null) continue;
+            haChecks[upid] = (
+              destination: destination,
+              session: haSession,
+              targets: targets,
+            );
+            tasks[index] = pendingTask.withOutcome(
+              OperationOutcome.verifyingPlacement,
+              detail:
+                  'HA migration request accepted. Checking guest placement.',
+            );
+            _notify();
+            continue;
+          }
+          // The HA CLI can report an error after the manager queues the
+          // command. A non-OK worker therefore does not release the hold.
+          final result = destination != null
+              ? OperationOutcome.unknown
+              : status.succeeded
               ? OperationOutcome.succeeded
               : status.exitStatus == null
               ? OperationOutcome.unknown
               : OperationOutcome.failed;
           tasks[index] = pendingTask.withOutcome(
             result,
-            detail:
-                status.exitStatus ?? 'Task ended without a known exit status.',
+            detail: destination != null
+                ? 'The HA worker did not confirm request acceptance. '
+                      'Check guest placement in Proxmox before trying again.'
+                : status.exitStatus ??
+                      'Task ended without a known exit status.',
           );
-          final targets = _taskTargets.remove(pendingTask.upid);
+          _haMigrationDestinations.remove(upid);
+          final targets = _taskTargets.remove(upid);
           if (targets != null) {
             if (result == OperationOutcome.unknown) {
               _uncertainGuestOperations.addAll(targets);
@@ -6321,10 +6379,14 @@ class AppController extends ChangeNotifier {
               completedTargets.addAll(targets);
             }
           }
-          finished = true;
+          finishedOrdinaryTask = true;
           _notify();
         } on PveFailure catch (error) {
-          if (generation != _generation) return;
+          if (generation != _generation) break;
+          if (destination != null &&
+              (haSession == null || haSession != _foregroundReadSession)) {
+            continue;
+          }
           if (error.status == 401) {
             message = error.message;
             unawaited(_clearOfflineAfterAuth(generation));
@@ -6339,12 +6401,13 @@ class AppController extends ChangeNotifier {
                     'Task verification lost authentication. Check server task history and guest state before another action.',
               );
             }
-            final targets = _taskTargets.remove(pendingTask.upid);
+            _haMigrationDestinations.remove(upid);
+            final targets = _taskTargets.remove(upid);
             if (targets != null) {
               _pendingGuestOperations.removeAll(targets);
               _uncertainGuestOperations.addAll(targets);
             }
-            finished = true;
+            finishedOrdinaryTask = true;
             _notify();
             continue;
           }
@@ -6359,12 +6422,13 @@ class AppController extends ChangeNotifier {
                     'Task verification is unavailable. Check server task history and guest state before another action.',
               );
             }
-            final targets = _taskTargets.remove(pendingTask.upid);
+            _haMigrationDestinations.remove(upid);
+            final targets = _taskTargets.remove(upid);
             if (targets != null) {
               _pendingGuestOperations.removeAll(targets);
               _uncertainGuestOperations.addAll(targets);
             }
-            finished = true;
+            finishedOrdinaryTask = true;
             _notify();
           }
           // Other network/server failures remain unproven and retry until TTL.
@@ -6373,7 +6437,7 @@ class AppController extends ChangeNotifier {
               _disposed ||
               !_foreground ||
               deviceNetworkState == DeviceNetworkState.unavailable) {
-            return;
+            break;
           }
           // Unknown client/network failures are not evidence of task outcome.
         }
@@ -6381,25 +6445,26 @@ class AppController extends ChangeNotifier {
     } finally {
       if (_pollingGeneration == generation) _pollingGeneration = null;
     }
-    if (finished && generation == _generation) {
-      // Persist the newly terminal signal before any authoritative refresh.
-      // This is deliberately non-closing: timeout/auth/visibility failures are
-      // not evidence that any previously observed incident disappeared.
-      _incidentTriage.observe(incidents);
-      final newOccurrences = _captureIncidentHistory(complete: false);
-      final notificationProfileId = active?.id;
-      if (notificationProfileId != null && newOccurrences.isNotEmpty) {
-        unawaited(
-          _maybeDeliverForegroundIncidentNotification(
-            newOccurrences,
-            profileId: notificationProfileId,
-            generation: generation,
-          ),
-        );
-      }
+    if ((finishedOrdinaryTask || haChecks.isNotEmpty) &&
+        generation == _generation) {
+      // A worker awaiting placement is not yet a task incident.
+      if (finishedOrdinaryTask) _recordTerminalTaskIncidents(generation);
+      bool canReconcile() =>
+          _foreground &&
+          foregroundEpoch == _foregroundEpoch &&
+          networkEpoch == _networkEpoch &&
+          deviceNetworkState != DeviceNetworkState.unavailable &&
+          (finishedOrdinaryTask ||
+              haChecks.values.any(
+                (check) => check.session == _foregroundReadSession,
+              ));
       var reconciled = false;
-      if (authenticationFailure == null || completedTargets.isNotEmpty) {
-        reconciled = await _refreshAfterTask(generation);
+      if (canReconcile() &&
+          (authenticationFailure == null || completedTargets.isNotEmpty)) {
+        reconciled = await _refreshAfterTask(
+          generation,
+          canRefresh: canReconcile,
+        );
         if (generation != _generation || _disposed) return;
       }
       if (authenticationFailure != null) {
@@ -6415,6 +6480,34 @@ class AppController extends ChangeNotifier {
           _pendingGuestOperations.remove(target);
         }
       }
+      var unverifiedPlacement = false;
+      for (final entry in haChecks.entries) {
+        final check = entry.value;
+        final index = tasks.indexWhere((task) => task.upid == entry.key);
+        final placed =
+            reconciled &&
+            authenticationFailure == null &&
+            check.session == _foregroundReadSession &&
+            isInventoryWriteSafe &&
+            _matchesHaDestination(inventory!, check.destination);
+        if (index >= 0) {
+          tasks[index] = tasks[index].withOutcome(
+            placed ? OperationOutcome.succeeded : OperationOutcome.unknown,
+            detail: placed
+                ? 'HA migration request accepted. Guest observed at the selected destination.'
+                : 'HA migration request accepted, but placement was not verified. '
+                      'Check guest placement in Proxmox before trying again.',
+          );
+        }
+        _haMigrationDestinations.remove(entry.key);
+        _taskTargets.remove(entry.key);
+        _pendingGuestOperations.removeAll(check.targets);
+        if (!placed) {
+          _uncertainGuestOperations.addAll(check.targets);
+          unverifiedPlacement = true;
+        }
+      }
+      if (unverifiedPlacement) _recordTerminalTaskIncidents(generation);
       _notify();
     }
     if (!tasks.any((task) => task.outcome == OperationOutcome.running)) {
@@ -6423,15 +6516,61 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  bool _matchesHaDestination(
+    Inventory observation,
+    _HaMigrationDestination expected,
+  ) {
+    final rows = observation.guests
+        .where((guest) => guest.vmid == expected.vmid)
+        .take(2);
+    final nodes = observation.nodes
+        .where((node) => node.name.trim() == expected.node)
+        .take(2);
+    if (rows.length != 1 ||
+        !Node.isExactTargetName(expected.node) ||
+        nodes.length != 1 ||
+        nodes.single.name != expected.node ||
+        nodes.single.status != 'online') {
+      return false;
+    }
+    final guest = rows.single;
+    return guest.node == expected.node &&
+        guest.kind == expected.kind &&
+        guest.name == expected.name &&
+        !guest.isTemplate;
+  }
+
+  void _recordTerminalTaskIncidents(int generation) {
+    // Persist the newly terminal signal without closing other observations.
+    _incidentTriage.observe(incidents);
+    final newOccurrences = _captureIncidentHistory(complete: false);
+    final notificationProfileId = active?.id;
+    if (notificationProfileId != null) {
+      unawaited(
+        _maybeDeliverForegroundIncidentNotification(
+          newOccurrences,
+          profileId: notificationProfileId,
+          generation: generation,
+        ),
+      );
+    }
+  }
+
   /// Do not reconcile a terminal UPID against a read started before it ended.
-  Future<bool> _refreshAfterTask(int generation) async {
+  Future<bool> _refreshAfterTask(
+    int generation, {
+    required bool Function() canRefresh,
+  }) async {
     final previousRefresh = _refreshFuture;
     if (previousRefresh != null) await previousRefresh;
-    if (generation != _generation || _disposed) return false;
+    if (generation != _generation || _disposed || !canRefresh()) {
+      return false;
+    }
     final previousRevision = _inventoryRevision;
     await refresh();
     return generation == _generation &&
         !_disposed &&
+        canRefresh() &&
         _inventoryRevision > previousRevision &&
         isInventoryWriteSafe;
   }
@@ -6477,6 +6616,7 @@ class AppController extends ChangeNotifier {
       _pendingGuestOperations.clear();
       _uncertainGuestOperations.clear();
       _taskTargets.clear();
+      _haMigrationDestinations.clear();
       message = null;
       refreshing = false;
       _notify();

@@ -2817,7 +2817,9 @@ class _SessionTaskCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final finished = task.outcome != OperationOutcome.running;
+    final finished =
+        task.outcome != OperationOutcome.running &&
+        task.outcome != OperationOutcome.verifyingPlacement;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -2842,7 +2844,7 @@ class _SessionTaskCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
-            StatusChip(status: task.outcome.name),
+            StatusChip(status: task.outcomeLabel),
             const SizedBox(height: 10),
             Text(
               '${task.node} • ${formatAge(task.startedAt)}',
@@ -2931,7 +2933,7 @@ class _ServerTaskCard extends StatelessWidget {
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 6),
-                    StatusChip(status: task.stateLabel),
+                    StatusChip(status: task.workerStateLabel),
                     const SizedBox(height: 6),
                     Text(
                       '${task.node} • '

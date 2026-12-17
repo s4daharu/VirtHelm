@@ -23,6 +23,9 @@ const _credentials = ApiCredentials(
 );
 const _inventory = 'GET /api2/json/cluster/resources';
 const _permissions = 'GET /api2/json/access/permissions';
+const _otherUpid =
+    'UPID:lab-a:00000003:00000004:68E77800:qmstop:202:fixture@pve:';
+const _otherTaskStatus = 'GET /api2/json/nodes/lab-a/tasks/$_otherUpid/status';
 
 final class _Vault implements CredentialVault {
   @override
@@ -46,6 +49,11 @@ final class _MigrationServer implements HttpClientAdapter {
   final reconciling = Completer<void>();
   final finishInventory = Completer<void>();
   bool allow = false;
+  bool haManaged = false;
+  String placement = 'source';
+  String taskExit = 'OK';
+  String? statusUpid;
+  String? returnedUpid;
   bool wrongPermissionPath = false;
   bool incompletePermissions = false;
   bool truncatePermissions = false;
@@ -67,7 +75,11 @@ final class _MigrationServer implements HttpClientAdapter {
   String get submit => 'POST $_guest/migrate';
   String get upid =>
       'UPID:lab-a:00000001:00000002:68E77800:'
-      '${kind == 'qemu' ? 'qmigrate' : 'vzmigrate'}:101:fixture@pve:';
+      '${haManaged
+          ? 'hamigrate'
+          : kind == 'qemu'
+          ? 'qmigrate'
+          : 'vzmigrate'}:101:fixture@pve:';
   String get task => 'GET /api2/json/nodes/lab-a/tasks/$upid/status';
 
   Never reject(String request) {
@@ -87,6 +99,7 @@ final class _MigrationServer implements HttpClientAdapter {
       _permissions => const {'path': '/vms/101'},
       _ when key == preflight => const {'target': 'lab-b'},
       'GET /api2/json/nodes/lab-a/tasks' ||
+      'GET /api2/json/nodes/lab-b /tasks' ||
       'GET /api2/json/nodes/lab-b/tasks' => const {
         'limit': '20',
         'source': 'all',
@@ -120,6 +133,9 @@ final class _MigrationServer implements HttpClientAdapter {
       reject(key);
     }
     requests.add(key);
+    final observed = key == _inventory && haManaged && requests.contains(submit)
+        ? placement
+        : null;
     if (key == holdRead) {
       if (!reading.isCompleted) reading.complete();
       await finishRead.future;
@@ -130,6 +146,8 @@ final class _MigrationServer implements HttpClientAdapter {
       case 'GET /api2/json/version':
         data = {'version': version};
       case _inventory:
+        // Capture the fixture at request start so a pre-terminal observation
+        // cannot accidentally act as the fresh follow-up.
         if (holdInventory && requests.contains(submit)) {
           if (!reconciling.isCompleted) reconciling.complete();
           await finishInventory.future;
@@ -143,16 +161,43 @@ final class _MigrationServer implements HttpClientAdapter {
             },
           if (sourceChange == 'duplicate node')
             {'type': 'node', 'node': 'lab-a', 'status': 'online'},
-          {'type': 'node', 'node': 'lab-b', 'status': 'online'},
           {
-            'type': kind,
-            'node': finishInventory.isCompleted ? 'lab-b' : 'lab-a',
-            'vmid': 101,
-            'name': sourceChange == 'renamed'
-                ? 'Replacement'
-                : 'Synthetic guest',
-            'status': 'running',
+            'type': 'node',
+            'node': 'lab-b',
+            'status': observed == 'offline node' ? 'offline' : 'online',
           },
+          if (observed == 'duplicate node' || observed == 'node alias')
+            {
+              'type': 'node',
+              'node': observed == 'node alias' ? 'lab-b ' : 'lab-b',
+              'status': 'online',
+            },
+          if (observed != 'missing')
+            {
+              'type': observed == 'wrong kind'
+                  ? (kind == 'qemu' ? 'lxc' : 'qemu')
+                  : kind,
+              'node':
+                  (observed != null && observed != 'source') ||
+                      (!haManaged && finishInventory.isCompleted)
+                  ? 'lab-b'
+                  : 'lab-a',
+              'vmid': 101,
+              'name': sourceChange == 'renamed' || observed == 'wrong name'
+                  ? 'Replacement'
+                  : 'Synthetic guest',
+              'status': 'running',
+              if (observed == 'template') 'template': 1,
+            },
+          if (observed == 'duplicate guest')
+            {
+              'type': kind,
+              'node': 'lab-a',
+              'vmid': 101,
+              'name': 'Synthetic guest',
+              'status': 'running',
+            },
+          if (observed == 'malformed') null,
           if (sourceChange == 'duplicate VMID')
             {
               'type': 'lxc',
@@ -164,8 +209,10 @@ final class _MigrationServer implements HttpClientAdapter {
         ];
       case 'GET /api2/json/nodes/lab-a/storage':
       case 'GET /api2/json/nodes/lab-b/storage':
+      case 'GET /api2/json/nodes/lab-b /storage':
       case 'GET /api2/json/nodes/lab-a/tasks':
       case 'GET /api2/json/nodes/lab-b/tasks':
+      case 'GET /api2/json/nodes/lab-b /tasks':
         data = const [];
       case _permissions:
         data = {
@@ -197,11 +244,17 @@ final class _MigrationServer implements HttpClientAdapter {
             type: DioExceptionType.receiveTimeout,
           );
         }
-        data = upid;
+        data = returnedUpid ?? upid;
       case _ when allow && key == task:
         if (!polling.isCompleted) polling.complete();
         await finishTask.future;
-        data = {'status': 'stopped', 'exitstatus': 'OK'};
+        data = {
+          'status': 'stopped',
+          'exitstatus': taskExit,
+          if (haManaged) 'upid': statusUpid ?? upid,
+        };
+      case _otherTaskStatus:
+        data = {'status': 'running'};
       default:
         reject(key);
     }
@@ -282,6 +335,335 @@ GuestMigrationScope? _scope(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final (kind, placement) in [
+    ('qemu', 'destination'),
+    ('lxc', 'destination'),
+    ('qemu', 'source'),
+    ('qemu', 'missing'),
+    ('qemu', 'duplicate guest'),
+    ('qemu', 'wrong kind'),
+    ('qemu', 'wrong name'),
+    ('qemu', 'template'),
+    ('qemu', 'offline node'),
+    ('qemu', 'duplicate node'),
+    ('qemu', 'node alias'),
+    ('qemu', 'malformed'),
+  ]) {
+    test(
+      '$kind HA migration acceptance reconciles only exact placement: $placement',
+      () async {
+        final server = _MigrationServer(kind, '9.2.0')
+          ..allow = true
+          ..haManaged = true
+          ..holdInventory = true;
+        final controller = await _open(server);
+        final offset = server.requests.length;
+        final source = controller.inventory!.guests.single;
+        final placed = placement == 'destination';
+        final expected = placed
+            ? OperationOutcome.succeeded
+            : OperationOutcome.unknown;
+        final done = Completer<void>();
+        controller.addListener(() {
+          if (done.isCompleted ||
+              controller.tasks.singleOrNull?.outcome != expected) {
+            return;
+          }
+          final blocked = controller.isProvisioningTargetBlocked(
+            kind,
+            'lab-b',
+            101,
+          );
+          if (blocked != placed && !controller.refreshing) done.complete();
+        });
+        await _run(controller);
+        await server.polling.future.timeout(const Duration(seconds: 4));
+        expect(controller.tasks.single.outcome, OperationOutcome.running);
+        server.placement = placement;
+        server.finishTask.complete();
+        await server.reconciling.future.timeout(const Duration(seconds: 4));
+        expect(
+          controller.tasks.single.outcome,
+          OperationOutcome.verifyingPlacement,
+        );
+        expect(controller.tasks.single.detail, contains('accepted'));
+        expect(
+          controller.incidents.where((entry) => entry.taskUpid == server.upid),
+          isEmpty,
+        );
+        expect(
+          controller.isProvisioningTargetBlocked(kind, 'lab-a', 101),
+          isTrue,
+        );
+        expect(
+          controller.isProvisioningTargetBlocked(kind, 'lab-b', 101),
+          isTrue,
+        );
+        server.finishInventory.complete();
+        await done.future.timeout(const Duration(seconds: 4));
+        expect(
+          controller.tasks.single.detail,
+          contains(placed ? 'observed' : 'not verified'),
+        );
+        expect(
+          controller.isProvisioningTargetBlocked(kind, 'lab-a', 101),
+          !placed,
+        );
+        expect(
+          controller.isProvisioningTargetBlocked(kind, 'lab-b', 101),
+          !placed,
+        );
+        final taskIncidents = controller.incidents.where(
+          (entry) => entry.taskUpid == server.upid,
+        );
+        expect(taskIncidents, hasLength(placed ? 0 : 1));
+        if (!placed) {
+          expect(taskIncidents.single.detail, contains('accepted'));
+          final start = server.requests.length;
+          await expectLater(
+            controller.runGuestMigration(
+              source,
+              const GuestMigrationRequest(targetNode: 'lab-b'),
+              profileId: _profile.id,
+              generation: controller.connectionGeneration,
+            ),
+            throwsA(isA<PveFailure>()),
+          );
+          expect(server.requests.length, start);
+        }
+        final requests = server.requests.skip(offset);
+        expect(requests.where((path) => path == server.task), hasLength(1));
+        expect(requests.where((path) => path == _inventory), hasLength(2));
+        expect(requests.where((path) => path == server.submit), hasLength(1));
+      },
+    );
+  }
+
+  test(
+    'HA migration discards placement read across a foreground epoch',
+    () async {
+      final server = _MigrationServer('qemu', '9.2.0')
+        ..allow = true
+        ..haManaged = true
+        ..holdInventory = true;
+      final controller = await _open(server);
+      final done = Completer<void>();
+      controller.addListener(() {
+        if (!done.isCompleted &&
+            controller.tasks.singleOrNull?.outcome ==
+                OperationOutcome.unknown) {
+          done.complete();
+        }
+      });
+      await _run(controller);
+      await server.polling.future.timeout(const Duration(seconds: 4));
+      server.placement = 'destination';
+      server.finishTask.complete();
+      await server.reconciling.future.timeout(const Duration(seconds: 4));
+      controller.setForeground(false);
+      server.finishInventory.complete();
+      await done.future.timeout(const Duration(seconds: 4));
+      expect(
+        controller.isProvisioningTargetBlocked('qemu', 'lab-b', 101),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'HA migration cannot reconcile from an in-flight pre-terminal inventory',
+    () async {
+      final server = _MigrationServer('qemu', '9.2.0')
+        ..allow = true
+        ..haManaged = true;
+      final controller = await _open(server);
+      final from = server.requests.length;
+      final accepted = Completer<void>();
+      final done = Completer<void>();
+      controller.addListener(() {
+        switch (controller.tasks.singleOrNull?.outcome) {
+          case OperationOutcome.verifyingPlacement when !accepted.isCompleted:
+            accepted.complete();
+          case OperationOutcome.unknown when !done.isCompleted:
+            done.complete();
+          default:
+            break;
+        }
+      });
+      await _run(controller);
+      await server.polling.future.timeout(const Duration(seconds: 4));
+      server.holdRead = _inventory;
+      server.placement = 'destination';
+      final oldRead = controller.refresh();
+      await server.reading.future.timeout(const Duration(seconds: 4));
+      server.placement = 'source';
+      server.finishTask.complete();
+      await accepted.future.timeout(const Duration(seconds: 4));
+      server.finishRead.complete();
+      await oldRead;
+      await done.future.timeout(const Duration(seconds: 4));
+      expect(controller.inventory!.guests.single.node, 'lab-a');
+      expect(
+        controller.isProvisioningTargetBlocked('qemu', 'lab-b', 101),
+        isTrue,
+      );
+      expect(
+        server.requests.skip(from).where((path) => path == _inventory),
+        hasLength(3),
+      );
+    },
+  );
+
+  test(
+    'HA migration keeps its lock when a second polled task spans background',
+    () async {
+      final server = _MigrationServer('qemu', '9.2.0')
+        ..allow = true
+        ..haManaged = true
+        ..holdRead = _otherTaskStatus;
+      final controller = await _open(server);
+      controller.tasks.add(
+        TrackedTask(
+          upid: _otherUpid,
+          node: 'lab-a',
+          title: 'Synthetic second task',
+          startedAt: DateTime.now(),
+          outcome: OperationOutcome.running,
+        ),
+      );
+      final from = server.requests.length;
+      final done = Completer<void>();
+      controller.addListener(() {
+        if (!done.isCompleted &&
+            controller.tasks.first.outcome == OperationOutcome.unknown) {
+          done.complete();
+        }
+      });
+      await _run(controller);
+      await server.polling.future.timeout(const Duration(seconds: 4));
+      server.finishTask.complete();
+      await server.reading.future.timeout(const Duration(seconds: 4));
+      expect(
+        controller.tasks.first.outcome,
+        OperationOutcome.verifyingPlacement,
+      );
+      controller.setForeground(false);
+      server.finishRead.complete();
+      await done.future.timeout(const Duration(seconds: 4));
+      expect(
+        controller.isProvisioningTargetBlocked('qemu', 'lab-b', 101),
+        isTrue,
+      );
+      expect(
+        server.requests.skip(from).where((path) => path == _inventory),
+        hasLength(1),
+      );
+      expect(controller.tasks.last.outcome, OperationOutcome.running);
+    },
+  );
+
+  for (final exit in [
+    'unexpected status',
+    'ERROR: HA affinity rejected the destination',
+  ]) {
+    test('HA migration non-OK worker cannot release the hold: $exit', () async {
+      final server = _MigrationServer('qemu', '9.2.0')
+        ..allow = true
+        ..haManaged = true
+        ..taskExit = exit;
+      final controller = await _open(server);
+      final settled = Completer<void>();
+      controller.addListener(() {
+        if (settled.isCompleted ||
+            controller.tasks.singleOrNull?.outcome ==
+                OperationOutcome.running) {
+          return;
+        }
+        if (!controller.refreshing &&
+            server.requests.where((path) => path == _inventory).length == 3) {
+          settled.complete();
+        }
+      });
+      await _run(controller);
+      await server.polling.future.timeout(const Duration(seconds: 4));
+      server.finishTask.complete();
+      await settled.future.timeout(const Duration(seconds: 4));
+      expect(controller.tasks.single.outcome, OperationOutcome.unknown);
+      expect(
+        controller.tasks.single.detail,
+        contains('did not confirm request acceptance'),
+      );
+      expect(
+        controller.isProvisioningTargetBlocked('qemu', 'lab-b', 101),
+        isTrue,
+      );
+    });
+  }
+
+  test(
+    'HA migration rejects worker status with a contradictory UPID',
+    () async {
+      final server = _MigrationServer('qemu', '9.2.0')
+        ..allow = true
+        ..haManaged = true
+        ..statusUpid = _otherUpid;
+      server.finishTask.complete();
+      final gateway = DioPveGateway(
+        _profile,
+        _credentials,
+        http: Dio()..httpClientAdapter = server,
+      );
+      addTearDown(gateway.close);
+      await expectLater(
+        gateway.taskStatus(
+          TrackedTask(
+            upid: server.upid,
+            node: 'lab-a',
+            title: 'Fixture',
+            startedAt: DateTime.now(),
+            outcome: OperationOutcome.running,
+          ),
+        ),
+        throwsA(
+          isA<PveFailure>().having(
+            (error) => error.message,
+            'message',
+            contains('did not match'),
+          ),
+        ),
+      );
+      expect(server.requests, [server.task]);
+      expect(server.invalid, isEmpty);
+    },
+  );
+
+  test(
+    'HA migration never downgrades an oversized receipt to ordinary tracking',
+    () async {
+      final server = _MigrationServer('qemu', '9.2.0')
+        ..allow = true
+        ..haManaged = true;
+      server.returnedUpid = server.upid.replaceAll('fixture@pve', 'a' * 600);
+      final controller = await _open(server);
+      await expectLater(
+        _run(controller),
+        throwsA(
+          isA<PveFailure>().having(
+            (error) => error.mayHaveExecuted,
+            'ambiguous',
+            isTrue,
+          ),
+        ),
+      );
+      expect(controller.tasks, isEmpty);
+      expect(
+        controller.isProvisioningTargetBlocked('qemu', 'lab-b', 101),
+        isTrue,
+      );
+      expect(server.requests.last, server.submit);
+    },
+  );
 
   testWidgets(
     'migration from the guest page cannot send after destination refusal',

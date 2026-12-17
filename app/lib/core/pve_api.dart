@@ -1074,6 +1074,13 @@ class DioPveGateway
     if (value is! Map) {
       throw const PveFailure('Unexpected task status response.');
     }
+    if (isHaMigrationWorker(task.node, task.upid) &&
+        value.containsKey('upid') &&
+        value['upid'] != task.upid) {
+      throw const PveFailure(
+        'HA migration request status did not match the task.',
+      );
+    }
     return ServerTaskStatus(
       status: asText(value['status']) ?? 'unknown',
       exitStatus: asText(value['exitstatus']),
@@ -1755,13 +1762,9 @@ class DioPveGateway
     final allowedWorkers = guest.kind == 'qemu'
         ? const {'qmigrate', 'hamigrate'}
         : const {'vzmigrate', 'hamigrate'};
-    if (parts.length != 9 ||
-        parts[1] != guest.node ||
-        !parts.skip(2).take(3).every(RegExp(r'^[0-9A-Fa-f]+$').hasMatch) ||
+    if (taskIdentity(guest.node, value) == null ||
         !allowedWorkers.contains(parts[5]) ||
-        parts[6] != guest.vmid.toString() ||
-        parts[7].trim().isEmpty ||
-        parts[8].isNotEmpty) {
+        parts[6] != guest.vmid.toString()) {
       throw const PveFailure(
         'Server returned a mismatched migration task identifier. Check task history.',
         mayHaveExecuted: true,
