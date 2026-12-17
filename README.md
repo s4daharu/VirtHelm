@@ -1,5 +1,13 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.289 adds separate [Datacenter firewall summaries](docs/345-implementation-datacenter-firewall-rule-summaries.md),
+[PBS datastore garbage collection status](docs/346-implementation-pbs-garbage-collection-status.md),
+and [QEMU/LXC pre-approval creation checks](docs/347-implementation-create-readiness.md).
+The [offline QEMU viewer](docs/343-validation-qemu-fixture-viewer.md) and
+[guest-power restart journal](docs/344-validation-guest-power-recovery-journal.md)
+are fixture-only; they do not enable a live console, bulk writes, or durable
+app recovery.
+
 VirtHelm 0.1.288 checks [HA migration placement](docs/337-fix-ha-migration-placement.md)
 instead of treating command acceptance as a completed move. Restore planning now
 [withdraws stale destination evidence](docs/339-implementation-restore-destination-evidence.md),

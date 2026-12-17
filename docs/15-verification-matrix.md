@@ -244,3 +244,8 @@ timestamps only, and leaves PBS execution, retention and integrity unchanged.
 The [guest-power journal fixture](344-validation-guest-power-recovery-journal.md)
 exercises authenticated image reopening and uncertainty holds, not actual
 device persistence, anti-rollback or a live operation.
+
+The [local QEMU fixture viewer](343-validation-qemu-fixture-viewer.md) renders
+bounded synthetic pixels, handles narrow and large-text layouts, and revokes
+images when covered, backgrounded or invalidated. It is not routed or enabled
+in the installed app and does not establish device or console acceptance.
