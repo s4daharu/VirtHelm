@@ -7,6 +7,7 @@ import 'alert_rules.dart';
 import 'app_preferences.dart';
 import 'backup_destination.dart';
 import 'backup_schedule.dart';
+import 'backup_task_followup.dart';
 import 'background_checks.dart';
 import 'ceph_inventory.dart';
 import 'ceph_status.dart';
@@ -107,6 +108,50 @@ typedef _InventoryObservation = ({
   int networkEpoch,
   int authEpoch,
 });
+
+final class _BackupTaskWindowLifetime {
+  _BackupTaskWindowLifetime(this.inventory, this.adoptedAt);
+
+  final Inventory inventory;
+  final DateTime adoptedAt;
+  final Stopwatch _age = Stopwatch()..start();
+
+  Duration? remaining(DateTime now, Duration maxAge) {
+    final initialAge = adoptedAt.difference(inventory.fetchedAt);
+    if (initialAge < Duration.zero || now.isBefore(adoptedAt)) return null;
+    final fromWall = now.difference(inventory.fetchedAt);
+    final fromElapsed = initialAge + _age.elapsed;
+    final age = fromWall > fromElapsed ? fromWall : fromElapsed;
+    return age < maxAge ? maxAge - age : null;
+  }
+}
+
+final class _AcceptedServerTaskWindow {
+  const _AcceptedServerTaskWindow({
+    required this.lifetime,
+    required this.observation,
+    required this.foregroundEpoch,
+    required this.readAt,
+    required this.history,
+  });
+
+  final _BackupTaskWindowLifetime lifetime;
+  Inventory get inventory => lifetime.inventory;
+  final _InventoryObservation observation;
+  final int foregroundEpoch;
+  final DateTime readAt;
+  final ReadCollection<RecentServerTask> history;
+}
+
+/// One in-memory Tasks observation. It cannot be reconstructed from the
+/// generally visible (and sometimes stale) task list or from a saved route.
+final class BackupTaskFollowupScope {
+  const BackupTaskFollowupScope._(this.session, this.report, this._window);
+
+  final ForegroundReadSession session;
+  final BackupTaskFollowupReport report;
+  final _AcceptedServerTaskWindow _window;
+}
 
 typedef NodeObservationScope = ({
   ReadConnectionSession session,
@@ -359,6 +404,8 @@ class AppController extends ChangeNotifier {
   final List<TrackedTask> tasks = [];
   List<StoragePool> storages = [];
   List<RecentServerTask> serverTasks = [];
+  _BackupTaskWindowLifetime? _backupTaskWindowLifetime;
+  _AcceptedServerTaskWindow? _acceptedServerTaskWindow;
   List<ForegroundThresholdAlertRule> thresholdAlertRules = [];
   final ForegroundThresholdAlertEngine _thresholdAlertEngine =
       ForegroundThresholdAlertEngine();
@@ -717,6 +764,7 @@ class AppController extends ChangeNotifier {
   Timer? _pollTimer;
   Timer? _autoRefreshTimer;
   Timer? _inventoryExpiryTimer;
+  Timer? _backupTaskWindowExpiryTimer;
   Timer? _offlineCacheExpiryTimer;
   int? _pollingGeneration;
   bool _foreground = true;
@@ -1358,6 +1406,97 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  _AcceptedServerTaskWindow? get _currentBackupTaskWindow {
+    final window = _acceptedServerTaskWindow;
+    if (window == null) return null;
+    final now = _inventoryClock();
+    if (now.isBefore(window.readAt) ||
+        window.lifetime.remaining(now, _inventoryFreshFor) == null) {
+      // A corrected or frozen wall clock cannot renew an accepted window.
+      _retireBackupTaskWindow();
+      return null;
+    }
+    if (!_foreground ||
+        refreshing ||
+        !isInventoryFresh ||
+        inventoryWarning != null ||
+        !identical(inventory, window.inventory) ||
+        !_isCurrentInventoryObservation(window.observation) ||
+        window.foregroundEpoch != _foregroundEpoch ||
+        !identical(serverTasks, window.history.values)) {
+      return null;
+    }
+    return window;
+  }
+
+  void _retireBackupTaskWindow() {
+    _backupTaskWindowLifetime = null;
+    _acceptedServerTaskWindow = null;
+    _backupTaskWindowExpiryTimer?.cancel();
+    _backupTaskWindowExpiryTimer = null;
+  }
+
+  void _startBackupTaskWindowLifetime(Inventory inventory) {
+    final adoptedAt = _inventoryClock();
+    final lifetime = _BackupTaskWindowLifetime(inventory, adoptedAt);
+    final remaining = lifetime.remaining(adoptedAt, _inventoryFreshFor);
+    if (remaining == null) return;
+    _backupTaskWindowLifetime = lifetime;
+    // Set this once at inventory adoption. A late task read must never
+    // cancel this deadline and give an existing inventory a new lifetime.
+    _backupTaskWindowExpiryTimer = Timer(remaining, () {
+      if (!identical(_backupTaskWindowLifetime, lifetime)) return;
+      final wasAccepted = _acceptedServerTaskWindow != null;
+      _retireBackupTaskWindow();
+      if (wasAccepted) _notify();
+    });
+  }
+
+  bool canOpenBackupTaskFollowup(BackupScheduleSession session) =>
+      backupScheduleSession == session && _currentBackupTaskWindow != null;
+
+  BackupTaskFollowupScope? backupTaskFollowupScope(
+    BackupScheduleSession session,
+  ) {
+    if (backupScheduleSession != session) return null;
+    final window = _currentBackupTaskWindow;
+    if (window == null) return null;
+    return BackupTaskFollowupScope._(
+      session,
+      BackupTaskFollowupReport.fromHistory(
+        history: window.history,
+        observedNodes: window.inventory.nodes,
+        observedAt: window.readAt,
+      ),
+      window,
+    );
+  }
+
+  bool isBackupTaskFollowupCurrent(BackupTaskFollowupScope scope) =>
+      backupScheduleSession == scope.session &&
+      identical(_currentBackupTaskWindow, scope._window);
+
+  TaskIdentity? currentBackupFollowupTask(
+    BackupTaskFollowupScope scope,
+    ObservedBackupWorker selected,
+  ) {
+    if (!isBackupTaskFollowupCurrent(scope) ||
+        !scope.report.groups.any(
+          (group) => identical(group.latestNonOk, selected),
+        )) {
+      return null;
+    }
+    final task = selected.reference;
+    final nodes = scope._window.inventory.nodes
+        .where((node) => node.name.trim() == task.node)
+        .take(2);
+    return nodes.length == 1 &&
+            nodes.single.name == task.node &&
+            nodes.single.status == 'online'
+        ? task
+        : null;
+  }
+
   ForegroundReadSession? get taskInspectionSession => _foregroundReadSession;
 
   /// Current connection for a user-selected incident detail link.
@@ -1369,14 +1508,53 @@ class AppController extends ChangeNotifier {
     required String node,
     required String upid,
     int logStart = 0,
+  }) => _inspectTask(
+    profileId: profileId,
+    generation: generation,
+    node: node,
+    upid: upid,
+    logStart: logStart,
+  );
+
+  /// The generic task viewer may still support a task ID after a refresh.
+  /// A backup-originated link must instead stay with its exact source window.
+  Future<TaskInspection?> inspectBackupFollowupTask(
+    BackupTaskFollowupScope scope,
+    ObservedBackupWorker worker, {
+    required bool Function() reviewOpen,
+    int logStart = 0,
+  }) async {
+    final task = currentBackupFollowupTask(scope, worker);
+    if (task == null || !reviewOpen()) return null;
+    return _inspectTask(
+      profileId: scope.session.connection.profileId,
+      generation: scope.session.connection.generation,
+      node: task.node,
+      upid: task.upid,
+      logStart: logStart,
+      backupReviewCurrent: () =>
+          reviewOpen() && currentBackupFollowupTask(scope, worker) == task,
+    );
+  }
+
+  Future<TaskInspection?> _inspectTask({
+    required String profileId,
+    required int generation,
+    required String node,
+    required String upid,
+    required int logStart,
+    bool Function()? backupReviewCurrent,
   }) async {
     final gateway = _gateway;
     final session = taskInspectionSession;
-    bool current() => taskInspectionSession == session;
+    bool current() =>
+        taskInspectionSession == session &&
+        (backupReviewCurrent?.call() ?? true);
     if (session == null ||
         session.connection.profileId != profileId ||
         session.connection.generation != generation ||
-        gateway == null) {
+        gateway == null ||
+        !current()) {
       return null;
     }
     final localTask = tasks
@@ -4005,6 +4183,7 @@ class AppController extends ChangeNotifier {
     if (_disposed || generation != _generation) return;
     final profileId = active?.id;
     _offlineAuthEpoch++;
+    _retireBackupTaskWindow();
     _thresholdAlertEngine.interruptSamples();
     _authRejectedGeneration = generation;
     if (_gatewayValidated || serverTasks.isNotEmpty) {
@@ -4206,6 +4385,7 @@ class AppController extends ChangeNotifier {
     cachedInventory = null;
     storages = [];
     serverTasks = [];
+    _retireBackupTaskWindow();
     _retainedServerTaskIncidents = const <CockpitIncident>[];
     storageMessage = null;
     serverTaskMessage = null;
@@ -4779,6 +4959,7 @@ class AppController extends ChangeNotifier {
     tasks.clear();
     storages = [];
     serverTasks = [];
+    _retireBackupTaskWindow();
     _retainedServerTaskIncidents = const <CockpitIncident>[];
     storageMessage = null;
     serverTaskMessage = null;
@@ -4946,6 +5127,7 @@ class AppController extends ChangeNotifier {
     final cacheRevision = profileId == null
         ? null
         : repository.offlineCacheRevision(profileId);
+    _retireBackupTaskWindow();
     refreshing = true;
     _notify();
     try {
@@ -4959,6 +5141,11 @@ class AppController extends ChangeNotifier {
         return;
       }
       inventory = next;
+      if (gateway is BackupScheduleGateway &&
+          _foreground &&
+          foregroundEpoch == _foregroundEpoch) {
+        _startBackupTaskWindowLifetime(next);
+      }
       _inventoryCacheRevision = cacheRevision;
       _inventoryRevision++;
       // A read spanning a lock or background event must not be shared at resume.
@@ -4977,7 +5164,12 @@ class AppController extends ChangeNotifier {
       final supplementalObservation = _currentInventoryObservation;
       await Future.wait<void>([
         _loadStorage(gateway, nodes, supplementalObservation),
-        _loadServerTasks(gateway, nodes, supplementalObservation),
+        _loadServerTasks(
+          gateway,
+          nodes,
+          supplementalObservation,
+          foregroundEpoch: foregroundEpoch,
+        ),
       ]);
       if (!stillOwnsCredentialRefresh() ||
           generation != _generation ||
@@ -5143,9 +5335,15 @@ class AppController extends ChangeNotifier {
   Future<void> _loadServerTasks(
     PveGateway gateway,
     List<String> nodes,
-    _InventoryObservation observation,
-  ) async {
-    bool current() => _isCurrentInventoryObservation(observation);
+    _InventoryObservation observation, {
+    required int foregroundEpoch,
+  }) async {
+    final observedInventory = inventory;
+    final backupLifetime = _backupTaskWindowLifetime;
+    bool current() =>
+        observedInventory != null &&
+        identical(observedInventory, inventory) &&
+        _isCurrentInventoryObservation(observation);
     if (!current()) return;
     try {
       final result = await gateway.recentTasks(nodes);
@@ -5168,6 +5366,25 @@ class AppController extends ChangeNotifier {
       }
       serverTasks = result.values;
       serverTaskMessage = _sectionWarning(result, 'server task history');
+      final readAt = _inventoryClock();
+      final remaining = backupLifetime?.remaining(readAt, _inventoryFreshFor);
+      if (backupLifetime != null &&
+          identical(_backupTaskWindowLifetime, backupLifetime) &&
+          identical(backupLifetime.inventory, observedInventory) &&
+          _foreground &&
+          foregroundEpoch == _foregroundEpoch) {
+        if (remaining == null) {
+          _retireBackupTaskWindow();
+          return;
+        }
+        _acceptedServerTaskWindow = _AcceptedServerTaskWindow(
+          lifetime: backupLifetime,
+          observation: observation,
+          foregroundEpoch: foregroundEpoch,
+          readAt: readAt,
+          history: result,
+        );
+      }
     } on PveFailure catch (error) {
       if (!current()) return;
       serverTaskMessage = _staleTaskHistory;
@@ -5178,6 +5395,11 @@ class AppController extends ChangeNotifier {
     } catch (_) {
       if (!current()) return;
       serverTaskMessage = _staleTaskHistory;
+    } finally {
+      if (identical(_backupTaskWindowLifetime, backupLifetime) &&
+          _acceptedServerTaskWindow == null) {
+        _retireBackupTaskWindow();
+      }
     }
   }
 
@@ -7454,6 +7676,7 @@ class AppController extends ChangeNotifier {
     if (_disposed || next == deviceNetworkState) return;
     deviceNetworkState = next;
     if (next == DeviceNetworkState.unavailable) {
+      _retireBackupTaskWindow();
       _thresholdAlertEngine.interruptSamples();
       _networkEpoch++;
       _requiresRecovery = true;
@@ -7537,7 +7760,10 @@ class AppController extends ChangeNotifier {
     final resumed = visible && changed;
     if (changed) {
       _foregroundEpoch++;
-      if (!visible) _thresholdAlertEngine.interruptSamples();
+      if (!visible) {
+        _retireBackupTaskWindow();
+        _thresholdAlertEngine.interruptSamples();
+      }
     }
     _foreground = visible;
     final pendingAtResume = resumed ? _refreshFuture : null;
@@ -8131,6 +8357,7 @@ class AppController extends ChangeNotifier {
       offlineInventoryEnabled = false;
       storages = [];
       serverTasks = [];
+      _retireBackupTaskWindow();
       _retainedServerTaskIncidents = const <CockpitIncident>[];
       _incidentTriage.clear();
       incidentHistory = const <IncidentHistoryEntry>[];
@@ -8195,6 +8422,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _clearHealthWidget();
     _disposed = true;
+    _retireBackupTaskWindow();
     _recentResources.clear();
     _recentScope = null;
     _incidentTriage.clear();

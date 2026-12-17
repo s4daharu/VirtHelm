@@ -27,6 +27,11 @@ remove repeated address entry while preserving manual PBS credentials and
 session-only browsing. This does not complete durable PBS profiles or
 change the Ecosystem assessment.
 
+The [observed backup task follow-up](observed-backup-task-followup.md) adds
+a bounded current worker review without new requests on entry. It does not
+identify specific scheduled job runs, verify archives, or establish recovery,
+so Backup and Insights remain partial.
+
 ## Implementation handoff
 
 Nine domains have bounded reachable paths, three are partial, and one is

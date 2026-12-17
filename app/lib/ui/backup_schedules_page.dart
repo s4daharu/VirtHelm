@@ -8,7 +8,9 @@ import '../core/models.dart';
 import 'backup_destination_page.dart';
 import 'backup_job_gaps_page.dart';
 import 'backup_schedule_coverage_page.dart';
+import 'backup_task_followup_page.dart';
 import 'components.dart';
+import 'task_details_page.dart';
 
 class BackupSchedulesPage extends StatefulWidget {
   const BackupSchedulesPage({
@@ -29,6 +31,7 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
   String? _error;
   bool _loading = false;
   bool _invalidated = false;
+  late bool _followupAvailable;
 
   bool get _current =>
       !_invalidated &&
@@ -37,6 +40,9 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
   @override
   void initState() {
     super.initState();
+    _followupAvailable = widget.controller.canOpenBackupTaskFollowup(
+      widget.session,
+    );
     widget.controller.addListener(_checkSession);
     unawaited(_load());
   }
@@ -48,7 +54,16 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
   }
 
   void _checkSession() {
-    if (_current || _invalidated || !mounted) return;
+    if (_invalidated || !mounted) return;
+    if (_current) {
+      final available = widget.controller.canOpenBackupTaskFollowup(
+        widget.session,
+      );
+      if (available != _followupAvailable) {
+        setState(() => _followupAvailable = available);
+      }
+      return;
+    }
     setState(() {
       _invalidated = true;
       _inventory = null;
@@ -84,9 +99,72 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
     });
   }
 
+  void _openBackupTaskFollowup() {
+    if (!_current || ModalRoute.of(context)?.isCurrent != true) return;
+    final controller = widget.controller;
+    final scope = controller.backupTaskFollowupScope(widget.session);
+    if (scope == null) return;
+    unawaited(
+      Navigator.of(context).push<void>(
+        BackupTaskFollowupRoute(
+          builder: (reportContext) => BackupTaskFollowupPage(
+            report: scope.report,
+            changes: controller,
+            isScopeCurrent: () => controller.isBackupTaskFollowupCurrent(scope),
+            canInspect: (worker) =>
+                controller.currentBackupFollowupTask(scope, worker) != null,
+            onInspect: (worker) {
+              final task = controller.currentBackupFollowupTask(scope, worker);
+              if (task == null ||
+                  !reportContext.mounted ||
+                  ModalRoute.of(reportContext)?.isCurrent != true) {
+                return;
+              }
+              unawaited(
+                Navigator.of(reportContext).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (detailsContext) {
+                      final detailsRoute = ModalRoute.of<void>(detailsContext);
+                      if (detailsRoute == null ||
+                          controller.currentBackupFollowupTask(scope, worker) !=
+                              task) {
+                        return const Scaffold(
+                          body: SafeArea(
+                            child: MessageCard(
+                              text:
+                                  'This task observation expired. Reopen the follow-up report.',
+                            ),
+                          ),
+                        );
+                      }
+                      return TaskDetailsPage(
+                        controller: controller,
+                        entrySession: scope.session,
+                        node: task.node,
+                        upid: task.upid,
+                        title: 'Backup worker task',
+                        backupFollowup: (
+                          scope: scope,
+                          worker: worker,
+                          route: detailsRoute,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = _current;
+    final followupAvailable =
+        current && widget.controller.canOpenBackupTaskFollowup(widget.session);
     final inventory = current ? _inventory : null;
     final compactTitle = MediaQuery.textScalerOf(context).scale(20) >= 30;
     return Scaffold(
@@ -141,6 +219,18 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                           icon: const Icon(Icons.rule_outlined),
                           label: const Text('Guests outside jobs'),
                         ),
+                        OutlinedButton.icon(
+                          key: const Key('open-backup-task-followup'),
+                          onPressed: followupAvailable
+                              ? _openBackupTaskFollowup
+                              : null,
+                          icon: const Icon(Icons.receipt_long_outlined),
+                          label: const Text('Backup task follow-up'),
+                        ),
+                        if (!followupAvailable)
+                          const Text(
+                            'No current task window. Refresh the connection on Home to check again.',
+                          ),
                       ],
                       const SizedBox(height: 12),
                       if (!current)

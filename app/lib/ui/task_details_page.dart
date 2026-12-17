@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
+import '../core/backup_task_followup.dart';
 import '../core/models.dart';
 import '../core/task_audit.dart';
 import '../core/task_insights.dart';
@@ -16,6 +17,7 @@ class TaskDetailsPage extends StatefulWidget {
     required this.node,
     required this.upid,
     required this.title,
+    this.backupFollowup,
   });
 
   final AppController controller;
@@ -23,6 +25,12 @@ class TaskDetailsPage extends StatefulWidget {
   final String node;
   final String upid;
   final String title;
+  final ({
+    BackupTaskFollowupScope scope,
+    ObservedBackupWorker worker,
+    ModalRoute<void> route,
+  })?
+  backupFollowup;
 
   @override
   State<TaskDetailsPage> createState() => _TaskDetailsPageState();
@@ -36,8 +44,20 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   Future<TaskInspection?>? _inspection;
   int _pageStart = 0;
 
-  bool get _current =>
-      _session != null && widget.controller.taskInspectionSession == _session;
+  bool get _current {
+    final sessionCurrent =
+        _session != null && widget.controller.taskInspectionSession == _session;
+    if (!sessionCurrent) return false;
+    final backup = widget.backupFollowup;
+    return backup == null ||
+        (backup.route.isActive &&
+            backup.scope.session == _session &&
+            widget.controller.currentBackupFollowupTask(
+                  backup.scope,
+                  backup.worker,
+                ) ==
+                (node: widget.node, upid: widget.upid));
+  }
 
   void _openInspection() {
     final entrySession = widget.entrySession;
@@ -57,18 +77,29 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     });
   }
 
-  (ForegroundReadSession, String, String) _identity(TaskDetailsPage page) =>
-      (page.entrySession, page.node, page.upid);
+  Object _identity(TaskDetailsPage page) =>
+      (page.entrySession, page.node, page.upid, page.backupFollowup);
 
-  Future<TaskInspection?> _readPage(int start) => _current
-      ? widget.controller.inspectTask(
-          profileId: widget.entrySession.connection.profileId,
-          generation: widget.entrySession.connection.generation,
-          node: widget.node,
-          upid: widget.upid,
-          logStart: start,
-        )
-      : Future<TaskInspection?>.value();
+  Future<TaskInspection?> _readPage(int start) {
+    if (!_current) return Future<TaskInspection?>.value();
+    final backup = widget.backupFollowup;
+    if (backup != null) {
+      return widget.controller.inspectBackupFollowupTask(
+        backup.scope,
+        backup.worker,
+        reviewOpen: () =>
+            mounted && widget.backupFollowup == backup && _current,
+        logStart: start,
+      );
+    }
+    return widget.controller.inspectTask(
+      profileId: widget.entrySession.connection.profileId,
+      generation: widget.entrySession.connection.generation,
+      node: widget.node,
+      upid: widget.upid,
+      logStart: start,
+    );
+  }
 
   @override
   void initState() {
@@ -135,10 +166,12 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     builder: (context, _) {
       if (!_current) {
         return _scaffold(
-          body: const EmptyState(
+          body: EmptyState(
             icon: Icons.link_off_rounded,
             title: 'Task details expired.',
-            body: 'Go back and reopen the task to load its log again.',
+            body: widget.backupFollowup == null
+                ? 'Go back and reopen the task to load its log again.'
+                : 'Refresh the connection, then reopen the follow-up from Backup schedules.',
           ),
           canRefresh: false,
         );
