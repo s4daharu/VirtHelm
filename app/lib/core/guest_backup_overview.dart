@@ -28,10 +28,7 @@ final class BackupStorageCheck {
       );
     }
     const limit = 500;
-    var partial =
-        inventory.truncated ||
-        inventory.ignoredRecords > 0 ||
-        inventory.archives.length > limit;
+    var partial = inventory.incomplete || inventory.archives.length > limit;
     var found = false;
     final timestamps = <String, DateTime?>{};
     final ambiguous = <String>{};

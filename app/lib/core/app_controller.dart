@@ -1562,10 +1562,14 @@ class AppController extends ChangeNotifier {
       storageMessage == scope._storageMessage;
 
   Future<GuestBackupOverview?> inspectGuestBackupOverview(
-    GuestBackupScanScope scope,
-  ) async {
+    GuestBackupScanScope scope, {
+    bool Function()? isOpen,
+  }) async {
     final gateway = _gateway;
-    if (gateway == null || !isGuestBackupScanCurrent(scope)) return null;
+    bool current() =>
+        identical(gateway, _gateway) && isGuestBackupScanCurrent(scope);
+    bool scanning() => (isOpen?.call() ?? true) && current();
+    if (gateway == null || !scanning()) return null;
     final now = _inventoryClock();
     final ids = scope.eligibleStorageIds
         .take(GuestBackupOverview.maxStorages)
@@ -1580,7 +1584,7 @@ class AppController extends ChangeNotifier {
           now: now,
         );
       } on PveFailure catch (error) {
-        if (error.status == 401 && isGuestBackupScanCurrent(scope)) {
+        if (error.status == 401 && current()) {
           await _recordAuthenticatedReadLoss(
             scope._session.connection.generation,
             error.message,
@@ -1602,10 +1606,10 @@ class AppController extends ChangeNotifier {
 
     final checks = <BackupStorageCheck>[];
     for (var i = 0; i < ids.length; i += 2) {
-      if (!isGuestBackupScanCurrent(scope)) return null;
+      if (!scanning()) return null;
       checks.addAll(await Future.wait(ids.skip(i).take(2).map(read)));
     }
-    if (!isGuestBackupScanCurrent(scope)) return null;
+    if (!scanning()) return null;
     return GuestBackupOverview(
       checks: checks,
       eligibleCount: scope.eligibleStorageIds.length,

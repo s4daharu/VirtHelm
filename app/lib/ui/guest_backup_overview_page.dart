@@ -24,16 +24,32 @@ class GuestBackupOverviewPage extends StatefulWidget {
 class _GuestBackupOverviewPageState extends State<GuestBackupOverviewPage> {
   GuestBackupOverview? _overview;
   bool _loading = false;
+  bool _started = false;
   bool _invalidated = false;
+  ModalRoute<dynamic>? _route;
 
   bool get _current =>
-      !_invalidated && widget.controller.isGuestBackupScanCurrent(widget.scope);
+      mounted &&
+      _route?.isCurrent == true &&
+      !_invalidated &&
+      widget.controller.isGuestBackupScanCurrent(widget.scope);
 
   @override
   void initState() {
     super.initState();
     widget.controller.addListener(_checkScope);
-    unawaited(_scan());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+    if (!_started && _route?.isCurrent == true) {
+      _started = true;
+      unawaited(_scan());
+    } else {
+      _checkScope();
+    }
   }
 
   @override
@@ -43,7 +59,7 @@ class _GuestBackupOverviewPageState extends State<GuestBackupOverviewPage> {
   }
 
   void _checkScope() {
-    if (_invalidated || _current || !mounted) return;
+    if (!_started || _invalidated || _current || !mounted) return;
     setState(() {
       _invalidated = true;
       _overview = null;
@@ -59,6 +75,7 @@ class _GuestBackupOverviewPageState extends State<GuestBackupOverviewPage> {
     });
     final result = await widget.controller.inspectGuestBackupOverview(
       widget.scope,
+      isOpen: () => _current,
     );
     if (!mounted || !_current) return;
     setState(() {
@@ -97,7 +114,7 @@ class _GuestBackupOverviewPageState extends State<GuestBackupOverviewPage> {
             if (!current)
               const MessageCard(
                 text:
-                    'The live guest or storage observation changed. Go back and reopen the comparison.',
+                    'This comparison is no longer current. Go back and reopen the comparison.',
               )
             else ...[
               Text(
@@ -158,7 +175,9 @@ class _BackupSummary extends StatelessWidget {
                   : overview.hasMatchingArchive
                   ? 'No comparable archive timestamp'
                   : overview.hasReadableResponse
-                  ? 'No matching archive visible'
+                  ? overview.partial
+                        ? 'No matching archive confirmed'
+                        : 'No matching archive visible'
                   : 'No storage could be checked',
               style: theme.textTheme.titleMedium,
             ),
@@ -173,7 +192,9 @@ class _BackupSummary extends StatelessWidget {
             if (overview.partial) ...[
               const SizedBox(height: 6),
               Text(
-                'Partial view. A newer archive may exist elsewhere.',
+                newest.isEmpty
+                    ? 'Partial view. Matching archives may exist outside this check.'
+                    : 'Partial view. A newer archive may exist elsewhere.',
                 style: theme.textTheme.labelLarge,
               ),
             ],

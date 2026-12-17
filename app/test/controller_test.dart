@@ -556,6 +556,50 @@ GuestBackupScanScope _scanScope(AppController controller) =>
       guest: controller.inventory!.guests.single,
     )!;
 
+Future<Finder> _backupComparisonEntry(
+  WidgetTester tester,
+  AppController controller,
+) async {
+  tester.view.physicalSize = const Size(320, 860);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: const TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: GuestPage(
+        controller: controller,
+        guest: controller.inventory!.guests.single,
+        profileId: controller.active!.id,
+        generation: controller.connectionGeneration,
+      ),
+    ),
+  );
+  await tester.tap(find.byKey(const Key('guest-sections-menu')));
+  await tester.pumpAndSettle();
+  final recovery = find.byKey(const ValueKey('guest-section-5'));
+  await tester.ensureVisible(recovery);
+  await tester.tap(recovery);
+  await tester.pumpAndSettle();
+  await selectRecoverySection(tester, 'evidence');
+  final compare = find.byKey(const Key('compare-guest-backup-storage'));
+  final scrollable = find.descendant(
+    of: find.byKey(const Key('guest-recovery-list')),
+    matching: find.byType(Scrollable),
+  );
+  await tester.scrollUntilVisible(
+    compare.hitTestable(),
+    150,
+    scrollable: scrollable.first,
+  );
+  return compare;
+}
+
 class _Gateway
     implements
         PveGateway,
@@ -5079,13 +5123,125 @@ void main() {
     },
   );
 
+  test(
+    'backup comparison treats a scan-budget result as incomplete evidence',
+    () async {
+      final gateway = _BackupScanGateway()
+        ..storageResult = ReadCollection(values: [_backupScanStorage('a')])
+        ..respond = (_, storage) => GuestBackupArchiveInventory(
+          storage: storage,
+          archives: const [],
+          scanLimited: true,
+        );
+      final controller = await _backupScanController(gateway);
+      final result = (await controller.inspectGuestBackupOverview(
+        _scanScope(controller),
+      ))!;
+      expect(result.partial, isTrue);
+      expect(result.hasMatchingArchive, isFalse);
+      expect(result.checks.single.status, BackupStorageCheckStatus.partial);
+    },
+  );
+
+  testWidgets(
+    'backup comparison distinguishes a partial empty scan from a complete one',
+    (tester) async {
+      final gateway = _BackupScanGateway()
+        ..storageResult = ReadCollection(
+          values: [
+            _backupScanStorage('restricted'),
+            _backupScanStorage('empty'),
+          ],
+        )
+        ..respond = (_, storage) {
+          if (storage == 'restricted') {
+            throw const PveFailure('Denied.', status: 403);
+          }
+          return GuestBackupArchiveInventory(storage: storage, archives: []);
+        };
+      final controller = await _backupScanController(gateway);
+      await tester.tap(await _backupComparisonEntry(tester, controller));
+      await tester.pumpAndSettle();
+      expect(find.text('No matching archive confirmed'), findsOneWidget);
+      expect(find.text('No matching archive visible'), findsNothing);
+
+      gateway.respond = (_, storage) =>
+          GuestBackupArchiveInventory(storage: storage, archives: []);
+      await tester.tap(find.byTooltip('Check backup storage again'));
+      await tester.pumpAndSettle();
+      expect(find.text('No matching archive visible'), findsOneWidget);
+      expect(find.text('No matching archive confirmed'), findsNothing);
+      controller.setForeground(false);
+    },
+  );
+
+  for (final cover in [false, true]) {
+    testWidgets(
+      '${cover ? 'covering' : 'leaving'} backup comparison stops after the in-flight pair',
+      (tester) async {
+        final first = Completer<GuestBackupArchiveInventory>();
+        final second = Completer<GuestBackupArchiveInventory>();
+        final gateway = _BackupScanGateway()
+          ..storageResult = ReadCollection(
+            values: [
+              for (final name in ['a', 'b', 'c']) _backupScanStorage(name),
+            ],
+          )
+          ..respond = (_, storage) => switch (storage) {
+            'a' => first.future,
+            'b' => second.future,
+            _ => GuestBackupArchiveInventory(storage: storage, archives: []),
+          };
+        final controller = await _backupScanController(gateway);
+        await tester.tap(await _backupComparisonEntry(tester, controller));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(gateway.checked, ['a', 'b']);
+
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        if (cover) {
+          unawaited(
+            navigator.push<void>(
+              PageRouteBuilder<void>(
+                opaque: false,
+                pageBuilder: (_, _, _) => const Center(child: Text('Overlay')),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.text('Overlay'), findsOneWidget);
+        }
+        navigator.pop();
+        if (cover) {
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+        }
+        first.complete(
+          const GuestBackupArchiveInventory(storage: 'a', archives: []),
+        );
+        second.complete(
+          const GuestBackupArchiveInventory(storage: 'b', archives: []),
+        );
+        await tester.pumpAndSettle();
+        expect(gateway.checked, ['a', 'b']);
+        if (cover) {
+          expect(find.textContaining('reopen the comparison'), findsOneWidget);
+        } else {
+          expect(
+            find.byKey(const Key('guest-backup-storage-overview')),
+            findsNothing,
+          );
+        }
+        expect(gateway.submissions + gateway.backupSubmissions, 0);
+        controller.setForeground(false);
+      },
+    );
+  }
+
   testWidgets(
     'Backup evidence opens the comparison and labels an incomplete scan',
     (tester) async {
-      tester.view.physicalSize = const Size(320, 860);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
       final gateway = _BackupScanGateway()
         ..storageResult = ReadCollection(
           values: [
@@ -5105,40 +5261,8 @@ void main() {
           );
         };
       final controller = await _backupScanController(gateway);
-      await tester.pumpWidget(
-        MaterialApp(
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: const TextScaler.linear(2)),
-            child: child!,
-          ),
-          home: GuestPage(
-            controller: controller,
-            guest: controller.inventory!.guests.single,
-            profileId: controller.active!.id,
-            generation: controller.connectionGeneration,
-          ),
-        ),
-      );
-      await tester.tap(find.byKey(const Key('guest-sections-menu')));
-      await tester.pumpAndSettle();
-      final recovery = find.byKey(const ValueKey('guest-section-5'));
-      await tester.ensureVisible(recovery);
-      await tester.tap(recovery);
-      await tester.pumpAndSettle();
-      await selectRecoverySection(tester, 'evidence');
+      final compare = await _backupComparisonEntry(tester, controller);
       expect(gateway.checked, isEmpty);
-      final compare = find.byKey(const Key('compare-guest-backup-storage'));
-      final scrollable = find.descendant(
-        of: find.byKey(const Key('guest-recovery-list')),
-        matching: find.byType(Scrollable),
-      );
-      await tester.scrollUntilVisible(
-        compare.hitTestable(),
-        150,
-        scrollable: scrollable.first,
-      );
       await tester.tap(compare);
       await tester.pumpAndSettle();
       expect(gateway.checked, ['restricted', 'visible']);
