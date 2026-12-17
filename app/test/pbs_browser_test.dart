@@ -58,6 +58,208 @@ Object? _auth(RequestOptions request) => request.headers.entries
 
 void main() {
   test(
+    'GC status uses one authenticated GET for the reported datastore',
+    () async {
+      const payload = {
+        'store': 'vault',
+        'last-run-state': 'OK',
+        'last-run-endtime': 1796126400,
+        'next-run': 1796212800,
+        'upid': 'private-task-id',
+        'removed-bytes': 4000,
+      };
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/gc' => _response(payload),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await expectLater(
+        browser.garbageCollectionStatus('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      expect(adapter.requests, isEmpty);
+      await browser.open();
+      await expectLater(
+        browser.garbageCollectionStatus('elsewhere'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      await expectLater(
+        browser.garbageCollectionStatus('../vault'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      final result = await browser.garbageCollectionStatus('vault');
+      expect(result, (
+        outcome: PbsGcOutcome.completed,
+        endedAt: DateTime.utc(2026, 12, 1, 12),
+        nextAt: DateTime.utc(2026, 12, 2, 12),
+        incomplete: false,
+      ));
+      expect(result.toString(), isNot(contains('private-task-id')));
+      expect(adapter.requests.map((item) => item.uri.path), [
+        '/api2/json/version',
+        '/api2/json/admin/datastore',
+        '/api2/json/admin/datastore/vault/gc',
+      ]);
+      expect(_auth(adapter.requests.first), isNull);
+      expect(
+        _auth(adapter.requests.last),
+        'PBSAPIToken audit@pbs!virt:fixture-secret',
+      );
+      expect(
+        adapter.requests.every(
+          (item) =>
+              item.method == 'GET' &&
+              item.uri.origin == 'https://backup.invalid:8007' &&
+              item.uri.query.isEmpty &&
+              !item.followRedirects,
+        ),
+        isTrue,
+      );
+      browser.close();
+      await expectLater(
+        browser.garbageCollectionStatus('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      expect(adapter.requests, hasLength(3));
+    },
+  );
+
+  test(
+    'GC status omits malformed, unpaired and unknown evidence without exposing raw text',
+    () async {
+      Object? gc;
+      var status = 200;
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/gc' => _response(
+            gc,
+            status: status,
+          ),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await browser.open();
+      for (final wrong in [
+        null,
+        [],
+        {'last-run-state': 'OK'},
+        {'store': 'other'},
+        {'store': 'vault '},
+      ]) {
+        gc = wrong;
+        await expectLater(
+          browser.garbageCollectionStatus('vault'),
+          throwsA(_kind(PbsFailureKind.invalid)),
+        );
+      }
+      for (final (fields, outcome, incomplete)
+          in <(Map<String, Object?>, PbsGcOutcome, bool)>[
+            ({}, PbsGcOutcome.notReported, false),
+            (
+              {'last-run-endtime': 1000, 'last-run-state': 'WARNINGS: 2'},
+              PbsGcOutcome.warnings,
+              false,
+            ),
+            (
+              {'last-run-endtime': 1000, 'last-run-state': 'raw secret state'},
+              PbsGcOutcome.other,
+              false,
+            ),
+            (
+              {'last-run-endtime': 1000, 'last-run-state': 'unknown'},
+              PbsGcOutcome.unrecognized,
+              true,
+            ),
+            (
+              {
+                'last-run-endtime': '1000',
+                'last-run-state': 'OK',
+                'next-run': 9007199254740991,
+              },
+              PbsGcOutcome.unrecognized,
+              true,
+            ),
+            (
+              {'last-run-endtime': 0, 'last-run-state': 'OK'},
+              PbsGcOutcome.unrecognized,
+              true,
+            ),
+            (
+              {
+                'last-run-endtime': 1000,
+                'last-run-state': 'OK',
+                'next-run': 999,
+              },
+              PbsGcOutcome.completed,
+              true,
+            ),
+            (
+              {
+                'last-run-endtime': 1000,
+                'last-run-state': 'WARNINGS: malformed',
+              },
+              PbsGcOutcome.unrecognized,
+              true,
+            ),
+          ]) {
+        gc = {'store': 'vault', ...fields};
+        final result = await browser.garbageCollectionStatus('vault');
+        expect(result.outcome, outcome, reason: '$fields');
+        expect(result.incomplete, incomplete, reason: '$fields');
+        expect(result.nextAt, isNull, reason: '$fields');
+        expect(result.toString(), isNot(contains('raw secret state')));
+      }
+      for (final (code, kind) in [
+        (403, PbsFailureKind.denied),
+        (401, PbsFailureKind.authentication),
+      ]) {
+        status = code;
+        await expectLater(
+          browser.garbageCollectionStatus('vault'),
+          throwsA(_kind(kind)),
+        );
+        expect(
+          adapter.requests.last.uri.path,
+          '/api2/json/admin/datastore/vault/gc',
+        );
+      }
+      expect(adapter.requests.every((item) => item.method == 'GET'), isTrue);
+    },
+  );
+
+  test(
+    'GC status cannot bypass the unauthenticated PBS version gate',
+    () async {
+      final adapter = _Adapter((request) => _response({'version': '4.3.0'}));
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await expectLater(
+        browser.open(),
+        throwsA(_kind(PbsFailureKind.unsupported)),
+      );
+      await expectLater(
+        browser.garbageCollectionStatus('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      expect(adapter.requests.single.uri.path, '/api2/json/version');
+      expect(_auth(adapter.requests.single), isNull);
+    },
+  );
+
+  test(
     'requires a bare HTTPS origin and preserves explicit reverse proxy ports',
     () {
       expect(_connection().origin.toString(), 'https://backup.invalid:8007');

@@ -36,11 +36,19 @@ enum _PbsLevel {
   stores('Datastores', Icons.storage_outlined),
   namespaces('Namespaces', Icons.account_tree_outlined),
   groups('Backup groups', Icons.folder_outlined),
-  snapshots('Snapshots', Icons.restore_page_outlined);
+  snapshots('Snapshots', Icons.restore_page_outlined),
+  garbageCollection('Garbage collection status', Icons.storage_outlined);
 
   const _PbsLevel(this.label, this.icon);
   final String label;
   final IconData icon;
+
+  _PbsLevel? get parent => switch (this) {
+    _PbsLevel.stores => null,
+    _PbsLevel.namespaces => _PbsLevel.stores,
+    _PbsLevel.garbageCollection || _PbsLevel.groups => _PbsLevel.namespaces,
+    _PbsLevel.snapshots => _PbsLevel.groups,
+  };
 }
 
 typedef _Row = ({
@@ -72,6 +80,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   String? _error;
   List<_Row> _rows = const [];
   PbsVerification? _verification;
+  PbsGarbageCollectionStatus? _gc;
   bool _partial = false;
   bool _busy = false;
   int _sequence = 0;
@@ -125,6 +134,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _error = error;
       _partial = false;
       _rows = const [];
+      _gc = null;
       _visible = _pageSize;
     });
   }
@@ -195,6 +205,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _busy = true;
       _error = null;
       _rows = const [];
+      _gc = null;
       _partial = false;
       _visible = visible;
     });
@@ -248,6 +259,10 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               current,
             ),
           );
+        case _PbsLevel.garbageCollection:
+          final result = await gateway.garbageCollectionStatus(_store!);
+          if (!current()) return;
+          setState(() => _gc = result);
         case _PbsLevel.snapshots:
           final result = await gateway.snapshots(_store!, _namespace!, _group!);
           if (!current()) return;
@@ -296,7 +311,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     if (_busy ||
         _gateway == null ||
         _version == null ||
-        level.index != _level.index + 1) {
+        level.parent != _level) {
       return;
     }
     FocusScope.of(context).unfocus();
@@ -313,12 +328,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
 
   void _up() {
     final gateway = _gateway;
-    if (gateway == null || _level == _PbsLevel.stores) return;
+    final previous = _level.parent;
+    if (gateway == null || previous == null) return;
     if (_busy) {
       _sequence++;
       gateway.cancelPendingRead();
     }
-    final previous = _PbsLevel.values[_level.index - 1];
     FocusScope.of(context).unfocus();
     final position = _parentPositions.removeLast();
     _filter.text = position.query;
@@ -326,9 +341,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _busy = false;
       _level = previous;
       _verification = null;
-      if (previous.index < _PbsLevel.snapshots.index) _group = null;
-      if (previous.index < _PbsLevel.groups.index) _namespace = null;
-      if (previous.index < _PbsLevel.namespaces.index) _store = null;
+      _group = null;
+      if (previous != _PbsLevel.groups) _namespace = null;
+      if (previous == _PbsLevel.stores) _store = null;
     });
     unawaited(_load(visible: position.visible));
   }
@@ -474,7 +489,51 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     );
   }
 
+  String _utcTimestamp(DateTime value) =>
+      '${value.toUtc().toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC';
+
+  List<Widget> _gcEvidence(PbsGarbageCollectionStatus status) {
+    final result = switch (status.outcome) {
+      PbsGcOutcome.completed => 'Completed',
+      PbsGcOutcome.warnings => 'Completed with warnings',
+      PbsGcOutcome.other => 'Other result reported',
+      PbsGcOutcome.notReported => 'Not reported',
+      PbsGcOutcome.unrecognized => 'Could not be confirmed',
+    };
+    return [
+      const Text(
+        'Read-only status reported by PBS. It does not verify backups or test restores.',
+      ),
+      const SizedBox(height: 8),
+      if (status.incomplete)
+        const MessageCard(
+          text: 'Some garbage collection details were absent or unusable.',
+          tone: MessageTone.warning,
+        ),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Last result: $result'),
+              const SizedBox(height: 8),
+              Text(
+                'Last completion: ${status.endedAt == null ? 'Not reported' : _utcTimestamp(status.endedAt!)}',
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Next time reported by PBS: ${status.nextAt == null ? 'Not reported' : _utcTimestamp(status.nextAt!)}',
+              ),
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
+
   Widget _browserPane() {
+    final sequence = _sequence;
     final query = _filter.text.trim().toLowerCase();
     final matches = _rows
         .where(
@@ -514,12 +573,35 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           ],
         ),
         const SizedBox(height: 10),
+        if (_level == _PbsLevel.namespaces)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const Key('pbs-gc-status'),
+                onPressed: _busy
+                    ? null
+                    : () {
+                        if (mounted &&
+                            sequence == _sequence &&
+                            _level == _PbsLevel.namespaces) {
+                          _open(_PbsLevel.garbageCollection);
+                        }
+                      },
+                icon: const Icon(Icons.storage_outlined),
+                label: const Text('Read garbage collection status'),
+              ),
+            ),
+          ),
         SectionHeading(title: _level.label),
         const SizedBox(height: 8),
         if (_busy)
           const LinearProgressIndicator(semanticsLabel: 'Reading from PBS')
         else if (_error case final message?)
           MessageCard(text: message, tone: MessageTone.warning)
+        else if (_gc case final status?)
+          ..._gcEvidence(status)
         else ...[
           if (_partial)
             const MessageCard(

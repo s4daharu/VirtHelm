@@ -161,9 +161,68 @@ PbsVerification _snapshotVerification(Object? raw) {
   };
 }
 
+enum PbsGcOutcome { completed, warnings, other, notReported, unrecognized }
+
+typedef PbsGarbageCollectionStatus = ({
+  PbsGcOutcome outcome,
+  DateTime? endedAt,
+  DateTime? nextAt,
+  bool incomplete,
+});
+
+// This route reports scheduler observations, not a live job check. Ignore
+// counters, configuration text, UPIDs and raw result/error strings.
+PbsGarbageCollectionStatus _gcStatus(Object? data, String store) {
+  if (data is! Map || data['store'] != store) {
+    throw const PbsFailure(PbsFailureKind.invalid);
+  }
+  DateTime? timestamp(Object? value) =>
+      value is int && value > 0 && value <= 253402300799
+      ? DateTime.fromMillisecondsSinceEpoch(value * 1000, isUtc: true)
+      : null;
+
+  final endedAt = timestamp(data['last-run-endtime']);
+  var nextAt = timestamp(data['next-run']);
+  if (endedAt != null && nextAt != null && !nextAt.isAfter(endedAt)) {
+    nextAt = null;
+  }
+  final state = data['last-run-state'];
+  final outcome = switch (state) {
+    null => PbsGcOutcome.notReported,
+    String text
+        when endedAt != null &&
+            text.isNotEmpty &&
+            text.length <= 512 &&
+            text == text.trim() &&
+            !_gcControlText.hasMatch(text) =>
+      switch (text) {
+        'OK' => PbsGcOutcome.completed,
+        'unknown' => PbsGcOutcome.unrecognized,
+        _ when _gcWarnings.hasMatch(text) => PbsGcOutcome.warnings,
+        _ when text.startsWith('WARNINGS:') => PbsGcOutcome.unrecognized,
+        _ => PbsGcOutcome.other,
+      },
+    _ => PbsGcOutcome.unrecognized,
+  };
+  return (
+    outcome: outcome,
+    endedAt: endedAt,
+    nextAt: nextAt,
+    incomplete:
+        outcome == PbsGcOutcome.unrecognized ||
+        (data['last-run-endtime'] != null && endedAt == null) ||
+        (endedAt != null && state == null) ||
+        (data['next-run'] != null && nextAt == null),
+  );
+}
+
+final _gcWarnings = RegExp(r'^WARNINGS: [0-9]{1,10}$');
+final _gcControlText = RegExp(r'[\x00-\x1f\x7f]');
+
 abstract interface class PbsBrowserGateway {
   Future<({String version, PbsRows<String> stores})> open();
   Future<PbsRows<String>> namespaces(String datastore);
+  Future<PbsGarbageCollectionStatus> garbageCollectionStatus(String datastore);
   Future<PbsRows<PbsGroup>> groups(String datastore, String namespace);
   Future<PbsRows<PbsSnapshot>> snapshots(
     String datastore,
@@ -189,10 +248,12 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
   String? _auth;
   CancelToken _cancel = CancelToken();
   bool _ready = false;
+  Set<String> _visibleDatastores = const {};
 
   @override
   Future<({String version, PbsRows<String> stores})> open() async {
     _ready = false;
+    _visibleDatastores = const {};
     final cancel = _cancel;
     final data = await _get(['version'], authenticated: false, token: cancel);
     final version = data is Map ? data['version'] : null;
@@ -206,6 +267,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
       (row) => _safeId(row['store'], 32),
       (store) => store,
     );
+    _visibleDatastores = Set.unmodifiable(stores.items);
     _ready = true;
     return (version: version, stores: stores);
   }
@@ -228,6 +290,21 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
       ]),
       (row) => _namespace(row['ns']),
       (ns) => ns,
+    );
+  }
+
+  @override
+  Future<PbsGarbageCollectionStatus> garbageCollectionStatus(
+    String datastore,
+  ) async {
+    _assertReady();
+    final selected = _validatedStore(datastore);
+    if (!_visibleDatastores.contains(selected)) {
+      throw const PbsFailure(PbsFailureKind.invalid);
+    }
+    return _gcStatus(
+      await _get(['admin', 'datastore', selected, 'gc']),
+      selected,
     );
   }
 
@@ -393,6 +470,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
   @override
   void close() {
     _ready = false;
+    _visibleDatastores = const {};
     _auth = null;
     _cancel.cancel();
     _http.close(force: true);

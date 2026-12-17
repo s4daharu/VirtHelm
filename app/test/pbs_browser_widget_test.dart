@@ -55,6 +55,24 @@ class _Browser implements PbsBrowserGateway {
         );
   }
 
+  Completer<PbsGarbageCollectionStatus>? gcStatus;
+  PbsFailure? gcFailure;
+
+  @override
+  Future<PbsGarbageCollectionStatus> garbageCollectionStatus(
+    String store,
+  ) async {
+    calls.add('gc/$store');
+    if (gcFailure case final failure?) throw failure;
+    return gcStatus?.future ??
+        (
+          endedAt: DateTime.utc(2026, 5, 1, 12),
+          nextAt: DateTime.utc(2026, 5, 8, 12),
+          outcome: PbsGcOutcome.warnings,
+          incomplete: false,
+        );
+  }
+
   @override
   void cancelPendingRead() => cancellations++;
 
@@ -117,6 +135,108 @@ Future<void> _fill(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('GC is explicit and denial stays scoped to the datastore view', (
+    tester,
+  ) async {
+    final browser = _Browser();
+    await _mount(tester, browser);
+    await _fill(tester);
+    await tester.pumpAndSettle();
+    final vault = find.text('lab-vault');
+    await _bring(tester, vault, 'pbs-stores');
+    await tester.tap(vault);
+    await tester.pumpAndSettle();
+    expect(browser.calls, ['open', 'namespace/lab-vault']);
+    final view = find.byKey(const Key('pbs-gc-status'));
+    await _bring(tester, view, 'pbs-namespaces');
+    await tester.tap(view);
+    await tester.pumpAndSettle();
+
+    final disclaimer = find.textContaining('does not verify backups');
+    await _bring(tester, disclaimer, 'pbs-garbageCollection');
+    expect(disclaimer.hitTestable(), findsOneWidget);
+    final warning = find.text('Last result: Completed with warnings');
+    await _bring(tester, warning, 'pbs-garbageCollection');
+    expect(find.textContaining('2026-05-01 12:00:00 UTC'), findsOneWidget);
+    expect(find.textContaining('2026-05-08 12:00:00 UTC'), findsOneWidget);
+    expect(browser.calls, ['open', 'namespace/lab-vault', 'gc/lab-vault']);
+
+    final reload = find.byKey(const Key('pbs-reload'));
+    await tester.scrollUntilVisible(
+      reload.hitTestable(),
+      -150,
+      scrollable: _scroll('pbs-garbageCollection'),
+    );
+    browser.gcFailure = const PbsFailure(PbsFailureKind.denied);
+    await tester.tap(reload);
+    await tester.pumpAndSettle();
+    expect(warning, findsNothing);
+    expect(
+      find.text('This PBS token cannot read the selected item.'),
+      findsOneWidget,
+    );
+    expect(browser.closed, isFalse);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('tenant/books'), findsOneWidget);
+    expect(browser.calls.last, 'namespace/lab-vault');
+    browser.gcFailure = const PbsFailure(PbsFailureKind.authentication);
+    await _bring(tester, view, 'pbs-namespaces');
+    await tester.tap(view);
+    await tester.pumpAndSettle();
+    expect(browser.closed, isTrue);
+    expect(find.byKey(const Key('pbs-address')), findsOneWidget);
+    expect(find.text('Datastore: lab-vault'), findsNothing);
+    expect(warning, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final background in [false, true]) {
+    testWidgets(
+      'pending GC status is discarded on ${background ? 'background' : 'Back'}',
+      (tester) async {
+        final delayed = Completer<PbsGarbageCollectionStatus>();
+        final browser = _Browser()..gcStatus = delayed;
+        await _mount(tester, browser);
+        await _fill(tester);
+        await tester.pumpAndSettle();
+        await _bring(tester, find.text('lab-vault'), 'pbs-stores');
+        await tester.tap(find.text('lab-vault'));
+        await tester.pumpAndSettle();
+        final view = find.byKey(const Key('pbs-gc-status'));
+        await _bring(tester, view, 'pbs-namespaces');
+        await tester.tap(view);
+        await tester.pump();
+        expect(browser.calls.last, 'gc/lab-vault');
+
+        if (background) {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.inactive,
+          );
+        } else {
+          await tester.binding.handlePopRoute();
+        }
+        await tester.pumpAndSettle();
+        delayed.complete((
+          endedAt: DateTime.utc(2026, 5, 10),
+          nextAt: null,
+          outcome: PbsGcOutcome.completed,
+          incomplete: false,
+        ));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Last result'), findsNothing);
+        expect(browser.closed, background);
+        expect(browser.cancellations, background ? 0 : 1);
+        expect(tester.takeException(), isNull);
+        if (background) {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+        }
+      },
+    );
+  }
+
   testWidgets(
     'snapshot reports filter all loaded rows locally, not job health',
     (tester) async {
