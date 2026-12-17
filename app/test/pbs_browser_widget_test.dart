@@ -117,6 +117,115 @@ Future<void> _fill(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'snapshot reports filter all loaded rows locally, not job health',
+    (tester) async {
+      final browser = _Browser();
+      final response = browser.pendingSnapshots =
+          Completer<PbsRows<PbsSnapshot>>();
+      response.complete(
+        PbsRows(
+          truncated: true,
+          items: [
+            for (var i = 0; i < 43; i++)
+              (
+                time: DateTime.utc(2026, 3, 1).add(Duration(days: i)),
+                protected: false,
+                reportedSizeBytes: null,
+                verification: i < 40
+                    ? PbsVerification.passed
+                    : PbsVerification.values[i - 39],
+              ),
+          ],
+        ),
+      );
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      for (final (label, list) in [
+        ('lab-vault', 'pbs-stores'),
+        ('tenant/books', 'pbs-namespaces'),
+        ('ct/101', 'pbs-groups'),
+      ]) {
+        final row = find.text(label);
+        await _bring(tester, row, list);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+      }
+      final initial = browser.calls.toList();
+      final states = find.byKey(const Key('pbs-verification-filter'));
+      await _bring(tester, states, 'pbs-snapshots');
+      Future<void> choose(String name) async {
+        await tester.scrollUntilVisible(
+          states.hitTestable(),
+          -150,
+          scrollable: _scroll('pbs-snapshots'),
+        );
+        await tester.tap(states);
+        await tester.pumpAndSettle();
+        final option = find.byKey(ValueKey('pbs-verification-$name'));
+        await tester.ensureVisible(option);
+        await tester.pumpAndSettle();
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+      }
+
+      for (final (state, title) in [
+        ('failed', '2026-04-10 00:00:00 UTC'),
+        ('notReported', '2026-04-11 00:00:00 UTC'),
+        ('unrecognized', '2026-04-12 00:00:00 UTC'),
+      ]) {
+        await choose(state);
+        final match = find.text(title);
+        await _bring(tester, match, 'pbs-snapshots');
+        expect(match.hitTestable(), findsOneWidget);
+        expect(find.text('Show more'), findsNothing);
+        expect(find.textContaining('Verification: passed'), findsNothing);
+      }
+      final filter = find.byKey(const Key('pbs-filter'));
+      await tester.scrollUntilVisible(
+        filter.hitTestable(),
+        -160,
+        scrollable: _scroll('pbs-snapshots'),
+      );
+      await tester.enterText(filter, '2026-04-10');
+      await tester.pumpAndSettle();
+      expect(find.text('No matches in the loaded results.'), findsOneWidget);
+      expect(browser.calls, initial);
+      final reload = find.byKey(const Key('pbs-reload'));
+      await tester.scrollUntilVisible(
+        reload.hitTestable(),
+        -150,
+        scrollable: _scroll('pbs-snapshots'),
+      );
+      expect(
+        find.textContaining('Some response rows were omitted'),
+        findsOneWidget,
+      );
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      await _bring(tester, states, 'pbs-snapshots');
+      expect(find.text('No matches in the loaded results.'), findsOneWidget);
+      await choose('all');
+      expect(find.text('2026-04-10 00:00:00 UTC'), findsOneWidget);
+      expect(browser.calls.length, initial.length + 1);
+      await choose('failed');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      final group = find.text('ct/101');
+      await _bring(tester, group, 'pbs-groups');
+      await tester.tap(group);
+      await tester.pumpAndSettle();
+      await _bring(
+        tester,
+        find.text('2026-03-01 00:00:00 UTC'),
+        'pbs-snapshots',
+      );
+      expect(find.text('2026-04-10 00:00:00 UTC'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('browses only selected PBS paths at 320dp and 200% text', (
     tester,
   ) async {

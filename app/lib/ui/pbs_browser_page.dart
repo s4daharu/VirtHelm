@@ -43,7 +43,12 @@ enum _PbsLevel {
   final IconData icon;
 }
 
-typedef _Row = ({String title, String? subtitle, VoidCallback? open});
+typedef _Row = ({
+  String title,
+  String? subtitle,
+  VoidCallback? open,
+  PbsVerification? verification,
+});
 typedef _BrowsePosition = ({String query, int visible});
 
 const _pageSize = 40;
@@ -66,6 +71,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   PbsGroup? _group;
   String? _error;
   List<_Row> _rows = const [];
+  PbsVerification? _verification;
   bool _partial = false;
   bool _busy = false;
   int _sequence = 0;
@@ -114,6 +120,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _namespace = null;
       _group = null;
       _level = _PbsLevel.stores;
+      _verification = null;
       _busy = false;
       _error = error;
       _partial = false;
@@ -162,6 +169,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           final open = row.open;
           return (
             title: row.title,
+            verification: row.verification,
             subtitle: row.subtitle,
             // A queued tap must not reuse a row with a different parent, a
             // refreshed list, or a newly connected PBS session.
@@ -202,6 +210,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               (value) => (
                 title: value,
                 subtitle: null,
+                verification: null,
                 open: () => _open(_PbsLevel.namespaces, store: value),
               ),
               current,
@@ -216,6 +225,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               (value) => (
                 title: _nsLabel(value),
                 subtitle: null,
+                verification: null,
                 open: () => _open(_PbsLevel.groups, namespace: value),
               ),
               current,
@@ -232,6 +242,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 subtitle: value.count == null
                     ? null
                     : '${value.count} reported snapshots',
+                verification: null,
                 open: () => _open(_PbsLevel.snapshots, group: value),
               ),
               current,
@@ -247,6 +258,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 title:
                     '${value.time.toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC',
                 subtitle: _snapshotSubtitle(value),
+                verification: value.verification,
                 open: null,
               ),
               current,
@@ -313,6 +325,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     setState(() {
       _busy = false;
       _level = previous;
+      _verification = null;
       if (previous.index < _PbsLevel.snapshots.index) _group = null;
       if (previous.index < _PbsLevel.groups.index) _namespace = null;
       if (previous.index < _PbsLevel.namespaces.index) _store = null;
@@ -420,13 +433,56 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     ),
   );
 
+  Widget _verificationFilter() {
+    final sequence = _sequence;
+    String label(PbsVerification? value) => switch (value) {
+      null => 'All results',
+      PbsVerification.passed => 'Passed',
+      PbsVerification.failed => 'Failed',
+      PbsVerification.notReported => 'Not reported',
+      PbsVerification.unrecognized => 'Unrecognized',
+    };
+    return PopupMenuButton<String>(
+      key: const Key('pbs-verification-filter'),
+      tooltip: 'Filter by reported verification',
+      onSelected: (name) {
+        if (!mounted ||
+            sequence != _sequence ||
+            _level != _PbsLevel.snapshots) {
+          return;
+        }
+        setState(() {
+          _verification = PbsVerification.values.asNameMap()[name];
+          _visible = _pageSize;
+        });
+      },
+      itemBuilder: (_) => [
+        for (final state in <PbsVerification?>[null, ...PbsVerification.values])
+          CheckedPopupMenuItem<String>(
+            key: ValueKey('pbs-verification-${state?.name ?? 'all'}'),
+            value: state?.name ?? 'all',
+            checked: _verification == state,
+            child: Text(label(state)),
+          ),
+      ],
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Verification'),
+        subtitle: Text(label(_verification)),
+        trailing: const Icon(Icons.arrow_drop_down),
+      ),
+    );
+  }
+
   Widget _browserPane() {
     final query = _filter.text.trim().toLowerCase();
-    final matches = query.isEmpty
-        ? _rows
-        : _rows
-              .where((row) => row.title.toLowerCase().contains(query))
-              .toList(growable: false);
+    final matches = _rows
+        .where(
+          (row) =>
+              (_verification == null || row.verification == _verification) &&
+              (query.isEmpty || row.title.toLowerCase().contains(query)),
+        )
+        .toList(growable: false);
     return ListView(
       key: ValueKey('pbs-${_level.name}'),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -503,6 +559,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             ),
             const SizedBox(height: 8),
           ],
+          if (_level == _PbsLevel.snapshots &&
+              (_rows.length > 1 || _verification != null))
+            _verificationFilter(),
           if (_rows.isEmpty)
             MessageCard(
               text: _partial
