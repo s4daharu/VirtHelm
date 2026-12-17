@@ -437,6 +437,45 @@ Future<void> _openDialog(WidgetTester tester, String operation) async {
   await tester.pumpAndSettle();
 }
 
+Future<VoidCallback> _armSnapshotRollback(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('guest-recovery-tab')));
+  await tester.pumpAndSettle();
+  await selectRecoverySection(tester, 'snapshots');
+  final scroll = find.descendant(
+    of: find.byKey(const Key('guest-recovery-list')),
+    matching: find.byType(Scrollable),
+  );
+  final load = find.byKey(const Key('guest-load-snapshots'));
+  await tester.ensureVisible(load);
+  await tester.tap(load);
+  await tester.pumpAndSettle();
+  final entry = find.byKey(const Key('guest-snapshot-before-upgrade'));
+  await tester.scrollUntilVisible(entry, 140, scrollable: scroll);
+  await tester.ensureVisible(entry);
+  await tester.tap(entry);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('guest-snapshot-rollback-action')));
+  await tester.pumpAndSettle();
+  final input = find.byKey(const Key('snapshot-rollback-confirm-name'));
+  await tester.ensureVisible(input);
+  await tester.enterText(input, 'before-upgrade');
+  await tester.pumpAndSettle();
+  return tester
+      .widget<FilledButton>(find.byKey(const Key('snapshot-rollback-submit')))
+      .onPressed!;
+}
+
+void _coverSnapshotReview(NavigatorState navigator) {
+  unawaited(
+    navigator.push<void>(
+      PageRouteBuilder<void>(
+        opaque: false,
+        pageBuilder: (_, _, _) => const Center(child: Text('Other live route')),
+      ),
+    ),
+  );
+}
+
 final _datedArchives = GuestBackupArchiveInventory(
   storage: 'backup',
   archives: [
@@ -1661,6 +1700,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('covered snapshot approval cannot close the new route', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    final approve = await _armSnapshotRollback(tester);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    _coverSnapshotReview(navigator);
+    approve();
+    await tester.pumpAndSettle();
+    expect(find.text('Other live route'), findsOneWidget);
+    expect(controller.snapshotMutations, 0);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Confirmation expired'), findsOneWidget);
+    expect(find.byKey(const Key('snapshot-rollback-submit')), findsNothing);
+  });
+
+  testWidgets('snapshot dispatch stops if the guest page is covered', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    final approve = await _armSnapshotRollback(tester);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    approve();
+    _coverSnapshotReview(navigator);
+    await tester.pumpAndSettle();
+    expect(find.text('Other live route'), findsOneWidget);
+    expect(controller.snapshotMutations, 0);
+
+    navigator.pop();
+    await tester.pumpAndSettle();
+    final approveCurrent = await _armSnapshotRollback(tester);
+    approveCurrent();
+    await tester.pumpAndSettle();
+    expect(controller.snapshotMutations, 1);
+  });
+
   for (final action in GuestSnapshotAction.values) {
     for (final width in [320.0, 360.0, 412.0]) {
       testWidgets('${action.name} reviews at ${width}dp and cannot re-arm', (
@@ -1735,7 +1811,14 @@ void main() {
         expect(tester.widget<FilledButton>(submit).onPressed, isNull);
         await tester.enterText(input, 'before-upgrade');
         await tester.pumpAndSettle();
-        expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+        final queued = tester.widget<FilledButton>(submit).onPressed!;
+        tester.widget<TextField>(input).controller!.text = 'different_snapshot';
+        queued();
+        await tester.pumpAndSettle();
+        expect(input, findsOneWidget);
+        expect(confirmed, isFalse);
+        await tester.enterText(input, 'before-upgrade');
+        await tester.pumpAndSettle();
 
         blocked = 'Refresh a clean live inventory before acting on a snapshot.';
         controller.notifyListeners();

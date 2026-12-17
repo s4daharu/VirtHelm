@@ -37,6 +37,37 @@ class _GuestSnapshotActionDialogState extends State<GuestSnapshotActionDialog> {
   final _confirmationController = TextEditingController();
   String? _expiration;
 
+  bool get _matchesSnapshot =>
+      _confirmationController.text.trim() == widget.snapshot.name;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null && route.isActive && !route.isCurrent) {
+      _expiration ??= 'You left this review. Reopen snapshot actions.';
+    }
+  }
+
+  void _approve() {
+    if (!mounted ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        _expiration != null ||
+        !_matchesSnapshot) {
+      return;
+    }
+    if (!widget.isCurrent()) {
+      setState(() {});
+      return;
+    }
+    final reason = widget.blockedReason();
+    if (reason != null) {
+      setState(() => _expiration = reason);
+      return;
+    }
+    Navigator.pop(context, true);
+  }
+
   @override
   void dispose() {
     _confirmationController.dispose();
@@ -63,8 +94,6 @@ class _GuestSnapshotActionDialogState extends State<GuestSnapshotActionDialog> {
         if (expiration != null) {
           return OperationReviewExpired(reason: expiration);
         }
-        final matches =
-            _confirmationController.text.trim() == widget.snapshot.name;
         final scheme = Theme.of(context).colorScheme;
         return OperationReviewDialog(
           key: Key('$prefix-dialog'),
@@ -76,20 +105,7 @@ class _GuestSnapshotActionDialogState extends State<GuestSnapshotActionDialog> {
             ),
             FilledButton(
               key: Key('$prefix-submit'),
-              onPressed: matches
-                  ? () {
-                      if (!widget.isCurrent()) {
-                        setState(() {});
-                        return;
-                      }
-                      final reason = widget.blockedReason();
-                      if (reason == null) {
-                        Navigator.pop(context, true);
-                      } else {
-                        setState(() => _expiration = reason);
-                      }
-                    }
-                  : null,
+              onPressed: _matchesSnapshot ? _approve : null,
               child: Text(rollback ? 'Roll back' : 'Delete'),
             ),
           ],

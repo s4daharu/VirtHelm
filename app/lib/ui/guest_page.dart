@@ -1108,17 +1108,19 @@ class _GuestPageState extends State<GuestPage> {
     Inventory reviewedInventory,
     bool Function() isReviewCurrent,
   ) async {
+    if (!mounted) return;
+    final pageRoute = ModalRoute.of(context);
+    bool isOpen() => mounted && _currentSession && pageRoute?.isCurrent == true;
+    if (!isOpen()) return;
     final initialBlocked = _snapshotMutationBlockedReason(
       guest,
       snapshot,
       action,
     );
-    if (!_currentSession || initialBlocked != null) {
-      if (initialBlocked != null) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(initialBlocked)));
-      }
+    if (initialBlocked != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(initialBlocked)));
       return;
     }
     FocusScope.of(context).unfocus();
@@ -1147,10 +1149,7 @@ class _GuestPageState extends State<GuestPage> {
         action: action,
       ),
     );
-    if (!mounted ||
-        !_currentSession ||
-        confirmed != true ||
-        confirmationBlock() != null) {
+    if (!isOpen() || confirmed != true || confirmationBlock() != null) {
       return;
     }
     final current = currentGuest();
