@@ -24,5 +24,11 @@ The Android default-network observer is a **hint**, not a server reachability te
 
 Cache non-sensitive summaries optionally, with timestamp and cluster ID. Surface stale chips and disable mutations. Cache deletes on profile deletion, auth revocation, or sign out. No background polling worker or notification service in MVP; Android battery/doze constraints are not circumvented. Manual refresh remains available.
 
+### Clear a saved connection's offline data
+
+In **Manage connections**, open the saved connection's menu, choose **Clear offline data**, and confirm its name and server. This works without connecting, including for an inactive profile. It removes only that profile's cached overview and guest list from this device. The connection, token, favorites, alerts, live inventory, and both offline settings stay unchanged. If caching is enabled, a new successful refresh can fill the cache again; a refresh already under way cannot.
+
+If the device does not confirm both removals, VirtHelm stops displaying the old snapshots in the current session but does not claim they were erased from disk. Open a fresh review to try again.
+
 ## Instrumentation
 Log coarse timings, anonymized identifiers where possible and error class **without** Authorization, cookies, response bodies, task log lines, hostnames or guest names by default. Diagnostics require explicit opt-in and preview/redaction.

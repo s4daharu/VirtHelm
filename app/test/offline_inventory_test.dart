@@ -11,21 +11,28 @@ import 'package:virthelm/core/offline_inventory.dart';
 import 'package:virthelm/core/offline_overview.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/cached_guests_panel.dart';
+import 'package:virthelm/ui/connections_page.dart';
 import 'package:virthelm/ui/shell.dart';
 
 class _Vault implements CredentialVault {
   final Map<String, ApiCredentials> values = {};
+  int calls = 0;
 
   @override
   Future<void> store(String id, ApiCredentials credentials) async {
+    calls++;
     values[id] = credentials;
   }
 
   @override
-  Future<ApiCredentials?> retrieve(String id) async => values[id];
+  Future<ApiCredentials?> retrieve(String id) async {
+    calls++;
+    return values[id];
+  }
 
   @override
   Future<void> remove(String id) async {
+    calls++;
     values.remove(id);
   }
 }
@@ -53,6 +60,7 @@ class _HeldSnapshotPreferences implements SharedPreferences {
   final resume = Completer<void>();
   bool holdCountsWrite = false;
   bool rejectErasure = false;
+  String? rejectKey;
 
   bool _isSnapshot(String key) =>
       key.startsWith('offline_counts_v1:') ||
@@ -75,7 +83,9 @@ class _HeldSnapshotPreferences implements SharedPreferences {
 
   @override
   Future<bool> remove(String key) async =>
-      rejectErasure && _isSnapshot(key) ? false : delegate.remove(key);
+      (rejectErasure && _isSnapshot(key)) || key == rejectKey
+      ? false
+      : delegate.remove(key);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -503,6 +513,257 @@ void main() {
       await repo.saveOfflineInventory(profile.id, details);
       expect(repo.readOfflineOverview(profile.id), isNotNull);
       expect(repo.readOfflineInventory(profile.id), isNotNull);
+    },
+  );
+
+  test(
+    'manual cache clear targets only reviewed profile without changing consent',
+    () async {
+      const peer = ConnectionProfile(
+        id: 'peer',
+        name: 'Peer',
+        endpoint: 'https://peer.local:8006',
+      );
+      final prefs = await SharedPreferences.getInstance();
+      final vault = _Vault();
+      final repo = ProfileRepository(prefs, vault);
+      final data = liveInventory(DateTime.now());
+      for (final item in [profile, peer]) {
+        await repo.save(item, credentials);
+        await repo.setOfflineOverviewEnabled(item.id, true);
+        await repo.setOfflineInventoryEnabled(item.id, true);
+        await repo.saveOfflineOverview(
+          item.id,
+          OfflineOverview.fromInventory(data),
+        );
+        await repo.saveOfflineInventory(
+          item.id,
+          OfflineInventorySnapshot.fromInventory(data)!,
+        );
+      }
+      final ctl = AppController(
+        repository: repo,
+        gatewayFactory: (_, _) => throw StateError('Unexpected network'),
+      );
+      addTearDown(ctl.dispose);
+      ctl.profiles = repo.readProfiles();
+      ctl.setDeviceNetworkState(DeviceNetworkState.unavailable);
+      await ctl.activate(peer);
+      final vaultCalls = vault.calls;
+      final peerOverview = ctl.cachedOverview;
+      final review = ctl.reviewOfflineCacheClear(profile)!;
+      final originalKeys = prefs.getKeys();
+      final before = {for (final k in originalKeys) k: prefs.get(k)};
+      expect(
+        await ctl.clearReviewedOfflineCaches(review, routeCurrent: () => true),
+        OfflineCacheClearResult.cleared,
+      );
+      expect(ctl.cachedOverview, same(peerOverview));
+      expect(ctl.active?.id, peer.id);
+      expect(ctl.reviewOfflineCacheClear(profile), isNot(review));
+      expect(
+        await ctl.clearReviewedOfflineCaches(review, routeCurrent: () => true),
+        OfflineCacheClearResult.expired,
+      );
+      final after = {for (final k in prefs.getKeys()) k: prefs.get(k)};
+      before.remove('offline_counts_v1:lab');
+      before.remove('offline_inventory_v1:lab');
+      expect(after, before);
+      expect(repo.offlineInventoryEnabled(profile.id), true);
+      expect(repo.offlineOverviewEnabled(profile.id), true);
+      expect(vault.values.keys, containsAll([profile.id, peer.id]));
+      final current = ctl.reviewOfflineCacheClear(peer)!;
+      expect(
+        await ctl.clearReviewedOfflineCaches(current, routeCurrent: () => true),
+        OfflineCacheClearResult.cleared,
+      );
+      expect(ctl.cachedInventory, isNull);
+      expect(ctl.cachedOverview, isNull);
+      expect(vault.calls, vaultCalls);
+    },
+  );
+
+  test(
+    'manual cache clear rejects configuration ABA and queued route loss',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final vault = _PausedVault();
+      final repo = ProfileRepository(prefs, vault);
+      await repo.save(profile, credentials);
+      final ctl = AppController(repository: repo);
+      addTearDown(ctl.dispose);
+      ctl.profiles = repo.readProfiles();
+      final old = ctl.reviewOfflineCacheClear(profile)!;
+      await repo.updateConfigurationMetadata(profile);
+      expect(
+        await ctl.clearReviewedOfflineCaches(old, routeCurrent: () => true),
+        OfflineCacheClearResult.expired,
+      );
+      await repo.setOfflineOverviewEnabled(profile.id, true);
+      await repo.saveOfflineOverview(
+        profile.id,
+        OfflineOverview.fromInventory(liveInventory(DateTime.now())),
+      );
+      final review = ctl.reviewOfflineCacheClear(profile)!;
+      vault.holdStore = true;
+      final block = repo.save(
+        const ConnectionProfile(
+          id: 'hold',
+          name: 'Hold',
+          endpoint: 'https://hold.local:8006',
+        ),
+        credentials,
+      );
+      await vault.started.future;
+      var current = true;
+      final pending = ctl.clearReviewedOfflineCaches(
+        review,
+        routeCurrent: () => current,
+      );
+      current = false;
+      vault.resume.complete();
+      await block;
+      expect(await pending, OfflineCacheClearResult.expired);
+      expect(repo.readOfflineOverview(profile.id), isNotNull);
+      ctl.setForeground(false);
+      ctl.setForeground(true);
+      expect(
+        await ctl.clearReviewedOfflineCaches(review, routeCurrent: () => true),
+        OfflineCacheClearResult.expired,
+      );
+    },
+  );
+
+  for (final failedKey in [
+    'offline_counts_v1:lab',
+    'offline_inventory_v1:lab',
+  ]) {
+    test(
+      'manual cache clear reports partial failure and attempts both removals: $failedKey',
+      () async {
+        final prefs = _HeldSnapshotPreferences(
+          await SharedPreferences.getInstance(),
+        );
+        final repo = ProfileRepository(prefs, _Vault());
+        await repo.save(profile, credentials);
+        final data = liveInventory(DateTime.now());
+        await repo.setOfflineOverviewEnabled(profile.id, true);
+        await repo.setOfflineInventoryEnabled(profile.id, true);
+        await repo.saveOfflineOverview(
+          profile.id,
+          OfflineOverview.fromInventory(data),
+        );
+        await repo.saveOfflineInventory(
+          profile.id,
+          OfflineInventorySnapshot.fromInventory(data)!,
+        );
+        final ctl = AppController(repository: repo)
+          ..profiles = repo.readProfiles();
+        addTearDown(ctl.dispose);
+        final review = ctl.reviewOfflineCacheClear(profile)!;
+        prefs.rejectKey = failedKey;
+        expect(
+          await ctl.clearReviewedOfflineCaches(
+            review,
+            routeCurrent: () => true,
+          ),
+          OfflineCacheClearResult.unconfirmed,
+        );
+        expect(repo.readOfflineOverview(profile.id), isNull);
+        expect(repo.readOfflineInventory(profile.id), isNull);
+        expect(prefs.get(failedKey), isNotNull);
+        final other = failedKey == 'offline_counts_v1:lab'
+            ? 'offline_inventory_v1:lab'
+            : 'offline_counts_v1:lab';
+        expect(prefs.get(other), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'manual cache clear review expires under another route; fresh review clears on compact text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final vault = _PausedVault();
+      final repo = ProfileRepository(
+        await SharedPreferences.getInstance(),
+        vault,
+      );
+      await repo.save(profile, credentials);
+      await repo.setOfflineOverviewEnabled(profile.id, true);
+      await repo.saveOfflineOverview(
+        profile.id,
+        OfflineOverview.fromInventory(liveInventory(DateTime.now())),
+      );
+      final ctl = AppController(repository: repo)
+        ..profiles = repo.readProfiles();
+      addTearDown(ctl.dispose);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          builder: (ctx, child) => MediaQuery(
+            data: MediaQuery.of(
+              ctx,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: ConnectionsPage(controller: ctl),
+        ),
+      );
+      Future<void> openReview() async {
+        await tester.tap(find.byKey(const ValueKey('connection-actions-lab')));
+        await tester.pumpAndSettle();
+        final action = find.byKey(
+          const ValueKey('connection-clear-offline-lab'),
+        );
+        await tester.ensureVisible(action);
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(find.text('Clear offline data?'), findsOneWidget);
+      }
+
+      await openReview();
+      vault.holdStore = true;
+      final held = repo.save(
+        const ConnectionProfile(
+          id: 'block',
+          name: 'Block',
+          endpoint: 'https://block.local:8006',
+        ),
+        credentials,
+      );
+      await vault.started.future;
+      await tester.tap(find.byKey(const Key('confirm-clear-offline')));
+      await tester.pump();
+      unawaited(
+        navigator.currentState!.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: Text('Cover')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+      vault.resume.complete();
+      await held;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('confirm-clear-offline')), findsNothing);
+      expect(repo.readOfflineOverview(profile.id), isNotNull);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await openReview();
+      await tester.tap(find.byKey(const Key('confirm-clear-offline')));
+      await tester.pumpAndSettle();
+      expect(repo.readOfflineOverview(profile.id), isNull);
+      expect(find.text('Offline data cleared'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
     },
   );
 

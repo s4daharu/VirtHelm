@@ -84,6 +84,12 @@ class ProfileRepository {
   static const _offlineInventoryPrefix = 'offline_inventory_v1:';
   Future<void> _writes = Future<void>.value();
   final _offlineCacheScopes = <String, Object>{};
+  // Partition the display caches without rotating the credential/session scope.
+  // Weak keys retire automatically with the old profile configuration.
+  final _manualCacheRevisions = Expando<Object>();
+  Object? offlineCacheRevision(String id) =>
+      _manualCacheRevisions[offlineCacheScope(id)];
+
   // Only the matching successful erase or replacement may make a rejected
   // cache readable again. Separate keys allow each cache to recover alone.
   final _rejectedOfflineSnapshots = <String, Object>{};
@@ -604,6 +610,50 @@ class ProfileRepository {
   }) => _mutate(() async {
     if (canWrite?.call() == false) return;
     await _clearOfflineInventory(profileId);
+  });
+
+  /// Claims a still-current local review once, at the front of the same queue
+  /// as snapshot writes and configuration changes. Once claimed, finish both
+  /// deletes even if the UI goes away, and never treat a false write as success.
+  Future<OfflineCacheClearResult> clearReviewedOfflineSnapshots(
+    String id, {
+    required Object configuration,
+    required Object? revision,
+    required bool Function() authorize,
+    required void Function() onDispatch,
+  }) => _mutate(() async {
+    if (!identical(_offlineCacheScopes[id], configuration) ||
+        !identical(_manualCacheRevisions[configuration], revision) ||
+        !authorize()) {
+      return OfflineCacheClearResult.expired;
+    }
+    final rejection = Object();
+    _manualCacheRevisions[configuration] = rejection;
+    _rejectedOfflineSnapshots[_offlineCountsKey(id)] = rejection;
+    _rejectedOfflineSnapshots[_offlineInventoryKey(id)] = rejection;
+    // Serialized masks prevent a synchronous read from exposing stale data
+    // if either native delete is rejected or its acknowledgement is lost.
+    bool confirmed = true;
+    final counts = _clearOfflineOverview(id);
+    try {
+      onDispatch();
+    } catch (_) {
+      // A view observer cannot cancel an erasure already dispatched.
+      confirmed = false;
+    }
+    try {
+      await counts;
+    } catch (_) {
+      confirmed = false;
+    }
+    try {
+      await _clearOfflineInventory(id);
+    } catch (_) {
+      confirmed = false;
+    }
+    return confirmed
+        ? OfflineCacheClearResult.cleared
+        : OfflineCacheClearResult.unconfirmed;
   });
 
   /// Both erasures occupy one queue slot, ahead of any newer observation.
@@ -1487,3 +1537,5 @@ class ProfileRepository {
     }
   });
 }
+
+enum OfflineCacheClearResult { expired, cleared, unconfirmed }

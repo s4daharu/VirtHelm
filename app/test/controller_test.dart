@@ -8137,6 +8137,52 @@ void main() {
   );
 
   test(
+    'manual cache clear rejects a held inventory for caching but preserves live data',
+    () async {
+      final repo = ProfileRepository(
+        await SharedPreferences.getInstance(),
+        _Vault(),
+      );
+      final gw = _Gateway();
+      final ctl = AppController(repository: repo, gatewayFactory: (_, _) => gw);
+      addTearDown(ctl.dispose);
+      await ctl.connect(
+        name: 'Lab',
+        address: 'https://pve.local',
+        tokenId: 'me@pve!app',
+        secret: 'test',
+      );
+      await ctl.setOfflineOverviewEnabled(true);
+      await ctl.setOfflineInventoryEnabled(true);
+      final profile = ctl.active!;
+      final review = ctl.reviewOfflineCacheClear(profile)!;
+      final before = ctl.inventory!;
+      final gate = gw.inventoryGate = Completer<Inventory>();
+      final held = ctl.refresh();
+      final calls = gw.inventoryCalls;
+      expect(
+        await ctl.clearReviewedOfflineCaches(review, routeCurrent: () => true),
+        OfflineCacheClearResult.cleared,
+      );
+      expect(gw.inventoryCalls, calls);
+      gate.complete(before);
+      await held;
+      expect(ctl.inventory, same(before));
+      expect(ctl.isInventoryWriteSafe, isTrue);
+      expect(repo.readOfflineOverview(profile.id), isNull);
+      expect(repo.readOfflineInventory(profile.id), isNull);
+      await ctl.setOfflineOverviewEnabled(true);
+      await ctl.setOfflineInventoryEnabled(true);
+      expect(repo.readOfflineOverview(profile.id), isNull);
+      expect(repo.readOfflineInventory(profile.id), isNull);
+      gw.inventoryGate = null;
+      await ctl.refresh();
+      expect(repo.readOfflineOverview(profile.id), isNotNull);
+      expect(repo.readOfflineInventory(profile.id), isNotNull);
+    },
+  );
+
+  test(
     'auth loss purges offline caches and rejects an older inventory response',
     () async {
       final prefs = await SharedPreferences.getInstance();

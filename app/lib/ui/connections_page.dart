@@ -11,8 +11,9 @@ import 'connect_page.dart';
 import 'pbs_browser_page.dart';
 import 'connection_audit_page.dart';
 import 'operation_review_dialog.dart';
+import 'offline_cache_clear_dialog.dart';
 
-enum _ConnectionAction { scheduledChecks, edit, remove }
+enum _ConnectionAction { scheduledChecks, edit, clearOfflineData, remove }
 
 class ConnectionsPage extends StatefulWidget {
   const ConnectionsPage({
@@ -345,6 +346,16 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                         _openBackgroundChecks(profile);
                       case _ConnectionAction.edit:
                         _openEdit(profile);
+                      case _ConnectionAction.clearOfflineData:
+                        if (!widget.chooserMode) {
+                          unawaited(
+                            showOfflineCacheClearReview(
+                              context,
+                              controller,
+                              profile,
+                            ),
+                          );
+                        }
                       case _ConnectionAction.remove:
                         _remove(profile);
                     }
@@ -362,6 +373,12 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                       value: _ConnectionAction.edit,
                       child: const Text('Edit connection'),
                     ),
+                    if (!widget.chooserMode)
+                      PopupMenuItem(
+                        key: ValueKey('connection-clear-offline-${profile.id}'),
+                        value: _ConnectionAction.clearOfflineData,
+                        child: const Text('Clear offline data'),
+                      ),
                     const PopupMenuDivider(),
                     PopupMenuItem(
                       key: ValueKey('connection-remove-${profile.id}'),

@@ -60,6 +60,17 @@ typedef ForegroundReadSession = ({
   int foregroundEpoch,
 });
 
+typedef OfflineCacheClearReview = ({
+  String profileId,
+  String name,
+  String endpoint,
+  bool allowInvalidCertificates,
+  Object configuration,
+  Object? cacheRevision,
+  int generation,
+  int foregroundEpoch,
+});
+
 typedef RecentResourceScope = ({ForegroundReadSession session, int revision});
 typedef ClusterObservationSession = ForegroundReadSession;
 typedef MaintenanceReviewScope = ({
@@ -219,6 +230,7 @@ class AppController extends ChangeNotifier {
   bool offlineOverviewEnabled = false;
   bool offlineInventoryEnabled = false;
   Object? _offlineCacheScope;
+  Object? _inventoryCacheRevision;
   int _offlineAuthEpoch = 0;
   int? _authRejectedGeneration;
 
@@ -3625,6 +3637,61 @@ class AppController extends ChangeNotifier {
     return true;
   }
 
+  OfflineCacheClearReview? reviewOfflineCacheClear(ConnectionProfile target) {
+    if (_disposed ||
+        !_foreground ||
+        connecting ||
+        _deletingProfiles.contains(target.id)) {
+      return null;
+    }
+    bool sameConfig(ConnectionProfile p) =>
+        p.name == target.name &&
+        p.endpoint == target.endpoint &&
+        p.allowInvalidCertificates == target.allowInvalidCertificates;
+    for (final source in [profiles, repository.readProfiles()]) {
+      final matches = source.where((p) => p.id == target.id);
+      if (matches.length != 1 || !sameConfig(matches.single)) return null;
+    }
+    return (
+      profileId: target.id,
+      name: target.name,
+      endpoint: target.endpoint,
+      allowInvalidCertificates: target.allowInvalidCertificates,
+      configuration: repository.offlineCacheScope(target.id),
+      cacheRevision: repository.offlineCacheRevision(target.id),
+      generation: _generation,
+      foregroundEpoch: _foregroundEpoch,
+    );
+  }
+
+  Future<OfflineCacheClearResult> clearReviewedOfflineCaches(
+    OfflineCacheClearReview review, {
+    required bool Function() routeCurrent,
+  }) async {
+    final target = ConnectionProfile(
+      id: review.profileId,
+      name: review.name,
+      endpoint: review.endpoint,
+      allowInvalidCertificates: review.allowInvalidCertificates,
+    );
+    bool current() =>
+        routeCurrent() && reviewOfflineCacheClear(target) == review;
+    if (!current()) return OfflineCacheClearResult.expired;
+    return repository.clearReviewedOfflineSnapshots(
+      review.profileId,
+      configuration: review.configuration,
+      revision: review.cacheRevision,
+      authorize: current,
+      onDispatch: () {
+        if (!_disposed && active?.id == review.profileId) {
+          cachedOverview = null;
+          cachedInventory = null;
+          _notify();
+        }
+      },
+    );
+  }
+
   bool Function() _offlineCacheWriteGuard(
     String profileId,
     Inventory observation,
@@ -3633,6 +3700,7 @@ class AppController extends ChangeNotifier {
     final networkEpoch = _networkEpoch;
     final authEpoch = _offlineAuthEpoch;
     final scope = _offlineCacheScope ?? repository.offlineCacheScope(profileId);
+    final revision = _inventoryCacheRevision;
     // Evaluated in the repository's serialized write queue, not just when a
     // caller enqueues work behind a profile edit or another preference write.
     return () =>
@@ -3644,6 +3712,7 @@ class AppController extends ChangeNotifier {
         deviceNetworkState != DeviceNetworkState.unavailable &&
         message == null &&
         identical(inventory, observation) &&
+        identical(revision, repository.offlineCacheRevision(profileId)) &&
         identical(scope, repository.offlineCacheScope(profileId));
   }
 
@@ -4243,6 +4312,11 @@ class AppController extends ChangeNotifier {
     bool canUseForegroundEvidence() =>
         _foreground && foregroundEpoch == _foregroundEpoch && isInventoryFresh;
     final profileId = active?.id;
+    // An earlier request can still refresh live inventory after local erasure,
+    // but only a request started after that erasure may repopulate the caches.
+    final cacheRevision = profileId == null
+        ? null
+        : repository.offlineCacheRevision(profileId);
     refreshing = true;
     _notify();
     try {
@@ -4255,6 +4329,7 @@ class AppController extends ChangeNotifier {
         return;
       }
       inventory = next;
+      _inventoryCacheRevision = cacheRevision;
       _inventoryRevision++;
       // A read spanning a lock or background event must not be shared at resume.
       _widgetObservationEpoch = AndroidHealthWidget.canSummarize(next)
