@@ -1,5 +1,10 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.294 [flags incomplete backup comparisons](docs/369-fix-backup-comparison-scan-scope.md) and
+stops remaining reads when you leave the review. It also adds a [Last observed
+filter for Incidents History](docs/370-implementation-incidents-history-last-observed.md). The [offline QEMU demo](docs/371-validation-qemu-fixture-zoom.md)
+adds Fit and 2× pan controls; live console access is still disabled.
+
 VirtHelm 0.1.293 [keeps snapshot rollback and deletion confirmation current](docs/365-fix-snapshot-rollback-delete-review.md),
 [finds displayed Backup Server job namespaces](docs/366-implementation-pbs-job-namespace-search.md), and
 [filters the current storage list by reported content](docs/367-implementation-storage-reported-content.md).

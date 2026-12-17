@@ -306,3 +306,14 @@ no request and does not establish live PBS 4.2 or Android acceptance.
 [Storage reported-content filtering](367-implementation-storage-reported-content.md) filters the visible
 storage list locally. It does not query the server or imply compatibility
 or capacity; live ACL/backend and physical Android acceptance remain open.
+
+[Backup comparison scan completeness and route scope](369-fix-backup-comparison-scan-scope.md) distinguish
+uncertain scan coverage from complete results and stop stale review reads.
+Synthetic fixtures do not replace live storage and ACL testing.
+
+[Incidents History Last observed filtering](370-implementation-incidents-history-last-observed.md) uses local history.
+No new server read or change to current incidents or notification counts
+is introduced. Physical Android accessibility acceptance remains open.
+
+[Offline QEMU viewport controls](371-validation-qemu-fixture-zoom.md) use only synthetic output in the
+opt-in debug preview. This does not enable live console transport or input.
