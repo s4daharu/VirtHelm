@@ -422,7 +422,19 @@ class _NodeDisksGateway extends _BackupScanGateway implements NodeDisksGateway {
     reads.add(node);
     if (reads.length == 1) {
       return NodeDisks.fromRows([
-        {'devpath': '/dev/sdb', 'size': 1073741824, 'used': 'LVM'},
+        {
+          'devpath': '/dev/sdb',
+          'size': 1073741824,
+          'used': 'LVM',
+          'type': 'hdd',
+          'rpm': '7200',
+        },
+        {
+          'devpath': '/dev/nvme0n1',
+          'type': 'nvme',
+          'used': 'ZFS',
+          'health': 'FAILED',
+        },
       ]);
     }
     return lateDisks.future;
@@ -7164,6 +7176,23 @@ void main() {
     },
   );
 
+  test('Node disks reject aliases and disagreeing node observations', () async {
+    final gateway = _NodeDisksGateway()
+      ..inventoryResources = [
+        {'type': 'node', 'node': 'pve-lab', 'status': 'online'},
+        {'type': 'node', 'node': ' pve-lab ', 'status': 'online'},
+        {'type': 'node', 'node': 'localhost', 'status': 'online'},
+        {'type': 'node', 'node': 'Unknown', 'status': 'online'},
+        {'type': 'node', 'node': 'exact', 'status': 'online'},
+      ];
+    final controller = await _backupScanController(gateway);
+    for (final invalid in ['pve-lab', 'localhost', 'Unknown']) {
+      expect(controller.nodeDisksScope(invalid), isNull);
+    }
+    expect(controller.nodeDisksScope('exact'), isNotNull);
+    expect(gateway.reads, isEmpty);
+  });
+
   testWidgets('Node disks are explicit, scoped and discarded on scope loss', (
     tester,
   ) async {
@@ -7194,12 +7223,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(gateway.reads, isEmpty);
     await _selectNodeInspector(tester, 'open-node-disks');
-    expect(find.text('sdb'), findsOneWidget);
-    expect(find.text('Reported use: LVM'), findsOneWidget);
     expect(
       find.text('Disk inventory only. SMART health isn’t checked.'),
       findsOneWidget,
     );
+    final scroll = find.byType(Scrollable);
+    final hdd = find.text('sdb').hitTestable();
+    await tester.scrollUntilVisible(hdd, 150, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(hdd, findsOneWidget);
+    expect(find.text('Reported use: LVM'), findsOneWidget);
+    expect(find.text('Reported type: HDD'), findsOneWidget);
+    expect(find.text('Nominal rotation: 7200 RPM'), findsOneWidget);
+    final nvme = find.byKey(const ValueKey('node-disk-media-nvme'));
+    await tester.scrollUntilVisible(
+      nvme.hitTestable(),
+      -150,
+      scrollable: scroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(nvme.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('sdb'), findsNothing);
+    final nvmeRow = find.text('nvme0n1').hitTestable();
+    await tester.scrollUntilVisible(nvmeRow, 100, scrollable: scroll);
+    expect(nvmeRow, findsOneWidget);
+    expect(find.text('Reported type: NVMe'), findsOneWidget);
+    expect(find.textContaining('FAILED'), findsNothing);
+    expect(gateway.reads, [node.name]);
+    final all = find.byKey(const Key('node-disk-media-all')).hitTestable();
+    await tester.scrollUntilVisible(all, -100, scrollable: scroll);
+    await tester.pumpAndSettle();
+    await tester.tap(all);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(hdd, 150, scrollable: scroll);
+    expect(hdd, findsOneWidget);
+    expect(gateway.reads, [node.name]);
     await tester.tap(find.byTooltip('Reload node disks'));
     await tester.pump();
     controller.setDeviceNetworkState(DeviceNetworkState.unavailable);
@@ -7211,6 +7270,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('sdb'), findsNothing);
     expect(find.text('late'), findsNothing);
+    expect(find.text('nvme0n1'), findsNothing);
+    expect(nvme, findsNothing);
+    expect(find.text('Nominal rotation: 7200 RPM'), findsNothing);
     expect(
       find.textContaining('This node is no longer current.'),
       findsOneWidget,

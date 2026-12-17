@@ -980,10 +980,18 @@ class AppController extends ChangeNotifier {
             NodeCertificates.isNodeName(node),
       );
 
-  NodeObservationScope? nodeDisksScope(String node) => _nodeObservationScope(
-    node,
-    supported: _gateway is NodeDisksGateway && NodeDisks.isNodeName(node),
-  );
+  NodeObservationScope? nodeDisksScope(String node) {
+    final scope = _nodeObservationScope(
+      node,
+      supported: _gateway is NodeDisksGateway && NodeDisks.isNodeName(node),
+    );
+    // The ordinary scope already requires one exact online match. Refuse
+    // malformed peers that would dispute its identity after trimming.
+    final matches = scope?.observation.nodes
+        .where((item) => item.name.trim() == node)
+        .take(2);
+    return matches?.length == 1 ? scope : null;
+  }
 
   NodeObservationScope? nodeInterfacesScope(String node) =>
       _nodeObservationScope(

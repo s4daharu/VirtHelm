@@ -26,6 +26,7 @@ class _NodeDisksPageState extends State<NodeDisksPage> {
   String? _error;
   bool _loading = false;
   bool _expired = false;
+  NodeDiskMedia? _media;
 
   bool get _current =>
       !_expired &&
@@ -48,18 +49,26 @@ class _NodeDisksPageState extends State<NodeDisksPage> {
     if (_expired || _current) return;
     setState(() {
       _expired = true;
+      _media = null;
       _result = null;
       _error = null;
       _loading = false;
     });
   }
 
+  void _reload() {
+    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      unawaited(_read());
+    }
+  }
+
   Future<void> _read() async {
-    if (!_current || _loading) return;
+    if (!mounted || !_current || _loading) return;
     setState(() {
       _result = null;
       _error = null;
       _loading = true;
+      _media = null;
     });
 
     NodeDisks? result;
@@ -86,6 +95,23 @@ class _NodeDisksPageState extends State<NodeDisksPage> {
   Widget build(BuildContext context) {
     final current = _current;
     final result = current ? _result : null;
+    final types =
+        result?.rows.map((disk) => disk.media).toSet() ??
+        const <NodeDiskMedia>{};
+    final media = _media;
+    final rows = result == null
+        ? const <NodeDisk>[]
+        : media == null
+        ? result.rows
+        : result.rows
+              .where((disk) => disk.media == media)
+              .toList(growable: false);
+
+    void select(NodeDiskMedia? next) {
+      if (!mounted || !_current || !identical(_result, result)) return;
+      setState(() => _media = next);
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -97,7 +123,7 @@ class _NodeDisksPageState extends State<NodeDisksPage> {
           IconButton(
             tooltip: 'Reload node disks',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: current && !_loading ? () => unawaited(_read()) : null,
+            onPressed: current && !_loading ? _reload : null,
           ),
         ],
       ),
@@ -145,6 +171,32 @@ class _NodeDisksPageState extends State<NodeDisksPage> {
                           const Text(
                             'Partial list: some entries were invalid, ambiguous or beyond the display limit.',
                           ),
+                        if (types.length > 1) ...[
+                          const SizedBox(height: 12),
+                          const Text('Filter by reported type'),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              ChoiceChip(
+                                key: const Key('node-disk-media-all'),
+                                label: const Text('All'),
+                                selected: media == null,
+                                onSelected: (_) => select(null),
+                              ),
+                              for (final type in NodeDiskMedia.values)
+                                if (types.contains(type))
+                                  ChoiceChip(
+                                    key: ValueKey(
+                                      'node-disk-media-${type.name}',
+                                    ),
+                                    label: Text(type.label),
+                                    selected: media == type,
+                                    onSelected: (_) => select(type),
+                                  ),
+                            ],
+                          ),
+                        ],
                       ],
                     ],
                   ],
@@ -155,10 +207,10 @@ class _NodeDisksPageState extends State<NodeDisksPage> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                 sliver: SliverList.builder(
-                  itemCount: result.rows.length,
+                  itemCount: rows.length,
                   itemBuilder: (context, index) {
                     final theme = Theme.of(context);
-                    final row = result.rows[index];
+                    final row = rows[index];
 
                     return Card(
                       child: Padding(
@@ -173,6 +225,9 @@ class _NodeDisksPageState extends State<NodeDisksPage> {
                             Text(
                               'Reported use: ${row.reportedUse ?? 'Not reported'}',
                             ),
+                            Text('Reported type: ${row.media.label}'),
+                            if (row.nominalRpm case final rpm?)
+                              Text('Nominal rotation: $rpm RPM'),
                             if (row.gpt == true)
                               const Text('GPT partition table'),
                           ],
