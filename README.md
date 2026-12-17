@@ -1,5 +1,14 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.288 checks [HA migration placement](docs/337-fix-ha-migration-placement.md)
+instead of treating command acceptance as a completed move. Restore planning now
+[withdraws stale destination evidence](docs/339-implementation-restore-destination-evidence.md),
+and Node Inspect can read [firewall rule summaries](docs/340-implementation-node-firewall-rule-summaries.md).
+The [QEMU framebuffer](docs/338-validation-qemu-raw-framebuffer.md) and
+[bulk-power runner](docs/341-validation-batch-power-execution-fixture.md) advance
+through offline fixtures only. Live console, batch execution and restore
+execution remain disabled.
+
 VirtHelm 0.1.287 adds [global resource search](docs/327-implementation-global-inventory-search.md),
 [operator-reported restore tests](docs/328-implementation-restore-test-reports.md),
 and [filtering loaded PBS verification results](docs/332-implementation-pbs-verification-filter.md).
