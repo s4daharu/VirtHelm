@@ -84,6 +84,7 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 | Task-detail terminal success requires stopped + OK exit status | AUTO | live successful/failed task fixtures |
 | Node task-list RUNNING/archive-result normalization | source-inspected + AUTO | live 8.4/9.2 task-list fixtures |
 | Storage partial 403/malformed handling and no shared-total summation | AUTO | local/shared/PBS-backed PVE storage fixtures |
+| [Global resource search](327-implementation-global-inventory-search.md) over the current active profile, with exact resource routes and no new requests | AUTO synthetic search, refresh, foreground/session redaction and 320dp/200% text | Physical TalkBack and large real inventories |
 | Guest search/favorites/type/node filters/sorting and profile-scoped saved views | AUTO local model/repository/controller/widget coverage | 200-guest physical-device accessibility/performance evidence |
 | Guest tag/pool discovery, search/filtering and saved-view compatibility | DOC upstream tag contract + AUTO local parser/filter/widget coverage | PVE 8.4/9.2 tag/pool field + ACL/case/nested-pool fixtures and physical-device accessibility/performance |
 | Connection cancellation/profile-deletion local persistence cleanup | AUTO race/malformed-metadata regression coverage | Android Keystore/process-death/device-loss validation |
@@ -100,7 +101,7 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 | [Explicit guest IP copy](193-implementation-copy-guest-ip.md) passes only the current numeric address and requests a redacted Android clipboard preview | AUTO QEMU/LXC widget scope and exact-payload tests; generated native bridge checks | Physical Android clipboard/TalkBack and OEM keyboard behavior |
 | [Read-only storage guest volumes](194-implementation-storage-guest-volumes.md) only on exact node/storage and selected supported kind; paths, unverified size and ambiguous identifiers excluded | AUTO scoped gateway/filter, volume parser, same-name storage and expiry widget regressions | Live storage backends and ACLs on PVE 8.4/9.2, physical Android/TalkBack |
 | [Local node workload browsing](196-implementation-node-workloads.md) reflects the exact current inventory and never follows a stale VMID | AUTO widget coverage of node, type, template, search and expiry | Live migration/ACL and physical Android TalkBack |
-| [Local guest power review](197-implementation-guest-power-review.md) reports evidence per selected target, expires obsolete drafts, and cannot submit commands | AUTO synthetic 320dp/200% text, mixed node outcomes and expiry; no additional Proxmox requests | Live authorization, batch execution/reconciliation and physical Android TalkBack remain open (AC-07 partial) |
+| [Local guest power review](197-implementation-guest-power-review.md) reports evidence per selected target, expires obsolete drafts, and cannot submit commands. Optional [read-only checks](330-implementation-guest-power-checks.md) add permission hints and current status. | AUTO synthetic 320dp/200% text, mixed outcomes, expiry and GET-only request checks | Live authorization, batch execution/reconciliation and physical Android TalkBack remain open (AC-07 partial) |
 | [Node firewall settings](198-implementation-node-firewall.md) project only reported options from one current node | AUTO scoped GET, denial, missing and invalid fields, 320dp/200% text and late-response suppression | Live 8.4/9.2 ACLs and physical Android TalkBack; no rule or enforcement claims |
 | [Datacenter firewall settings](199-implementation-datacenter-firewall.md) keep cluster and node evidence separate and do not infer temporary state enforcement | AUTO exact GET, root ACL denial, policy and temporary-state parsing, independent display and expiry at 320dp/200% text | Live 8.4/9.2 ACLs, effective rules and physical Android TalkBack remain open |
 | [Guest firewall settings](200-implementation-guest-firewall.md) expose reported options for one current guest without inferring defaults | AUTO exact QEMU/LXC GET, denial, migration and background expiry, 320dp/200% text | Live guest-scoped ACLs, effective rules and physical Android TalkBack remain open |
@@ -180,7 +181,7 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 | [Task inspection read session](231-fix-task-inspection-session.md) releases loaded pages and drops late results on network/authentication loss | AUTO controller and widget invalidation, partial 403 and bounded paging | Live ACL changes and physical Android recovery remain open |
 | [Ambiguous PBS group counts](230-fix-pbs-duplicate-group-counts.md) are omitted while exact group navigation remains available | AUTO duplicate-order, namespace, disjoint type and unchanged child request tests | Live PBS and physical Android acceptance unchanged |
 | [Offline signed APK verifier](224-validation-signed-apk-verifier.md) checks trusted digests, exact signing identity, version and split | AUTO positive real ARM64/ARMv7 prerelease and negative fixtures | Complements REL-01; not release provenance, independent security review or phone testing |
-| [Multi-guest power review findings](223-fix-guest-power-review-findings.md) prioritize blockers and discard an obsolete snapshot | AUTO socket-free Dio request counts, mixed target findings, and 320dp/200% display | Partial AC-07; not live status, effective authorization or batch execution |
+| [Multi-guest power review findings](223-fix-guest-power-review-findings.md) prioritize blockers and discard an obsolete snapshot | AUTO socket-free Dio request counts, mixed target findings, and 320dp/200% display | Partial AC-07; this local step alone is not current status, effective authorization or batch execution |
 | [Guest OS](222-implementation-guest-os.md) reports only the guest agent’s OS name, kernel release/build and architecture for an exact current VM | DOC pinned 8.4/9.2 source + AUTO parser, fixed GET, denied read and 320dp/200% stale-read tests | Live PVE agent/ACL and physical Android acceptance open |
 | [PBS parent navigation](221-implementation-pbs-parent-browse-position.md) keeps filter and page while re-reading the exact parent | AUTO 320dp / 200% text, changed parent response, no stale rows and cancellation regressions | Physical Android navigation and live PBS ACL evidence remain open |
 | [Saved task incident privacy](220-fix-saved-task-incident-privacy.md) keeps raw task errors out of durable incident details | AUTO failed server task projection, history update and startup cleanup across saved profiles | Partial AC-12; does not validate device storage remnants, backups or live server text |
@@ -199,3 +200,13 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 The [socket-free PVE ticket-reply contract](316-validation-pve-ticket-reply-contract.md) checks malformed replies, exact realm/user, and first-factor classification. Live ticket authentication and MFA on PVE 8.4 and 9.2 remain unverified.
 
 The [offline ticket attempt guard](317-validation-pve-ticket-attempt-lifecycle.md) checks cancellation, replacement, wrong-origin and replayed replies, and local expiry without enabling ticket login.
+
+The [QEMU proxy reply fixture](329-validation-qemu-console-contract.md)
+checks exact completed ticket and foreground guest scope, explicit graphical
+display type, permission hints and bounded response parsing. It opens no
+socket and does not establish login, console authorization, or live VNC
+compatibility.
+
+The [guest-terminal fixture](331-validation-guest-terminal-fixture.md) checks explicit
+QEMU serial and LXC device eligibility and bounded, generation-owned local
+session state. No terminal network path, UI, guest SSH, or host shell is enabled.

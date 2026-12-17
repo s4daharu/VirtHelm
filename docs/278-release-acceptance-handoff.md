@@ -6,6 +6,23 @@ A signed APK and passing CI identify the build to test; they do not
 replace independent Android, live Proxmox VE/Backup Server or security
 evidence. There are no recorded passes in this checklist.
 
+## Implement before hardware or lab acceptance
+
+A missing device, disposable lab, or authorized account does not by itself
+block implementation. Exercise the parts that can be verified locally:
+pure validators, saved-state boundaries, Flutter navigation and accessibility,
+credential-free wire fixtures, and generated Android runner/build checks.
+For each change, record what the fixture covered and what only a real
+environment can show. For example, a broker reply fixture tests parsing and
+session binding; it cannot verify that a Proxmox installation issues the
+reply or that Android can display an interactive console.
+
+Keep unaccepted live interactions disabled or behind their existing review
+gates. Do not relax TLS, permission, target identity, or confirmation checks
+to make a fixture pass. Separate a completed, local-only feature from a
+local implementation slice of a feature that still needs production wiring.
+Nothing in this checklist authorizes live requests or writes.
+
 ## 1. Prepare separate test environments
 
 - **Android:** one supported phone for installation, upgrade, navigation

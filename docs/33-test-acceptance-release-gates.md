@@ -78,8 +78,9 @@ the existing guarded migration. It does not run a live write.
 [Guest filesystem identity coverage](313-fix-guest-filesystem-identity-coverage.md) withholds conflicting and oversized mount observations while preserving the explicit read scope.
 
 The [guest power review](197-implementation-guest-power-review.md) covers
-only the local evidence portion of AC-07. Live authorization, execution
-and reconciliation remain open.
+local evidence and optional [per-target read-only checks](330-implementation-guest-power-checks.md)
+for AC-07. These checks do not prove authority to submit. Live
+authorization, execution and reconciliation remain open.
 
 [Local snapshot confirmation checks](267-validation-snapshot-confirmation.md)
 cover the snapshot review portion of AC-08 for QEMU and LXC. Backup
