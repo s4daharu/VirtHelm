@@ -2545,6 +2545,81 @@ class AppController extends ChangeNotifier {
     return GuestPowerReviewFinding.reportedMatch;
   }
 
+  /// Read-only evidence for one selected row. A match never permits a write.
+  Future<GuestPowerReviewFinding> inspectGuestPower(
+    Inventory snapshot,
+    Guest guest,
+    GuestAction action, {
+    required String profileId,
+    required int generation,
+    required bool Function() stillReviewing,
+  }) async {
+    GuestPowerReviewFinding local() => guestPowerReviewFinding(
+      snapshot,
+      guest,
+      action,
+      profileId: profileId,
+      generation: generation,
+    );
+    final initial = local();
+    if (initial != GuestPowerReviewFinding.reportedMatch) return initial;
+    final gateway = _gateway;
+    final scope = guestPermissionsScope(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+    );
+    if (gateway == null || scope == null) {
+      return GuestPowerReviewFinding.readUnavailable;
+    }
+    bool sameObservation() =>
+        guestPermissionsScope(
+          profileId: profileId,
+          generation: generation,
+          guest: guest,
+        ) ==
+        scope;
+    bool current() =>
+        sameObservation() &&
+        stillReviewing() &&
+        local() == GuestPowerReviewFinding.reportedMatch;
+
+    if (!current()) return GuestPowerReviewFinding.expired;
+    try {
+      final report = await inspectGuestPermissions(scope);
+      if (!current() || report == null) return GuestPowerReviewFinding.expired;
+      if (!report.exactPathReported ||
+          report.malformedPrivileges != 0 ||
+          report.truncated) {
+        return GuestPowerReviewFinding.permissionIncomplete;
+      }
+      if (!report.has('VM.PowerMgmt')) {
+        return GuestPowerReviewFinding.permissionMissing;
+      }
+      final status = await gateway.guestStatus(guest);
+      if (!current()) return GuestPowerReviewFinding.expired;
+      if (status != 'running' && status != 'stopped') {
+        return GuestPowerReviewFinding.liveStateUnknown;
+      }
+      return status == guest.status
+          ? GuestPowerReviewFinding.checkedMatch
+          : GuestPowerReviewFinding.stateChanged;
+    } on PveFailure catch (error) {
+      if (error.status == 401 && sameObservation()) {
+        await _recordAuthenticatedReadLoss(generation, error.message);
+        return GuestPowerReviewFinding.expired;
+      }
+      if (!current()) return GuestPowerReviewFinding.expired;
+      return error.status == 403
+          ? GuestPowerReviewFinding.readDenied
+          : GuestPowerReviewFinding.readUnavailable;
+    } catch (_) {
+      return current()
+          ? GuestPowerReviewFinding.readUnavailable
+          : GuestPowerReviewFinding.expired;
+    }
+  }
+
   NodeObservationScope? nodeWorkloadScope({
     required String profileId,
     required int generation,

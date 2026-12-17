@@ -1626,7 +1626,7 @@ class Inventory {
   }
 }
 
-/// Local inventory evidence only; no finding determines authorization.
+/// Local inventory and optional read-only checks. No finding authorizes a write.
 enum GuestPowerReviewFinding {
   expired,
   ambiguousTarget,
@@ -1635,6 +1635,13 @@ enum GuestPowerReviewFinding {
   unknownState,
   incompatibleState,
   reportedMatch,
+  permissionIncomplete,
+  permissionMissing,
+  readDenied,
+  readUnavailable,
+  liveStateUnknown,
+  stateChanged,
+  checkedMatch,
 }
 
 enum GuestAction { start, shutdown, reboot, stop }

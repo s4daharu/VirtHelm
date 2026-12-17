@@ -17,9 +17,21 @@ String _findingLabel(GuestPowerReviewFinding finding) => switch (finding) {
   GuestPowerReviewFinding.incompatibleState =>
     'Blocked: reported state does not support this action.',
   GuestPowerReviewFinding.reportedMatch => 'Reported state matches.',
+  GuestPowerReviewFinding.permissionIncomplete =>
+    'Blocked: incomplete permission report.',
+  GuestPowerReviewFinding.permissionMissing =>
+    'Blocked: power permission not reported.',
+  GuestPowerReviewFinding.readDenied => 'Blocked: Proxmox denied this check.',
+  GuestPowerReviewFinding.readUnavailable =>
+    'Blocked: could not read from Proxmox.',
+  GuestPowerReviewFinding.liveStateUnknown => 'Blocked: current state unknown.',
+  GuestPowerReviewFinding.stateChanged =>
+    'State changed. Refresh the guest list before acting.',
+  GuestPowerReviewFinding.checkedMatch =>
+    'Power permission reported. State unchanged.',
 };
 
-/// Local planning only: no calls to a gateway or an operation entry point.
+/// Local review with an optional, read-only permission and status check.
 class GuestPowerReviewPage extends StatefulWidget {
   const GuestPowerReviewPage({
     super.key,
@@ -49,6 +61,9 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
   GuestAction _action = GuestAction.start;
   bool _review = false;
   bool _expired = false;
+  bool _checking = false;
+  int _attempt = 0;
+  final _checks = <Guest, GuestPowerReviewFinding>{};
 
   bool get _valid =>
       !_expired &&
@@ -71,6 +86,11 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
     if (!_valid) {
       _expired = true;
       _selected.clear();
+      _clearChecks();
+    } else {
+      _checks.removeWhere(
+        (guest, _) => widget.controller.isGuestActionBlocked(guest),
+      );
     }
     setState(() {});
   }
@@ -81,6 +101,58 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
     super.dispose();
   }
 
+  GuestPowerReviewFinding _local(Guest guest) =>
+      widget.controller.guestPowerReviewFinding(
+        widget.snapshot,
+        guest,
+        _action,
+        profileId: widget.profileId,
+        generation: widget.generation,
+      );
+
+  void _clearChecks() {
+    _attempt++;
+    _checking = false;
+    _checks.clear();
+  }
+
+  Future<void> _check() async {
+    if (!_valid || !_review || _checking) return;
+    final route = ModalRoute.of(context);
+    final attempt = ++_attempt;
+    bool current() =>
+        mounted &&
+        _valid &&
+        _review &&
+        attempt == _attempt &&
+        route?.isCurrent != false;
+    final targets = _selected.toList(growable: false);
+    setState(() {
+      _checking = true;
+      _checks.clear();
+    });
+    try {
+      for (final guest in targets) {
+        if (!current()) return;
+        if (_local(guest) != GuestPowerReviewFinding.reportedMatch) continue;
+        final finding = await widget.controller.inspectGuestPower(
+          widget.snapshot,
+          guest,
+          _action,
+          profileId: widget.profileId,
+          generation: widget.generation,
+          stillReviewing: current,
+        );
+        if (!current()) return;
+        if (_local(guest) == GuestPowerReviewFinding.reportedMatch) {
+          setState(() => _checks[guest] = finding);
+        }
+      }
+    } finally {
+      if (mounted && _attempt == attempt) setState(() => _checking = false);
+    }
+  }
+
   String _identity(Guest guest) =>
       '${guest.node} · ${guest.kind == 'qemu' ? 'VM' : 'Container'} ${guest.vmid}'
       ' · Reported ${guest.status}';
@@ -88,29 +160,32 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
   @override
   Widget build(BuildContext context) {
     final valid = _valid;
-    final findings = <Guest, GuestPowerReviewFinding>{
+    final local = <Guest, GuestPowerReviewFinding>{
       if (valid && _review)
-        for (final guest in _selected)
-          guest: widget.controller.guestPowerReviewFinding(
-            widget.snapshot,
-            guest,
-            _action,
-            profileId: widget.profileId,
-            generation: widget.generation,
-          ),
+        for (final guest in _selected) guest: _local(guest),
     };
-    final blocked = findings.entries
-        .where((entry) => entry.value != GuestPowerReviewFinding.reportedMatch)
-        .map((entry) => entry.key)
-        .toList();
-    final matched = findings.length - blocked.length;
+    final eligible = local.values
+        .where((f) => f == GuestPowerReviewFinding.reportedMatch)
+        .length;
+    final findings = {
+      for (final entry in local.entries)
+        entry.key: entry.value == GuestPowerReviewFinding.reportedMatch
+            ? _checks[entry.key] ?? entry.value
+            : entry.value,
+    };
+    bool blocked(Guest guest) =>
+        findings[guest] != GuestPowerReviewFinding.reportedMatch &&
+        findings[guest] != GuestPowerReviewFinding.checkedMatch;
+    final blockers = findings.keys.where(blocked).toList();
+    final matched = findings.values
+        .where((f) => f == GuestPowerReviewFinding.checkedMatch)
+        .length;
     final rows = valid
         ? _review
               ? [
-                  ...blocked,
-                  for (final entry in findings.entries)
-                    if (entry.value == GuestPowerReviewFinding.reportedMatch)
-                      entry.key,
+                  ...blockers,
+                  for (final guest in _selected)
+                    if (!blocked(guest)) guest,
                 ]
               : _index.visible(sort: GuestSort.name, search: _query)
         : const <Guest>[];
@@ -137,20 +212,46 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
                       )
                     else ...[
                       SectionHeading(title: widget.controller.active!.name),
-                      const Text(
-                        'Planning only. Nothing will be sent to the server.',
-                      ),
+                      const Text('Read only. No power commands will be sent.'),
                       const SizedBox(height: 12),
                       if (_review) ...[
                         Text('${_action.label} · ${_selected.length} selected'),
-                        Text(
-                          '${blocked.length} blocked · $matched reported match${matched == 1 ? '' : 'es'}',
-                        ),
-                        const Text('Permission and live status not checked.'),
-                        Text('Observed ${widget.snapshot.fetchedAt.toUtc()}'),
+                        if (_checks.isEmpty && !_checking) ...[
+                          Text(
+                            '${blockers.length} blocked · $eligible reported match${eligible == 1 ? '' : 'es'}',
+                          ),
+                          const Text('Permission and live status not checked.'),
+                        ] else ...[
+                          Text(
+                            '${blockers.length} blocked · $matched matched both checks',
+                          ),
+                          if (_checking)
+                            Text(
+                              'Checking with Proxmox: ${_checks.length} of $eligible',
+                            ),
+                          const Text('A match does not authorize an action.'),
+                        ],
+                        Text('Inventory: ${widget.snapshot.fetchedAt.toUtc()}'),
+                        if (eligible > 0) ...[
+                          const Text(
+                            'Check power permission and current state for matching guests only.',
+                          ),
+                          OutlinedButton(
+                            onPressed: _checking ? null : _check,
+                            child: Text(
+                              _checks.isEmpty || _checking
+                                  ? 'Check with Proxmox'
+                                  : 'Check again',
+                            ),
+                          ),
+                        ],
                         TextButton(
                           onPressed: () {
-                            if (_valid) setState(() => _review = false);
+                            if (!_valid) return;
+                            setState(() {
+                              _clearChecks();
+                              _review = false;
+                            });
                           },
                           child: const Text('Edit selection'),
                         ),

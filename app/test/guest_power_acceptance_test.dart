@@ -3,12 +3,14 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/ui/shell.dart';
 
 const _profile = ConnectionProfile(
   id: 'synthetic-guest-power',
@@ -74,6 +76,9 @@ final class _PowerServer implements HttpClientAdapter {
   String inventoryGuestNode = 'lab-a';
   final extraInventoryRows = <Map<String, Object>>[];
 
+  final permissionReplies = <int, FutureOr<({int code, Object body})>>{};
+  final statusReplies = <String, FutureOr<({int code, Object body})>>{};
+
   int get posts => requests.where((r) => r.startsWith('POST ')).length;
 
   @override
@@ -85,11 +90,19 @@ final class _PowerServer implements HttpClientAdapter {
     final uri = request.uri;
     final route = '/${uri.pathSegments.join('/')}';
     final key = '${request.method} $route';
-    final expectedQuery =
-        const {
-          '/api2/json/nodes/lab-a/tasks',
-          '/api2/json/nodes/lab-b/tasks',
-        }.contains(route)
+    final aclPath = uri.queryParameters['path'];
+    final permissionVmid = key == 'GET /api2/json/access/permissions'
+        ? permissionReplies.keys
+              .where((id) => aclPath == '/vms/$id')
+              .firstOrNull
+        : null;
+    final expectedQuery = permissionVmid != null
+        ? uri.queryParametersAll.length == 1 &&
+              uri.queryParametersAll['path']!.length == 1
+        : const {
+            '/api2/json/nodes/lab-a/tasks',
+            '/api2/json/nodes/lab-b/tasks',
+          }.contains(route)
         ? uri.queryParametersAll.length == 2 &&
               listEquals(uri.queryParametersAll['limit'], const ['20']) &&
               listEquals(uri.queryParametersAll['source'], const ['all'])
@@ -110,7 +123,7 @@ final class _PowerServer implements HttpClientAdapter {
       unexpected.add(key);
       throw StateError('Unexpected request in socket-free fixture');
     }
-    requests.add(key);
+    requests.add(permissionVmid == null ? key : '$key?path=$aclPath');
     Object? data;
     var status = 200;
     switch (key) {
@@ -141,6 +154,14 @@ final class _PowerServer implements HttpClientAdapter {
       case 'GET /api2/json/nodes/lab-b/storage':
       case 'GET /api2/json/nodes/lab-b/tasks':
         data = const [];
+      case 'GET /api2/json/access/permissions' when permissionVmid != null:
+        final reply = await permissionReplies[permissionVmid]!;
+        status = reply.code;
+        data = reply.body;
+      case _ when request.method == 'GET' && statusReplies.containsKey(route):
+        final reply = await statusReplies[route]!;
+        status = reply.code;
+        data = reply.body;
       case _ when allowPower && key == 'GET ${guest.statusPath}/current':
         if (holdPreflight) {
           if (!preflightStarted.isCompleted) preflightStarted.complete();
@@ -239,6 +260,69 @@ Future<void> _shutdown(AppController controller) => controller.runAction(
   profileId: _profile.id,
 );
 
+const _permissions = 'GET /api2/json/access/permissions?path=/vms';
+const _vmStatus = '/api2/json/nodes/lab-a/qemu/101/status/current';
+const _ctStatus = '/api2/json/nodes/lab-a/lxc/102/status/current';
+
+Map<String, Object> _workload(int id, {String status = 'stopped'}) => {
+  'type': 'lxc',
+  'node': 'lab-a',
+  'vmid': id,
+  'name': 'Workload $id',
+  'status': status,
+};
+
+({int code, Object body}) _grant(int id) => (
+  code: 200,
+  body: {
+    '/vms/$id': {'VM.PowerMgmt': 0, 'VM.Audit': 1},
+  },
+);
+
+Future<void> _openPowerReview(
+  WidgetTester tester,
+  AppController controller,
+) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: const TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: Scaffold(body: GuestInventoryTab(controller: controller)),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.text('Review guest power'));
+  await tester.tap(find.text('Review guest power'));
+  await tester.pumpAndSettle();
+  for (final guest in controller.inventory!.guests) {
+    await _show(tester, guest.name);
+    await tester.tap(find.text(guest.name));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(
+    find.text('Review (${controller.inventory!.guests.length}/10)'),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _show(WidgetTester tester, String label) async {
+  final scroll = find
+      .descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(Scrollable),
+      )
+      .first;
+  await tester.scrollUntilVisible(
+    find.textContaining(label).hitTestable(),
+    120,
+    scrollable: scroll,
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -318,6 +402,210 @@ void main() {
       expect(server.posts, 0);
     },
   );
+
+  testWidgets(
+    'explicit power check reads exact eligible guests only and never submits',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final server = _PowerServer()
+        ..inventoryGuestStatus = 'stopped'
+        ..extraInventoryRows.addAll([
+          _workload(102),
+          _workload(103, status: 'running'),
+        ])
+        ..permissionReplies[101] = _grant(101)
+        ..permissionReplies[102] = _grant(102)
+        ..statusReplies[_vmStatus] = (code: 200, body: {'status': 'stopped'})
+        ..statusReplies[_ctStatus] = (code: 200, body: {'status': 'running'});
+      final (:controller, stop: _) = (await tester.runAsync(
+        () async => _connect(await _repository(), server),
+      ))!;
+      final before = server.requests.length;
+      await _openPowerReview(tester, controller);
+      expect(server.requests, hasLength(before));
+      expect(find.text('Check with Proxmox'), findsOneWidget);
+      await _show(tester, 'Check with Proxmox');
+      await tester.tap(find.text('Check with Proxmox'));
+      await tester.pumpAndSettle();
+      expect(server.requests.skip(before), [
+        '$_permissions/101',
+        'GET $_vmStatus',
+        '$_permissions/102',
+        'GET $_ctStatus',
+      ]);
+      expect(server.posts, 0);
+      expect(controller.tasks, isEmpty);
+      expect(find.textContaining('2 blocked'), findsOneWidget);
+      await _show(tester, 'State changed');
+      await _show(tester, 'Power permission reported');
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Review expired'), findsOneWidget);
+      expect(find.textContaining('Power permission reported'), findsNothing);
+    },
+  );
+
+  test(
+    'power checks preserve unknown evidence and never probe a blocked target',
+    () async {
+      final server = _PowerServer()
+        ..inventoryGuestStatus = 'stopped'
+        ..extraInventoryRows.addAll([
+          for (var id = 102; id <= 108; id++) _workload(id),
+          _workload(109, status: 'running'),
+        ])
+        ..permissionReplies[101] = (code: 403, body: {})
+        ..permissionReplies[102] = _grant(999)
+        ..permissionReplies[103] = (
+          code: 200,
+          body: {
+            '/vms/103': {'VM.Audit': 1},
+          },
+        )
+        ..permissionReplies[104] = (
+          code: 200,
+          body: {
+            '/vms/104': {'VM.PowerMgmt': 1, 'Bad': 2},
+          },
+        )
+        ..permissionReplies[105] = (
+          code: 200,
+          body: {
+            '/vms/105': {
+              'VM.PowerMgmt': 1,
+              for (var i = 0; i < 128; i++) 'Z.$i': 1,
+            },
+          },
+        )
+        ..permissionReplies[106] = _grant(106)
+        ..permissionReplies[107] = _grant(107)
+        ..permissionReplies[108] = _grant(108)
+        ..statusReplies['/api2/json/nodes/lab-a/lxc/106/status/current'] = (
+          code: 403,
+          body: {},
+        )
+        ..statusReplies['/api2/json/nodes/lab-a/lxc/107/status/current'] = (
+          code: 200,
+          body: {},
+        )
+        ..statusReplies['/api2/json/nodes/lab-a/lxc/108/status/current'] = (
+          code: 200,
+          body: {'status': 'stopped'},
+        );
+      final (:controller, stop: _) = await _connect(
+        await _repository(),
+        server,
+      );
+      final snapshot = controller.inventory!;
+      final before = server.requests.length;
+      final findings = <int, GuestPowerReviewFinding>{};
+      for (final guest in snapshot.guests) {
+        findings[guest.vmid] = await controller.inspectGuestPower(
+          snapshot,
+          guest,
+          GuestAction.start,
+          profileId: _profile.id,
+          generation: controller.connectionGeneration,
+          stillReviewing: () => true,
+        );
+      }
+      expect(findings, {
+        101: GuestPowerReviewFinding.readDenied,
+        102: GuestPowerReviewFinding.permissionIncomplete,
+        103: GuestPowerReviewFinding.permissionMissing,
+        104: GuestPowerReviewFinding.permissionIncomplete,
+        105: GuestPowerReviewFinding.permissionIncomplete,
+        106: GuestPowerReviewFinding.readDenied,
+        107: GuestPowerReviewFinding.liveStateUnknown,
+        108: GuestPowerReviewFinding.checkedMatch,
+        109: GuestPowerReviewFinding.incompatibleState,
+      });
+      expect(server.requests.skip(before), [
+        for (var id = 101; id <= 108; id++) ...[
+          '$_permissions/$id',
+          if (id >= 106) 'GET /api2/json/nodes/lab-a/lxc/$id/status/current',
+        ],
+      ]);
+      expect(controller.isInventoryWriteSafe, isTrue);
+      expect(server.posts, 0);
+    },
+  );
+
+  testWidgets(
+    'editing an in-flight review stops later reads and discards earlier evidence',
+    (tester) async {
+      final pending = Completer<({int code, Object body})>();
+      final server = _PowerServer()
+        ..inventoryGuestStatus = 'stopped'
+        ..extraInventoryRows.addAll([_workload(102), _workload(103)])
+        ..permissionReplies[101] = _grant(101)
+        ..statusReplies[_vmStatus] = (code: 200, body: {'status': 'stopped'})
+        ..permissionReplies[102] = pending.future;
+      final (:controller, stop: _) = (await tester.runAsync(
+        () async => _connect(await _repository(), server),
+      ))!;
+      final before = server.requests.length;
+      await _openPowerReview(tester, controller);
+      await _show(tester, 'Check with Proxmox');
+      await tester.tap(find.text('Check with Proxmox'));
+      await tester.tap(find.text('Check with Proxmox'));
+      await tester.pumpAndSettle();
+      expect(server.requests.skip(before), [
+        '$_permissions/101',
+        'GET $_vmStatus',
+        '$_permissions/102',
+      ]);
+      await _show(tester, 'Edit selection');
+      await tester.tap(find.text('Edit selection'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Review (3/10)'));
+      pending.complete(_grant(102));
+      await tester.pumpAndSettle();
+      expect(server.requests.length, before + 3);
+      expect(
+        find.textContaining('Permission and live status not checked'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Power permission reported'), findsNothing);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+
+  for (final obsolete in [false, true]) {
+    test(
+      'power status 401 after refresh=$obsolete only revokes a current observation',
+      () async {
+        final pending = Completer<({int code, Object body})>();
+        final server = _PowerServer()
+          ..permissionReplies[101] = _grant(101)
+          ..statusReplies[_vmStatus] = pending.future;
+        final (:controller, stop: _) = await _connect(
+          await _repository(),
+          server,
+        );
+        final snapshot = controller.inventory!;
+        final check = controller.inspectGuestPower(
+          snapshot,
+          snapshot.guests.single,
+          GuestAction.shutdown,
+          profileId: _profile.id,
+          generation: controller.connectionGeneration,
+          stillReviewing: () => true,
+        );
+        await pumpEventQueue();
+        expect(server.requests.last, 'GET $_vmStatus');
+        if (obsolete) await controller.refresh();
+        pending.complete((code: 401, body: {}));
+        expect(await check, GuestPowerReviewFinding.expired);
+        expect(controller.isInventoryWriteSafe, obsolete);
+        expect(server.posts, 0);
+      },
+    );
+  }
 
   for (final version in _fixtureVersions) {
     for (final guest in _GuestFixture.values) {
