@@ -154,6 +154,34 @@ class _Controller extends AppController {
   }
 
   int snapshotMutations = 0;
+  int snapshotCreateReads = 0;
+  Completer<GuestSnapshotCreateReadiness?>? snapshotCreateGate;
+  String? createdSnapshot;
+
+  @override
+  Future<GuestSnapshotCreateReadiness?> inspectGuestSnapshotCreateReadiness(
+    GuestSnapshotScope scope, {
+    bool Function()? isOpen,
+  }) async {
+    snapshotCreateReads++;
+    return snapshotCreateGate?.future ??
+        GuestSnapshotCreateReadiness.fromInventory(
+          const GuestSnapshotInventory(
+            snapshots: [GuestSnapshot(name: 'before-upgrade')],
+          ),
+        );
+  }
+
+  @override
+  Future<void> runGuestSnapshotCreate(
+    Guest source,
+    GuestSnapshotCreateRequest request, {
+    required String profileId,
+    required int generation,
+  }) async {
+    snapshotMutations++;
+    createdSnapshot = request.normalized().name;
+  }
 
   @override
   GuestSnapshotScope? guestSnapshotScope({
@@ -457,6 +485,82 @@ Future<void> _enterRestoreDestination(WidgetTester tester, int vmid) async {
 }
 
 void main() {
+  testWidgets(
+    'snapshot create waits for evidence and checks names without extra reads',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 680);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _openGuest(
+        tester,
+        running: true,
+        largeText: true,
+      );
+      final gate = controller.snapshotCreateGate =
+          Completer<GuestSnapshotCreateReadiness?>();
+      await _openDialog(tester, 'snapshot');
+      final input = find.byKey(const Key('guest-snapshot-name'));
+      final submit = find.byKey(const Key('guest-snapshot-create-submit'));
+      expect(find.text('Checking snapshot readiness…'), findsOneWidget);
+      expect(find.textContaining('not backups'), findsWidgets);
+      expect(input, findsNothing);
+      expect(submit, findsNothing);
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(controller.snapshotCreateReads, 1);
+      gate.complete(
+        GuestSnapshotCreateReadiness.fromInventory(
+          const GuestSnapshotInventory(
+            snapshots: [GuestSnapshot(name: 'before-upgrade')],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.textContaining('RAM'), findsOneWidget);
+      await tester.ensureVisible(input);
+      await tester.enterText(input, 'before-upgrade');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('already exists'), findsOneWidget);
+      expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+      await tester.enterText(input, 'fresh_snapshot');
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(submit).onPressed, isNotNull);
+      expect(controller.snapshotCreateReads, 1);
+      expect(controller.snapshotMutations, 0);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(controller.createdSnapshot, 'fresh_snapshot');
+      expect(controller.snapshotMutations, 1);
+    },
+  );
+
+  testWidgets(
+    'snapshot readiness cannot submit from a queued tap after inventory changes',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      await _openDialog(tester, 'snapshot');
+      final input = find.byKey(const Key('guest-snapshot-name'));
+      final submit = find.byKey(const Key('guest-snapshot-create-submit'));
+      await tester.ensureVisible(input);
+      await tester.enterText(input, 'new_snapshot');
+      await tester.pumpAndSettle();
+      final queued = tester.widget<FilledButton>(submit).onPressed!;
+      final original = controller.inventory!;
+      controller.inventory = Inventory(
+        nodes: original.nodes,
+        guests: original.guests,
+        fetchedAt: original.fetchedAt,
+      );
+      queued();
+      await tester.pumpAndSettle();
+      expect(find.text('Confirmation expired'), findsOneWidget);
+      expect(submit, findsNothing);
+      expect(controller.snapshotMutations, 0);
+    },
+  );
+
   testWidgets('same-day restore reports do not imply a single latest result', (
     tester,
   ) async {

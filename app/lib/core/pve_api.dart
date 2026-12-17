@@ -1407,7 +1407,7 @@ class DioPveGateway
       );
     }
     final normalized = request.normalized();
-    final validationError = normalized.validationError;
+    final validationError = normalized.validationErrorFor(guest.kind);
     if (validationError != null) throw FormatException(validationError);
 
     final value = await _request(

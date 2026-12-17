@@ -3,6 +3,10 @@
 Status: **source-level implemented; live PVE 8.4/9.2 snapshot/storage and physical-device gates remain open**  
 Date: 2026-11-10
 
+Follow-up: [read-only readiness before approval](353-implementation-snapshot-create-readiness.md)
+now applies the Proxmox name schema and shows snapshot blockers. The
+original milestone is described below.
+
 ## Scope
 
 This increment delivers the first bounded GUEST-02 mutation: create-only snapshots for existing non-template QEMU VMs and LXC containers.

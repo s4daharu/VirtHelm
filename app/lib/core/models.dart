@@ -832,7 +832,9 @@ class GuestSnapshot {
       description: _snapshotDescription(json['description']),
       createdAt: asUnixSeconds(json['snaptime']),
       includesMemory: asFlag(json['vmstate']),
-      snapstate: _snapshotState(json['snapstate']),
+      snapstate: json['snapstate'] == null
+          ? null
+          : _snapshotState(json['snapstate']) ?? 'unknown',
     );
   }
 }
@@ -853,6 +855,43 @@ class GuestSnapshotInventory {
   final bool scanLimited;
 
   bool get isComplete => malformedRecords == 0 && !truncated && !scanLimited;
+}
+
+/// Ephemeral create evidence; raw descriptions and snapshot names are not
+/// displayed by the review. Names are retained only for local collision checks.
+class GuestSnapshotCreateReadiness {
+  const GuestSnapshotCreateReadiness.blocked(String this.blocker)
+    : _names = const {};
+
+  GuestSnapshotCreateReadiness._ready(Set<String> names)
+    : blocker = null,
+      _names = Set.unmodifiable(names);
+
+  factory GuestSnapshotCreateReadiness.fromInventory(
+    GuestSnapshotInventory inventory,
+  ) {
+    if (!inventory.isComplete) {
+      return const GuestSnapshotCreateReadiness.blocked(
+        'The snapshot list is incomplete. Refresh before taking a snapshot.',
+      );
+    }
+    if (inventory.snapshots.any((item) => item.snapstate != null)) {
+      return const GuestSnapshotCreateReadiness.blocked(
+        'A snapshot has a pending or unreadable Proxmox state. Wait and check again.',
+      );
+    }
+    return GuestSnapshotCreateReadiness._ready({
+      for (final item in inventory.snapshots)
+        if (!item.isCurrent) item.normalizedName,
+    });
+  }
+
+  final String? blocker;
+  final Set<String> _names;
+
+  String? nameConflict(String name) => _names.contains(name.trim())
+      ? 'A snapshot named "${name.trim()}" already exists.'
+      : null;
 }
 
 String? _backupArchiveText(Object? value, {int maxLength = 512}) {
@@ -1194,18 +1233,18 @@ class GuestSnapshotCreateRequest {
 
   final String name;
 
-  String? get validationError {
+  String? get validationError => _snapshotMutationNameError(name);
+
+  String? validationErrorFor(String kind) {
     final normalized = name.trim();
-    if (normalized.isEmpty || normalized.length > 64) {
-      return 'Snapshot name must be 1 to 64 characters.';
-    }
-    if (normalized.toLowerCase() == 'current') {
-      return 'Snapshot name "current" is reserved by Proxmox.';
-    }
-    if (!RegExp(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$').hasMatch(normalized)) {
-      return 'Snapshot name may contain letters, numbers, underscores, and hyphens.';
-    }
-    return null;
+    return validationError ??
+        switch (kind) {
+          'qemu' when normalized.toLowerCase() == 'pending' =>
+            'Snapshot name "pending" is reserved for VMs.',
+          'lxc' when normalized == 'vzdump' =>
+            'Snapshot name "vzdump" is reserved for containers.',
+          _ => null,
+        };
   }
 
   bool get isValid => validationError == null;

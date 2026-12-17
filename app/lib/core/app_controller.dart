@@ -1395,6 +1395,84 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  static bool _snapshotCreateNodeOnline(Inventory inventory, String node) {
+    if (!Node.isExactTargetName(node)) return false;
+    final matches = inventory.nodes
+        .where((item) => item.name.trim() == node)
+        .take(2);
+    return matches.length == 1 &&
+        matches.single.name == node &&
+        matches.single.status == 'online';
+  }
+
+  static bool _canVerifySnapshotPrivilege(
+    GuestPermissionSnapshot permissions,
+  ) =>
+      permissions.exactPathReported &&
+      !permissions.truncated &&
+      permissions.malformedPrivileges == 0 &&
+      permissions.has('VM.Snapshot');
+
+  /// Reads only the exact guest's effective privileges and bounded snapshot
+  /// list. This does not reserve the guest, check disk capability, or submit.
+  Future<GuestSnapshotCreateReadiness?> inspectGuestSnapshotCreateReadiness(
+    GuestSnapshotScope scope, {
+    bool Function()? isOpen,
+  }) async {
+    final gateway = _gateway;
+    final guest = scope.guest;
+    final profileId = scope.session.profileId;
+    final generation = scope.session.generation;
+    bool current() =>
+        identical(gateway, _gateway) &&
+        !guest.isTemplate &&
+        (guest.isRunning || guest.isStopped) &&
+        !isGuestActionBlocked(guest) &&
+        guestSnapshotScope(
+              profileId: profileId,
+              generation: generation,
+              guest: guest,
+            ) ==
+            scope;
+    bool reviewing() => current() && (isOpen?.call() ?? true);
+    if (gateway is! GuestSnapshotCreateGateway || !reviewing()) return null;
+    if (!_snapshotCreateNodeOnline(scope.observation, guest.node)) {
+      return const GuestSnapshotCreateReadiness.blocked(
+        'The guest node is not uniquely online. Refresh and check again.',
+      );
+    }
+    final reader = gateway as GuestSnapshotCreateGateway;
+    var readingSnapshots = false;
+    try {
+      final permissions = await reader.guestPermissions(guest);
+      if (!reviewing()) return null;
+      if (!_canVerifySnapshotPrivilege(permissions)) {
+        return const GuestSnapshotCreateReadiness.blocked(
+          'Could not verify VM.Snapshot on this guest.',
+        );
+      }
+      readingSnapshots = true;
+      final snapshots = await reader.guestSnapshots(guest);
+      return reviewing()
+          ? GuestSnapshotCreateReadiness.fromInventory(snapshots)
+          : null;
+    } on PveFailure catch (error) {
+      if (!current()) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(generation, error.message);
+        return null;
+      }
+      if (!reviewing()) return null;
+      return GuestSnapshotCreateReadiness.blocked(
+        !readingSnapshots
+            ? 'Could not verify VM.Snapshot on this guest.'
+            : error.status == 403
+            ? 'The snapshot list could not be checked. Verify VM.Audit on this guest.'
+            : 'Could not check the snapshot list. Refresh and try again.',
+      );
+    }
+  }
+
   static final _backupStorageId = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
 
   GuestBackupScanScope? guestBackupScanScope({
@@ -5369,9 +5447,10 @@ class AppController extends ChangeNotifier {
       );
     }
     final normalized = request.normalized();
-    final validationError = normalized.validationError;
+    final validationError = normalized.validationErrorFor(source.kind);
     if (validationError != null) throw PveFailure(validationError);
-    if (!_foreground ||
+    final session = _foregroundReadSession;
+    if (session == null ||
         gateway == null ||
         snapshotGateway == null ||
         !isInventoryWriteSafe ||
@@ -5400,6 +5479,12 @@ class AppController extends ChangeNotifier {
       );
     }
 
+    if (!_snapshotCreateNodeOnline(inventorySnapshot, source.node)) {
+      throw const PveFailure(
+        'The guest node is not uniquely online. Refresh and review again.',
+      );
+    }
+
     final key = _guestKey(source);
     final vmidKey = _provisioningVmidKey(source.vmid);
     final keys = {key, vmidKey};
@@ -5417,6 +5502,8 @@ class AppController extends ChangeNotifier {
     }
 
     bool stillCurrent() =>
+        identical(gateway, _gateway) &&
+        session == _foregroundReadSession &&
         generation == _generation &&
         active?.id == profileId &&
         !_disposed &&
@@ -5441,19 +5528,23 @@ class AppController extends ChangeNotifier {
       }
 
       final liveSources = live.guests
-          .where(
-            (item) =>
-                item.kind == source.kind &&
-                item.vmid == source.vmid &&
-                item.node == source.node,
-          )
-          .toList();
-      if (liveSources.length != 1 || liveSources.single.isTemplate) {
+          .where((item) => item.vmid == source.vmid)
+          .take(2);
+      if (liveSources.length != 1 ||
+          liveSources.single.kind != source.kind ||
+          liveSources.single.node != source.node ||
+          liveSources.single.name != source.name ||
+          liveSources.single.isTemplate) {
         throw const PveFailure(
-          'The guest moved, disappeared, or became a template during verification.',
+          'The guest identity changed during verification. Refresh and review again.',
         );
       }
       final liveSource = liveSources.single;
+      if (!_snapshotCreateNodeOnline(live, liveSource.node)) {
+        throw const PveFailure(
+          'The guest node is no longer uniquely online. Snapshot was not submitted.',
+        );
+      }
       if (liveSource.status != source.status ||
           (!liveSource.isRunning && !liveSource.isStopped)) {
         throw const PveFailure(
@@ -5467,9 +5558,9 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during snapshot verification.',
         );
       }
-      if (!permissions.has('VM.Snapshot')) {
+      if (!_canVerifySnapshotPrivilege(permissions)) {
         throw const PveFailure(
-          'The active token does not report VM.Snapshot on this guest.',
+          'Could not verify VM.Snapshot on this guest.',
           status: 403,
         );
       }
@@ -5480,20 +5571,19 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during snapshot-name verification.',
         );
       }
-      if (!currentSnapshots.isComplete) {
-        throw const PveFailure(
-          'Snapshot inventory verification is incomplete. Snapshot was not submitted.',
-        );
-      }
-      if (currentSnapshots.snapshots.any(
-        (item) => !item.isCurrent && item.name == normalized.name,
-      )) {
-        throw PveFailure(
-          'A snapshot named "${normalized.name}" already exists.',
-        );
-      }
+      final readiness = GuestSnapshotCreateReadiness.fromInventory(
+        currentSnapshots,
+      );
+      final blocker =
+          readiness.blocker ?? readiness.nameConflict(normalized.name);
+      if (blocker != null) throw PveFailure(blocker);
 
       await _verifyGuestStatusBeforeMutation(gateway, liveSource, stillCurrent);
+      if (!stillCurrent()) {
+        throw const PveFailure(
+          'Connection or inventory changed during snapshot verification.',
+        );
+      }
       postAttempted = true;
       final upid = await snapshotGateway.createGuestSnapshot(
         liveSource,

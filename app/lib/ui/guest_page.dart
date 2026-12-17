@@ -23,6 +23,7 @@ import 'operation_review_dialog.dart';
 import 'restore_test_dialog.dart';
 import 'snapshot_action_dialog.dart';
 import 'snapshot_ancestry_page.dart';
+import 'snapshot_create_dialog.dart';
 import 'template_clone_page.dart';
 import 'theme.dart';
 
@@ -844,7 +845,12 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   Future<void> _openSnapshotCreate(Guest source) async {
-    if (!_currentSession || submitting || source.isTemplate) return;
+    if (!_currentSession ||
+        submitting ||
+        source.isTemplate ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     if (!source.isRunning && !source.isStopped) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -854,72 +860,35 @@ class _GuestPageState extends State<GuestPage> {
       return;
     }
 
-    var snapshotName = '';
-    final confirmed = await _showGuestDialog<bool>(
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          final request = GuestSnapshotCreateRequest(
-            name: snapshotName,
-          ).normalized();
-          final validationError = request.validationError;
-          return AlertDialog(
-            title: Text('Snapshot ${source.name}?'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _operationConnectionContext(),
-                  Text(
-                    '${source.node} • ${source.kind.toUpperCase()} ${source.vmid}',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Snapshots are not backups. This create-only flow captures guest disk/configuration snapshot state supported by Proxmox. VirtHelm does not request QEMU RAM-state capture.',
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Immediately before one POST, VirtHelm revalidates the exact guest and state, VM.Snapshot privilege, and a fresh complete snapshot list for name collisions. The mutation is never retried automatically.',
-                  ),
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    key: const Key('guest-snapshot-name'),
-                    initialValue: snapshotName,
-                    autofocus: true,
-                    maxLength: 64,
-                    decoration: InputDecoration(
-                      labelText: 'Snapshot name',
-                      hintText: 'before-upgrade',
-                      border: const OutlineInputBorder(),
-                      errorText: snapshotName.isEmpty ? null : validationError,
-                      helperText:
-                          'Letters, numbers, underscores, and hyphens only.',
-                    ),
-                    onChanged: (value) =>
-                        setDialogState(() => snapshotName = value),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                key: const Key('guest-snapshot-create-submit'),
-                onPressed: validationError == null && snapshotName.isNotEmpty
-                    ? () => Navigator.of(dialogContext).pop(true)
-                    : null,
-                child: const Text('Create snapshot'),
-              ),
-            ],
-          );
-        },
+    final scope = _currentSnapshotScope();
+    if (scope == null || !identical(scope.guest, source)) return;
+
+    String? blockedReason() {
+      if (!mounted || !_currentSession) {
+        return 'Connection changed. Reopen the guest before reviewing.';
+      }
+      final guest = currentGuest();
+      final guard = _guardReason(
+        guest,
+        guest != null && widget.controller.isGuestActionBlocked(guest),
+      );
+      if (guard != null) return guard;
+      if (!identical(guest, source) || _currentSnapshotScope() != scope) {
+        return 'Guest or inventory changed. Refresh before reviewing again.';
+      }
+      return null;
+    }
+
+    FocusScope.of(context).unfocus();
+    final snapshotName = await _showGuestDialog<String>(
+      builder: (_) => GuestSnapshotCreateDialog(
+        controller: widget.controller,
+        scope: scope,
+        blockedReason: blockedReason,
+        connection: _operationConnectionContext(),
       ),
     );
-    if (!mounted || !_currentSession || confirmed != true) return;
+    if (!mounted || snapshotName == null || blockedReason() != null) return;
 
     setState(() => submitting = true);
     try {

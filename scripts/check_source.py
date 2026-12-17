@@ -155,6 +155,7 @@ required = [
    'app/test/guest_backup_start_test.dart',
    'app/test/guest_snapshot_lifecycle_test.dart',
    'app/lib/ui/snapshot_action_dialog.dart',
+   'app/lib/ui/snapshot_create_dialog.dart',
    'app/lib/ui/operation_review_dialog.dart']
 assert all((root/p).is_file() for p in required), 'Required app source missing'
 files = {p: (root/p).read_text(encoding='utf-8') for p in required}
@@ -481,7 +482,9 @@ assert "'snapname': normalized.name" in files['app/lib/core/pve_api.dart']
 assert 'runGuestSnapshotCreate' in files['app/lib/core/app_controller.dart']
 assert 'VM.Snapshot' in files['app/lib/core/app_controller.dart']
 assert "Key('guest-create-snapshot')" in files['app/lib/ui/guest_page.dart']
-assert "Key('guest-snapshot-create-submit')" in files['app/lib/ui/guest_page.dart']
+assert 'GuestSnapshotCreateDialog(' in files['app/lib/ui/guest_page.dart']
+assert "Key('guest-snapshot-create-submit')" in files['app/lib/ui/snapshot_create_dialog.dart']
+assert 'inspectGuestSnapshotCreateReadiness(' in files['app/lib/ui/snapshot_create_dialog.dart']
 assert 'create-only snapshots' in files['docs/88-implementation-guest-snapshot-create.md']
 assert 'QEMU snapshot creation posts only snapname' in files['app/test/guest_snapshot_create_test.dart']
 assert 'abstract class GuestSnapshotMutationGateway' in files['app/lib/core/pve_api.dart']

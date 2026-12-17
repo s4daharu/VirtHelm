@@ -59,6 +59,15 @@ final class _SnapshotServer implements HttpClientAdapter {
   final finishInventory = Completer<void>();
   bool allow = false;
   bool wrongPermissionPath = false;
+  bool partialPermissions = false;
+  bool pendingSnapshot = false;
+  bool invalidSnapshotState = false;
+  bool guestRenamed = false;
+  bool duplicateNodeAlias = false;
+  int? permissionStatus;
+  int? snapshotStatus;
+  final permissionRead = Completer<void>();
+  Completer<void>? holdPermission;
   bool duplicate = false;
   bool statusChanged = false;
   bool holdInventory = false;
@@ -128,11 +137,13 @@ final class _SnapshotServer implements HttpClientAdapter {
         }
         data = [
           {'type': 'node', 'node': 'lab-a', 'status': 'online'},
+          if (duplicateNodeAlias)
+            {'type': 'node', 'node': 'lab-a ', 'status': 'online'},
           {
             'type': kind,
             'node': 'lab-a',
             'vmid': 101,
-            'name': 'Synthetic guest',
+            'name': guestRenamed ? 'Renamed' : 'Synthetic guest',
             'status': 'stopped',
           },
         ];
@@ -140,13 +151,29 @@ final class _SnapshotServer implements HttpClientAdapter {
       case 'GET /api2/json/nodes/lab-a/tasks':
         data = const [];
       case _permissions:
+        if (!permissionRead.isCompleted) permissionRead.complete();
+        await holdPermission?.future;
+        if (permissionStatus case final code?) {
+          return ResponseBody.fromString('fixture', code);
+        }
         data = {
           (wrongPermissionPath ? '/vms/102' : '/vms/101'): {
             operation.privilege: 1,
+            if (partialPermissions) 'VM.Audit': 'malformed',
           },
         };
       case _ when key == snapshots:
-        data = [_snapshotRow, if (duplicate) _snapshotRow];
+        if (snapshotStatus case final code?) {
+          return ResponseBody.fromString('private-raw-error', code);
+        }
+        data = [
+          {
+            ..._snapshotRow,
+            if (pendingSnapshot) 'snapstate': 'prepare',
+            if (invalidSnapshotState) 'snapstate': false,
+          },
+          if (duplicate) _snapshotRow,
+        ];
       case _ when key == status:
         data = {'status': statusChanged ? 'running' : 'stopped'};
       case _ when allow && key == submit:
@@ -177,6 +204,9 @@ final class _SnapshotServer implements HttpClientAdapter {
   void close({bool force = false}) => _closed = true;
 
   void release() {
+    if (holdPermission case final gate? when !gate.isCompleted) {
+      gate.complete();
+    }
     if (!finishTask.isCompleted) finishTask.complete();
     if (!finishInventory.isCompleted) finishInventory.complete();
   }
@@ -223,8 +253,232 @@ Future<void> _run(AppController controller, _Operation operation) {
   );
 }
 
+GuestSnapshotScope _reviewScope(AppController controller) =>
+    controller.guestSnapshotScope(
+      profileId: _profile.id,
+      generation: controller.connectionGeneration,
+      guest: controller.inventory!.guests.single,
+    )!;
+
+Future<void> _create(AppController controller, String name) =>
+    controller.runGuestSnapshotCreate(
+      controller.inventory!.guests.single,
+      GuestSnapshotCreateRequest(name: name),
+      profileId: _profile.id,
+      generation: controller.connectionGeneration,
+    );
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'snapshot list denial distinguishes VM.Audit from VM.Snapshot',
+    () async {
+      final server = _SnapshotServer('lxc', '9.2.0', _Operation.delete)
+        ..snapshotStatus = 403;
+      final controller = await _open(server);
+      final start = server.requests.length;
+      final report = await controller.inspectGuestSnapshotCreateReadiness(
+        _reviewScope(controller),
+      );
+      expect(report?.blocker, contains('VM.Audit'));
+      expect(report?.blocker, isNot(contains('private-raw-error')));
+      expect(report?.blocker, isNot(contains('VM.Snapshot')));
+      expect(server.requests.skip(start), [_permissions, server.snapshots]);
+      expect(controller.tasks, isEmpty);
+    },
+  );
+
+  test(
+    'snapshot approval does not follow a renamed guest after the preview',
+    () async {
+      final server = _SnapshotServer('qemu', '9.2.0', _Operation.delete);
+      final controller = await _open(server);
+      final report = await controller.inspectGuestSnapshotCreateReadiness(
+        _reviewScope(controller),
+      );
+      expect(report?.blocker, isNull);
+      final start = server.requests.length;
+      server.guestRenamed = true;
+      await expectLater(
+        _create(controller, 'fresh_name'),
+        throwsA(isA<PveFailure>()),
+      );
+      expect(server.requests.skip(start), [_inventory]);
+      expect(controller.tasks, isEmpty);
+    },
+  );
+
+  test(
+    'snapshot readiness treats localhost and padded duplicate nodes as unverified addresses',
+    () async {
+      final server = _SnapshotServer('qemu', '9.2.0', _Operation.delete);
+      final controller = await _open(server);
+      final original = controller.inventory!;
+      final start = server.requests.length;
+      controller.inventory = Inventory.fromResources([
+        {'type': 'node', 'node': 'localhost', 'status': 'online'},
+        {
+          'type': 'qemu',
+          'node': 'localhost',
+          'vmid': 101,
+          'name': 'Synthetic guest',
+          'status': 'stopped',
+        },
+      ]);
+      final denied = await controller.inspectGuestSnapshotCreateReadiness(
+        _reviewScope(controller),
+      );
+      expect(denied?.blocker, contains('node'));
+      await expectLater(
+        _create(controller, 'fresh_name'),
+        throwsA(isA<PveFailure>()),
+      );
+      expect(server.requests.skip(start), isEmpty);
+
+      controller.inventory = original;
+      final ready = await controller.inspectGuestSnapshotCreateReadiness(
+        _reviewScope(controller),
+      );
+      expect(ready?.blocker, isNull);
+      server.duplicateNodeAlias = true;
+      final postReview = server.requests.length;
+      await expectLater(
+        _create(controller, 'fresh_name'),
+        throwsA(isA<PveFailure>()),
+      );
+      expect(server.requests.skip(postReview), [_inventory]);
+      expect(controller.tasks, isEmpty);
+    },
+  );
+
+  for (final (version, kind) in [('8.4.0', 'qemu'), ('9.2.0', 'lxc')]) {
+    test(
+      '$kind snapshot readiness checks names locally after two exact GETs',
+      () async {
+        final server = _SnapshotServer(kind, version, _Operation.delete);
+        final controller = await _open(server);
+        final start = server.requests.length;
+        final report = (await controller.inspectGuestSnapshotCreateReadiness(
+          _reviewScope(controller),
+        ))!;
+        expect(report.blocker, isNull);
+        expect(report.nameConflict('before_change'), isNotNull);
+        expect(report.nameConflict('Before_change'), isNull);
+        expect(report.nameConflict('fresh_name'), isNull);
+        expect(server.requests.skip(start), [_permissions, server.snapshots]);
+        expect(
+          controller.isGuestActionBlocked(controller.inventory!.guests.single),
+          isFalse,
+        );
+        expect(controller.tasks, isEmpty);
+      },
+    );
+  }
+
+  for (final issue in [
+    'wrong path',
+    'partial permissions',
+    'duplicate',
+    'pending',
+    'unreadable state',
+  ]) {
+    test('snapshot creation blocks $issue before and after approval', () async {
+      final server = _SnapshotServer('qemu', '9.2.0', _Operation.delete)
+        ..wrongPermissionPath = issue == 'wrong path'
+        ..partialPermissions = issue == 'partial permissions'
+        ..duplicate = issue == 'duplicate'
+        ..pendingSnapshot = issue == 'pending'
+        ..invalidSnapshotState = issue == 'unreadable state';
+      final controller = await _open(server);
+      final start = server.requests.length;
+      final access = issue == 'wrong path' || issue == 'partial permissions';
+      final report = (await controller.inspectGuestSnapshotCreateReadiness(
+        _reviewScope(controller),
+      ))!;
+      expect(
+        report.blocker,
+        contains(
+          access
+              ? 'VM.Snapshot'
+              : issue == 'pending' || issue == 'unreadable state'
+              ? 'pending'
+              : 'incomplete',
+        ),
+      );
+      expect(server.requests.skip(start), [
+        _permissions,
+        if (!access) server.snapshots,
+      ]);
+      await expectLater(
+        _create(controller, 'fresh_name'),
+        throwsA(isA<PveFailure>()),
+      );
+      expect(server.requests.skip(start), [
+        _permissions,
+        if (!access) server.snapshots,
+        _inventory,
+        _permissions,
+        if (!access) server.snapshots,
+      ]);
+      expect(
+        controller.isGuestActionBlocked(controller.inventory!.guests.single),
+        isFalse,
+      );
+      expect(controller.tasks, isEmpty);
+    });
+  }
+
+  for (final change in ['canceled', 'background', 'authentication']) {
+    test('snapshot readiness drops pending evidence after $change', () async {
+      final server = _SnapshotServer('qemu', '8.4.0', _Operation.delete)
+        ..holdPermission = Completer<void>();
+      final controller = await _open(server);
+      final start = server.requests.length;
+      var open = true;
+      final result = controller.inspectGuestSnapshotCreateReadiness(
+        _reviewScope(controller),
+        isOpen: () => open,
+      );
+      await server.permissionRead.future.timeout(const Duration(seconds: 4));
+      switch (change) {
+        case 'canceled':
+          open = false;
+        case 'background':
+          controller.setForeground(false);
+        case 'authentication':
+          server.permissionStatus = 401;
+      }
+      server.holdPermission!.complete();
+      expect(await result, isNull);
+      expect(server.requests.skip(start), [_permissions]);
+      if (change == 'authentication') {
+        expect(controller.isInventoryWriteSafe, isFalse);
+      }
+    });
+  }
+
+  test(
+    'reserved and unsupported snapshot names do not begin final reads',
+    () async {
+      for (final (kind, name) in [
+        ('qemu', 'PENDING'),
+        ('lxc', 'vzdump'),
+        ('qemu', 'a'),
+        ('lxc', '7change'),
+        ('qemu', 'A' * 41),
+      ]) {
+        final server = _SnapshotServer(kind, '9.2.0', _Operation.delete);
+        final controller = await _open(server);
+        final start = server.requests.length;
+        await expectLater(
+          _create(controller, name),
+          throwsA(isA<PveFailure>()),
+        );
+        expect(server.requests.skip(start), isEmpty);
+      }
+    },
+  );
 
   for (final (version, kind) in [
     ('8.4.0', 'qemu'),
