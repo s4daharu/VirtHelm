@@ -82,3 +82,7 @@ This does not confirm that the reported tests took place, that the lab or
 hardware is suitable, or that permissions, performance, live writes or
 independent security review passed. `release_approval` is always false.
 No records or passing observations are supplied by this change.
+
+The separate [controlled restore-lab record checker](controlled-restore-lab-record.md)
+checks the structure of reported synthetic QEMU lab evidence. It cannot add
+a restore case to this read-only handoff or authorize a restore or release.

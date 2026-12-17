@@ -4,6 +4,7 @@
 import argparse
 from datetime import date
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -51,13 +52,13 @@ def _object(pairs):
     return result
 
 
-def _read_json(path):
+def _read_json(path, **numeric_hooks):
     try:
         with path.open("rb") as handle:
             raw = handle.read(MAX_INPUT_BYTES + 1)
         if len(raw) > MAX_INPUT_BYTES:
             raise RecordError("JSON input exceeds the 256 KiB limit")
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=_object)
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=_object, **numeric_hooks)
     except (OSError, UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise RecordError("Could not read a valid UTF-8 JSON input") from exc
 
@@ -201,6 +202,8 @@ def _git_candidate(repo, commit, tag, tag_match, artifacts):
         return subprocess.run(
             ["git", "--no-replace-objects", "-C", str(repo), *args],
             check=True, capture_output=True, text=True, encoding="utf-8", timeout=15,
+            # A partial clone must fail locally, never try a promisor remote.
+            env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
         ).stdout
 
     try:
