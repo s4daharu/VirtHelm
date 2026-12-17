@@ -34,7 +34,17 @@ enum _GuestFixture {
 
   String get statusPath => '/api2/json/nodes/lab-a/$name/101/status';
   String get upid =>
-      'UPID:lab-a:00000001:00000002:68E77800:$taskType:101:fixture@pve:';
+      'UPID:lab-a:00000001:000000002:68E77800:$taskType:101:${_credentials.tokenId}:';
+  Map<String, Object?> taskStatus({String? exit = 'OK'}) => {
+    'upid': upid,
+    'node': 'lab-a',
+    'type': taskType,
+    'id': '101',
+    'user': 'fixture@pve',
+    'tokenid': 'offline',
+    'status': 'stopped',
+    'exitstatus': ?exit,
+  };
   String get taskStatusPath => '/api2/json/nodes/lab-a/tasks/$upid/status';
 }
 
@@ -72,9 +82,19 @@ final class _PowerServer implements HttpClientAdapter {
   bool holdReconciliation = false;
   bool closed = false;
   bool allowPower = false;
+  bool knownPowerHistory = false;
   String currentGuestStatus = 'running';
   String inventoryGuestStatus = 'running';
   String inventoryGuestNode = 'lab-a';
+  String? originalNodeStatus = 'online';
+  bool inventoryGuestVisible = true;
+  bool inventoryGuestIsTemplate = false;
+  String? inventoryGuestKind;
+  String? inventoryGuestName;
+  Object? powerReceipt;
+  Map<String, Object?>? powerTaskStatus;
+  Object? taskStatusEnvelope;
+  int taskStatusHttpCode = 200;
   final extraInventoryRows = <Map<String, Object>>[];
 
   final permissionReplies = <int, FutureOr<({int code, Object body})>>{};
@@ -103,6 +123,7 @@ final class _PowerServer implements HttpClientAdapter {
         : const {
             '/api2/json/nodes/lab-a/tasks',
             '/api2/json/nodes/lab-b/tasks',
+            '/api2/json/nodes/lab-a /tasks',
           }.contains(route)
         ? uri.queryParametersAll.length == 2 &&
               listEquals(uri.queryParametersAll['limit'], const ['20']) &&
@@ -126,6 +147,7 @@ final class _PowerServer implements HttpClientAdapter {
     }
     requests.add(permissionVmid == null ? key : '$key?path=$aclPath');
     Object? data;
+    Object? envelope;
     var status = 200;
     switch (key) {
       case 'GET /api2/json/version':
@@ -138,22 +160,29 @@ final class _PowerServer implements HttpClientAdapter {
           await releaseReconciliation.future;
         }
         data = [
-          {'type': 'node', 'node': 'lab-a', 'status': 'online'},
+          if (originalNodeStatus != null)
+            {'type': 'node', 'node': 'lab-a', 'status': originalNodeStatus},
           if (inventoryGuestNode == 'lab-b')
             {'type': 'node', 'node': 'lab-b', 'status': 'online'},
-          {
-            'type': guest.name,
-            'node': inventoryGuestNode,
-            'vmid': 101,
-            'name': guest.label,
-            'status': inventoryGuestStatus,
-          },
+          if (inventoryGuestVisible)
+            {
+              'type': inventoryGuestKind ?? guest.name,
+              'node': inventoryGuestNode,
+              'vmid': 101,
+              'name': inventoryGuestName ?? guest.label,
+              'status': inventoryGuestStatus,
+              if (inventoryGuestIsTemplate) 'template': 1,
+            },
           ...extraInventoryRows,
         ];
+      case 'GET /api2/json/nodes/lab-a/tasks' when knownPowerHistory:
+        data = [guest.taskStatus()];
       case 'GET /api2/json/nodes/lab-a/storage':
       case 'GET /api2/json/nodes/lab-a/tasks':
       case 'GET /api2/json/nodes/lab-b/storage':
       case 'GET /api2/json/nodes/lab-b/tasks':
+      case 'GET /api2/json/nodes/lab-a /storage':
+      case 'GET /api2/json/nodes/lab-a /tasks':
         data = const [];
       case 'GET /api2/json/access/permissions' when permissionVmid != null:
         final reply = await permissionReplies[permissionVmid]!;
@@ -180,20 +209,23 @@ final class _PowerServer implements HttpClientAdapter {
             type: DioExceptionType.receiveTimeout,
           );
         }
-        data = guest.upid;
+        data = powerReceipt ?? guest.upid;
       case _
           when allowPower &&
               holdTaskStatus &&
               key == 'GET ${guest.taskStatusPath}':
         if (!statusStarted.isCompleted) statusStarted.complete();
         await releaseStatus.future;
-        data = {'status': 'stopped', 'exitstatus': 'OK'};
+        status = taskStatusHttpCode;
+        envelope = taskStatusEnvelope;
+        data = powerTaskStatus ?? guest.taskStatus();
       default:
         unexpected.add(key);
         throw StateError('Unlisted socket-free fixture route');
     }
     return ResponseBody.fromString(
-      jsonEncode({'data': data}),
+      // A raw string here simulates a response that fails Dio's JSON decoder.
+      envelope is String ? envelope : jsonEncode(envelope ?? {'data': data}),
       status,
       headers: {
         Headers.contentTypeHeader: [Headers.jsonContentType],
@@ -816,6 +848,372 @@ void main() {
     );
   }
 
+  for (final variant in [
+    'unchanged',
+    'moved',
+    'missing',
+    'template',
+    'other kind',
+    'renamed or replaced',
+    'node offline',
+    'node not visible',
+    'duplicate node',
+    'non-exact node',
+    'unknown',
+  ]) {
+    test(
+      'worker OK cannot unlock an independently unconfirmed guest: $variant',
+      () async {
+        final server = _PowerServer()
+          ..allowPower = true
+          ..holdTaskStatus = true;
+        final (:controller, stop: _) = await _connect(
+          await _repository(),
+          server,
+        );
+        final original = controller.inventory!.guests.single;
+        await _shutdown(controller);
+        await server.statusStarted.future.timeout(const Duration(seconds: 2));
+        if (variant != 'unchanged') server.inventoryGuestStatus = 'stopped';
+        if (variant == 'moved') server.inventoryGuestNode = 'lab-b';
+        if (variant == 'missing') server.inventoryGuestVisible = false;
+        if (variant == 'template') server.inventoryGuestIsTemplate = true;
+        if (variant == 'other kind') server.inventoryGuestKind = 'lxc';
+        if (variant == 'renamed or replaced') {
+          server.inventoryGuestName = 'New name';
+        }
+        if (variant == 'node offline') server.originalNodeStatus = 'offline';
+        if (variant == 'node not visible') server.originalNodeStatus = null;
+        if (variant == 'duplicate node' || variant == 'non-exact node') {
+          final name = variant == 'duplicate node' ? 'lab-a' : 'lab-a ';
+          server.extraInventoryRows.add({
+            'type': 'node',
+            'node': name,
+            'status': 'online',
+          });
+          if (variant == 'non-exact node') server.originalNodeStatus = null;
+        }
+        if (variant == 'unknown') server.inventoryGuestStatus = 'unknown';
+        server.releaseStatus.complete();
+        await pumpEventQueue();
+        expect(controller.tasks.single.outcome, OperationOutcome.unknown);
+        expect(controller.tasks.single.detail, contains('Worker reported OK'));
+        expect(controller.isGuestActionBlocked(original), isTrue);
+        expect(
+          controller.isProvisioningTargetBlocked('lxc', 'lab-b', 101),
+          isTrue,
+        );
+        expect(server.posts, 1);
+        expect(
+          server.requests.where((r) => r == 'GET $_resources'),
+          hasLength(2),
+        );
+      },
+    );
+  }
+
+  final unverifiedReplies = <({String label, int code, Object? envelope})>[
+    (label: 'missing data', code: 200, envelope: {'message': 'not a status'}),
+    (label: 'not a map', code: 200, envelope: []),
+    (label: 'broken JSON document', code: 200, envelope: '{not valid JSON'),
+    (label: 'null data', code: 200, envelope: {'data': null}),
+    (label: 'bad or missing worker', code: 400, envelope: null),
+    (
+      label: 'auth failure with malformed body',
+      code: 401,
+      envelope: '{not valid JSON',
+    ),
+    (label: 'denied', code: 403, envelope: null),
+    (label: 'missing task', code: 404, envelope: null),
+  ];
+  for (final reply in unverifiedReplies) {
+    test(
+      'unverified power status stays held with no follow-up: ${reply.label}',
+      () async {
+        final server = _PowerServer()
+          ..allowPower = true
+          ..holdTaskStatus = true
+          ..taskStatusHttpCode = reply.code
+          ..taskStatusEnvelope = reply.envelope;
+        final (:controller, stop: _) = await _connect(
+          await _repository(),
+          server,
+        );
+        final original = controller.inventory!.guests.single;
+        final before = server.requests.length;
+        await _shutdown(controller);
+        await server.statusStarted.future.timeout(const Duration(seconds: 2));
+        server.releaseStatus.complete();
+        await pumpEventQueue();
+        expect(controller.tasks.single.outcome, OperationOutcome.unknown);
+        expect(controller.isGuestActionBlocked(original), isTrue);
+        expect(controller.incidents, isNotEmpty);
+        if (reply.code == 401) {
+          expect(controller.clusterStatusSession, isNull);
+          expect(controller.message, contains('Authentication failed'));
+        } else {
+          expect(controller.clusterStatusSession, isNotNull);
+        }
+        expect(server.requests.skip(before), [
+          'GET ${server.guest.statusPath}/current',
+          'POST ${server.guest.statusPath}/shutdown',
+          'GET ${server.guest.taskStatusPath}',
+        ]);
+      },
+    );
+  }
+
+  for (final restored in [false, true]) {
+    test(
+      'late power status after external authentication loss (restored=$restored) cannot reconcile',
+      () async {
+        final server = _PowerServer()
+          ..allowPower = true
+          ..holdTaskStatus = true;
+        final (:controller, stop: _) = await _connect(
+          await _repository(),
+          server,
+        );
+        final original = controller.inventory!.guests.single;
+        final session = controller.clusterStatusSession!;
+        await _shutdown(controller);
+        await server.statusStarted.future.timeout(const Duration(seconds: 2));
+        server.statusReplies['/api2/json/cluster/status'] = (
+          code: 401,
+          body: {},
+        );
+        expect(await controller.inspectClusterStatus(session), isNull);
+        expect(controller.clusterStatusSession, isNull);
+        server.inventoryGuestStatus = 'stopped';
+        if (restored) {
+          await controller.refresh();
+          expect(controller.clusterStatusSession, isNotNull);
+          expect(controller.clusterStatusSession, isNot(session));
+        }
+        final before = List<String>.of(server.requests);
+        server.releaseStatus.complete();
+        await pumpEventQueue();
+        expect(controller.tasks.single.outcome, OperationOutcome.unknown);
+        expect(controller.isGuestActionBlocked(original), isTrue);
+        expect(server.requests, before);
+      },
+    );
+  }
+
+  test(
+    'late power inventory after external authentication loss stays held',
+    () async {
+      final server = _PowerServer()
+        ..allowPower = true
+        ..holdTaskStatus = true
+        ..holdReconciliation = true;
+      final (:controller, stop: _) = await _connect(
+        await _repository(),
+        server,
+      );
+      final original = controller.inventory!.guests.single;
+      final session = controller.clusterStatusSession!;
+      await _shutdown(controller);
+      await server.statusStarted.future.timeout(const Duration(seconds: 2));
+      server.inventoryGuestStatus = 'stopped';
+      server.releaseStatus.complete();
+      await server.reconciliationStarted.future.timeout(
+        const Duration(seconds: 2),
+      );
+      server.statusReplies['/api2/json/cluster/status'] = (code: 401, body: {});
+      expect(await controller.inspectClusterStatus(session), isNull);
+      expect(controller.clusterStatusSession, isNull);
+      final before = List<String>.of(server.requests);
+      server.releaseReconciliation.complete();
+      await pumpEventQueue();
+      expect(controller.tasks.single.outcome, OperationOutcome.unknown);
+      expect(controller.isGuestActionBlocked(original), isTrue);
+      expect(server.requests, before);
+      expect(controller.inventory!.guests.single.status, 'running');
+    },
+  );
+
+  for (final exit in <String?>[
+    'WARNINGS: 1',
+    'unexpected status',
+    'invalid\nstatus',
+    'unable to get last line from task log',
+    null,
+    '',
+  ]) {
+    test(
+      'ambiguous worker exit is unknown even with matching inventory: $exit',
+      () async {
+        final server = _PowerServer()
+          ..allowPower = true
+          ..holdTaskStatus = true
+          ..powerTaskStatus = _GuestFixture.qemu.taskStatus(exit: exit);
+        final (:controller, stop: _) = await _connect(
+          await _repository(),
+          server,
+        );
+        await _shutdown(controller);
+        await server.statusStarted.future.timeout(const Duration(seconds: 2));
+        server.inventoryGuestStatus = 'stopped';
+        server.releaseStatus.complete();
+        await pumpEventQueue();
+        expect(controller.tasks.single.outcome, OperationOutcome.unknown);
+        expect(
+          controller.isGuestActionBlocked(controller.inventory!.guests.single),
+          isTrue,
+        );
+        expect(server.posts, 1);
+        expect(
+          server.requests.where((r) => r == 'GET $_resources'),
+          hasLength(1),
+        );
+      },
+    );
+  }
+
+  test(
+    'verified worker failure stays failed without claiming a power change',
+    () async {
+      final server = _PowerServer()
+        ..allowPower = true
+        ..holdTaskStatus = true
+        ..powerTaskStatus = _GuestFixture.qemu.taskStatus(
+          exit: 'QMP command failed',
+        );
+      final (:controller, stop: _) = await _connect(
+        await _repository(),
+        server,
+      );
+      await _shutdown(controller);
+      await server.statusStarted.future.timeout(const Duration(seconds: 2));
+      server.releaseStatus.complete();
+      await pumpEventQueue();
+      expect(controller.tasks.single.outcome, OperationOutcome.failed);
+      expect(
+        controller.tasks.single.detail,
+        contains('Worker reported failure'),
+      );
+      expect(controller.inventory!.guests.single.status, 'running');
+      expect(
+        controller.isGuestActionBlocked(controller.inventory!.guests.single),
+        isFalse,
+      );
+      expect(server.posts, 1);
+    },
+  );
+
+  test(
+    'an already tracked receipt cannot bind a second submitted action',
+    () async {
+      final server = _PowerServer()
+        ..allowPower = true
+        ..holdTaskStatus = true;
+      final (:controller, stop: _) = await _connect(
+        await _repository(),
+        server,
+      );
+      await _shutdown(controller);
+      await server.statusStarted.future.timeout(const Duration(seconds: 2));
+      server.inventoryGuestStatus = 'stopped';
+      server.releaseStatus.complete();
+      await pumpEventQueue();
+      expect(controller.tasks.single.outcome, OperationOutcome.succeeded);
+
+      // A later operator deliberately acts again after an external restart,
+      // but this fixture returns the first operation's receipt again.
+      server.inventoryGuestStatus = 'running';
+      await controller.refresh();
+      await expectLater(
+        _shutdown(controller),
+        throwsA(
+          isA<PveFailure>().having(
+            (failure) => failure.mayHaveExecuted,
+            'uncertain',
+            true,
+          ),
+        ),
+      );
+      expect(controller.tasks.single.outcome, OperationOutcome.succeeded);
+      expect(
+        controller.isGuestActionBlocked(controller.inventory!.guests.single),
+        isTrue,
+      );
+      expect(server.posts, 2);
+      expect(
+        server.requests.where(
+          (r) => r == 'GET ${_GuestFixture.qemu.taskStatusPath}',
+        ),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'a receipt already in visible server history cannot bind a new action',
+    () async {
+      final server = _PowerServer()
+        ..allowPower = true
+        ..knownPowerHistory = true
+        ..holdTaskStatus = true;
+      final (:controller, stop: _) = await _connect(
+        await _repository(),
+        server,
+      );
+      expect(controller.serverTasks.single.upid, server.guest.upid);
+      final before = server.requests.length;
+      await expectLater(
+        _shutdown(controller),
+        throwsA(
+          isA<PveFailure>().having(
+            (failure) => failure.mayHaveExecuted,
+            'uncertain',
+            true,
+          ),
+        ),
+      );
+      expect(controller.tasks, isEmpty);
+      expect(
+        controller.isGuestActionBlocked(controller.inventory!.guests.single),
+        isTrue,
+      );
+      expect(server.requests.skip(before), [
+        'GET ${server.guest.statusPath}/current',
+        'POST ${server.guest.statusPath}/shutdown',
+      ]);
+    },
+  );
+
+  test(
+    'a power observation completing in the background cannot release the hold',
+    () async {
+      final server = _PowerServer()
+        ..allowPower = true
+        ..holdTaskStatus = true
+        ..holdReconciliation = true;
+      final (:controller, stop: _) = await _connect(
+        await _repository(),
+        server,
+      );
+      final original = controller.inventory!.guests.single;
+      await _shutdown(controller);
+      await server.statusStarted.future.timeout(const Duration(seconds: 2));
+      server.inventoryGuestStatus = 'stopped';
+      server.releaseStatus.complete();
+      await server.reconciliationStarted.future.timeout(
+        const Duration(seconds: 2),
+      );
+      controller.setForeground(false);
+      server.releaseReconciliation.complete();
+      await pumpEventQueue();
+      expect(controller.tasks.single.outcome, OperationOutcome.unknown);
+      expect(controller.isGuestActionBlocked(original), isTrue);
+      expect(controller.tasks.single.detail, contains('Worker reported OK'));
+      expect(server.posts, 1);
+      final reads = server.requests.where((r) => r == 'GET $_resources');
+      expect(reads, hasLength(2));
+    },
+  );
+
   for (final version in _fixtureVersions) {
     for (final guest in _GuestFixture.values) {
       final label = 'Synthetic $version ${guest.name.toUpperCase()}';
@@ -862,7 +1260,11 @@ void main() {
           await server.reconciliationStarted.future.timeout(
             const Duration(seconds: 2),
           );
-          expect(controller.tasks.single.outcome, OperationOutcome.succeeded);
+          expect(controller.tasks.single.outcome, OperationOutcome.running);
+          expect(
+            controller.tasks.single.detail,
+            contains('Checking the guest state'),
+          );
           expect(controller.inventory!.guests.single.status, 'running');
           expect(
             controller.isGuestActionBlocked(
@@ -874,7 +1276,142 @@ void main() {
           server.releaseReconciliation.complete();
           await reconciled.future.timeout(const Duration(seconds: 2));
           expect(controller.inventory!.guests.single.status, 'stopped');
+          expect(controller.tasks.single.outcome, OperationOutcome.succeeded);
           expect(server.posts, 1);
+        },
+      );
+
+      test(
+        '$label: an unbound reply keeps the VMID held without polling',
+        () async {
+          for (final reply in <Object>[
+            'UPID:',
+            guest.upid.replaceFirst('lab-a', 'lab-b'),
+            guest.upid.replaceFirst(guest.taskType, 'hastop'),
+            guest.upid.replaceFirst(guest.taskType, 'qmreboot'),
+            guest.upid.replaceFirst(':101:', ':102:'),
+            guest.upid.replaceFirst(':101:', ':0101:'),
+            guest.upid.replaceFirst('00000001:', '01:'),
+            guest.upid.replaceFirst(_credentials.tokenId, 'fixture@pve'),
+            guest.upid.replaceFirst('!offline', '!other'),
+            {'upid': guest.upid},
+          ]) {
+            final server = _PowerServer(guest: guest, version: version)
+              ..allowPower = true
+              ..powerReceipt = reply;
+            final (:controller, stop: _) = await _connect(
+              await _repository(),
+              server,
+            );
+            final baseline = server.requests.length;
+            await expectLater(
+              _shutdown(controller),
+              throwsA(
+                isA<PveFailure>()
+                    .having(
+                      (failure) => failure.mayHaveExecuted,
+                      'uncertain',
+                      true,
+                    )
+                    .having(
+                      (failure) => failure.message,
+                      'safe message',
+                      isNot(contains(_credentials.tokenId)),
+                    ),
+              ),
+              reason: '$reply',
+            );
+            expect(controller.tasks, isEmpty, reason: '$reply');
+            expect(
+              controller.isGuestActionBlocked(
+                controller.inventory!.guests.single,
+              ),
+              isTrue,
+            );
+            expect(server.requests.skip(baseline), [
+              'GET ${guest.statusPath}/current',
+              'POST ${guest.statusPath}/shutdown',
+            ], reason: '$reply');
+
+            // A refresh to a different node must not turn the same VMID into
+            // a fresh writable target in this connection.
+            server.inventoryGuestNode = 'lab-b';
+            await controller.refresh();
+            final moved = controller.inventory!.guests.single;
+            expect(controller.isGuestActionBlocked(moved), isTrue);
+            final beforeTap = List<String>.of(server.requests);
+            await expectLater(
+              _shutdown(controller),
+              throwsA(
+                isA<PveFailure>().having(
+                  (failure) => failure.mayHaveExecuted,
+                  'uncertain',
+                  true,
+                ),
+              ),
+            );
+            expect(server.requests, beforeTap);
+            expect(server.posts, 1);
+          }
+        },
+      );
+
+      test(
+        '$label: anonymous or contradictory task status never proves completion',
+        () async {
+          for (final fields in <Map<String, Object?>>[
+            {'status': 'stopped', 'exitstatus': 'OK'},
+            {
+              ...guest.taskStatus(),
+              'upid': guest.upid.replaceFirst(':101:', ':102:'),
+            },
+            {...guest.taskStatus(), 'node': 'lab-b'},
+            {...guest.taskStatus(), 'type': 'qmreboot'},
+            {...guest.taskStatus(), 'id': 101},
+            {...guest.taskStatus(), 'id': '102'},
+            {...guest.taskStatus(), 'user': 'other@pve'},
+            {...guest.taskStatus(), 'tokenid': 'other'},
+            {...guest.taskStatus()}..remove('tokenid'),
+          ]) {
+            final server = _PowerServer(guest: guest, version: version)
+              ..allowPower = true
+              ..holdTaskStatus = true
+              ..powerTaskStatus = fields;
+            final (:controller, stop: _) = await _connect(
+              await _repository(),
+              server,
+            );
+            await _shutdown(controller);
+            await server.statusStarted.future.timeout(
+              const Duration(seconds: 2),
+            );
+            server.inventoryGuestStatus = 'stopped';
+            server.releaseStatus.complete();
+            await pumpEventQueue();
+            final task = controller.tasks.single;
+            expect(task.outcome, OperationOutcome.unknown, reason: '$fields');
+            expect(task.detail, isNot(contains(_credentials.tokenId)));
+            expect(
+              controller.isGuestActionBlocked(
+                controller.inventory!.guests.single,
+              ),
+              isTrue,
+            );
+            expect(server.posts, 1);
+            // A mismatched worker has no terminal evidence. It must
+            // not trigger an independent reconciliation request at all.
+            expect(
+              server.requests.where((r) => r == 'GET $_resources'),
+              hasLength(1),
+              reason: '$fields',
+            );
+            expect(
+              server.requests.where(
+                (path) => path == 'GET ${guest.taskStatusPath}',
+              ),
+              hasLength(1),
+            );
+          }
         },
       );
 

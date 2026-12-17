@@ -171,6 +171,13 @@ typedef _HaPlacementCheck = ({
   Set<String> targets,
 });
 
+typedef _PowerActionTarget = ({Guest guest, GuestAction action});
+typedef _PowerWorkerCheck = ({
+  _PowerActionTarget target,
+  bool workerOk,
+  ForegroundReadSession session,
+});
+
 enum _GuestSnapshotLifecycleAction { delete, rollback }
 
 class AppController extends ChangeNotifier {
@@ -675,6 +682,8 @@ class AppController extends ChangeNotifier {
   final Set<String> _pendingGuestOperations = {};
   final Set<String> _uncertainGuestOperations = {};
   final Map<String, Set<String>> _taskTargets = {};
+  final _powerActionTargets = <String, _PowerActionTarget>{};
+  final _reconcilingPowerTasks = <String>{};
   final _haMigrationDestinations = <String, _HaMigrationDestination>{};
   final Set<String> _deletingProfiles = {};
 
@@ -1318,11 +1327,14 @@ class AppController extends ChangeNotifier {
     if (session == null ||
         session.connection.profileId != profileId ||
         session.connection.generation != generation ||
-        gateway == null ||
-        !tasks.any((task) => task.node == node && task.upid == upid) &&
-            !serverTasks.any(
-              (task) => task.node == node && task.upid == upid,
-            )) {
+        gateway == null) {
+      return null;
+    }
+    final localTask = tasks
+        .where((task) => task.node == node && task.upid == upid)
+        .firstOrNull;
+    if (localTask == null &&
+        !serverTasks.any((task) => task.node == node && task.upid == upid)) {
       return null;
     }
 
@@ -1340,6 +1352,9 @@ class AppController extends ChangeNotifier {
           title: 'Task inspection',
           startedAt: DateTime.fromMillisecondsSinceEpoch(0),
           outcome: OperationOutcome.unknown,
+          // Keep this the same status contract as the tracker for an exact
+          // local power receipt; history-only tasks remain inspectable.
+          requiresPowerReceipt: localTask?.requiresPowerReceipt ?? false,
         ),
       );
     } on PveFailure catch (error) {
@@ -4111,6 +4126,8 @@ class AppController extends ChangeNotifier {
     _pendingGuestOperations.clear();
     _uncertainGuestOperations.clear();
     _taskTargets.clear();
+    _powerActionTargets.clear();
+    _reconcilingPowerTasks.clear();
     _haMigrationDestinations.clear();
     message = null;
     refreshing = false;
@@ -6622,24 +6639,22 @@ class AppController extends ChangeNotifier {
     }
 
     final key = _guestKey(guest);
-    final provisioningKey = _provisioningVmidKey(guest.vmid);
-    if (_uncertainGuestOperations.contains(key) ||
-        _uncertainGuestOperations.contains(provisioningKey)) {
+    final keys = {key, _provisioningVmidKey(guest.vmid)};
+    if (keys.any(_uncertainGuestOperations.contains)) {
       throw const PveFailure(
         'An earlier action has an unknown outcome. Verify the guest and '
         'server task history before reconnecting and trying again.',
         mayHaveExecuted: true,
       );
     }
-    if (_pendingGuestOperations.contains(key) ||
-        _pendingGuestOperations.contains(provisioningKey)) {
+    if (keys.any(_pendingGuestOperations.contains)) {
       throw const PveFailure(
         'An operation is already pending for this guest. Check Tasks.',
       );
     }
     // Reserve the target synchronously before the first await. This prevents
     // double-taps or independent screens from submitting duplicate writes.
-    _pendingGuestOperations.add(key);
+    _pendingGuestOperations.addAll(keys);
     _notify();
     var postAttempted = false;
     try {
@@ -6663,6 +6678,13 @@ class AppController extends ChangeNotifier {
         );
       }
 
+      // A receipt observed before this POST cannot identify a new submission.
+      // Snapshot the already-loaded history; don't query or reject our own
+      // new receipt just because another read completed while the POST waited.
+      final knownReceipts = {
+        for (final task in serverTasks)
+          if (task.node == guest.node) task.upid,
+      };
       // Exactly one POST; no automatic retry after an ambiguous failure.
       postAttempted = true;
       final upid = await gateway.submit(guest, action);
@@ -6672,7 +6694,16 @@ class AppController extends ChangeNotifier {
           mayHaveExecuted: true,
         );
       }
-      _taskTargets[upid] = {key};
+      if (knownReceipts.contains(upid) ||
+          _taskTargets.containsKey(upid) ||
+          tasks.any((task) => task.upid == upid)) {
+        throw const PveFailure(
+          'The server reused a power task identifier. The outcome is unknown; check Proxmox before retrying.',
+          mayHaveExecuted: true,
+        );
+      }
+      _taskTargets[upid] = keys;
+      _powerActionTargets[upid] = (guest: guest, action: action);
       tasks.insert(
         0,
         TrackedTask(
@@ -6681,6 +6712,7 @@ class AppController extends ChangeNotifier {
           title: '${action.label} ${guest.name} (${guest.vmid})',
           startedAt: DateTime.now(),
           outcome: OperationOutcome.running,
+          requiresPowerReceipt: true,
         ),
       );
       _notify();
@@ -6696,13 +6728,13 @@ class AppController extends ChangeNotifier {
       // local submission until the operator reviews the server-side result.
       if (generation == _generation &&
           (error is PveFailure ? error.mayHaveExecuted : postAttempted)) {
-        _uncertainGuestOperations.add(key);
+        _uncertainGuestOperations.addAll(keys);
       }
       rethrow;
     } finally {
       if (generation == _generation &&
           !_taskTargets.values.any((targets) => targets.contains(key))) {
-        _pendingGuestOperations.remove(key);
+        _pendingGuestOperations.removeAll(keys);
       }
       if (generation == _generation) _notify();
     }
@@ -6882,7 +6914,11 @@ class AppController extends ChangeNotifier {
       return;
     }
     final pending = tasks
-        .where((t) => t.outcome == OperationOutcome.running)
+        .where(
+          (task) =>
+              task.outcome == OperationOutcome.running &&
+              !_reconcilingPowerTasks.contains(task.upid),
+        )
         .toList();
     if (pending.isEmpty) return;
     final generation = _generation;
@@ -6894,6 +6930,11 @@ class AppController extends ChangeNotifier {
     String? authenticationFailure;
     final completedTargets = <String>[];
     final haChecks = <String, _HaPlacementCheck>{};
+    final powerChecks = <String, _PowerWorkerCheck>{};
+    bool currentPowerSession(ForegroundReadSession? session) =>
+        session != null &&
+        session.connection.authEpoch == _offlineAuthEpoch &&
+        session == _foregroundReadSession;
     try {
       for (final pendingTask in pending) {
         if (generation != _generation ||
@@ -6905,9 +6946,25 @@ class AppController extends ChangeNotifier {
         }
         final upid = pendingTask.upid;
         final destination = _haMigrationDestinations[upid];
+        final powerTarget = _powerActionTargets[upid];
         final haSession = destination == null ? null : _foregroundReadSession;
+        final powerSession = powerTarget == null
+            ? null
+            : _foregroundReadSession;
+        if (powerTarget != null && powerSession == null) {
+          _holdUnverifiedPower(pendingTask, generation);
+          continue;
+        }
         if (DateTime.now().difference(pendingTask.startedAt) >=
             taskVerificationTtl) {
+          if (powerTarget != null) {
+            _holdUnverifiedPower(
+              pendingTask,
+              generation,
+              reason: 'Power task verification timed out.',
+            );
+            continue;
+          }
           final index = tasks.indexWhere(
             (task) => task.upid == pendingTask.upid,
           );
@@ -6919,6 +6976,7 @@ class AppController extends ChangeNotifier {
             );
           }
           _haMigrationDestinations.remove(upid);
+          _powerActionTargets.remove(upid);
           final targets = _taskTargets.remove(upid);
           if (targets != null) {
             _pendingGuestOperations.removeAll(targets);
@@ -6930,8 +6988,12 @@ class AppController extends ChangeNotifier {
         }
         try {
           final status = await gateway.taskStatus(pendingTask);
-          if (generation != _generation ||
-              networkEpoch != _networkEpoch ||
+          if (generation != _generation || _disposed) break;
+          if (powerTarget != null && !currentPowerSession(powerSession)) {
+            _holdUnverifiedPower(pendingTask, generation);
+            continue;
+          }
+          if (networkEpoch != _networkEpoch ||
               !_foreground ||
               deviceNetworkState == DeviceNetworkState.unavailable) {
             break;
@@ -6960,6 +7022,28 @@ class AppController extends ChangeNotifier {
             _notify();
             continue;
           }
+          if (powerTarget != null && powerSession != null) {
+            if (status.exitStatus == null) {
+              _holdUnverifiedPower(pendingTask, generation);
+              continue;
+            }
+            // Hold the target separately while the existing post-task
+            // inventory read corroborates its identity and power state.
+            _reconcilingPowerTasks.add(upid);
+            powerChecks[upid] = (
+              target: powerTarget,
+              workerOk: status.succeeded,
+              session: powerSession,
+            );
+            tasks[index] = pendingTask.withOutcome(
+              OperationOutcome.running,
+              detail: status.succeeded
+                  ? 'Worker reported OK. Checking the guest state.'
+                  : 'Worker reported failure. Checking the guest state.',
+            );
+            _notify();
+            continue;
+          }
           // The HA CLI can report an error after the manager queues the
           // command. A non-OK worker therefore does not release the hold.
           final result = destination != null
@@ -6978,6 +7062,7 @@ class AppController extends ChangeNotifier {
                       'Task ended without a known exit status.',
           );
           _haMigrationDestinations.remove(upid);
+          _powerActionTargets.remove(upid);
           final targets = _taskTargets.remove(upid);
           if (targets != null) {
             if (result == OperationOutcome.unknown) {
@@ -6992,7 +7077,11 @@ class AppController extends ChangeNotifier {
           finishedOrdinaryTask = true;
           _notify();
         } on PveFailure catch (error) {
-          if (generation != _generation) break;
+          if (generation != _generation || _disposed) break;
+          if (powerTarget != null && !currentPowerSession(powerSession)) {
+            _holdUnverifiedPower(pendingTask, generation);
+            continue;
+          }
           if (destination != null &&
               (haSession == null || haSession != _foregroundReadSession)) {
             continue;
@@ -7001,6 +7090,14 @@ class AppController extends ChangeNotifier {
             message = error.message;
             unawaited(_clearOfflineAfterAuth(generation));
             authenticationFailure = error.message;
+            if (powerTarget != null) {
+              _holdUnverifiedPower(
+                pendingTask,
+                generation,
+                reason: 'Power task verification lost authentication.',
+              );
+              continue;
+            }
             final index = tasks.indexWhere(
               (task) => task.upid == pendingTask.upid,
             );
@@ -7012,6 +7109,7 @@ class AppController extends ChangeNotifier {
               );
             }
             _haMigrationDestinations.remove(upid);
+            _powerActionTargets.remove(upid);
             final targets = _taskTargets.remove(upid);
             if (targets != null) {
               _pendingGuestOperations.removeAll(targets);
@@ -7019,6 +7117,15 @@ class AppController extends ChangeNotifier {
             }
             finishedOrdinaryTask = true;
             _notify();
+            continue;
+          }
+          // PVE rejects a nonexistent or invalid worker UPID with HTTP 400.
+          // This scoped request already used the verified receipt, so no
+          // result can be inferred from these definitive status rejections.
+          if (powerTarget != null &&
+              (const {400, 403, 404}.contains(error.status) ||
+                  error is GuestPowerStatusUnverified)) {
+            _holdUnverifiedPower(pendingTask, generation);
             continue;
           }
           if (error.status == 403 || error.status == 404) {
@@ -7033,6 +7140,7 @@ class AppController extends ChangeNotifier {
               );
             }
             _haMigrationDestinations.remove(upid);
+            _powerActionTargets.remove(upid);
             final targets = _taskTargets.remove(upid);
             if (targets != null) {
               _pendingGuestOperations.removeAll(targets);
@@ -7043,9 +7151,12 @@ class AppController extends ChangeNotifier {
           }
           // Other network/server failures remain unproven and retry until TTL.
         } catch (_) {
-          if (generation != _generation ||
-              _disposed ||
-              !_foreground ||
+          if (generation != _generation || _disposed) break;
+          if (powerTarget != null && !currentPowerSession(powerSession)) {
+            _holdUnverifiedPower(pendingTask, generation);
+            continue;
+          }
+          if (!_foreground ||
               deviceNetworkState == DeviceNetworkState.unavailable) {
             break;
           }
@@ -7055,7 +7166,9 @@ class AppController extends ChangeNotifier {
     } finally {
       if (_pollingGeneration == generation) _pollingGeneration = null;
     }
-    if ((finishedOrdinaryTask || haChecks.isNotEmpty) &&
+    if ((finishedOrdinaryTask ||
+            haChecks.isNotEmpty ||
+            powerChecks.isNotEmpty) &&
         generation == _generation) {
       // A worker awaiting placement is not yet a task incident.
       if (finishedOrdinaryTask) _recordTerminalTaskIncidents(generation);
@@ -7065,6 +7178,9 @@ class AppController extends ChangeNotifier {
           networkEpoch == _networkEpoch &&
           deviceNetworkState != DeviceNetworkState.unavailable &&
           (finishedOrdinaryTask ||
+              powerChecks.values.any(
+                (check) => currentPowerSession(check.session),
+              ) ||
               haChecks.values.any(
                 (check) => check.session == _foregroundReadSession,
               ));
@@ -7088,6 +7204,46 @@ class AppController extends ChangeNotifier {
           // intentionally reconnecting to re-enable the operation.
           _uncertainGuestOperations.add(target);
           _pendingGuestOperations.remove(target);
+        }
+      }
+      for (final entry in powerChecks.entries) {
+        final (:target, :workerOk, :session) = entry.value;
+        final guest =
+            reconciled &&
+                authenticationFailure == null &&
+                currentPowerSession(session) &&
+                isInventoryWriteSafe
+            ? _observedPowerGuest(inventory!, target.guest)
+            : null;
+        final expectedState = switch (target.action) {
+          GuestAction.shutdown || GuestAction.stop => 'stopped',
+          GuestAction.start || GuestAction.reboot => 'running',
+        };
+        final confirmed =
+            guest != null && (!workerOk || guest.status == expectedState);
+        final index = tasks.indexWhere((task) => task.upid == entry.key);
+        if (index >= 0) {
+          tasks[index] = tasks[index].withOutcome(
+            !confirmed
+                ? OperationOutcome.unknown
+                : workerOk
+                ? OperationOutcome.succeeded
+                : OperationOutcome.failed,
+            detail: workerOk
+                ? confirmed
+                      ? 'Worker reported OK. The guest was observed $expectedState.'
+                      : 'Worker reported OK, but the expected guest state was not verified. Check Proxmox before another action.'
+                : confirmed
+                ? 'Worker reported failure. The guest was observed ${guest.status}.'
+                : 'Worker reported failure, but the current guest state was not verified. Check Proxmox before another action.',
+          );
+        }
+        _reconcilingPowerTasks.remove(entry.key);
+        _powerActionTargets.remove(entry.key);
+        final targets = _taskTargets.remove(entry.key);
+        if (targets != null) {
+          if (!confirmed) _uncertainGuestOperations.addAll(targets);
+          _pendingGuestOperations.removeAll(targets);
         }
       }
       var unverifiedPlacement = false;
@@ -7117,13 +7273,63 @@ class AppController extends ChangeNotifier {
           unverifiedPlacement = true;
         }
       }
-      if (unverifiedPlacement) _recordTerminalTaskIncidents(generation);
+      if (unverifiedPlacement || powerChecks.isNotEmpty) {
+        _recordTerminalTaskIncidents(generation);
+      }
       _notify();
     }
     if (!tasks.any((task) => task.outcome == OperationOutcome.running)) {
       _pollTimer?.cancel();
       _pollTimer = null;
     }
+  }
+
+  void _holdUnverifiedPower(
+    TrackedTask task,
+    int generation, {
+    String reason = 'The power task status was not verified.',
+  }) {
+    final index = tasks.indexWhere((current) => current.upid == task.upid);
+    if (index >= 0) {
+      tasks[index] = task.withOutcome(
+        OperationOutcome.unknown,
+        detail:
+            '$reason Check Proxmox task history and guest state before another action.',
+      );
+    }
+    _powerActionTargets.remove(task.upid);
+    final targets = _taskTargets.remove(task.upid);
+    if (targets != null) {
+      _pendingGuestOperations.removeAll(targets);
+      _uncertainGuestOperations.addAll(targets);
+    }
+    // Failure to verify is an incident, not a reason for another read.
+    _recordTerminalTaskIncidents(generation);
+    _notify();
+  }
+
+  Guest? _observedPowerGuest(Inventory snapshot, Guest original) {
+    final matches = snapshot.guests
+        .where((guest) => guest.vmid == original.vmid)
+        .take(2);
+    final nodes = snapshot.nodes
+        .where((node) => node.name.trim() == original.node)
+        .take(2);
+    if (matches.length != 1 ||
+        !Node.isExactTargetName(original.node) ||
+        nodes.length != 1 ||
+        nodes.single.name != original.node ||
+        nodes.single.status != 'online') {
+      return null;
+    }
+    final guest = matches.single;
+    return guest.node == original.node &&
+            guest.kind == original.kind &&
+            guest.name == original.name &&
+            !guest.isTemplate &&
+            (guest.isRunning || guest.isStopped)
+        ? guest
+        : null;
   }
 
   bool _matchesHaDestination(
@@ -7226,6 +7432,8 @@ class AppController extends ChangeNotifier {
       _pendingGuestOperations.clear();
       _uncertainGuestOperations.clear();
       _taskTargets.clear();
+      _powerActionTargets.clear();
+      _reconcilingPowerTasks.clear();
       _haMigrationDestinations.clear();
       message = null;
       refreshing = false;

@@ -1363,6 +1363,241 @@ void main() {
     );
   }
 
+  // Mimic runAction's synchronous reservation and its separate POST result.
+  Future<Completer<void>> startHeldPower(
+    WidgetTester tester,
+    _Controller controller,
+  ) async {
+    final gate = controller.powerGate = Completer<void>();
+    await tester.tap(find.byKey(const Key('guest-primary-action')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(controller.submittedPower, hasLength(1));
+    controller.blockActions = true;
+    controller.notifyListeners();
+    await tester.pump();
+    return gate;
+  }
+
+  final followup = find.byKey(const Key('guest-power-followup'));
+
+  for (final receipt in [false, true]) {
+    testWidgets(
+      'exact held power shows separate follow-up after receipt=$receipt',
+      (tester) async {
+        final controller = await _openGuest(tester, running: true);
+        final gate = await startHeldPower(tester, controller);
+        expect(followup, findsNothing);
+        if (receipt) {
+          gate.complete();
+        } else {
+          gate.completeError(
+            const PveFailure('No receipt', mayHaveExecuted: true),
+          );
+        }
+        await tester.pumpAndSettle();
+        expect(followup, findsOneWidget);
+        expect(
+          find.textContaining(
+            receipt
+                ? 'A task reference was returned'
+                : 'No task reference was confirmed',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Inventory reports Running'),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<FilledButton>(
+                find.byKey(const Key('guest-primary-action')),
+              )
+              .onPressed,
+          isNull,
+        );
+
+        // New observation of the *same* subject, not evidence the request caused it.
+        controller.inventory = Inventory.fromResources([
+          {'type': 'node', 'node': 'pve1', 'status': 'online'},
+          {
+            'type': 'qemu',
+            'node': 'pve1',
+            'vmid': 101,
+            'name': 'Web',
+            'status': 'stopped',
+          },
+        ]);
+        controller.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Inventory reports Stopped'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('does not establish what caused it'),
+          findsOneWidget,
+        );
+
+        // A different operation acquiring the same VMID must not revive this one,
+        // even if loss and reacquisition both happen before another frame.
+        controller.blockActions = false;
+        controller.notifyListeners();
+        controller.blockActions = true;
+        controller.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(followup, findsNothing);
+        expect(controller.submittedPower, hasLength(1));
+      },
+    );
+  }
+
+  for (final loss in ['cover', 'session', 'retarget', 'ambiguous inventory']) {
+    testWidgets('follow-up clears permanently on $loss', (tester) async {
+      final displayed = ValueNotifier<Guest?>(null);
+      addTearDown(displayed.dispose);
+      final controller = await _openGuest(
+        tester,
+        running: true,
+        displayedGuest: displayed,
+      );
+      final gate = await startHeldPower(tester, controller);
+      gate.completeError(
+        const PveFailure('Not confirmed', mayHaveExecuted: true),
+      );
+      await tester.pumpAndSettle();
+      expect(followup, findsOneWidget);
+      if (loss == 'cover') {
+        final nav = Navigator.of(tester.element(find.byType(GuestPage)));
+        unawaited(
+          nav.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('Sibling')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        nav.pop();
+      } else if (loss == 'session') {
+        final previous = controller.powerSession;
+        controller.powerSession = null;
+        controller.notifyListeners();
+        controller.powerSession = previous;
+        controller.notifyListeners();
+      } else if (loss == 'retarget') {
+        displayed.value = const Guest(
+          node: 'pve2',
+          kind: 'lxc',
+          vmid: 101,
+          name: 'Other',
+          status: 'running',
+        );
+        await tester.pumpAndSettle();
+        displayed.value = null;
+      } else {
+        final previous = controller.inventory!;
+        controller.inventory = Inventory(
+          nodes: previous.nodes,
+          guests: [...previous.guests, ...previous.guests],
+          fetchedAt: previous.fetchedAt,
+        );
+        controller.notifyListeners();
+        controller.inventory = previous;
+        controller.notifyListeners();
+      }
+      await tester.pumpAndSettle();
+      expect(followup, findsNothing);
+      expect(controller.submittedPower, hasLength(1));
+    });
+  }
+
+  testWidgets('same VMID with changed inventory name retires its follow-up', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester, running: true);
+    final gate = await startHeldPower(tester, controller);
+    gate.completeError(const PveFailure('No receipt', mayHaveExecuted: true));
+    await tester.pumpAndSettle();
+    expect(followup, findsOneWidget);
+    final previous = controller.inventory!;
+    controller.inventory = Inventory.fromResources([
+      {'type': 'node', 'node': 'pve1', 'status': 'online'},
+      {
+        'type': 'qemu',
+        'node': 'pve1',
+        'vmid': 101,
+        'name': 'New name',
+        'status': 'stopped',
+      },
+    ]);
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(followup, findsNothing);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const Key('guest-primary-action')))
+          .onPressed,
+      isNull,
+    );
+    controller.inventory = previous;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(followup, findsNothing);
+    expect(controller.submittedPower, hasLength(1));
+  });
+
+  for (final interruption in [
+    'cover and return',
+    'hold replaced',
+    'known rejection',
+  ]) {
+    testWidgets('late response cannot bind to $interruption', (tester) async {
+      final controller = await _openGuest(tester, running: true);
+      final gate = await startHeldPower(tester, controller);
+      if (interruption == 'cover and return') {
+        final nav = Navigator.of(tester.element(find.byType(GuestPage)));
+        unawaited(
+          nav.push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Text('Sibling')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        nav.pop();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+      } else if (interruption == 'hold replaced') {
+        controller.blockActions = false;
+        controller.notifyListeners();
+        controller.blockActions = true;
+        controller.notifyListeners();
+      }
+      if (interruption == 'known rejection') {
+        gate.completeError(const PveFailure('Rejected before submission'));
+      } else {
+        gate.complete();
+      }
+      await tester.pumpAndSettle();
+      expect(followup, findsNothing);
+      expect(controller.submittedPower, hasLength(1));
+    });
+  }
+  testWidgets(
+    'existing hold alone is not attributed to a reviewed power request',
+    (tester) async {
+      final controller = await _openGuest(tester, running: true);
+      controller.blockActions = true;
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(followup, findsNothing);
+      expect(controller.submittedPower, isEmpty);
+    },
+  );
+
   testWidgets('large power footer reflows and shows each blocker once', (
     tester,
   ) async {

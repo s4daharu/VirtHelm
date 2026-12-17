@@ -17,6 +17,7 @@ import 'guest_backup_overview_page.dart';
 import 'guest_migration_dialog.dart';
 import 'guest_filesystems_page.dart';
 import 'guest_os_page.dart';
+import 'guest_power_followup.dart';
 import 'guest_network_page.dart';
 import 'guest_notes_page.dart';
 import 'guest_firewall_page.dart';
@@ -84,10 +85,22 @@ class _GuestRead<T> {
   }
 }
 
+// Only this route's own reviewed submission can create this record. It never
+// substitutes a VMID-wide block or a similar-looking Tasks row for a receipt.
+final class _PagePowerAttempt {
+  _PagePowerAttempt(this.scope, this.target, this.action);
+  final ForegroundReadSession scope;
+  final GuestPowerFollowupTarget target;
+  final GuestAction action;
+  bool observedHold = false;
+  GuestPowerWorkerClue? worker;
+}
+
 class _GuestPageState extends State<GuestPage> {
   _RecoverySection _recoverySection = _RecoverySection.snapshots;
   bool submitting = false;
   int _powerTargetRevision = 0;
+  _PagePowerAttempt? _powerAttempt;
   bool loadingMetrics = false;
   GuestMetricTimeframe metricTimeframe = GuestMetricTimeframe.hour;
   GuestMetricSeries? metricSeries;
@@ -160,6 +173,13 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Covering this page ends its local follow-up, including pending futures.
+    if (ModalRoute.isCurrentOf(context) != true) _powerAttempt = null;
+  }
+
+  @override
   void didUpdateWidget(GuestPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
@@ -173,6 +193,7 @@ class _GuestPageState extends State<GuestPage> {
         oldWidget.guest.node != widget.guest.node ||
         oldWidget.guest.kind != widget.guest.kind) {
       _powerTargetRevision++;
+      _powerAttempt = null;
       _clearHistory();
       _snapshots.clear();
       _clearArchiveRead();
@@ -660,6 +681,7 @@ class _GuestPageState extends State<GuestPage> {
         );
 
   void _expireGuestReads() {
+    _observePowerHold();
     final configScope = _configuration.scope;
     final accessScope = _permissions.scope;
     final clearHistory = _historySession != null && !_hasHistorySession;
@@ -1947,6 +1969,20 @@ class _GuestPageState extends State<GuestPage> {
         : null;
   }
 
+  void _observePowerHold() {
+    final attempt = _powerAttempt;
+    if (attempt == null) return;
+    final target = attempt.target.resolve(widget.controller.inventory);
+    if (attempt.scope != _powerAuthorization || target == null) {
+      _powerAttempt = null;
+    } else if (widget.controller.isGuestActionBlocked(target)) {
+      attempt.observedHold = true;
+    } else if (attempt.observedHold) {
+      // A later unrelated operation on the same VMID cannot revive this one.
+      _powerAttempt = null;
+    }
+  }
+
   Future<void> execute(Guest guest, GuestAction action) async {
     if (!mounted || submitting || !_currentSession) return;
     final pageRoute = ModalRoute.of(context);
@@ -2084,10 +2120,26 @@ class _GuestPageState extends State<GuestPage> {
         confirmationBlock() != null) {
       return;
     }
-    setState(() => submitting = true);
+    final attempt = _PagePowerAttempt(
+      authorization,
+      GuestPowerFollowupTarget.fromGuest(guest),
+      action,
+    );
+    setState(() {
+      submitting = true;
+      _powerAttempt = attempt;
+    });
+    void recordWorker(GuestPowerWorkerClue clue) {
+      _observePowerHold();
+      if (identical(_powerAttempt, attempt) && attempt.observedHold) {
+        attempt.worker = clue;
+      }
+    }
+
     try {
       await controller.runAction(guest, action, profileId: profileId);
       if (mounted && ownsPage() && exactTarget(currentGuest())) {
+        recordWorker(GuestPowerWorkerClue.referenceReturned);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Task submitted. Check Tasks for its final result.'),
@@ -2096,13 +2148,23 @@ class _GuestPageState extends State<GuestPage> {
       }
     } catch (e) {
       if (mounted && ownsPage() && exactTarget(currentGuest())) {
+        if (e is PveFailure && e.mayHaveExecuted) {
+          recordWorker(GuestPowerWorkerClue.unconfirmed);
+        }
         final msg = e is PveFailure ? e.message : 'Could not submit action.';
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text(msg)));
       }
     } finally {
-      if (mounted) setState(() => submitting = false);
+      if (mounted) {
+        setState(() {
+          if (identical(_powerAttempt, attempt) && attempt.worker == null) {
+            _powerAttempt = null;
+          }
+          submitting = false;
+        });
+      }
     }
   }
 
@@ -2525,6 +2587,14 @@ class _GuestPageState extends State<GuestPage> {
     final inventory = controller.inventory;
     final refreshing = controller.refreshing;
     final current = controller.isInventoryFresh && !refreshing;
+    final attempt = _powerAttempt;
+    final showPowerFollowup =
+        attempt != null &&
+        attempt.worker != null &&
+        attempt.scope == _powerAuthorization &&
+        guest != null &&
+        identical(attempt.target.resolve(inventory), guest) &&
+        controller.isGuestActionBlocked(guest);
     final partial = (inventory?.malformedGuestRecords ?? 0) > 0;
     final observation = refreshing
         ? 'Refreshing inventory'
@@ -2550,6 +2620,17 @@ class _GuestPageState extends State<GuestPage> {
       key: const Key('guest-overview-list'),
       children: [
         _identityCard(guest, lastObserved: !current),
+        if (showPowerFollowup) ...[
+          const SizedBox(height: 8),
+          GuestPowerFollowupPanel(
+            key: const Key('guest-power-followup'),
+            action: attempt.action,
+            worker: attempt.worker!,
+            guest: guest,
+            inventoryCurrent:
+                current && attempt.target.hasOneOnlineNode(inventory),
+          ),
+        ],
         const SizedBox(height: 8),
         MessageCard(
           key: const Key('guest-overview-observation'),

@@ -207,6 +207,13 @@ abstract class LxcCreateReviewGateway implements LxcCreateGateway {
   });
 }
 
+/// The tracked worker exists locally, but its status reply is not evidence
+/// about that exact worker. The operation must remain held.
+final class GuestPowerStatusUnverified extends PveFailure {
+  const GuestPowerStatusUnverified()
+    : super('The power task status did not match the submitted task.');
+}
+
 abstract class PveGateway {
   Future<String> version();
   Future<Inventory> inventory();
@@ -285,6 +292,7 @@ class DioPveGateway
     Future<void> Function(Duration)? retryWait,
     Random? retryRandom,
   }) : _http = http ?? Dio(),
+       _tokenId = credentials.tokenId,
        _retryWait = retryWait ?? _defaultRetryWait,
        _retryRandom = retryRandom ?? Random() {
     if (!credentials.isValid) {
@@ -320,6 +328,7 @@ class DioPveGateway
   }
 
   final Dio _http;
+  final String _tokenId;
   final Future<void> Function(Duration) _retryWait;
   final Random _retryRandom;
   bool _closed = false;
@@ -392,6 +401,7 @@ class DioPveGateway
     required bool mutation,
     bool deleteMutation = false,
     bool retryRead = true,
+    Options? readOptions,
     Map<String, dynamic>? queryParameters,
     Map<String, dynamic>? mutationData,
   }) async {
@@ -420,7 +430,11 @@ class DioPveGateway
     for (var attempt = 0; ; attempt++) {
       if (_closed) throw const PveFailure('Connection closed.');
       try {
-        return await _http.get<dynamic>(path, queryParameters: queryParameters);
+        return await _http.get<dynamic>(
+          path,
+          queryParameters: queryParameters,
+          options: readOptions,
+        );
       } on DioException catch (error) {
         if (_closed || !retryRead || attempt >= 2 || !_shouldRetryRead(error)) {
           rethrow;
@@ -442,6 +456,7 @@ class DioPveGateway
     bool deleteMutation = false,
     bool retryRead = true,
     bool classifyGuestAgent = false,
+    PveFailure? malformedResponseFailure,
     Map<String, dynamic>? queryParameters,
     Object? Function(Map<Object?, Object?> envelope)? projectEnvelope,
     Map<String, dynamic>? mutationData,
@@ -452,20 +467,34 @@ class DioPveGateway
         mutation: mutation,
         deleteMutation: deleteMutation,
         retryRead: retryRead,
+        // A non-success status is independent of its error body. With a
+        // scoped strict parser, malformed error JSON must not mask a 401
+        // or turn a temporary HTTP error into a decoding failure.
+        readOptions: malformedResponseFailure == null
+            ? null
+            : Options(receiveDataWhenStatusError: false),
         queryParameters: queryParameters,
         mutationData: mutationData,
       );
       final raw = response.data;
       if (raw is! Map || !raw.containsKey('data')) {
-        throw PveFailure(
-          mutation
-              ? 'Unexpected Proxmox API response. The action outcome is unknown; inspect server tasks before retrying.'
-              : 'Unexpected Proxmox API response.',
-          mayHaveExecuted: mutation,
-        );
+        throw malformedResponseFailure ??
+            PveFailure(
+              mutation
+                  ? 'Unexpected Proxmox API response. The action outcome is unknown; inspect server tasks before retrying.'
+                  : 'Unexpected Proxmox API response.',
+              mayHaveExecuted: mutation,
+            );
       }
       return projectEnvelope == null ? raw['data'] : projectEnvelope(raw);
     } on DioException catch (e) {
+      if (malformedResponseFailure != null &&
+          e.response == null &&
+          e.error is FormatException) {
+        // Dio wraps JSON transformation errors without a response.
+        // Never copy the parser error or its response text into a failure.
+        throw malformedResponseFailure;
+      }
       final response = e.response;
       final code = response?.statusCode;
       if (classifyGuestAgent && code == 500) {
@@ -1071,26 +1100,135 @@ class DioPveGateway
     return asText(value['status']) ?? 'unknown';
   }
 
+  // Direct QEMU/LXC workers use the authenticated principal as-is,
+  // including the API-token suffix. See the versioned source evidence in
+  // docs/263-validation-guest-power-version-matrix.md.
+  List<String>? _powerReceiptFields(String node, Object? value) {
+    if (value is! String || taskIdentity(node, value) == null) return null;
+    final fields = value.split(':');
+    if (fields[2].length != 8 ||
+        (fields[3].length != 8 && fields[3].length != 9) ||
+        fields[4].length != 8 ||
+        fields[7] != _tokenId) {
+      return null;
+    }
+    return fields;
+  }
+
   @override
   Future<String> submit(Guest guest, GuestAction action) async {
     final value = await _request(
       '${_guestPath(guest)}/status/${action.apiAction}',
       mutation: true,
     );
-    if (value is! String || !value.startsWith('UPID:')) {
+    final fields = _powerReceiptFields(guest.node, value);
+    if (fields == null || fields[6] != guest.vmid.toString()) {
       throw const PveFailure(
-        'Server returned an unexpected task identifier. Check task history.',
+        'The server did not return a matching power task. The outcome is unknown; check Proxmox before retrying.',
         mayHaveExecuted: true,
       );
     }
-    return value;
+    final prefix = guest.kind == 'qemu' ? 'qm' : 'vz';
+    final worker = switch (action) {
+      GuestAction.start => '${prefix}start',
+      GuestAction.shutdown => '${prefix}shutdown',
+      GuestAction.reboot => '${prefix}reboot',
+      GuestAction.stop => '${prefix}stop',
+    };
+    if (fields[5] == worker) return value as String;
+    final haWorker = switch (action) {
+      GuestAction.start => 'hastart',
+      GuestAction.shutdown || GuestAction.stop => 'hastop',
+      GuestAction.reboot => null,
+    };
+    if (fields[5] == haWorker) {
+      throw const PveFailure(
+        'The server returned an HA power request, not direct action confirmation. The outcome is unknown; check Proxmox before retrying.',
+        mayHaveExecuted: true,
+      );
+    }
+    throw const PveFailure(
+      'The server did not return a matching power task. The outcome is unknown; check Proxmox before retrying.',
+      mayHaveExecuted: true,
+    );
+  }
+
+  static const _directPowerWorkers = {
+    'qmstart',
+    'qmshutdown',
+    'qmstop',
+    'qmreboot',
+    'vzstart',
+    'vzshutdown',
+    'vzstop',
+    'vzreboot',
+  };
+
+  static final _powerWarnings = RegExp(r'^warnings\s*:');
+
+  static final _controlInExit = RegExp(r'[\x00-\x1f\x7f]');
+
+  static String? _verifiedPowerExit(Object? raw) {
+    if (raw is! String ||
+        raw.isEmpty ||
+        raw.length > 1024 ||
+        raw.trim() != raw ||
+        _controlInExit.hasMatch(raw)) {
+      return null;
+    }
+    if (raw == 'OK') return raw;
+    final lower = raw.toLowerCase();
+    // These are not definite worker failures. In particular, a log sentinel
+    // is evidence that the result could not be read, not that nothing ran.
+    if (const {
+          'ok',
+          'unknown',
+          'running',
+          'stopped',
+          'unexpected status',
+        }.contains(lower) ||
+        lower.startsWith('unable to get last line from task log') ||
+        _powerWarnings.hasMatch(lower)) {
+      return null;
+    }
+    // Worker errors can contain endpoint or command details. Power
+    // reconciliation needs only a verified non-OK result, never the text.
+    return 'failed';
   }
 
   @override
   Future<ServerTaskStatus> taskStatus(TrackedTask task) async {
     final value = await _request(
       '/nodes/${_segment(task.node)}/tasks/${_segment(task.upid)}/status',
+      malformedResponseFailure: task.requiresPowerReceipt
+          ? const GuestPowerStatusUnverified()
+          : null,
     );
+    if (task.requiresPowerReceipt) {
+      final fields = _powerReceiptFields(task.node, task.upid);
+      final principal = _tokenId.split('!');
+      if (fields == null ||
+          !_directPowerWorkers.contains(fields[5]) ||
+          value is! Map ||
+          value['upid'] != task.upid ||
+          value['node'] != task.node ||
+          value['type'] != fields[5] ||
+          value['id'] != fields[6] ||
+          value['user'] != principal.first ||
+          value['tokenid'] != principal.last) {
+        throw const GuestPowerStatusUnverified();
+      }
+      final status = value['status'];
+      if (status == 'running' && value['exitstatus'] == null) {
+        return const ServerTaskStatus(status: 'running');
+      }
+      if (status == 'stopped') {
+        final exit = _verifiedPowerExit(value['exitstatus']);
+        if (exit == null) throw const GuestPowerStatusUnverified();
+        return ServerTaskStatus(status: 'stopped', exitStatus: exit);
+      }
+      throw const GuestPowerStatusUnverified();
+    }
     if (value is! Map) {
       throw const PveFailure('Unexpected task status response.');
     }

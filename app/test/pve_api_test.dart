@@ -1123,40 +1123,100 @@ void main() {
     );
   });
 
-  test('guest lifecycle submission uses one encoded POST path', () async {
-    final dio = Dio();
-    var posts = 0;
-    late RequestOptions request;
-    dio.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (options, handler) {
-          request = options;
-          if (options.method == 'POST') posts++;
-          handler.resolve(
-            Response<dynamic>(
-              requestOptions: options,
-              statusCode: 200,
-              data: {'data': 'UPID:pve1:1:2:3:qmshutdown:101:user@pve:'},
+  for (final kind in ['qemu', 'lxc']) {
+    for (final action in GuestAction.values) {
+      test(
+        '$kind ${action.name} submits one exact direct action and returns its receipt',
+        () async {
+          final dio = Dio();
+          final requests = <RequestOptions>[];
+          final worker = (kind == 'qemu' ? 'qm' : 'vz') + action.apiAction;
+          final upid =
+              'UPID:pve1:00000001:00000002:68E77800:$worker:101:${credentials.tokenId}:';
+          dio.interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                requests.add(options);
+                handler.resolve(
+                  Response<dynamic>(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: {'data': upid},
+                  ),
+                );
+              },
             ),
           );
+          final gateway = DioPveGateway(profile, credentials, http: dio);
+          addTearDown(gateway.close);
+          final target = Guest(
+            node: 'pve1',
+            vmid: 101,
+            kind: kind,
+            name: 'Web',
+            status: action == GuestAction.start ? 'stopped' : 'running',
+          );
+          expect(await gateway.submit(target, action), upid);
+          final request = requests.single;
+          expect(request.method, 'POST');
+          expect(
+            request.uri.path,
+            '/api2/json/nodes/pve1/$kind/101/status/${action.apiAction}',
+          );
+          expect(request.uri.query, isEmpty);
+          expect(request.data, isNull);
         },
-      ),
-    );
-    final gateway = DioPveGateway(profile, credentials, http: dio);
-    addTearDown(gateway.close);
-    const guest = Guest(
-      node: 'pve1',
-      vmid: 101,
-      kind: 'qemu',
-      name: 'Web',
-      status: 'running',
-    );
+      );
+    }
+  }
 
-    final upid = await gateway.submit(guest, GuestAction.shutdown);
-    expect(upid, startsWith('UPID:'));
-    expect(posts, 1);
-    expect(request.uri.path, '/api2/json/nodes/pve1/qemu/101/status/shutdown');
-  });
+  test(
+    'read-only history inspection does not require our API-token receipt',
+    () async {
+      const otherUpid =
+          'UPID:pve1:00000001:00000002:68E77800:qmshutdown:101:other@pve:';
+      final dio = Dio();
+      final reads = <RequestOptions>[];
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            reads.add(options);
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'data': {
+                    'upid': otherUpid,
+                    'node': 'pve1',
+                    'type': 'qmshutdown',
+                    'id': '101',
+                    'user': 'other@pve',
+                    'status': 'stopped',
+                    'exitstatus': 'OK',
+                  },
+                },
+              ),
+            );
+          },
+        ),
+      );
+      final gateway = DioPveGateway(profile, credentials, http: dio);
+      addTearDown(gateway.close);
+      final status = await gateway.taskStatus(
+        TrackedTask(
+          upid: otherUpid,
+          node: 'pve1',
+          title: 'Task inspection',
+          startedAt: DateTime.fromMillisecondsSinceEpoch(0),
+          outcome: OperationOutcome.unknown,
+        ),
+      );
+      expect(status.succeeded, isTrue);
+      expect(reads.single.method, 'GET');
+      expect(reads.single.uri.pathSegments.last, 'status');
+    },
+  );
 
   test('invalid map keys do not discard valid supplemental rows', () async {
     final dio = Dio();

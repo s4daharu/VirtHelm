@@ -2220,6 +2220,7 @@ class TrackedTask {
     required this.startedAt,
     required this.outcome,
     this.detail,
+    this.requiresPowerReceipt = false,
   });
   final String upid;
   final String node;
@@ -2227,6 +2228,10 @@ class TrackedTask {
   final DateTime startedAt;
   final OperationOutcome outcome;
   final String? detail;
+
+  /// Only local single-guest submissions can settle a held power action.
+  /// On-demand inspection of server history is read-only, including other users' tasks.
+  final bool requiresPowerReceipt;
 
   String get outcomeLabel => outcome == OperationOutcome.verifyingPlacement
       ? 'Checking placement'
@@ -2240,6 +2245,7 @@ class TrackedTask {
         startedAt: startedAt,
         outcome: next,
         detail: detail,
+        requiresPowerReceipt: requiresPowerReceipt,
       );
 }
 

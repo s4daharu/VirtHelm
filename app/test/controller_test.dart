@@ -784,6 +784,7 @@ class _Gateway
   PveFailure? submissionError;
   ServerTaskStatus taskResult = const ServerTaskStatus(status: 'running');
   PveFailure? taskFailure;
+  PveFailure? boundPowerStatusFailure;
   Completer<ServerTaskStatus>? taskGate;
   Completer<void>? taskStarted;
   Completer<TaskLogResult>? logGate;
@@ -889,6 +890,9 @@ class _Gateway
     if (taskStarted?.isCompleted == false) taskStarted!.complete();
     if (taskGate != null) return taskGate!.future;
     if (taskFailure != null) throw taskFailure!;
+    if (task.requiresPowerReceipt && boundPowerStatusFailure != null) {
+      throw boundPowerStatusFailure!;
+    }
     return taskResult;
   }
 
@@ -2782,6 +2786,70 @@ void main() {
   );
 
   test(
+    'on-demand worker validation binds only the exact local power receipt',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      late _Gateway gateway;
+      final ctl = AppController(
+        repository: ProfileRepository(prefs, _Vault()),
+        gatewayFactory: (_, _) => gateway = _Gateway(),
+      );
+      addTearDown(ctl.dispose);
+      await ctl.connect(
+        name: 'Lab',
+        address: 'https://pve.local',
+        tokenId: 'me@pve!test',
+        secret: 'test',
+      );
+      const ownUpid =
+          'UPID:pve1:00000001:00000002:68E77800:qmshutdown:101:me@pve!test:';
+      ctl.tasks.add(
+        TrackedTask(
+          upid: ownUpid,
+          node: 'pve1',
+          title: 'Fixture power',
+          startedAt: DateTime.utc(2026),
+          outcome: OperationOutcome.unknown,
+          requiresPowerReceipt: true,
+        ),
+      );
+      final otherTask = ctl.serverTasks.single;
+      gateway.taskResult = const ServerTaskStatus(
+        status: 'stopped',
+        exitStatus: 'OK',
+      );
+      // A generic status read would accept this anonymous OK. The bound power
+      // reader rejects it without denying access to its independent log.
+      gateway.boundPowerStatusFailure = const GuestPowerStatusUnverified();
+      Future<TaskInspection?> inspect(String node, String upid) =>
+          ctl.inspectTask(
+            profileId: ctl.active!.id,
+            generation: ctl.connectionGeneration,
+            node: node,
+            upid: upid,
+          );
+
+      final mismatch = await inspect('pve1', ownUpid);
+      expect(mismatch?.status, isNull);
+      expect(mismatch?.statusError, const GuestPowerStatusUnverified().message);
+      expect(mismatch?.log?.entries.single.text, 'Task started');
+      expect(await inspect('different-node', ownUpid), isNull);
+
+      final other = await inspect(otherTask.node, otherTask.upid);
+      expect(other?.status?.succeeded, isTrue);
+      expect(other?.statusError, isNull);
+      gateway.boundPowerStatusFailure = null;
+      final valid = await inspect('pve1', ownUpid);
+      expect(valid?.status?.succeeded, isTrue);
+      expect(valid?.statusError, isNull);
+      expect(ctl.tasks.single.outcome, OperationOutcome.unknown);
+      expect(gateway.taskStatusCalls, 3);
+      expect(gateway.taskLogCalls, 3);
+      expect(gateway.submissions, 0);
+    },
+  );
+
+  test(
     'late task inspection cannot return logs from another session',
     () async {
       final prefs = await SharedPreferences.getInstance();
@@ -3332,6 +3400,18 @@ void main() {
         status: 'stopped',
         exitStatus: 'OK',
       );
+      // Only the independent post-task inventory has changed. The
+      // direct preflight still reports the prior running guest.
+      gateway.inventoryResources = [
+        {'type': 'node', 'node': 'pve1', 'status': 'online'},
+        {
+          'type': 'qemu',
+          'vmid': 101,
+          'node': 'pve1',
+          'name': 'Web',
+          'status': 'stopped',
+        },
+      ];
       final guest = ctl.inventory!.guests.single;
       final completed = Completer<void>();
       ctl.addListener(() {
@@ -3770,6 +3850,18 @@ void main() {
         status: 'stopped',
         exitStatus: 'OK',
       );
+      // Only the independent post-task inventory has changed. The
+      // direct preflight still reports the prior running guest.
+      gateway.inventoryResources = [
+        {'type': 'node', 'node': 'pve1', 'status': 'online'},
+        {
+          'type': 'qemu',
+          'vmid': 101,
+          'node': 'pve1',
+          'name': 'Web',
+          'status': 'stopped',
+        },
+      ];
       final guest = ctl.inventory!.guests.single;
       await ctl.runAction(
         guest,
@@ -3949,6 +4041,7 @@ void main() {
         secret: 's3cr3t',
       );
       final guest = ctl.inventory!.guests.single;
+      final reads = gateway.inventoryCalls;
       await ctl.runAction(
         guest,
         GuestAction.shutdown,
@@ -3958,6 +4051,8 @@ void main() {
       expect(ctl.tasks.single.outcome, OperationOutcome.unknown);
       expect(ctl.isGuestActionBlocked(guest), isTrue);
       expect(gateway.submissions, 1);
+      expect(gateway.taskStatusCalls, 0);
+      expect(gateway.inventoryCalls, reads);
     },
   );
 
