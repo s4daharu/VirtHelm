@@ -80,6 +80,19 @@ typedef OfflineCacheClearReview = ({
   int foregroundEpoch,
 });
 
+final class InactiveSavedCountsReview {
+  InactiveSavedCountsReview._(
+    this._profileId,
+    this._generation,
+    this._foregroundEpoch,
+    this._review,
+  );
+
+  final String _profileId;
+  final int _generation, _foregroundEpoch;
+  final SavedOfflineCountsReview _review;
+}
+
 typedef RecentResourceScope = ({ForegroundReadSession session, int revision});
 typedef ClusterObservationSession = ForegroundReadSession;
 typedef MaintenanceReviewScope = ({
@@ -4103,6 +4116,58 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  bool canReviewInactiveSavedCounts(ConnectionProfile profile) =>
+      !_disposed &&
+      _foreground &&
+      !connecting &&
+      active?.id != profile.id &&
+      !_deletingProfiles.contains(profile.id) &&
+      !_credentialRecoveryBlocksResume(profile.id) &&
+      !profile.allowInvalidCertificates &&
+      repository.offlineOverviewEnabled(profile.id);
+
+  InactiveSavedCountsReview? beginInactiveSavedCountsReview(
+    ConnectionProfile profile,
+  ) {
+    if (!canReviewInactiveSavedCounts(profile)) return null;
+    final review = repository.reviewSavedOfflineCounts(
+      profile,
+      now: _inventoryClock(),
+    );
+    if (review == null) return null;
+    return InactiveSavedCountsReview._(
+      profile.id,
+      _generation,
+      _foregroundEpoch,
+      review,
+    );
+  }
+
+  DateTime get savedCountsPreviewTime => _inventoryClock();
+
+  bool inactiveSavedCountsReviewCurrent(InactiveSavedCountsReview review) =>
+      !_disposed &&
+      _foreground &&
+      !connecting &&
+      _generation == review._generation &&
+      _foregroundEpoch == review._foregroundEpoch &&
+      active?.id != review._profileId &&
+      !_deletingProfiles.contains(review._profileId) &&
+      !_credentialRecoveryBlocksResume(review._profileId) &&
+      repository.savedOfflineCountsReviewCurrent(
+        review._review,
+        _inventoryClock(),
+      );
+
+  Future<OfflineOverview?> readInactiveSavedCounts(
+    InactiveSavedCountsReview review, {
+    required bool Function() routeCurrent,
+  }) => repository.readReviewedOfflineCounts(
+    review._review,
+    authorize: () => routeCurrent() && inactiveSavedCountsReviewCurrent(review),
+    now: _inventoryClock,
+  );
+
   bool Function() _offlineCacheWriteGuard(
     String profileId,
     Inventory observation,
@@ -4462,6 +4527,9 @@ class AppController extends ChangeNotifier {
     check();
     final credential = await repository.vault.retrieve(observation.profileId);
     check();
+    if (credential == null || !credential.isValid) {
+      repository.retireSavedOfflineCounts(observation.profileId);
+    }
     return credential;
   }
 
@@ -4542,6 +4610,14 @@ class AppController extends ChangeNotifier {
     check();
     ConnectionProfile profile;
     ApiCredentials? credential;
+    SavedCredentialObservation? exactSavedObservation;
+    void noteSavedAuthenticationLoss() {
+      final exact = exactSavedObservation;
+      if (exact != null && savedCredentialObservationCurrent(exact)) {
+        repository.retireSavedOfflineCounts(exact.profileId);
+      }
+    }
+
     if (existingProfileId == null) {
       profile = ConnectionProfile.create(
         name: name,
@@ -4569,6 +4645,16 @@ class AppController extends ChangeNotifier {
         lastServerVersion: existing.lastServerVersion,
       );
       final tokenChanged = tokenId.trim().isNotEmpty || secret.isNotEmpty;
+      if (!tokenChanged &&
+          profile.endpoint == existing.endpoint &&
+          profile.allowInvalidCertificates ==
+              existing.allowInvalidCertificates) {
+        exactSavedObservation = (
+          profileId: existing.id,
+          generation: generation,
+          configuration: credentialScope!,
+        );
+      }
       credential = tokenChanged
           ? ApiCredentials(tokenId: tokenId.trim(), secret: secret)
           : await readObservedSavedCredential((
@@ -4577,6 +4663,7 @@ class AppController extends ChangeNotifier {
               configuration: credentialScope!,
             ));
       if (credential == null) {
+        noteSavedAuthenticationLoss();
         throw const PveFailure(
           'Saved token unavailable. Enter a replacement token to check this connection.',
         );
@@ -4596,7 +4683,16 @@ class AppController extends ChangeNotifier {
     connecting = true;
     _notify();
     try {
-      return await _checkConnectionCandidate(profile, credential, check);
+      final result = await _checkConnectionCandidate(
+        profile,
+        credential,
+        check,
+      );
+      if (result.inventoryStatus == 401) noteSavedAuthenticationLoss();
+      return result;
+    } on PveFailure catch (error) {
+      if (error.status == 401) noteSavedAuthenticationLoss();
+      rethrow;
     } finally {
       connecting = false;
       _notify();
@@ -4612,6 +4708,16 @@ class AppController extends ChangeNotifier {
     final credentialScope = repository.offlineCacheScope(profileId);
     void check() =>
         _checkSavedCredentialContext(profileId, credentialScope, generation);
+    void retireKnownLoss() {
+      if (savedCredentialObservationCurrent((
+        profileId: profileId,
+        generation: generation,
+        configuration: credentialScope,
+      ))) {
+        repository.retireSavedOfflineCounts(profileId);
+      }
+    }
+
     check();
     final matches = repository.readProfiles().where(
       (profile) => profile.id == profileId,
@@ -4630,6 +4736,7 @@ class AppController extends ChangeNotifier {
       throw const PveFailure('A connection is already being checked.');
     }
     if (credential == null || !credential.isValid) {
+      retireKnownLoss();
       throw const PveFailure(
         'Saved token unavailable. Edit this connection and enter a replacement token.',
       );
@@ -4643,6 +4750,7 @@ class AppController extends ChangeNotifier {
         credential,
         check,
       );
+      if (result.inventoryStatus == 401) retireKnownLoss();
       final observed = profile.withServerVersion(result.serverVersion);
       if (observed.lastServerVersion != profile.lastServerVersion) {
         try {
@@ -4663,6 +4771,9 @@ class AppController extends ChangeNotifier {
       }
       check();
       return result;
+    } on PveFailure catch (error) {
+      if (error.status == 401) retireKnownLoss();
+      rethrow;
     } finally {
       connecting = false;
       _notify();
@@ -4799,6 +4910,7 @@ class AppController extends ChangeNotifier {
       lastServerVersion: existing.lastServerVersion,
     );
     final tokenChanged = tokenId.trim().isNotEmpty || secret.isNotEmpty;
+    repository.retireSavedOfflineCounts(profileId);
     final storedCredentials = await readObservedSavedCredential((
       profileId: existing.id,
       generation: generation,
@@ -4990,6 +5102,7 @@ class AppController extends ChangeNotifier {
       final credentials = await repository.vault.retrieve(profile.id);
       if (generation != _generation || _disposed) return;
       if (credentials == null || !credentials.isValid) {
+        repository.retireSavedOfflineCounts(profile.id);
         throw const PveFailure(
           'Saved token unavailable. Remove and add this connection again.',
         );
@@ -8331,6 +8444,7 @@ class AppController extends ChangeNotifier {
     final credentialScope = repository.offlineCacheScope(id);
     _checkSavedCredentialContext(id, credentialScope, _generation);
     if (!_deletingProfiles.add(id)) return;
+    repository.retireSavedOfflineCounts(id);
     final deletingActiveProfile = active?.id == id;
     if (deletingActiveProfile) {
       // Revoke the in-memory session immediately, before an asynchronous

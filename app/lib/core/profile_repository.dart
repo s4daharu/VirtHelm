@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -57,7 +58,15 @@ class DisplayPreferencesWriteStale implements Exception {
 }
 
 class ProfileRepository {
-  ProfileRepository(this._prefs, this.vault);
+  ProfileRepository(
+    this._prefs,
+    this.vault, {
+    Duration Function()? countPreviewElapsed,
+  }) : _countPreviewElapsed =
+           countPreviewElapsed ?? (() => _defaultCountPreviewClock.elapsed);
+
+  static final _defaultCountPreviewClock = Stopwatch()..start();
+  final Duration Function() _countPreviewElapsed;
   final SharedPreferences _prefs;
   final CredentialVault vault;
   late final pbsEndpointPresets = PbsPresetRepository.fromPreferences(
@@ -428,6 +437,121 @@ class ProfileRepository {
     );
   }
 
+  final _pendingCountObservations = <String, Object>{};
+  final _unconfirmedCountConsent = <String, Object>{};
+  final _countObservations = <String, _AcknowledgedCounts>{};
+  final _countObservationChanges = ValueNotifier<int>(0);
+  Listenable get savedOfflineCountsChanges => _countObservationChanges;
+
+  /// Retires only the optional review. Existing cache storage and Home
+  /// behavior remain untouched even when an existing edit/test is uncertain.
+  void retireSavedOfflineCounts(String id) {
+    _pendingCountObservations.remove(id);
+    if (_countObservations.remove(id) != null) _countObservationChanges.value++;
+  }
+
+  ConnectionProfile? _exactCountPreviewProfile(String id) {
+    final raw = _storedString(_profilesKey);
+    if (raw == null || raw.length > 256 * 1024) return null;
+    try {
+      final rows = jsonDecode(raw);
+      if (rows is! List || rows.length > 2048) return null;
+      ConnectionProfile? profile;
+      for (final row in rows) {
+        if (row is! Map<String, dynamic> || row['id'] != id) continue;
+        // The normal chooser salvages one valid record from a damaged list.
+        // A private preview must instead reject an ambiguous saved slot.
+        if (profile != null) return null;
+        profile = ConnectionProfile.fromJson(row);
+        if (profile.name.trim().isEmpty ||
+            profile.allowInvalidCertificates ||
+            (row.containsKey('allowInvalidCertificates') &&
+                row['allowInvalidCertificates'] != false) ||
+            normalizePveEndpoint(profile.endpoint) != profile.endpoint) {
+          return null;
+        }
+      }
+      return profile;
+    } on Object {
+      return null;
+    }
+  }
+
+  bool _sameCountProfile(ConnectionProfile a, ConnectionProfile b) =>
+      a.id == b.id &&
+      a.name == b.name &&
+      a.endpoint == b.endpoint &&
+      a.allowInvalidCertificates == b.allowInvalidCertificates;
+
+  SavedOfflineCountsReview? reviewSavedOfflineCounts(
+    ConnectionProfile target, {
+    DateTime? now,
+  }) {
+    final observation = _countObservations[target.id];
+    if (observation == null ||
+        !_sameCountProfile(target, observation.profile)) {
+      return null;
+    }
+    final review = SavedOfflineCountsReview._(target.id, observation.revision);
+    return savedOfflineCountsReviewCurrent(review, now ?? DateTime.now())
+        ? review
+        : null;
+  }
+
+  bool savedOfflineCountsReviewCurrent(
+    SavedOfflineCountsReview review,
+    DateTime now,
+  ) => _reviewedCountSnapshot(review, now) != null;
+
+  OfflineOverview? _reviewedCountSnapshot(
+    SavedOfflineCountsReview review,
+    DateTime now,
+  ) {
+    final id = review._profileId;
+    final observed = _countObservations[id];
+    // A stale handle never invalidates a newer acknowledged observation.
+    if (observed == null || !identical(observed.revision, review._revision)) {
+      return null;
+    }
+
+    final profile = _exactCountPreviewProfile(id);
+    final raw = _prefs.get(_offlineCountsKey(id));
+    final elapsed = _countPreviewElapsed();
+    final eligible =
+        identical(_offlineCacheScopes[id], observed.configuration) &&
+        !_unconfirmedCountConsent.containsKey(id) &&
+        offlineOverviewEnabled(id) &&
+        !hasUnconfirmedCredentialReplacement(id) &&
+        !_rejectedOfflineSnapshots.containsKey(_offlineCountsKey(id)) &&
+        profile != null &&
+        _sameCountProfile(profile, observed.profile) &&
+        raw == observed.raw &&
+        !now.isBefore(observed.lastWall) &&
+        elapsed >= observed.acknowledgedAt &&
+        elapsed < observed.expiresAt;
+    final decoded = eligible ? _decodeOfflineOverview(raw, now) : null;
+    if (decoded == null) {
+      // An observed invalidation is final, even if preferences/clock later
+      // look identical. This getter also runs during widget build: remove
+      // just its exact witness without a re-entrant listener notification.
+      _countObservations.remove(id);
+      return null;
+    }
+    observed.lastWall = now;
+    return decoded;
+  }
+
+  Future<OfflineOverview?> readReviewedOfflineCounts(
+    SavedOfflineCountsReview review, {
+    required DateTime Function() now,
+    required bool Function() authorize,
+  }) => _mutate(() async {
+    if (review._consumed) return null;
+    review._consumed = true;
+    if (!authorize()) return null;
+    return _reviewedCountSnapshot(review, now());
+  });
+
   // Counts-only opt-in cache. No server names, resource IDs, endpoints,
   // credentials, task logs, raw responses, or live authorization flags.
   String _offlineEnabledKey(String id) => '$_offlineEnabledPrefix$id';
@@ -455,47 +579,92 @@ class ProfileRepository {
     }
   }
 
-  Future<void> setOfflineOverviewEnabled(String profileId, bool value) =>
-      _mutate(() async {
-        if (!readProfiles().any((profile) => profile.id == profileId)) {
-          throw StateError('Connection no longer exists.');
+  Future<void> setOfflineOverviewEnabled(String profileId, bool value) {
+    retireSavedOfflineCounts(profileId);
+    final consent = Object();
+    _unconfirmedCountConsent[profileId] = consent;
+    return _mutate(() async {
+      if (!readProfiles().any((profile) => profile.id == profileId)) {
+        throw StateError('Connection no longer exists.');
+      }
+      if (value) {
+        if (!await _prefs.setBool(_offlineEnabledKey(profileId), true)) {
+          throw StateError('Could not enable offline overview.');
         }
-        if (value) {
-          if (!await _prefs.setBool(_offlineEnabledKey(profileId), true)) {
-            throw StateError('Could not enable offline overview.');
-          }
-        } else {
-          // Purge data before removing consent; a failure cannot claim the
-          // cached data has been erased.
-          await _clearOfflineOverview(profileId);
-          if (!await _prefs.remove(_offlineEnabledKey(profileId))) {
-            throw StateError('Could not disable offline overview.');
-          }
+      } else {
+        // Purge data before removing consent; a failure cannot claim the
+        // cached data has been erased.
+        await _clearOfflineOverview(profileId);
+        if (!await _prefs.remove(_offlineEnabledKey(profileId))) {
+          throw StateError('Could not disable offline overview.');
         }
-      });
+      }
+      if (identical(_unconfirmedCountConsent[profileId], consent)) {
+        _unconfirmedCountConsent.remove(profileId);
+      }
+    });
+  }
 
   Future<void> saveOfflineOverview(
     String profileId,
     OfflineOverview summary, {
     bool Function()? canWrite,
-  }) => _mutate(() async {
-    if (canWrite?.call() == false ||
-        !offlineOverviewEnabled(profileId) ||
-        !readProfiles().any((profile) => profile.id == profileId) ||
-        OfflineOverview.fromJson(summary.toJson()) == null) {
-      return;
-    }
-    final raw = jsonEncode(summary.toJson());
-    if (raw.length > 512) return;
-    final key = _offlineCountsKey(profileId);
-    await _replaceOfflineSnapshot(
-      key,
-      () => _prefs.setString(key, raw),
-      'Could not save offline overview.',
-    );
-  });
+  }) {
+    retireSavedOfflineCounts(profileId);
+    final pending = Object();
+    _pendingCountObservations[profileId] = pending;
+    return _mutate(() async {
+      try {
+        if (canWrite?.call() == false ||
+            !offlineOverviewEnabled(profileId) ||
+            !readProfiles().any((profile) => profile.id == profileId) ||
+            OfflineOverview.fromJson(summary.toJson()) == null) {
+          return;
+        }
+        final raw = jsonEncode(summary.toJson());
+        if (raw.length > 512) return;
+        final key = _offlineCountsKey(profileId);
+        final profile = _exactCountPreviewProfile(profileId);
+        final configuration = profile == null
+            ? null
+            : offlineCacheScope(profileId);
+        await _replaceOfflineSnapshot(
+          key,
+          () => _prefs.setString(key, raw),
+          'Could not save offline overview.',
+        );
+        final now = DateTime.now();
+        final age = now.difference(summary.fetchedAt);
+        final elapsed = _countPreviewElapsed();
+        if (profile != null &&
+            configuration != null &&
+            identical(_pendingCountObservations[profileId], pending) &&
+            identical(_offlineCacheScopes[profileId], configuration) &&
+            !_unconfirmedCountConsent.containsKey(profileId) &&
+            canWrite?.call() != false &&
+            !age.isNegative &&
+            age < OfflineOverview.maxAge &&
+            _prefs.get(key) == raw) {
+          _countObservations[profileId] = _AcknowledgedCounts(
+            profile,
+            configuration,
+            raw,
+            now,
+            elapsed,
+            elapsed + (OfflineOverview.maxAge - age),
+          );
+          _countObservationChanges.value++;
+        }
+      } finally {
+        if (identical(_pendingCountObservations[profileId], pending)) {
+          _pendingCountObservations.remove(profileId);
+        }
+      }
+    });
+  }
 
   Future<void> _clearOfflineOverview(String profileId) {
+    retireSavedOfflineCounts(profileId);
     final key = _offlineCountsKey(profileId);
     return _replaceOfflineSnapshot(
       key,
@@ -561,6 +730,7 @@ class ProfileRepository {
             : _decodeOfflineInventory(raw, now) != null;
         if (valid) continue;
       }
+      if (counts) retireSavedOfflineCounts(id);
       try {
         await _prefs.remove(key);
       } catch (_) {
@@ -671,6 +841,7 @@ class ProfileRepository {
     if (!identical(_offlineCacheScopes[profileId], scope)) {
       return Future<void>.value();
     }
+    retireSavedOfflineCounts(profileId);
     // A new activation can read preferences while the write queue is busy.
     // Reject reads immediately without waiting for the serialized erasure.
     final rejection = Object();
@@ -1436,6 +1607,7 @@ class ProfileRepository {
     Object? expectedCredentialScope,
   }) async {
     _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
+    retireSavedOfflineCounts(profile.id);
     return _mutate(() async {
       _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
       final profiles = readProfiles();
@@ -1518,6 +1690,7 @@ class ProfileRepository {
 
     // These are synchronous fences, not platform writes. Invalidate the prior
     // authorization context before any return or ambiguous platform failure.
+    retireSavedOfflineCounts(id);
     _unconfirmedCredentialReplacements.add(id);
     _offlineCacheScopes.remove(id);
     try {
@@ -1575,6 +1748,7 @@ class ProfileRepository {
     Object? expectedCredentialScope,
   }) async {
     _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
+    retireSavedOfflineCounts(profile.id);
     return _mutate(() async {
       _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
       final profiles = readProfiles();
@@ -1633,6 +1807,7 @@ class ProfileRepository {
 
   Future<void> delete(String id, {Object? expectedCredentialScope}) async {
     _checkOrdinaryCredentialMutation(id, expectedCredentialScope);
+    retireSavedOfflineCounts(id);
     return _mutate(() async {
       _checkOrdinaryCredentialMutation(id, expectedCredentialScope);
       final remaining = readProfiles()
@@ -1682,8 +1857,37 @@ class ProfileRepository {
       if (activeId == id) {
         await _setActive(remaining.isEmpty ? null : remaining.first.id);
       }
+      _unconfirmedCountConsent.remove(id);
     });
   }
 }
 
 enum OfflineCacheClearResult { expired, cleared, unconfirmed }
+
+/// Opaque local review. No endpoint, cache bytes or counts are exposed to the
+/// route before the operator explicitly consumes this review.
+class SavedOfflineCountsReview {
+  SavedOfflineCountsReview._(this._profileId, this._revision);
+
+  final String _profileId;
+  final Object _revision;
+  bool _consumed = false;
+}
+
+class _AcknowledgedCounts {
+  _AcknowledgedCounts(
+    this.profile,
+    this.configuration,
+    this.raw,
+    this.lastWall,
+    this.acknowledgedAt,
+    this.expiresAt,
+  );
+
+  final ConnectionProfile profile;
+  final Object configuration;
+  final String raw;
+  final Duration acknowledgedAt, expiresAt;
+  DateTime lastWall;
+  final revision = Object();
+}

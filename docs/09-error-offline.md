@@ -30,5 +30,22 @@ In **Manage connections**, open the saved connection's menu, choose **Clear offl
 
 If the device does not confirm both removals, VirtHelm stops displaying the old snapshots in the current session but does not claim they were erased from disk. Open a fresh review to try again.
 
+### Preview one inactive connection’s saved counts
+
+In **Manage connections**, the options for an inactive connection with
+**Keep offline overview counts** enabled include **Preview saved counts**.
+Review the connection name and choose **Show saved counts**. This does not
+connect, activate the connection, read its token, or change any settings.
+The screen shows the timestamp and counts seen by that connection at that
+time, not current status or a complete list of its resources.
+
+Only a counts save the app has confirmed for that exact connection
+during the current app run is eligible. An existing disk cache may still
+work on Home without being eligible for this preview after relaunch.
+The preview closes if the selected observation expires, is replaced or
+invalidated, or the viewer is covered, locked or backgrounded. Reopen the
+review to see another observation. This does not change Android’s existing
+screen-capture settings or promise protection in the system task switcher.
+
 ## Instrumentation
 Log coarse timings, anonymized identifiers where possible and error class **without** Authorization, cookies, response bodies, task log lines, hostnames or guest names by default. Diagnostics require explicit opt-in and preview/redaction.
