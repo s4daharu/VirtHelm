@@ -117,6 +117,11 @@ typedef GuestNotesScope = GuestConfigObservation;
 typedef GuestFirewallScope = GuestConfigObservation;
 
 typedef GuestSnapshotScope = GuestConfigObservation;
+typedef GuestCreateReviewScope = ({
+  ForegroundReadSession session,
+  Inventory inventory,
+  GuestCreateRequest request,
+});
 typedef GuestMigrationScope = ({
   GuestConfigObservation source,
   String targetNode,
@@ -4229,6 +4234,170 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  GuestCreateReviewScope? guestCreateReviewScope({
+    required String profileId,
+    required int generation,
+    required GuestCreateRequest request,
+  }) {
+    final session = _foregroundReadSession;
+    final snapshot = inventory;
+    final gateway = _gateway;
+    final supported = switch (request) {
+      QemuCreateRequest() => gateway is GuestCreateGateway,
+      LxcCreateRequest() => gateway is LxcCreateReviewGateway,
+    };
+    if (session == null ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
+        snapshot == null ||
+        refreshing ||
+        !isInventoryWriteSafe ||
+        request.validationError != null ||
+        !supported) {
+      return null;
+    }
+    return (session: session, inventory: snapshot, request: request);
+  }
+
+  static bool _completeCreatePermissions(GuestPermissionSnapshot permissions) =>
+      permissions.exactPathReported &&
+      !permissions.truncated &&
+      permissions.malformedPrivileges == 0;
+
+  static List<String> _missingCreatePrivileges(
+    GuestPermissionSnapshot permissions, {
+    required bool lxc,
+  }) => [
+    for (final name in [
+      'VM.Allocate',
+      'VM.Config.CPU',
+      'VM.Config.Memory',
+      if (lxc) 'VM.Config.Network',
+      'VM.Config.Options',
+    ])
+      if (!permissions.has(name)) name,
+  ];
+
+  /// Read-only evidence for an exact create draft. No VMID reservation,
+  /// task, or mutation is made; the guarded submit path rechecks independently.
+  Future<GuestCreateReadiness?> inspectGuestCreateReadiness(
+    GuestCreateReviewScope scope, {
+    bool Function()? isOpen,
+  }) async {
+    final gateway = _gateway;
+    final session = scope.session.connection;
+    final draft = scope.request.normalized();
+    bool current() =>
+        identical(gateway, _gateway) &&
+        guestCreateReviewScope(
+              profileId: session.profileId,
+              generation: session.generation,
+              request: scope.request,
+            ) ==
+            scope;
+    bool open() => current() && (isOpen?.call() ?? true);
+    GuestCreateReadiness? localBlocker() {
+      final matches = scope.inventory.nodes
+          .where((node) => node.name.trim() == draft.node)
+          .take(2);
+      if (!Node.isExactTargetName(draft.node) ||
+          matches.length != 1 ||
+          matches.single.name != draft.node ||
+          matches.single.status != 'online') {
+        return const GuestCreateReadiness.blocked(
+          'The destination node is not uniquely online.',
+        );
+      }
+      if (scope.inventory.guests.any((guest) => guest.vmid == draft.vmid)) {
+        return const GuestCreateReadiness.blocked(
+          'This VMID is already present in the current inventory.',
+        );
+      }
+      if (isProvisioningTargetBlocked(draft.kind, draft.node, draft.vmid)) {
+        return const GuestCreateReadiness.blocked(
+          'This VMID has a pending or uncertain task. Check Tasks.',
+        );
+      }
+      return null;
+    }
+
+    if (!open()) return null;
+    final blocked = localBlocker();
+    if (blocked != null) return blocked;
+    bool reviewing() => open() && localBlocker() == null;
+    final qemu = draft is QemuCreateRequest
+        ? gateway as GuestCreateGateway
+        : null;
+    final lxc = draft is LxcCreateRequest
+        ? gateway as LxcCreateReviewGateway
+        : null;
+    var issue = 'Could not verify the destination permissions.';
+    try {
+      final permissions =
+          await (qemu?.permissionsForVmid(draft.vmid) ??
+              lxc!.permissionsForVmid(draft.vmid));
+      if (!reviewing()) return null;
+      if (!_completeCreatePermissions(permissions)) {
+        return GuestCreateReadiness.blocked(issue);
+      }
+      final missing = _missingCreatePrivileges(permissions, lxc: lxc != null);
+      if (missing.isNotEmpty) {
+        return GuestCreateReadiness.blocked(
+          'Missing destination permissions: ${missing.join(', ')}.',
+        );
+      }
+      if (draft is LxcCreateRequest && lxc != null) {
+        issue =
+            'Could not verify the selected container template and root filesystem storage.';
+        final options = await lxc.lxcCreateSelection(
+          draft,
+          stillCurrent: reviewing,
+        );
+        if (!reviewing()) return null;
+        if (options.incomplete || !options.supports(draft)) {
+          return GuestCreateReadiness.blocked(issue);
+        }
+
+        issue =
+            'Could not verify Datastore.AllocateSpace on root filesystem storage.';
+        final rootfs = await lxc.permissionsForPath(
+          '/storage/${draft.rootfsStorage}',
+        );
+        if (!reviewing()) return null;
+        if (!_completeCreatePermissions(rootfs) ||
+            !rootfs.has('Datastore.AllocateSpace')) {
+          return GuestCreateReadiness.blocked(issue);
+        }
+        if (draft.templateStorage != draft.rootfsStorage) {
+          issue =
+              'Could not verify read permissions on the selected template storage.';
+          final template = await lxc.permissionsForPath(
+            '/storage/${draft.templateStorage}',
+          );
+          if (!reviewing()) return null;
+          if (!_completeCreatePermissions(template) ||
+              (!template.has('Datastore.Audit') &&
+                  !template.has('Datastore.AllocateSpace'))) {
+            return GuestCreateReadiness.blocked(issue);
+          }
+        }
+      }
+
+      issue =
+          'The server could not confirm this VMID is available. Check it or choose another.';
+      await (qemu?.assertVmidAvailable(draft.vmid) ??
+          lxc!.assertVmidAvailable(draft.vmid));
+      return reviewing() ? const GuestCreateReadiness.passed() : null;
+    } on PveFailure catch (error) {
+      if (!current()) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        return null;
+      }
+      return reviewing() ? GuestCreateReadiness.blocked(issue) : null;
+    }
+  }
+
   Future<void> runQemuCreate(
     QemuCreateRequest request, {
     required String profileId,
@@ -4343,17 +4512,13 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during create verification.',
         );
       }
-      const requiredPrivileges = {
-        'VM.Allocate',
-        'VM.Config.CPU',
-        'VM.Config.Memory',
-        'VM.Config.Options',
-      };
-      final missing =
-          requiredPrivileges
-              .where((privilege) => !permissions.has(privilege))
-              .toList()
-            ..sort();
+      if (!_completeCreatePermissions(permissions)) {
+        throw const PveFailure(
+          'Could not verify the destination permissions.',
+          status: 403,
+        );
+      }
+      final missing = _missingCreatePrivileges(permissions, lxc: false);
       if (missing.isNotEmpty) {
         throw PveFailure(
           'The active token does not report required destination privileges: '
@@ -4539,18 +4704,16 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during container verification.',
         );
       }
-      const requiredPrivileges = {
-        'VM.Allocate',
-        'VM.Config.CPU',
-        'VM.Config.Memory',
-        'VM.Config.Network',
-        'VM.Config.Options',
-      };
-      final missing =
-          requiredPrivileges
-              .where((privilege) => !destinationPermissions.has(privilege))
-              .toList()
-            ..sort();
+      if (!_completeCreatePermissions(destinationPermissions)) {
+        throw const PveFailure(
+          'Could not verify the destination permissions.',
+          status: 403,
+        );
+      }
+      final missing = _missingCreatePrivileges(
+        destinationPermissions,
+        lxc: true,
+      );
       if (missing.isNotEmpty) {
         throw PveFailure(
           'The active token does not report required destination privileges: '
@@ -4567,7 +4730,8 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during container verification.',
         );
       }
-      if (!rootfsPermissions.has('Datastore.AllocateSpace')) {
+      if (!_completeCreatePermissions(rootfsPermissions) ||
+          !rootfsPermissions.has('Datastore.AllocateSpace')) {
         throw const PveFailure(
           'The active token does not report Datastore.AllocateSpace on the root filesystem storage.',
           status: 403,
@@ -4582,8 +4746,9 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during container verification.',
         );
       }
-      if (!templatePermissions.has('Datastore.Audit') &&
-          !templatePermissions.has('Datastore.AllocateSpace')) {
+      if (!_completeCreatePermissions(templatePermissions) ||
+          (!templatePermissions.has('Datastore.Audit') &&
+              !templatePermissions.has('Datastore.AllocateSpace'))) {
         throw const PveFailure(
           'The active token cannot read the selected container template storage.',
           status: 403,

@@ -183,7 +183,9 @@ class _LxcCreatePageState extends State<LxcCreatePage> {
   }
 
   Future<void> _submit() async {
-    if (_submitting || !_current) return;
+    if (_submitting || !_current || ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     final request = _request()?.normalized();
     final error = _validation();
     if (request == null || error != null) {
@@ -193,22 +195,23 @@ class _LxcCreatePageState extends State<LxcCreatePage> {
       return;
     }
     FocusScope.of(context).unfocus();
-    final reviewedInventory = widget.controller.inventory;
+    GuestCreateReviewScope? currentScope() =>
+        widget.controller.guestCreateReviewScope(
+          profileId: widget.profileId,
+          generation: widget.generation,
+          request: request,
+        );
+    final reviewed = currentScope();
     bool canSubmit() =>
-        identical(widget.controller.inventory, reviewedInventory) &&
-        (reviewedInventory?.guests.every(
-              (guest) => guest.vmid != request.vmid,
-            ) ??
-            false) &&
-        widget.controller.isInventoryWriteSafe &&
-        !widget.controller.refreshing &&
-        _nodes.contains(request.node) &&
-        (_options?.supports(request) ?? false) &&
+        reviewed != null &&
+        currentScope() == reviewed &&
+        _request()?.reviewFields == request.reviewFields &&
         !widget.controller.isProvisioningTargetBlocked(
-          'lxc',
+          request.kind,
           request.node,
           request.vmid,
-        );
+        ) &&
+        (_options?.supports(request) ?? false);
     final confirmed =
         await showDialog<bool>(
           context: context,
@@ -217,6 +220,13 @@ class _LxcCreatePageState extends State<LxcCreatePage> {
             controller: widget.controller,
             isCurrent: () => mounted && _current,
             canSubmit: canSubmit,
+            loadReadiness: (isOpen) => reviewed == null
+                ? Future<GuestCreateReadiness?>.value()
+                : widget.controller.inspectGuestCreateReadiness(
+                    reviewed,
+                    isOpen: () => isOpen() && canSubmit(),
+                  ),
+            checksTemplateStorage: true,
             vmid: request.vmid,
             title: 'Confirm LXC container creation',
             keyPrefix: 'lxc-create',

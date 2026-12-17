@@ -137,18 +137,19 @@ class _QemuCreatePageState extends State<QemuCreatePage> {
 
   Future<bool> _confirm(QemuCreateRequest request) async {
     FocusScope.of(context).unfocus();
-    final reviewedInventory = widget.controller.inventory;
+    GuestCreateReviewScope? currentScope() =>
+        widget.controller.guestCreateReviewScope(
+          profileId: widget.profileId,
+          generation: widget.generation,
+          request: request,
+        );
+    final reviewed = currentScope();
     bool canSubmit() =>
-        identical(widget.controller.inventory, reviewedInventory) &&
-        (reviewedInventory?.guests.every(
-              (guest) => guest.vmid != request.vmid,
-            ) ??
-            false) &&
-        widget.controller.isInventoryWriteSafe &&
-        !widget.controller.refreshing &&
-        _nodeStillOnline(request.node) &&
+        reviewed != null &&
+        currentScope() == reviewed &&
+        _request()?.reviewFields == request.reviewFields &&
         !widget.controller.isProvisioningTargetBlocked(
-          'qemu',
+          request.kind,
           request.node,
           request.vmid,
         );
@@ -160,6 +161,13 @@ class _QemuCreatePageState extends State<QemuCreatePage> {
             controller: widget.controller,
             isCurrent: () => mounted && _currentSession,
             canSubmit: canSubmit,
+            loadReadiness: (isOpen) => reviewed == null
+                ? Future<GuestCreateReadiness?>.value()
+                : widget.controller.inspectGuestCreateReadiness(
+                    reviewed,
+                    isOpen: () => isOpen() && canSubmit(),
+                  ),
+            checksTemplateStorage: false,
             vmid: request.vmid,
             title: 'Create QEMU VM?',
             keyPrefix: 'qemu-create',
@@ -193,7 +201,11 @@ class _QemuCreatePageState extends State<QemuCreatePage> {
   }
 
   Future<void> _reviewAndSubmit() async {
-    if (_submitting || !_currentSession) return;
+    if (_submitting ||
+        !_currentSession ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     final request = _request();
     final error = _validationError();
     if (request == null || error != null) {

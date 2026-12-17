@@ -26,6 +26,47 @@ class _Controller extends AppController {
   int submissions = 0;
   QemuCreateRequest? submitted;
   Completer<int?>? suggestion;
+  Completer<GuestCreateReadiness?>? readiness;
+  int readinessReads = 0;
+  int foregroundEpoch = 0;
+  final _configuration = Object();
+
+  @override
+  GuestCreateReviewScope? guestCreateReviewScope({
+    required String profileId,
+    required int generation,
+    required GuestCreateRequest request,
+  }) {
+    final observed = inventory;
+    if (observed == null ||
+        generation != testGeneration ||
+        profileId != active?.id) {
+      return null;
+    }
+    return (
+      session: (
+        connection: (
+          profileId: profileId,
+          generation: generation,
+          networkEpoch: 0,
+          authEpoch: 0,
+          configuration: _configuration,
+        ),
+        foregroundEpoch: foregroundEpoch,
+      ),
+      inventory: observed,
+      request: request,
+    );
+  }
+
+  @override
+  Future<GuestCreateReadiness?> inspectGuestCreateReadiness(
+    GuestCreateReviewScope scope, {
+    bool Function()? isOpen,
+  }) async {
+    readinessReads++;
+    return readiness?.future ?? const GuestCreateReadiness.passed();
+  }
 
   @override
   int get connectionGeneration => testGeneration;
@@ -123,7 +164,11 @@ void main() {
   });
   tearDown(() => controller.dispose());
 
-  Future<void> open(WidgetTester tester, {bool clone = false}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    bool clone = false,
+    bool lxc = false,
+  }) async {
     tester.view.physicalSize = const Size(800, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -142,6 +187,12 @@ void main() {
                           generation: 1,
                           source: controller.inventory!.guests.single,
                         )
+                      : lxc
+                      ? LxcCreatePage(
+                          controller: controller,
+                          profileId: 'lab',
+                          generation: 1,
+                        )
                       : QemuCreatePage(
                           controller: controller,
                           profileId: 'lab',
@@ -159,14 +210,84 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> review(WidgetTester tester, {bool clone = false}) async {
+  Future<void> review(
+    WidgetTester tester, {
+    bool clone = false,
+    bool lxc = false,
+  }) async {
     final key = Key(
-      clone ? 'clone-review-submit' : 'qemu-create-review-submit',
+      clone
+          ? 'clone-review-submit'
+          : lxc
+          ? 'lxc-create-review-submit'
+          : 'qemu-create-review-submit',
     );
     await tester.ensureVisible(find.byKey(key));
     await tester.tap(find.byKey(key));
     await tester.pumpAndSettle();
   }
+
+  for (final lxc in [false, true]) {
+    testWidgets(
+      '${lxc ? 'LXC' : 'QEMU'} review withholds typed confirmation until evidence arrives',
+      (tester) async {
+        final gate = controller.readiness = Completer<GuestCreateReadiness?>();
+        await open(tester, lxc: lxc);
+        await review(tester, lxc: lxc);
+        final prefix = lxc ? 'lxc-create' : 'qemu-create';
+        final input = find.byKey(Key('$prefix-confirm-vmid'));
+        final submit = find.byKey(Key('$prefix-confirm-submit'));
+        expect(find.textContaining('Checking destination'), findsOneWidget);
+        expect(input, findsNothing);
+        expect(submit, findsNothing);
+        controller.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(controller.readinessReads, 1);
+        gate.complete(
+          lxc
+              ? const GuestCreateReadiness.blocked(
+                  'Template storage unavailable.',
+                )
+              : const GuestCreateReadiness.passed(),
+        );
+        await tester.pumpAndSettle();
+        if (lxc) {
+          expect(find.text('Template storage unavailable.'), findsOneWidget);
+          expect(input, findsNothing);
+          expect(submit, findsNothing);
+        } else {
+          expect(find.textContaining('not reserved'), findsOneWidget);
+          expect(input, findsOneWidget);
+          expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+        }
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(controller.submissions, 0);
+      },
+    );
+  }
+
+  testWidgets(
+    'changed provisioning draft does not inherit late read evidence',
+    (tester) async {
+      final gate = controller.readiness = Completer<GuestCreateReadiness?>();
+      await open(tester);
+      await review(tester);
+      tester
+              .widget<TextField>(
+                find.byKey(const Key('qemu-create-name'), skipOffstage: false),
+              )
+              .controller!
+              .text =
+          'changed-draft';
+      controller.notifyListeners();
+      gate.complete(const GuestCreateReadiness.passed());
+      await tester.pumpAndSettle();
+      expect(find.text('Confirmation expired'), findsOneWidget);
+      expect(find.byKey(const Key('qemu-create-confirm-vmid')), findsNothing);
+      expect(controller.submissions, 0);
+    },
+  );
 
   testWidgets(
     'requires exact typed VMID and submits the reviewed values once',

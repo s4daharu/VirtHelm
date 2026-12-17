@@ -1710,7 +1710,26 @@ class GuestCloneRequest {
       GuestCloneRequest(newVmid: newVmid, name: name.trim());
 }
 
-class QemuCreateRequest {
+sealed class GuestCreateRequest {
+  const GuestCreateRequest();
+
+  String get kind;
+  String get node;
+  int get vmid;
+  String? get validationError;
+  GuestCreateRequest normalized();
+  Object get reviewFields;
+}
+
+class GuestCreateReadiness {
+  const GuestCreateReadiness.passed() : blocker = null;
+  const GuestCreateReadiness.blocked(String this.blocker);
+
+  final String? blocker;
+  bool get ready => blocker == null;
+}
+
+class QemuCreateRequest extends GuestCreateRequest {
   const QemuCreateRequest({
     required this.node,
     required this.vmid,
@@ -1720,13 +1739,22 @@ class QemuCreateRequest {
     this.onBoot = false,
   });
 
+  @override
+  String get kind => 'qemu';
+  @override
   final String node;
+  @override
   final int vmid;
   final String name;
   final int cores;
   final int memoryMiB;
   final bool onBoot;
 
+  @override
+  Object get reviewFields =>
+      (kind, node.trim(), vmid, name.trim(), cores, memoryMiB, onBoot);
+
+  @override
   String? get validationError {
     final normalizedNode = node.trim();
     if (normalizedNode.isEmpty ||
@@ -1752,6 +1780,7 @@ class QemuCreateRequest {
 
   bool get isValid => validationError == null;
 
+  @override
   QemuCreateRequest normalized() => QemuCreateRequest(
     node: node.trim(),
     vmid: vmid,
@@ -1828,7 +1857,7 @@ class LxcCreateOptions {
       );
 }
 
-class LxcCreateRequest {
+class LxcCreateRequest extends GuestCreateRequest {
   const LxcCreateRequest({
     required this.node,
     required this.vmid,
@@ -1840,7 +1869,11 @@ class LxcCreateRequest {
     this.onBoot = false,
   });
 
+  @override
+  String get kind => 'lxc';
+  @override
   final String node;
+  @override
   final int vmid;
   final String hostname;
   final int cores;
@@ -1854,6 +1887,20 @@ class LxcCreateRequest {
     return separator <= 0 ? '' : templateVolid.substring(0, separator);
   }
 
+  @override
+  Object get reviewFields => (
+    kind,
+    node.trim(),
+    vmid,
+    hostname.trim(),
+    cores,
+    memoryMiB,
+    templateVolid.trim(),
+    rootfsStorage.trim(),
+    onBoot,
+  );
+
+  @override
   String? get validationError {
     final normalizedNode = node.trim();
     if (normalizedNode.isEmpty ||
@@ -1895,6 +1942,7 @@ class LxcCreateRequest {
 
   bool get isValid => validationError == null;
 
+  @override
   LxcCreateRequest normalized() => LxcCreateRequest(
     node: node.trim(),
     vmid: vmid,

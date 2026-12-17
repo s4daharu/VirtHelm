@@ -196,6 +196,13 @@ abstract class LxcCreateGateway implements PathPermissionGateway {
   Future<String> createLxc(LxcCreateRequest request);
 }
 
+abstract class LxcCreateReviewGateway implements LxcCreateGateway {
+  Future<LxcCreateOptions> lxcCreateSelection(
+    LxcCreateRequest request, {
+    required bool Function() stillCurrent,
+  });
+}
+
 abstract class PveGateway {
   Future<String> version();
   Future<Inventory> inventory();
@@ -265,7 +272,7 @@ class DioPveGateway
         GuestMigrationGateway,
         GuestDeleteGateway,
         GuestCreateGateway,
-        LxcCreateGateway {
+        LxcCreateReviewGateway {
   DioPveGateway(
     ConnectionProfile profile,
     ApiCredentials credentials, {
@@ -1888,7 +1895,38 @@ class DioPveGateway
   }
 
   @override
-  Future<LxcCreateOptions> lxcCreateOptions(String node) async {
+  Future<LxcCreateOptions> lxcCreateOptions(String node) =>
+      _lxcCreateOptions(node);
+
+  @override
+  Future<LxcCreateOptions> lxcCreateSelection(
+    LxcCreateRequest request, {
+    required bool Function() stillCurrent,
+  }) {
+    final selection = request.normalized();
+    final error = selection.validationError;
+    if (error != null) throw FormatException(error);
+    return _lxcCreateOptions(
+      selection.node,
+      rootfsStorage: selection.rootfsStorage,
+      templateStorage: selection.templateStorage,
+      stillCurrent: stillCurrent,
+    );
+  }
+
+  Future<LxcCreateOptions> _lxcCreateOptions(
+    String node, {
+    String? rootfsStorage,
+    String? templateStorage,
+    bool Function()? stillCurrent,
+  }) async {
+    const canceled = LxcCreateOptions(
+      rootfsStorages: [],
+      templates: [],
+      incomplete: true,
+    );
+    bool current() => stillCurrent?.call() ?? true;
+    if (!current()) return canceled;
     final normalizedNode = node.trim();
     if (normalizedNode.isEmpty ||
         normalizedNode.length > 64 ||
@@ -1898,6 +1936,7 @@ class DioPveGateway
       throw const FormatException('Invalid node.');
     }
     final raw = await _request('/nodes/${_segment(normalizedNode)}/storage');
+    if (!current()) return canceled;
     if (raw is! List) {
       throw const PveFailure('Unexpected storage response.');
     }
@@ -1908,22 +1947,26 @@ class DioPveGateway
     var incomplete = rows.malformedRecords != 0;
     for (final storage in rows.values) {
       if (storage.enabled != true || storage.active != true) continue;
-      if (storage.contentTypes.contains('rootdir')) {
+      if ((rootfsStorage == null || storage.id == rootfsStorage) &&
+          storage.contentTypes.contains('rootdir')) {
         rootfsStorages.add(storage.id);
       }
-      if (storage.contentTypes.contains('vztmpl')) {
+      if ((templateStorage == null || storage.id == templateStorage) &&
+          storage.contentTypes.contains('vztmpl')) {
         templateStorages.add(storage.id);
       }
     }
 
     final templates = <LxcTemplate>[];
     for (final storage in templateStorages) {
+      if (!current()) return canceled;
       try {
         final content = await _request(
           '/nodes/${_segment(normalizedNode)}/storage/'
           '${_segment(storage)}/content',
           queryParameters: {'content': 'vztmpl'},
         );
+        if (!current()) return canceled;
         if (content is! List) {
           incomplete = true;
           continue;
