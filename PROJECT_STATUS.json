@@ -155,7 +155,8 @@
       "GET-only smoke testing against one PVE 9.2.26 server exercised HTTP schemas and actual gateway parsers, including server-side free/occupied VMID checks. No mutations were attempted; 8.4, restricted ACL, backend variants, physical-device and production gates remain open."
     ],
     "full_premium_scope_complete": false,
-    "current_flutter_tests_defined": 943,
+    "fixture_first_roadmap_checkpoint": "docs/336-fixture-first-roadmap-checkpoint.md",
+    "current_flutter_tests_defined": 980,
     "global_resource_search": "docs/327-implementation-global-inventory-search.md",
     "qemu_console_reply_fixture": "docs/329-validation-qemu-console-contract.md",
     "bulk_power_readiness": "docs/330-implementation-guest-power-checks.md",
@@ -163,6 +164,8 @@
     "local_restore_test_record": "docs/328-implementation-restore-test-reports.md",
     "pbs_verification_filter": "docs/332-implementation-pbs-verification-filter.md",
     "bulk_outcome_fixture": "docs/334-implementation-guest-power-outcomes.md",
+    "migration_readiness_review": "docs/333-implementation-guest-migration-preview.md",
+    "qemu_console_transport_fixture": "docs/335-validation-qemu-console-exchange.md",
     "android_app_lock_preview": "docs/322-implementation-android-app-lock-preview.md",
     "android_health_widget": "docs/323-implementation-android-health-widget.md",
     "node_favorites": "docs/324-implementation-node-favorites.md",

@@ -103,7 +103,7 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 | [Explicit guest IP copy](193-implementation-copy-guest-ip.md) passes only the current numeric address and requests a redacted Android clipboard preview | AUTO QEMU/LXC widget scope and exact-payload tests; generated native bridge checks | Physical Android clipboard/TalkBack and OEM keyboard behavior |
 | [Read-only storage guest volumes](194-implementation-storage-guest-volumes.md) only on exact node/storage and selected supported kind; paths, unverified size and ambiguous identifiers excluded | AUTO scoped gateway/filter, volume parser, same-name storage and expiry widget regressions | Live storage backends and ACLs on PVE 8.4/9.2, physical Android/TalkBack |
 | [Local node workload browsing](196-implementation-node-workloads.md) reflects the exact current inventory and never follows a stale VMID | AUTO widget coverage of node, type, template, search and expiry | Live migration/ACL and physical Android TalkBack |
-| [Local guest power review](197-implementation-guest-power-review.md) reports evidence per selected target, expires obsolete drafts, and cannot submit commands. Optional [read-only checks](330-implementation-guest-power-checks.md) add permission hints and current status. | AUTO synthetic 320dp/200% text, mixed outcomes, expiry and GET-only request checks | Live authorization, batch execution/reconciliation and physical Android TalkBack remain open (AC-07 partial) |
+| [Local guest power review](197-implementation-guest-power-review.md) reports evidence per selected target, expires obsolete drafts, and cannot submit commands. Optional [read-only checks](330-implementation-guest-power-checks.md) add permission hints and current status. | AUTO synthetic 320dp/200% text, mixed outcomes, expiry and GET-only request checks (including placeholder nodes and contradictory VMID/template replies) | Live authorization, batch execution/reconciliation and physical Android TalkBack remain open (AC-07 partial) |
 | [Node firewall settings](198-implementation-node-firewall.md) project only reported options from one current node | AUTO scoped GET, denial, missing and invalid fields, 320dp/200% text and late-response suppression | Live 8.4/9.2 ACLs and physical Android TalkBack; no rule or enforcement claims |
 | [Datacenter firewall settings](199-implementation-datacenter-firewall.md) keep cluster and node evidence separate and do not infer temporary state enforcement | AUTO exact GET, root ACL denial, policy and temporary-state parsing, independent display and expiry at 320dp/200% text | Live 8.4/9.2 ACLs, effective rules and physical Android TalkBack remain open |
 | [Guest firewall settings](200-implementation-guest-firewall.md) expose reported options for one current guest without inferring defaults | AUTO exact QEMU/LXC GET, denial, migration and background expiry, 320dp/200% text | Live guest-scoped ACLs, effective rules and physical Android TalkBack remain open |
@@ -213,3 +213,10 @@ compatibility.
 The [guest-terminal fixture](331-validation-guest-terminal-fixture.md) checks explicit
 QEMU serial and LXC device eligibility and bounded, generation-owned local
 session state. No terminal network path, UI, guest SSH, or host shell is enabled.
+
+The [QEMU exchange fixture](335-validation-qemu-console-exchange.md) covers one
+HTTPS-to-WSS intent with the same host and port, time bounds, deterministic teardown and
+explicit-only reconnect. It adds no live transport. The
+[bulk reconciliation fixture](334-implementation-guest-power-outcomes.md)
+checks independent task identity, unknown outcomes, and fresh inventory
+evidence with no batch mutation path.

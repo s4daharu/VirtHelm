@@ -1,5 +1,16 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.287 adds [global resource search](docs/327-implementation-global-inventory-search.md),
+[operator-reported restore tests](docs/328-implementation-restore-test-reports.md),
+and [filtering loaded PBS verification results](docs/332-implementation-pbs-verification-filter.md).
+The [power review](docs/330-implementation-guest-power-checks.md) can check each
+selected guest without submitting commands, and [migration review](docs/333-implementation-guest-migration-preview.md)
+shows proposed-target evidence before confirmation. Offline fixtures advance
+[QEMU console setup](docs/335-validation-qemu-console-exchange.md),
+[guest terminal](docs/331-validation-guest-terminal-fixture.md), and
+[per-guest task reconciliation](docs/334-implementation-guest-power-outcomes.md).
+Live consoles, terminal, bulk submission and restore remain disabled.
+
 VirtHelm 0.1.286 adds [favorite nodes](docs/324-implementation-node-favorites.md)
 and [recent resources](docs/325-implementation-recent-resources.md) on Home, plus
 an opt-in [Android home-screen summary](docs/323-implementation-android-health-widget.md).
