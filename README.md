@@ -1,5 +1,12 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.290 adds [guest firewall summaries](docs/351-implementation-guest-firewall-rule-summaries.md),
+[PBS verification job summaries](docs/352-implementation-pbs-verification-job-summaries.md), and
+[QEMU/LXC snapshot creation readiness](docs/353-implementation-snapshot-create-readiness.md).
+The [offline console demo](docs/349-validation-qemu-console-demo.md) is a separate opt-in
+debug target, and the [anchored recovery journal](docs/350-validation-guest-power-anchored-disk-fixture.md)
+is a local test fixture. Neither enables a live console or bulk execution.
+
 VirtHelm 0.1.289 adds separate [Datacenter firewall summaries](docs/345-implementation-datacenter-firewall-rule-summaries.md),
 [PBS datastore garbage collection status](docs/346-implementation-pbs-garbage-collection-status.md),
 and [QEMU/LXC pre-approval creation checks](docs/347-implementation-create-readiness.md).

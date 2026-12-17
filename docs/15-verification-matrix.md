@@ -249,3 +249,21 @@ The [local QEMU fixture viewer](343-validation-qemu-fixture-viewer.md) renders
 bounded synthetic pixels, handles narrow and large-text layouts, and revokes
 images when covered, backgrounded or invalidated. It is not routed or enabled
 in the installed app and does not establish device or console acceptance.
+
+[Guest firewall summaries](351-implementation-guest-firewall-rule-summaries.md) add one explicit guest-scoped
+GET with a bounded, redacted projection. Denied and stale reads do not
+replace existing settings; live ACLs and rule enforcement remain unverified.
+
+[PBS verification job summaries](352-implementation-pbs-verification-job-summaries.md) read an exact visible
+datastore, show only bounded reported metadata, and do not evaluate
+snapshot coverage, integrity, or restore success.
+
+[Snapshot create readiness](353-implementation-snapshot-create-readiness.md) checks exact guest permissions
+and the visible snapshot list before confirmation. Submission revalidates
+independently. No disk compatibility, live storage/ACL behavior, RAM capture,
+or Android accessibility certification is inferred.
+
+The [offline console demo](349-validation-qemu-console-demo.md) is off by default and confined
+to an opt-in debug entrypoint. The [anchored disk fixture](350-validation-guest-power-anchored-disk-fixture.md)
+uses actual temporary files and a simulated trust anchor. Neither provides
+live console transport, production write recovery, or physical-device acceptance.
