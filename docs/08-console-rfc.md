@@ -14,7 +14,9 @@ View and interact with QEMU graphical console or LXC terminal from an Android ph
 
 The [local ticket-reply contract](316-validation-pve-ticket-reply-contract.md)
 separates a second-factor challenge from a full ticket. It does not send
-login requests or change the promotion gate.
+login requests or change the promotion gate. The
+[offline QEMU proxy reply guard](329-validation-qemu-console-contract.md)
+checks a synthetic graphical proxy response without opening a console.
 
 ## Research tasks
 - Capture and redact actual 9.2 responses: `vncproxy`, `vncwebsocket`, LXC alternative; exercise permission denied and expired tickets.
