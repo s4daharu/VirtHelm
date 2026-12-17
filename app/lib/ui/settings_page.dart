@@ -553,8 +553,49 @@ class _SettingsTabState extends State<SettingsTab> {
         value: controller.showNodeMetrics,
         onChanged: (value) => unawaited(_updateNodeMetrics(context, value)),
       ),
+      const Divider(),
+      _healthWidget(context),
     ],
   );
+
+  Widget _healthWidget(BuildContext context) {
+    final session = controller.healthWidgetSession;
+    final enabled = controller.healthWidgetEnabled;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          key: const Key('health-widget-preference'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Home screen widget'),
+          subtitle: const Text(
+            'Share counts for this connection session only.',
+          ),
+          value: enabled,
+          onChanged: enabled || session != null
+              ? (value) => controller.setHealthWidgetEnabled(
+                  value,
+                  expectedSession: session,
+                )
+              : null,
+        ),
+        const Text(
+          'Add the VirtHelm summary from Android’s widget picker. Anyone who '
+          'can see your home screen can see the last observed node and guest '
+          'counts, even when VirtHelm is locked. No names or background reads.',
+        ),
+        const SizedBox(height: 8),
+        Text(
+          controller.healthWidgetError ??
+              (!enabled && session == null
+                  ? 'Refresh a certificate-verified connection to enable sharing.'
+                  : 'Counts expire after 30 minutes. Android may delay clearing '
+                        'the display. Reconnecting turns sharing off.'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
 
   Widget _offline(BuildContext context) => _SettingsCard(
     children: [

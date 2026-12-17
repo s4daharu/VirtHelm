@@ -13,6 +13,7 @@ import 'ceph_status.dart';
 import 'cluster_status.dart';
 import 'datacenter_firewall.dart';
 import 'ha_status.dart';
+import 'health_widget.dart';
 import 'connection_audit.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
@@ -2835,8 +2836,82 @@ class AppController extends ChangeNotifier {
     return isProvisioningTargetBlocked(guest.kind, guest.node, guest.vmid);
   }
 
+  // Sharing is per live connection, not a saved preference. No identifier
+  // leaves Dart; a reconnect (even to the same profile) needs fresh consent.
+  ReadConnectionSession? _healthWidgetConsent;
+  int? _publishedWidgetRevision;
+  int? _widgetObservationEpoch;
+  int _widgetCommand = 0;
+  String? _healthWidgetError;
+  String? get healthWidgetError => _healthWidgetError;
+  bool get healthWidgetEnabled => _healthWidgetConsent != null;
+
+  ForegroundReadSession? get healthWidgetSession =>
+      !refreshing &&
+          active?.allowInvalidCertificates == false &&
+          _widgetObservationEpoch == _foregroundEpoch &&
+          isInventoryFresh
+      ? _foregroundReadSession
+      : null;
+
+  void setHealthWidgetEnabled(
+    bool enabled, {
+    required ForegroundReadSession? expectedSession,
+  }) {
+    if (_disposed) return;
+    if (enabled) {
+      if (expectedSession == null || expectedSession != healthWidgetSession) {
+        return;
+      }
+      _healthWidgetConsent = expectedSession.connection;
+      _healthWidgetError = null;
+    } else {
+      _clearHealthWidget();
+    }
+    _notify();
+  }
+
+  void _clearHealthWidget() {
+    if (!healthWidgetEnabled && _healthWidgetError == null) return;
+    _healthWidgetConsent = null;
+    _publishedWidgetRevision = null;
+    _healthWidgetError = null;
+    unawaited(_replaceWidget(null));
+  }
+
+  Future<void> _replaceWidget(Inventory? observation) async {
+    final command = ++_widgetCommand;
+    final delivered = await AndroidHealthWidget.replace(observation);
+    if (_disposed || command != _widgetCommand || delivered) return;
+    if (observation != null) {
+      _clearHealthWidget();
+      _healthWidgetError =
+          'Could not update the Android widget. Sharing is off.';
+    } else {
+      _healthWidgetError =
+          'Android did not confirm removal. Remove the widget from your home screen.';
+    }
+    _notify();
+  }
+
+  void _syncHealthWidget() {
+    if (!healthWidgetEnabled) return;
+    if (_healthWidgetConsent != _validatedReadSession ||
+        active?.allowInvalidCertificates != false ||
+        message != null ||
+        _widgetObservationEpoch == null) {
+      _clearHealthWidget();
+    } else if (_publishedWidgetRevision != _inventoryRevision &&
+        healthWidgetSession != null) {
+      _publishedWidgetRevision = _inventoryRevision;
+      unawaited(_replaceWidget(inventory));
+    }
+  }
+
   void _notify() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _syncHealthWidget();
+    notifyListeners();
   }
 
   Future<void> initialize() async {
@@ -3480,6 +3555,7 @@ class AppController extends ChangeNotifier {
     String? knownServerVersion,
   }) async {
     if (_disposed || _deletingProfiles.contains(profile.id)) return;
+    _clearHealthWidget();
     final generation = ++_generation;
     _pollTimer?.cancel();
     _autoRefreshTimer?.cancel();
@@ -3663,6 +3739,10 @@ class AppController extends ChangeNotifier {
       }
       inventory = next;
       _inventoryRevision++;
+      // A read spanning a lock or background event must not be shared at resume.
+      _widgetObservationEpoch = AndroidHealthWidget.canSummarize(next)
+          ? foregroundEpoch
+          : null;
       cachedOverview = null;
       cachedInventory = null;
       message = null;
@@ -6131,6 +6211,7 @@ class AppController extends ChangeNotifier {
     if (deletingActiveProfile) {
       // Revoke the in-memory session immediately, before an asynchronous
       // credential deletion could race an in-flight guest preflight.
+      _clearHealthWidget();
       _generation++;
       _pollTimer?.cancel();
       _autoRefreshTimer?.cancel();
@@ -6199,6 +6280,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _clearHealthWidget();
     _disposed = true;
     _incidentTriage.clear();
     incidentHistory = const <IncidentHistoryEntry>[];

@@ -19,6 +19,22 @@ assert 'android.permission.ACCESS_NETWORK_STATE' in manifest_text
 assert 'android.permission.POST_NOTIFICATIONS' in manifest_text
 activity = (root / 'app/android/app/src/main/kotlin/com/s4daharu/virthelm/MainActivity.kt').read_text()
 assert 'android.permission.USE_BIOMETRIC' in manifest_text
+assert manifest_text.count('android:name=".HealthWidgetProvider"') == 1
+assert 'android:exported="false" android:label="VirtHelm summary"' in manifest_text
+assert 'android.appwidget.action.APPWIDGET_UPDATE' in manifest_text
+assert '@xml/virthelm_health_info' in manifest_text
+assert 'closeHealthWidget = HealthWidgetProvider.register(' in activity
+assert 'override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine)' in activity
+assert activity.count('closeHealthWidget?.invoke()') == 2
+for filename in ('HealthWidgetProvider.kt', 'HealthWidgetSnapshot.kt'):
+    source = root / 'scripts/android' / filename
+    target = root / 'app/android/app/src/main/kotlin/com/s4daharu/virthelm' / filename
+    assert source.read_bytes() == target.read_bytes()
+for filename in ('xml/virthelm_health_info.xml', 'layout/virthelm_health_widget.xml',
+                 'drawable/virthelm_widget_background.xml'):
+    source = root / 'scripts/android/launcher' / filename
+    target = root / 'app/android/app/src/main/res' / filename
+    assert source.read_bytes() == target.read_bytes()
 assert activity.index('LocalSecurityBridge.restoreScreenProtection(this)') < activity.index('super.onCreate(savedInstanceState)')
 assert 'it.register(flutterEngine.dartExecutor.binaryMessenger)' in activity
 assert 'localSecurity?.close()' in activity

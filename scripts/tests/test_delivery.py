@@ -54,6 +54,8 @@ class DeliveryTests(unittest.TestCase):
         for filename in ('ScheduledThresholdSamples.kt', 'ScheduledTaskIdentities.kt'):
             shutil.copy2(ROOT / 'scripts/android' / filename, template.parent)
         shutil.copy2(ROOT / 'scripts/android/LocalSecurityBridge.kt', template.parent)
+        for filename in ('HealthWidgetProvider.kt', 'HealthWidgetSnapshot.kt'):
+            shutil.copy2(ROOT / 'scripts/android' / filename, template.parent)
         launcher = self.root / 'scripts/android/launcher'
         shutil.copytree(ROOT / 'scripts/android/launcher', launcher)
         gradle = self.root / 'app/android/app/build.gradle.kts'
@@ -83,6 +85,16 @@ android {
         self.assertIn('ACCESS_NETWORK_STATE', manifest.read_text())
         self.assertIn('POST_NOTIFICATIONS', manifest.read_text())
         self.assertIn('USE_BIOMETRIC', manifest.read_text())
+        self.assertEqual(manifest.read_text().count('android:name=".HealthWidgetProvider"'), 1)
+        provider = (activity.parent / 'HealthWidgetProvider.kt').read_text()
+        self.assertIn('if (owner !== channel)', provider)
+        self.assertIn('if (owner === channel)', provider)
+        self.assertIn('channel.setMethodCallHandler(null)', provider)
+        self.assertIn('PendingIntent.FLAG_IMMUTABLE', provider)
+        self.assertIn('Intent.ACTION_MAIN', provider)
+        for forbidden in ('putExtra(', 'getSharedPreferences', 'WorkManager', 'https://',
+                          'profileId', 'tokenId', 'vmid', 'UPID', 'CredentialVault'):
+            self.assertNotIn(forbidden, provider)
         self.assertEqual(
             (activity.parent / 'LocalSecurityBridge.kt').read_bytes(),
             (template.parent / 'LocalSecurityBridge.kt').read_bytes(),

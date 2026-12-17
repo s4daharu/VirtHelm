@@ -36,6 +36,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
     }
 
+    private var closeHealthWidget: (() -> Unit)? = null
     private var networkEvents: NetworkEvents? = null
     private var notificationPermissionResult: MethodChannel.Result? = null
     private var guestClipboardChannel: MethodChannel? = null
@@ -139,6 +140,10 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        closeHealthWidget?.invoke()
+        closeHealthWidget = HealthWidgetProvider.register(
+            applicationContext, flutterEngine.dartExecutor.binaryMessenger,
+        )
         BackgroundCheckBridge.register(applicationContext, flutterEngine)
     }
 
@@ -351,6 +356,12 @@ class MainActivity : FlutterActivity() {
             manager.notify(INCIDENT_NOTIFICATION_ID, notification)
             true
         }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        closeHealthWidget?.invoke()
+        closeHealthWidget = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onDestroy() {

@@ -35,6 +35,20 @@ for name, value in (
     else:
         node = node[:-1] + f' {name}="{value}">'
 text = text[:start.start()] + node + text[start.end():]
+widget_receiver = """<receiver android:name=".HealthWidgetProvider"
+            android:exported="false" android:label="VirtHelm summary">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/virthelm_health_info"/>
+        </receiver>"""
+if 'HealthWidgetProvider' not in text:
+    if text.count('</application>') != 1:
+        raise SystemExit('Cannot register Android home widget.')
+    text = text.replace('</application>', widget_receiver + '\n    </application>')
+if widget_receiver not in text or text.count('HealthWidgetProvider') != 1:
+    raise SystemExit('Unexpected Android home widget declaration.')
 manifest.write_text(text, encoding='utf-8')
 
 gradle_text = gradle.read_text(encoding='utf-8')
@@ -94,6 +108,8 @@ local_security_template = root / 'scripts/android/LocalSecurityBridge.kt'
 if not local_security_template.is_file():
     raise SystemExit('Local security bridge template missing.')
 shutil.copy2(local_security_template, activity.parent / 'LocalSecurityBridge.kt')
+for filename in ('HealthWidgetProvider.kt', 'HealthWidgetSnapshot.kt'):
+    shutil.copy2(template.with_name(filename), activity.parent / filename)
 
 # Keep launcher branding outside the ignored Android runner, then install it
 # deterministically after every Flutter runner generation.

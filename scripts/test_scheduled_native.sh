@@ -44,10 +44,11 @@ tests="$root/scripts/tests/kotlin"
   org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   -jvm-target 17 -no-stdlib -no-reflect -classpath "${stdlibs[0]}" \
   -d "$work/scheduled-fixtures.jar" \
+  "$native/HealthWidgetSnapshot.kt" "$tests/HealthWidgetSnapshotTest.kt" \
   "$native/ScheduledTaskIdentities.kt" "$native/ScheduledThresholdSamples.kt" \
   "$tests/ScheduledTaskIdentitiesTest.kt" "$tests/ScheduledThresholdSamplesTest.kt"
 
-for test in ScheduledTaskIdentitiesTest ScheduledThresholdSamplesTest; do
+for test in ScheduledTaskIdentitiesTest ScheduledThresholdSamplesTest HealthWidgetSnapshotTest; do
   "$java" -Xmx128m -cp "$work/scheduled-fixtures.jar:${stdlibs[0]}" \
     "com.s4daharu.virthelm.${test}Kt"
 done
