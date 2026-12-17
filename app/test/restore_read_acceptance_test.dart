@@ -35,6 +35,10 @@ enum _Evidence {
   wrongStorageMap,
   vmidUnconfirmed,
   incompatibleStorage,
+  malformedArchiveList,
+  replacedArchive,
+  missingArchiveTime,
+  revisedArchiveSize,
   revoked,
 }
 
@@ -132,7 +136,18 @@ final class _RestoreFixture implements HttpClientAdapter {
         data = const [];
       case '/api2/json/nodes/lab/storage/archive/content':
         data = [
-          {'volid': volume, 'content': 'backup', 'vmid': 101, 'size': 42},
+          {
+            'volid': volume,
+            'content': 'backup',
+            'vmid': 101,
+            'size': evidence == _Evidence.revisedArchiveSize ? 96 : 42,
+            if (evidence != _Evidence.missingArchiveTime)
+              'ctime': evidence == _Evidence.replacedArchive
+                  ? 1767312000
+                  : 1767225600,
+          },
+          if (evidence == _Evidence.malformedArchiveList)
+            {'content': 'backup', 'vmid': 101},
         ];
       case '/api2/json/cluster/nextid':
         data = evidence == _Evidence.vmidUnconfirmed ? 902 : 901;
@@ -230,7 +245,25 @@ void main() {
           } else {
             final result = (await inspect())!;
             expect(result.sourceArchive.volid, fixture.volume);
-            expect(result.sourceArchiveVisible, isTrue);
+            final sourceConfirmed = !const {
+              _Evidence.malformedArchiveList,
+              _Evidence.replacedArchive,
+              _Evidence.missingArchiveTime,
+            }.contains(evidence);
+            expect(
+              result.sourceArchiveVisible,
+              sourceConfirmed,
+              reason: evidence.name,
+            );
+            expect(
+              result.sourceArchive.createdAt,
+              archive.createdAt,
+              reason: evidence.name,
+            );
+            expect(
+              result.sourceArchive.sizeBytes,
+              evidence == _Evidence.revisedArchiveSize ? 96 : 42,
+            );
             expect(
               result.targetStorageUsable,
               evidence != _Evidence.incompatibleStorage,
@@ -246,15 +279,24 @@ void main() {
               result.targetVmidAvailable,
               evidence != _Evidence.vmidUnconfirmed,
             );
-            expect(result.preflightComplete, evidence == _Evidence.complete);
+            expect(
+              result.preflightComplete,
+              evidence == _Evidence.complete ||
+                  evidence == _Evidence.revisedArchiveSize,
+            );
+
             final blocker = switch (evidence) {
-              _Evidence.complete => null,
+              _Evidence.complete || _Evidence.revisedArchiveSize => null,
               _Evidence.vmDenied => 'Permission check denied for target VMID',
               _Evidence.wrongStorageMap =>
                 'No exact permission report for target storage',
               _Evidence.vmidUnconfirmed =>
                 'Target VMID availability could not be confirmed',
               _Evidence.incompatibleStorage => 'not uniquely active with',
+              _Evidence.malformedArchiveList =>
+                'incomplete fresh archive response',
+              _Evidence.replacedArchive || _Evidence.missingArchiveTime =>
+                'creation time could not be re-confirmed',
               _Evidence.revoked => throw StateError(
                 'No result expected on 401',
               ),

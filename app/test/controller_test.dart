@@ -9013,6 +9013,61 @@ void main() {
     },
   );
 
+  for (final issue in [
+    'scan limit',
+    'ambiguous volume',
+    'changed creation time',
+    'missing creation time',
+  ]) {
+    test('restore source evidence is blocked by: $issue', () async {
+      final (controller, gateway) = await _auditController();
+      final original = gateway.backupArchiveResult.archives.single;
+      final observedAt = DateTime.utc(2026, 1, 1);
+      GuestBackupArchive makeArchive({
+        required DateTime? createdAt,
+        String? node,
+      }) => GuestBackupArchive(
+        node: node ?? original.node,
+        storage: original.storage,
+        volid: original.volid,
+        kind: original.kind,
+        vmid: original.vmid,
+        createdAt: createdAt,
+      );
+      final selected = makeArchive(createdAt: observedAt);
+      gateway.backupArchiveResult = GuestBackupArchiveInventory(
+        storage: original.storage,
+        archives: [
+          makeArchive(
+            createdAt: switch (issue) {
+              'changed creation time' => observedAt.add(
+                const Duration(days: 1),
+              ),
+              'missing creation time' => null,
+              _ => observedAt,
+            },
+          ),
+          if (issue == 'ambiguous volume')
+            makeArchive(createdAt: observedAt, node: 'pve2'),
+        ],
+        scanLimited: issue == 'scan limit',
+      );
+
+      final result = (await _auditRestorePlan(
+        controller,
+        gateway,
+        archive: selected,
+      ))!;
+      expect(result.sourceArchiveVisible, isFalse);
+      expect(result.preflightComplete, isFalse);
+      expect(result.sourceArchive, same(selected));
+      expect(result.targetVmidAvailable, isTrue);
+      expect(result.targetStorageUsable, isTrue);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+      expect(controller.tasks, isEmpty);
+    });
+  }
+
   test('restore plan preflight blocks an occupied target VMID', () async {
     final prefs = await SharedPreferences.getInstance();
     late _Gateway gateway;

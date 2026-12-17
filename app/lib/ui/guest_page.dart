@@ -3524,13 +3524,18 @@ class _GuestPageState extends State<GuestPage> {
                 ),
               ),
             const Divider(height: 24),
-            Text('Archive size: ${formatBytes(plan.sourceArchive.sizeBytes)}'),
+            if (plan.sourceArchiveVisible)
+              Text('Archive size: ${formatBytes(plan.sourceArchive.sizeBytes)}')
+            else
+              const Text('Selected archive metadata was not re-confirmed.'),
             Text(
               'Available on target: ${formatBytes(plan.targetStorageAvailableBytes)}',
             ),
             const SizedBox(height: 4),
             Text(
-              'Archive size is compressed metadata, not an estimate of the restored disk size.',
+              plan.sourceArchiveVisible
+                  ? 'Archive size is compressed metadata, not an estimate of the restored disk size.'
+                  : 'Available bytes do not show how much space a restore requires.',
               style: theme.textTheme.bodySmall,
             ),
           ],

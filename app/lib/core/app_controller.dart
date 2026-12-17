@@ -1793,18 +1793,31 @@ class AppController extends ChangeNotifier {
       () => gateway.guestBackupArchives(liveSource, archive.storage),
     );
     if (freshArchives == null || !stillCurrent()) return null;
-    final matchingArchives = freshArchives.archives.where(
-      (item) =>
-          item.node == source.node &&
-          item.storage == archive.storage &&
-          item.volid == archive.volid &&
-          item.kind == archive.kind &&
-          item.vmid == archive.vmid,
-    );
-    final sourceArchiveVisible =
+    // Claim the exact volume ID before checking its other fields, so a
+    // conflicting row cannot be filtered away and leave a false unique match.
+    final volumeClaims = freshArchives.archives
+        .where((item) => item.volid == archive.volid)
+        .take(2);
+    final candidate = volumeClaims.length == 1 ? volumeClaims.single : null;
+    final exactArchive =
         freshArchives.storage == archive.storage &&
-        !freshArchives.truncated &&
-        matchingArchives.take(2).length == 1;
+            candidate != null &&
+            candidate.node == source.node &&
+            candidate.storage == archive.storage &&
+            candidate.kind == archive.kind &&
+            candidate.vmid == archive.vmid
+        ? candidate
+        : null;
+    // Size and other display metadata may be refreshed, but a creation time
+    // already shown to the operator must still describe the same point.
+    final sameCreationTime =
+        archive.createdAt == null ||
+        exactArchive?.createdAt?.millisecondsSinceEpoch ==
+            archive.createdAt?.millisecondsSinceEpoch;
+    final confirmedArchive = !freshArchives.incomplete && sameCreationTime
+        ? exactArchive
+        : null;
+    final sourceArchiveVisible = confirmedArchive != null;
 
     final storageRead = await authenticatedRead(
       () => gateway.storageOverview([normalized.targetNode]),
@@ -1932,6 +1945,10 @@ class AppController extends ChangeNotifier {
       blockers.add(
         freshArchives.truncated
             ? 'The selected archive could not be uniquely confirmed in the truncated fresh archive response.'
+            : freshArchives.incomplete
+            ? 'The selected archive could not be uniquely confirmed in the incomplete fresh archive response.'
+            : exactArchive != null && !sameCreationTime
+            ? 'The selected archive creation time could not be re-confirmed. Refresh archives and select the recovery point again.'
             : 'The selected archive could not be uniquely confirmed on the source backup storage.',
       );
     }
@@ -1965,7 +1982,7 @@ class AppController extends ChangeNotifier {
     }
 
     return GuestRestorePlanPreflight(
-      sourceArchive: sourceArchiveVisible ? matchingArchives.single : archive,
+      sourceArchive: confirmedArchive ?? archive,
       targetNode: normalized.targetNode,
       targetVmid: normalized.targetVmid,
       targetStorage: normalized.targetStorage,

@@ -2098,12 +2098,13 @@ void main() {
           volid: 'backup:backup/vzdump-qemu-101-synthetic.vma.zst',
           kind: 'qemu',
           vmid: 101,
+          sizeBytes: 2048,
         ),
         targetNode: 'pve1',
         targetVmid: 901,
         targetStorage: 'local-lvm',
         status: GuestRestorePlanStatus.blocked,
-        sourceArchiveVisible: true,
+        sourceArchiveVisible: false,
         sourceStorageUsable: true,
         targetNodeOnline: true,
         targetVmidAvailable: false,
@@ -2111,7 +2112,10 @@ void main() {
         vmAllocateAvailable: false,
         datastoreAllocateSpaceAvailable: true,
         storageReadComplete: true,
-        blockers: ['VMID 901 already exists.'],
+        blockers: [
+          'The selected archive could not be re-confirmed.',
+          'VMID 901 already exists.',
+        ],
       ),
     );
     await tester.pumpAndSettle();
@@ -2134,6 +2138,14 @@ void main() {
     expect(find.textContaining('VMID 901 already exists'), findsOneWidget);
     expect(find.text('Target VMID is free'), findsNothing);
     expect(find.text('Target VMID not confirmed free'), findsOneWidget);
+    expect(
+      find.text('Selected archive metadata was not re-confirmed.'),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: card, matching: find.textContaining('Archive size:')),
+      findsNothing,
+    );
     final older = find.byKey(const ValueKey('guest-plan-restore-1'));
     await tester.scrollUntilVisible(older, 180, scrollable: list);
     expect(
