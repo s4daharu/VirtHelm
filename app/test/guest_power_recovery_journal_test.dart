@@ -291,6 +291,52 @@ void main() {
     },
   );
 
+  test(
+    'owner retirement inside evidence validation still prevents committing',
+    () {
+      for (final replaceOwner in [false, true]) {
+        final store = PowerRecoveryStore.fresh();
+        var retireOnClock = false;
+        PowerRecoveryJournal? replacement;
+        late final PowerRecoveryJournal original;
+        original = _open(
+          store,
+          clock: () {
+            if (retireOnClock) {
+              retireOnClock = false;
+              if (replaceOwner) {
+                replacement = _open(store);
+              } else {
+                original.close();
+              }
+            }
+            return _now;
+          },
+        )..initialize();
+        expect(
+          original.recordReceipt(
+            original.reserve(_scope, _vm, _action)!,
+            _upid,
+          ),
+          isTrue,
+        );
+        final ticket = _proof(original)!;
+        final before = store.image;
+        retireOnClock = true;
+        expect(
+          original.finishReconciliation(ticket, _scope, _result()),
+          isFalse,
+          reason: 'replaceOwner=$replaceOwner',
+        );
+        expect(store.image, before);
+        expect(
+          (replacement ?? _open(store)).condition(_scope, 101),
+          PowerHoldState.blocked,
+        );
+      }
+    },
+  );
+
   test('oversized inventory cannot corroborate the operation', () {
     final store = PowerRecoveryStore.fresh();
     final journal = _open(store)..initialize();

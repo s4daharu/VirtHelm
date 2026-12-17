@@ -367,6 +367,10 @@ final class PowerRecoveryJournal {
   bool _write(_Journal journal) {
     if (journal.revision >= _maxRevision) return false;
     final image = _encode(journal.revision + 1, journal.holds);
-    return image.length <= _maxImage && _store._replace(journal.image, image);
+    // Evidence checks may invoke the supplied clock and retire this owner
+    // without changing the image. CAS alone would not notice that change.
+    return _current &&
+        image.length <= _maxImage &&
+        _store._replace(journal.image, image);
   }
 }
