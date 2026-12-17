@@ -58,6 +58,205 @@ Object? _auth(RequestOptions request) => request.headers.entries
 
 void main() {
   test(
+    'prune jobs use one scoped GET and retain only safe report fields',
+    () async {
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/prune' => _response([
+            {
+              'store': 'vault',
+              'id': 'root-job',
+              'schedule': 'sun 02:13',
+              'last-run-state': 'OK',
+              'last-run-endtime': 1796126400,
+              'next-run': 1796212800,
+              'last-run-upid': 'raw-excluded',
+              'comment': 'raw-excluded',
+              'keep-last': 87654,
+            },
+            {
+              'store': 'vault',
+              'id': 'child-job',
+              'ns': 'tenant/books',
+              'schedule': 'daily',
+              'disable': true,
+              'last-run-state': 'raw-excluded',
+              'last-run-endtime': 1796126400,
+              'next-run': 1796212800,
+            },
+            {
+              'store': 'vault',
+              'id': 'unknown-job',
+              'disable': 'false',
+              'schedule': 'daily',
+              'next-run': 1796212800,
+            },
+            {
+              'store': 'vault',
+              'id': 'missing-schedule',
+              'disable': false,
+              'next-run': 1796212800,
+            },
+            {
+              'store': 'vault',
+              'id': 'offline-job',
+              'disable': true,
+              'schedule': 'daily',
+            },
+            {'store': 'outside', 'id': 'secret-id', 'ns': 'secret-ns'},
+          ]),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await expectLater(
+        browser.pruneJobs('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      expect(adapter.requests, isEmpty);
+      await browser.open();
+      await expectLater(
+        browser.pruneJobs('outside'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      await expectLater(
+        browser.pruneJobs('../vault'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      final report = await browser.pruneJobs('vault');
+      expect(
+        report.items.map((job) => (job.id, job.namespace, job.scheduling)),
+        [
+          ('root-job', '', PbsPruneScheduling.enabled),
+          ('child-job', 'tenant/books', PbsPruneScheduling.disabled),
+          ('unknown-job', '', PbsPruneScheduling.unconfirmed),
+          ('missing-schedule', '', PbsPruneScheduling.unconfirmed),
+          ('offline-job', '', PbsPruneScheduling.disabled),
+        ],
+      );
+      expect(report.items.first.report, (
+        outcome: PbsJobOutcome.completed,
+        endedAt: DateTime.utc(2026, 12, 1, 12),
+        nextAt: DateTime.utc(2026, 12, 2, 12),
+        incomplete: false,
+      ));
+      expect(report.items[1].report, (
+        outcome: PbsJobOutcome.other,
+        endedAt: DateTime.utc(2026, 12, 1, 12),
+        nextAt: null,
+        incomplete: true,
+      ));
+      expect(
+        report.items
+            .skip(2)
+            .map((job) => (job.report.nextAt, job.report.incomplete)),
+        [(null, true), (null, true), (null, false)],
+      );
+      expect(report.malformed, 1);
+      for (final privateValue in [
+        'raw-excluded',
+        'sun 02:13',
+        '87654',
+        'secret-',
+      ]) {
+        expect(report.items.toString(), isNot(contains(privateValue)));
+      }
+      expect(adapter.requests.map((item) => item.uri.path), [
+        '/api2/json/version',
+        '/api2/json/admin/datastore',
+        '/api2/json/admin/prune',
+      ]);
+      expect(_auth(adapter.requests.first), isNull);
+      expect(
+        _auth(adapter.requests.last),
+        'PBSAPIToken audit@pbs!virt:fixture-secret',
+      );
+      expect(adapter.requests.last.uri.queryParameters, {'store': 'vault'});
+      expect(
+        adapter.requests.every(
+          (item) =>
+              item.method == 'GET' &&
+              item.uri.origin == 'https://backup.invalid:8007' &&
+              !item.followRedirects,
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'prune results reject ambiguous IDs across the bounded response',
+    () async {
+      Object? rows;
+      var status = 200;
+      var version = '4.2.11';
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': version}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/prune' => _response(rows, status: status),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await browser.open();
+      Map<String, Object> valid(String id) => {
+        'store': 'vault',
+        'id': id,
+        'schedule': 'daily',
+      };
+      rows = [
+        valid('duplicate'),
+        valid('wrong-store'),
+        valid('bad-ns'),
+        valid('retained'),
+        for (var i = 0; i < 246; i++) valid('job-$i'),
+        valid('duplicate'),
+        {'store': 'other', 'id': 'wrong-store'},
+        {'store': 'vault', 'id': 'bad-ns', 'ns': '../invalid'},
+      ];
+      final report = await browser.pruneJobs('vault');
+      expect(report.truncated, isTrue);
+      expect(report.items, hasLength(247));
+      expect(report.items.first.id, 'retained');
+      expect(report.malformed, 6);
+      rows = List.filled(4097, valid('duplicate'));
+      await expectLater(
+        browser.pruneJobs('vault'),
+        throwsA(_kind(PbsFailureKind.oversized)),
+      );
+      rows = [];
+      expect((await browser.pruneJobs('vault')).malformed, 0);
+      status = 403;
+      await expectLater(
+        browser.pruneJobs('vault'),
+        throwsA(_kind(PbsFailureKind.denied)),
+      );
+      expect(adapter.requests.last.uri.queryParameters, {'store': 'vault'});
+
+      version = '4.3.0';
+      await expectLater(
+        browser.open(),
+        throwsA(_kind(PbsFailureKind.unsupported)),
+      );
+      await expectLater(
+        browser.pruneJobs('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      expect(adapter.requests.last.uri.path, '/api2/json/version');
+      expect(_auth(adapter.requests.last), isNull);
+    },
+  );
+
+  test(
     'verification jobs use one scoped GET with fixed, redacted status',
     () async {
       final adapter = _Adapter(

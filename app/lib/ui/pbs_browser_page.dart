@@ -38,7 +38,8 @@ enum _PbsLevel {
   groups('Backup groups', Icons.folder_outlined),
   snapshots('Snapshots', Icons.restore_page_outlined),
   garbageCollection('Garbage collection status', Icons.storage_outlined),
-  verificationJobs('Verification jobs', Icons.fact_check_outlined);
+  verificationJobs('Verification jobs', Icons.fact_check_outlined),
+  pruneJobs('Prune jobs', Icons.rule_folder_outlined);
 
   const _PbsLevel(this.label, this.icon);
   final String label;
@@ -49,6 +50,7 @@ enum _PbsLevel {
     _PbsLevel.namespaces => _PbsLevel.stores,
     _PbsLevel.garbageCollection ||
     _PbsLevel.verificationJobs ||
+    _PbsLevel.pruneJobs ||
     _PbsLevel.groups => _PbsLevel.namespaces,
     _PbsLevel.snapshots => _PbsLevel.groups,
   };
@@ -276,6 +278,21 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                   if (value.report.incomplete)
                     'Some details could not be confirmed.',
                 ].join('\n'),
+                verification: null,
+                open: null,
+              ),
+              current,
+            ),
+          );
+        case _PbsLevel.pruneJobs:
+          final result = await gateway.pruneJobs(_store!);
+          if (!current()) return;
+          setState(
+            () => _setRows(
+              result,
+              (value) => (
+                title: value.id,
+                subtitle: _pruneJobSubtitle(value),
                 verification: null,
                 open: null,
               ),
@@ -515,7 +532,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   String _utcTimestamp(DateTime value) =>
       '${value.toUtc().toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC';
 
-  List<String> _jobReportLines(PbsJobReport status) {
+  List<String> _jobReportLines(PbsJobReport status, {bool showNext = true}) {
     String timestamp(DateTime? value) =>
         value == null ? 'Not reported' : _utcTimestamp(value);
     final result = switch (status.outcome) {
@@ -528,9 +545,23 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     return [
       'Last result: $result',
       'Last completion: ${timestamp(status.endedAt)}',
-      'Next time reported by PBS: ${timestamp(status.nextAt)}',
+      if (showNext) 'Next time reported by PBS: ${timestamp(status.nextAt)}',
     ];
   }
+
+  String _pruneJobSubtitle(PbsPruneJob job) => [
+    'Configured namespace: ${_nsLabel(job.namespace)}',
+    switch (job.scheduling) {
+      PbsPruneScheduling.enabled => 'Scheduling: Enabled in configuration',
+      PbsPruneScheduling.disabled => 'Scheduling: Disabled',
+      PbsPruneScheduling.unconfirmed => 'Scheduling: Not confirmed',
+    },
+    ..._jobReportLines(
+      job.report,
+      showNext: job.scheduling == PbsPruneScheduling.enabled,
+    ),
+    if (job.report.incomplete) 'Some details could not be confirmed.',
+  ].join('\n');
 
   List<Widget> _gcEvidence(PbsGarbageCollectionStatus status) {
     return [
@@ -620,6 +651,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     'pbs-verification-jobs',
                     'Read verification jobs',
                   ),
+                  (_PbsLevel.pruneJobs, 'pbs-prune-jobs', 'Read prune jobs'),
                 ])
                   OutlinedButton.icon(
                     key: Key(key),
@@ -656,6 +688,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           if (_level == _PbsLevel.verificationJobs) ...[
             const Text(
               'A job result does not verify any particular snapshot or test a restore.',
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (_level == _PbsLevel.pruneJobs) ...[
+            const Text(
+              'Read-only status. It does not predict which snapshots will be removed or how much space will be freed.',
             ),
             const SizedBox(height: 8),
           ],

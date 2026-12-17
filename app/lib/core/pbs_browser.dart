@@ -178,16 +178,42 @@ typedef PbsVerificationJob = ({
   PbsJobReport report,
 });
 
+enum PbsPruneScheduling { enabled, disabled, unconfirmed }
+
+typedef PbsPruneJob = ({
+  String id,
+  String namespace,
+  PbsPruneScheduling scheduling,
+  PbsJobReport report,
+});
+
+// PBS omits a false disable flag. A contradictory or malformed scheduler
+// reply must not advertise a next run. Do not retain schedule text.
+PbsPruneScheduling _pruneScheduling(Map row) {
+  if (row['disable'] == true) return PbsPruneScheduling.disabled;
+  if (row.containsKey('disable') && row['disable'] != false) {
+    return PbsPruneScheduling.unconfirmed;
+  }
+  final schedule = row['schedule'];
+  return schedule is String &&
+          schedule.isNotEmpty &&
+          schedule.length <= 256 &&
+          schedule == schedule.trim() &&
+          !_jobControlText.hasMatch(schedule)
+      ? PbsPruneScheduling.enabled
+      : PbsPruneScheduling.unconfirmed;
+}
+
 // These fields are scheduler observations, not a live job check.
 // Ignore counters, configuration text, UPIDs and raw result/error strings.
-PbsJobReport _jobReport(Map data) {
+PbsJobReport _jobReport(Map data, {bool allowNext = true}) {
   DateTime? timestamp(Object? value) =>
       value is int && value > 0 && value <= 253402300799
       ? DateTime.fromMillisecondsSinceEpoch(value * 1000, isUtc: true)
       : null;
 
   final endedAt = timestamp(data['last-run-endtime']);
-  var nextAt = timestamp(data['next-run']);
+  var nextAt = allowNext ? timestamp(data['next-run']) : null;
   if (endedAt != null && nextAt != null && !nextAt.isAfter(endedAt)) {
     nextAt = null;
   }
@@ -229,6 +255,7 @@ abstract interface class PbsBrowserGateway {
   Future<PbsRows<String>> namespaces(String datastore);
   Future<PbsGarbageCollectionStatus> garbageCollectionStatus(String datastore);
   Future<PbsRows<PbsVerificationJob>> verificationJobs(String datastore);
+  Future<PbsRows<PbsPruneJob>> pruneJobs(String datastore);
   Future<PbsRows<PbsGroup>> groups(String datastore, String namespace);
   Future<PbsRows<PbsSnapshot>> snapshots(
     String datastore,
@@ -323,9 +350,32 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
   @override
   Future<PbsRows<PbsVerificationJob>> verificationJobs(String datastore) async {
     final selected = _validatedVisibleStore(datastore);
-    return _verificationJobs(
+    return _scopedJobs(
       await _get(['admin', 'verify'], query: {'store': selected}),
       selected,
+      (row, id, namespace) =>
+          (id: id, namespace: namespace, report: _jobReport(row)),
+    );
+  }
+
+  @override
+  Future<PbsRows<PbsPruneJob>> pruneJobs(String datastore) async {
+    final selected = _validatedVisibleStore(datastore);
+    return _scopedJobs(
+      await _get(['admin', 'prune'], query: {'store': selected}),
+      selected,
+      (row, id, namespace) {
+        final scheduling = _pruneScheduling(row);
+        return (
+          id: id,
+          namespace: namespace,
+          scheduling: scheduling,
+          report: _jobReport(
+            row,
+            allowNext: scheduling == PbsPruneScheduling.enabled,
+          ),
+        );
+      },
     );
   }
 
@@ -542,14 +592,18 @@ PbsGroup? _group(Map row) {
   return (type: type, id: id, count: count is int && count >= 0 ? count : null);
 }
 
-PbsRows<PbsVerificationJob> _verificationJobs(Object? data, String store) {
+PbsRows<T> _scopedJobs<T>(
+  Object? data,
+  String store,
+  T Function(Map row, String id, String namespace) parse,
+) {
   if (data is! List) throw const PbsFailure(PbsFailureKind.invalid);
   if (data.length > _pbsMaxScannedRows) {
     throw const PbsFailure(PbsFailureKind.oversized);
   }
 
   final seen = <String>{};
-  final jobs = <String, PbsVerificationJob>{};
+  final jobs = <String, T>{};
   var malformed = 0;
   for (final (index, row) in data.indexed) {
     final id = row is Map ? _safeId(row['id'], 32) : null;
@@ -570,7 +624,7 @@ PbsRows<PbsVerificationJob> _verificationJobs(Object? data, String store) {
       continue;
     }
     if (index < pbsMaxVisibleRows) {
-      jobs[id] = (id: id, namespace: namespace, report: _jobReport(row));
+      jobs[id] = parse(row, id, namespace);
     }
   }
   return PbsRows(

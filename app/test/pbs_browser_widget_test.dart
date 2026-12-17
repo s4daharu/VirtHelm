@@ -84,6 +84,17 @@ class _Browser implements PbsBrowserGateway {
     return pendingVerify?.future ?? verifyRows;
   }
 
+  PbsRows<PbsPruneJob> pruneRows = const PbsRows(items: []);
+  Completer<PbsRows<PbsPruneJob>>? pendingPrune;
+  PbsFailure? pruneFailure;
+
+  @override
+  Future<PbsRows<PbsPruneJob>> pruneJobs(String store) async {
+    calls.add('prune/$store');
+    if (pruneFailure case final failure?) throw failure;
+    return pendingPrune?.future ?? pruneRows;
+  }
+
   @override
   void cancelPendingRead() => cancellations++;
 
@@ -146,6 +157,112 @@ Future<void> _fill(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'prune view is explicit and disabled jobs only show history at large text',
+    (tester) async {
+      final browser = _Browser()
+        ..pruneRows = PbsRows(
+          items: [
+            (
+              id: 'weekly-prune',
+              namespace: 'team/archive',
+              scheduling: PbsPruneScheduling.disabled,
+              report: (
+                outcome: PbsJobOutcome.completed,
+                endedAt: DateTime.utc(2026, 12, 1, 12),
+                nextAt: null,
+                incomplete: false,
+              ),
+            ),
+          ],
+        );
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      await _bring(tester, find.text('lab-vault'), 'pbs-stores');
+      await tester.tap(find.text('lab-vault'));
+      await tester.pumpAndSettle();
+      expect(browser.calls, ['open', 'namespace/lab-vault']);
+
+      final view = find.byKey(const Key('pbs-prune-jobs'));
+      await _bring(tester, view, 'pbs-namespaces');
+      await tester.tap(view);
+      await tester.pumpAndSettle();
+      const list = 'pbs-pruneJobs';
+      final disclaimer = find.textContaining(
+        'does not predict which snapshots',
+      );
+      await _bring(tester, disclaimer, list);
+      final job = find.text('weekly-prune');
+      await _bring(tester, job, list);
+      expect(
+        find.textContaining('Configured namespace: team/archive'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Scheduling: Disabled'), findsOneWidget);
+      expect(find.textContaining('2026-12-01 12:00:00 UTC'), findsOneWidget);
+      expect(find.textContaining('Next time reported by PBS'), findsNothing);
+      expect(browser.calls, ['open', 'namespace/lab-vault', 'prune/lab-vault']);
+
+      final reload = find.byKey(const Key('pbs-reload'));
+      await tester.scrollUntilVisible(
+        reload.hitTestable(),
+        -160,
+        scrollable: _scroll(list),
+      );
+      browser.pruneFailure = const PbsFailure(PbsFailureKind.denied);
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      expect(job, findsNothing);
+      expect(
+        find.text('This PBS token cannot read the selected item.'),
+        findsOneWidget,
+      );
+      expect(browser.closed, isFalse);
+    },
+  );
+
+  testWidgets('a late prune job reply is discarded after Back', (tester) async {
+    final pending = Completer<PbsRows<PbsPruneJob>>();
+    final browser = _Browser()..pendingPrune = pending;
+    await _mount(tester, browser);
+    await _fill(tester);
+    await tester.pumpAndSettle();
+    await _bring(tester, find.text('lab-vault'), 'pbs-stores');
+    await tester.tap(find.text('lab-vault'));
+    await tester.pumpAndSettle();
+    final view = find.byKey(const Key('pbs-prune-jobs'));
+    await _bring(tester, view, 'pbs-namespaces');
+    await tester.tap(view);
+    await tester.pump();
+    expect(browser.calls.last, 'prune/lab-vault');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    pending.complete(
+      const PbsRows(
+        items: [
+          (
+            id: 'late-prune',
+            namespace: '',
+            scheduling: PbsPruneScheduling.enabled,
+            report: (
+              outcome: PbsJobOutcome.notReported,
+              endedAt: null,
+              nextAt: null,
+              incomplete: false,
+            ),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(browser.cancellations, 1);
+    expect(browser.calls.last, 'namespace/lab-vault');
+    expect(find.text('late-prune'), findsNothing);
+    expect(browser.closed, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('verification jobs at 320dp are explicit scoped summaries', (
     tester,
   ) async {
