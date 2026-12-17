@@ -11,6 +11,7 @@ import '../core/restore_test_record.dart';
 import '../core/snapshot_ancestry.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
+import 'guest_migration_dialog.dart';
 import 'guest_filesystems_page.dart';
 import 'guest_os_page.dart';
 import 'guest_network_page.dart';
@@ -1977,15 +1978,31 @@ class _GuestPageState extends State<GuestPage> {
     return targets;
   }
 
-  String _migrationImpact(Guest guest) =>
-      switch ((guest.kind, guest.isRunning)) {
-        ('lxc', true) => 'Downtime is expected during restart migration.',
-        ('qemu', true) => 'Requests live migration on shared storage.',
-        _ => 'Requests offline migration of this stopped guest.',
-      };
-
   Future<void> _openMigration(Guest source) async {
     if (!_currentSession || submitting) return;
+    final versionBlocker = GuestMigrationPreflight.versionBlocker(
+      source.kind,
+      widget.controller.active?.lastServerVersion,
+    );
+    if (versionBlocker != null) {
+      await _showGuestDialog<void>(
+        builder: (dialogContext) => OperationReviewDialog(
+          title: 'Checks unavailable',
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+          children: [
+            Text(versionBlocker),
+            const SizedBox(height: 12),
+            _operationConnectionContext(),
+          ],
+        ),
+      );
+      return;
+    }
     final reviewedInventory = widget.controller.inventory;
     final targets = _migrationTargets(source);
     if (targets.isEmpty) {
@@ -2030,8 +2047,14 @@ class _GuestPageState extends State<GuestPage> {
     );
     if (!mounted || !_currentSession || target == null) return;
 
-    var confirmation = '';
-    String? expiration;
+    GuestMigrationScope? currentScope() =>
+        widget.controller.guestMigrationScope(
+          guest: source,
+          targetNode: target,
+          profileId: widget.profileId,
+          generation: widget.generation,
+        );
+    final review = currentScope();
     String? confirmationBlock() {
       final current = currentGuest();
       final guard = _guardReason(
@@ -2039,99 +2062,28 @@ class _GuestPageState extends State<GuestPage> {
         current != null && widget.controller.isGuestActionBlocked(current),
       );
       if (guard != null) return guard;
-      if (!identical(widget.controller.inventory, reviewedInventory) ||
+      if (review == null ||
+          !identical(widget.controller.inventory, reviewedInventory) ||
           !identical(current, source) ||
-          (!source.isRunning && !source.isStopped)) {
-        return 'Guest or inventory changed. Cancel and review migration again.';
-      }
-      final targetNodes = reviewedInventory!.nodes.where(
-        (node) => node.name == target,
-      );
-      if (targetNodes.length != 1 || targetNodes.single.status != 'online') {
-        return 'The destination node is no longer uniquely online.';
+          currentScope() != review) {
+        return 'Migration checks are no longer current. Refresh and choose a destination again.';
       }
       return null;
     }
 
     FocusScope.of(context).unfocus();
     final confirmed = await _showGuestDialog<bool>(
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          final blocked = expiration ??= confirmationBlock();
-          if (blocked != null) return OperationReviewExpired(reason: blocked);
-          final matches = confirmation.trim() == source.vmid.toString();
-          return OperationReviewDialog(
-            title: 'Migrate guest?',
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                key: const Key('guest-migration-submit'),
-                onPressed: matches
-                    ? () {
-                        final blocked = confirmationBlock();
-                        if (blocked == null) {
-                          Navigator.of(dialogContext).pop(true);
-                        } else {
-                          setDialogState(() => expiration = blocked);
-                        }
-                      }
-                    : null,
-                child: const Text('Migrate'),
-              ),
-            ],
-            children: [
-              Text(
-                '${source.kind.toUpperCase()} ${source.vmid} • ${source.name}\n'
-                '${source.node} → $target',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              const SizedBox(height: 12),
-              Text(_migrationImpact(source)),
-              const SizedBox(height: 12),
-              _operationConnectionContext(),
-              if (source.isRunning && source.kind == 'lxc')
-                const Text(
-                  'The container stops, moves and starts on the destination.',
-                ),
-              if (source.isRunning && source.kind == 'qemu')
-                const Text(
-                  'Only server-preflighted guests without local host '
-                  'resources are allowed in this workflow.',
-                ),
-              const SizedBox(height: 12),
-              const Text(
-                'The destination, guest state, VM.Migrate privilege, and server migration preflight are revalidated immediately before one POST. VirtHelm never retries a migration POST automatically.',
-              ),
-              if (source.kind == 'lxc') ...[
-                const SizedBox(height: 8),
-                const Text(
-                  'LXC storage transfer and final authorization remain Proxmox-authoritative; storage remapping and force options are not exposed.',
-                ),
-              ],
-              const SizedBox(height: 16),
-              Text(
-                'Type VMID ${source.vmid} to confirm.',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
-                key: const Key('guest-migration-confirmation'),
-                initialValue: confirmation,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'VMID confirmation',
-                  border: OutlineInputBorder(),
-                ),
-                onChanged: (value) =>
-                    setDialogState(() => confirmation = value),
-              ),
-            ],
-          );
-        },
-      ),
+      builder: (_) => review == null
+          ? const OperationReviewExpired(
+              reason:
+                  'Cannot verify this guest and destination. Refresh and try again.',
+            )
+          : GuestMigrationDialog(
+              controller: widget.controller,
+              scope: review,
+              blockedReason: confirmationBlock,
+              connection: _operationConnectionContext(),
+            ),
     );
     if (!mounted ||
         !_currentSession ||
@@ -2157,7 +2109,7 @@ class _GuestPageState extends State<GuestPage> {
         ),
       );
     } catch (error) {
-      if (mounted) {
+      if (mounted && _currentSession) {
         final message = error is PveFailure
             ? error.message
             : 'Could not submit migration.';

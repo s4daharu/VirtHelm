@@ -56,6 +56,9 @@ class _Controller extends AppController {
   GuestBackupArchiveInventory? archiveOverride;
   Completer<GuestBackupArchiveInventory?>? archiveGate;
   int migrations = 0;
+  Completer<GuestMigrationPreflight?>? migrationGate;
+  int migrationReads = 0;
+  int migrationEpoch = 0;
   int deletions = 0;
 
   @override
@@ -65,6 +68,45 @@ class _Controller extends AppController {
     required int generation,
   }) async {
     deletions++;
+  }
+
+  @override
+  GuestMigrationScope? guestMigrationScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+    required String targetNode,
+  }) {
+    final source = guestSnapshotScope(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+    );
+    if (source == null) return null;
+    return (
+      source: (
+        session: source.session,
+        guest: source.guest,
+        observation: source.observation,
+        foregroundEpoch: migrationEpoch,
+      ),
+      targetNode: targetNode,
+    );
+  }
+
+  @override
+  Future<GuestMigrationPreflight?> inspectGuestMigration(
+    GuestMigrationScope scope, {
+    bool Function()? isOpen,
+  }) async {
+    migrationReads++;
+    expect(scope.targetNode, 'pve2');
+    expect(scope.source.guest, same(inventory!.guests.single));
+    return migrationGate?.future ??
+        GuestMigrationPreflight(
+          running: scope.source.guest.isRunning,
+          allowedNodes: const ['pve2'],
+        );
   }
 
   @override
@@ -235,6 +277,7 @@ class _Controller extends AppController {
 
 Future<_Controller> _openGuest(
   WidgetTester tester, {
+  String kind = 'qemu',
   bool largeText = false,
   bool template = false,
   bool running = false,
@@ -248,12 +291,13 @@ Future<_Controller> _openGuest(
     name: 'Synthetic connection',
     endpoint: 'https://pve.example:8006',
     allowInvalidCertificates: true,
+    lastServerVersion: '9.2.0',
   );
   controller.inventory = Inventory.fromResources([
     {'type': 'node', 'node': 'pve1', 'status': 'online'},
     {'type': 'node', 'node': 'pve2', 'status': 'online'},
     {
-      'type': 'qemu',
+      'type': kind,
       'node': 'pve1',
       'vmid': 101,
       'name': 'Web',
@@ -1137,6 +1181,176 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'unsupported LXC migration explains the missing GET without attempting it',
+    (tester) async {
+      final controller = await _openGuest(tester, kind: 'lxc');
+      controller.active = controller.active!.withServerVersion('8.4.22');
+      await _openDialog(tester, 'destination');
+      expect(find.textContaining('LXC migration checks'), findsOneWidget);
+      expect(
+        find.byKey(const Key('guest-migration-target-pve2')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('guest-migration-confirmation')),
+        findsNothing,
+      );
+      expect(controller.migrationReads, 0);
+      expect(controller.migrations, 0);
+    },
+  );
+
+  for (final status in [403, 500]) {
+    testWidgets(
+      'migration check HTTP $status hides approval and server details',
+      (tester) async {
+        final controller = await _openGuest(tester);
+        final gate = controller.migrationGate =
+            Completer<GuestMigrationPreflight?>();
+        await _openDialog(tester, 'migration');
+        gate.completeError(PveFailure('server-internal-text', status: status));
+        await tester.pumpAndSettle();
+        expect(find.text('Checks unavailable'), findsOneWidget);
+        expect(
+          find.textContaining(
+            status == 403 ? 'VM.Migrate' : 'Refresh and try again',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('server-internal-text'), findsNothing);
+        expect(
+          find.byKey(const Key('guest-migration-confirmation')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('guest-migration-submit')), findsNothing);
+        expect(controller.migrations, 0);
+      },
+    );
+  }
+
+  testWidgets('migration evidence is cleared when its route loses focus', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    await _openDialog(tester, 'migration');
+    final input = find.byKey(const Key('guest-migration-confirmation'));
+    await tester.enterText(input, '101');
+    await tester.pumpAndSettle();
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      navigator.push<void>(MaterialPageRoute(builder: (_) => const SizedBox())),
+    );
+    await tester.pumpAndSettle();
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Confirmation expired'), findsOneWidget);
+    expect(find.textContaining('VM.Migrate reported'), findsNothing);
+    expect(input, findsNothing);
+    expect(controller.migrationReads, 1);
+    expect(controller.migrations, 0);
+  });
+
+  testWidgets('migration checks precede typing and never restart on rebuild', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester, running: true);
+    final gate = controller.migrationGate =
+        Completer<GuestMigrationPreflight?>();
+    await _openDialog(tester, 'migration');
+    final input = find.byKey(const Key('guest-migration-confirmation'));
+    final submit = find.byKey(const Key('guest-migration-submit'));
+    expect(find.text('Checking migration…'), findsOneWidget);
+    expect(input, findsNothing);
+    expect(submit, findsNothing);
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(controller.migrationReads, 1);
+    gate.complete(
+      const GuestMigrationPreflight(
+        running: true,
+        allowedNodes: ['pve2'],
+        localDiskCount: 1,
+        localResources: ['secret-host-device'],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Migration blocked'), findsOneWidget);
+    expect(
+      find.textContaining('Local disks: 1. Local host resources: 1.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('secret-host-device'), findsNothing);
+    expect(input, findsNothing);
+    expect(submit, findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(controller.migrations, 0);
+  });
+
+  testWidgets(
+    'migration approval shows checked target and LXC downtime before submission',
+    (tester) async {
+      final controller = await _openGuest(tester, running: true, kind: 'lxc');
+      await _openDialog(tester, 'migration');
+      expect(find.textContaining('Downtime is expected'), findsOneWidget);
+      expect(find.textContaining('VM.Migrate reported'), findsOneWidget);
+      expect(
+        find.textContaining('Proxmox lists pve2 as allowed'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('No local disks'), findsNothing);
+      final input = find.byKey(const Key('guest-migration-confirmation'));
+      await tester.ensureVisible(input);
+      await tester.enterText(input, '101');
+      await tester.pumpAndSettle();
+      expect(controller.migrationReads, 1);
+      expect(controller.migrations, 0);
+      await tester.tap(find.byKey(const Key('guest-migration-submit')));
+      await tester.pumpAndSettle();
+      expect(controller.migrations, 1);
+    },
+  );
+
+  testWidgets(
+    'migration rechecks the exact read scope before a queued approval',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      await _openDialog(tester, 'migration');
+      expect(find.textContaining('No local disks'), findsOneWidget);
+      final input = find.byKey(const Key('guest-migration-confirmation'));
+      await tester.enterText(input, '101');
+      await tester.pumpAndSettle();
+      final queued = tester
+          .widget<FilledButton>(find.byKey(const Key('guest-migration-submit')))
+          .onPressed!;
+      controller.migrationEpoch++;
+      queued();
+      await tester.pumpAndSettle();
+      expect(find.text('Confirmation expired'), findsOneWidget);
+      expect(input, findsNothing);
+      expect(controller.migrations, 0);
+    },
+  );
+
+  testWidgets('late migration result cannot revive a dismissed review', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    final gate = controller.migrationGate =
+        Completer<GuestMigrationPreflight?>();
+    await _openDialog(tester, 'migration');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    gate.complete(
+      const GuestMigrationPreflight(running: false, allowedNodes: ['pve2']),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(controller.migrations, 0);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('migration destination chooser expires before selection', (
     tester,

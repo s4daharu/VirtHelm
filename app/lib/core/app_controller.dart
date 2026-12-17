@@ -115,6 +115,10 @@ typedef GuestNotesScope = GuestConfigObservation;
 typedef GuestFirewallScope = GuestConfigObservation;
 
 typedef GuestSnapshotScope = GuestConfigObservation;
+typedef GuestMigrationScope = ({
+  GuestConfigObservation source,
+  String targetNode,
+});
 
 typedef BackupScheduleSession = ({
   ReadConnectionSession connection,
@@ -4778,6 +4782,96 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  static bool _onlineMigrationNode(Inventory inventory, String name) {
+    final matches = inventory.nodes.where((node) => node.name == name).take(2);
+    return matches.length == 1 && matches.single.status == 'online';
+  }
+
+  static void _verifyMigrationPermission(GuestPermissionSnapshot permissions) {
+    if (!permissions.exactPathReported ||
+        permissions.truncated ||
+        permissions.malformedPrivileges != 0 ||
+        !permissions.has('VM.Migrate')) {
+      throw const PveFailure(
+        'Could not verify VM.Migrate on this guest.',
+        status: 403,
+      );
+    }
+  }
+
+  GuestMigrationScope? guestMigrationScope({
+    required String profileId,
+    required int generation,
+    required Guest guest,
+    required String targetNode,
+  }) {
+    final source = _guestConfigObservation(
+      profileId: profileId,
+      generation: generation,
+      guest: guest,
+      supported:
+          _gateway is GuestMigrationGateway &&
+          GuestMigrationPreflight.versionBlocker(
+                guest.kind,
+                active?.lastServerVersion,
+              ) ==
+              null,
+      eligible: _guestConfigReadTarget,
+    );
+    if (source == null ||
+        !identical(source.guest, guest) ||
+        guest.isTemplate ||
+        (!guest.isRunning && !guest.isStopped) ||
+        isGuestActionBlocked(guest) ||
+        targetNode == guest.node ||
+        targetNode.trim() != targetNode ||
+        !GuestMigrationRequest(targetNode: targetNode).isValid) {
+      return null;
+    }
+    return _onlineMigrationNode(source.observation, guest.node) &&
+            _onlineMigrationNode(source.observation, targetNode)
+        ? (source: source, targetNode: targetNode)
+        : null;
+  }
+
+  /// An ephemeral, GET-only preview. It never reserves a guest or authorizes
+  /// a write; runGuestMigration performs independent checks after approval.
+  Future<GuestMigrationPreflight?> inspectGuestMigration(
+    GuestMigrationScope scope, {
+    bool Function()? isOpen,
+  }) async {
+    final gateway = _gateway;
+    final session = scope.source.session;
+    final guest = scope.source.guest;
+    bool current() =>
+        identical(gateway, _gateway) &&
+        guestMigrationScope(
+              profileId: session.profileId,
+              generation: session.generation,
+              guest: guest,
+              targetNode: scope.targetNode,
+            ) ==
+            scope;
+    bool reviewing() => current() && (isOpen?.call() ?? true);
+    if (gateway is! GuestMigrationGateway || !reviewing()) return null;
+    final reader = gateway as GuestMigrationGateway;
+    try {
+      final permissions = await reader.guestPermissions(guest);
+      if (!reviewing()) return null;
+      _verifyMigrationPermission(permissions);
+      final result = await reader.migrationPreflight(guest, scope.targetNode);
+      return reviewing() ? result : null;
+    } on PveFailure catch (error) {
+      if (!current()) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(session.generation, error.message);
+        return null;
+      }
+      if (!reviewing()) return null;
+      rethrow;
+    }
+  }
+
   Future<void> runGuestMigration(
     Guest source,
     GuestMigrationRequest request, {
@@ -4804,6 +4898,11 @@ class AppController extends ChangeNotifier {
         'Templates cannot be migrated. Clone the template instead.',
       );
     }
+    final versionBlocker = GuestMigrationPreflight.versionBlocker(
+      source.kind,
+      active?.lastServerVersion,
+    );
+    if (versionBlocker != null) throw PveFailure(versionBlocker);
     if (!source.isRunning && !source.isStopped) {
       throw const PveFailure(
         'Guest state must be running or stopped before migration.',
@@ -4826,30 +4925,6 @@ class AppController extends ChangeNotifier {
     }
 
     final snapshot = inventory!;
-    final sourceMatches = snapshot.guests
-        .where(
-          (item) =>
-              item.kind == source.kind &&
-              item.vmid == source.vmid &&
-              item.node == source.node,
-        )
-        .toList();
-    if (sourceMatches.length != 1 ||
-        !identical(sourceMatches.single, source) ||
-        sourceMatches.single.isTemplate) {
-      throw const PveFailure(
-        'Guest inventory changed. Refresh and review the source again.',
-      );
-    }
-    final targetMatches = snapshot.nodes
-        .where((node) => node.name == normalized.targetNode)
-        .toList();
-    if (targetMatches.length != 1 || targetMatches.single.status != 'online') {
-      throw const PveFailure(
-        'Destination node is not uniquely available and online.',
-      );
-    }
-
     final key = _guestKey(source);
     final vmidKey = _provisioningVmidKey(source.vmid);
     final keys = {key, vmidKey};
@@ -4866,7 +4941,27 @@ class AppController extends ChangeNotifier {
       );
     }
 
+    // Check the same scope as the preview before taking the reservation.
+    // Once reserved, calling guestMigrationScope again would block our own
+    // operation, so compare its connection and inventory evidence directly.
+    final review = guestMigrationScope(
+      profileId: profileId,
+      generation: generation,
+      guest: source,
+      targetNode: normalized.targetNode,
+    );
+    if (review == null) {
+      throw const PveFailure(
+        'The guest or migration nodes changed. Refresh and review again.',
+      );
+    }
+    final session = (
+      connection: review.source.session,
+      foregroundEpoch: review.source.foregroundEpoch,
+    );
     bool stillCurrent() =>
+        identical(gateway, _gateway) &&
+        session == _foregroundReadSession &&
         generation == _generation &&
         active?.id == profileId &&
         !_disposed &&
@@ -4891,16 +4986,16 @@ class AppController extends ChangeNotifier {
       }
 
       final liveSources = live.guests
-          .where(
-            (item) =>
-                item.kind == source.kind &&
-                item.vmid == source.vmid &&
-                item.node == source.node,
-          )
-          .toList();
-      if (liveSources.length != 1 || liveSources.single.isTemplate) {
+          .where((item) => item.vmid == source.vmid)
+          .take(2);
+      if (liveSources.length != 1 ||
+          liveSources.single.kind != source.kind ||
+          liveSources.single.node != source.node ||
+          liveSources.single.name != source.name ||
+          liveSources.single.isTemplate ||
+          !_onlineMigrationNode(live, source.node)) {
         throw const PveFailure(
-          'The source guest moved or disappeared during verification.',
+          'The source guest or node changed. Refresh and review again.',
         );
       }
       final liveSource = liveSources.single;
@@ -4910,10 +5005,7 @@ class AppController extends ChangeNotifier {
         );
       }
 
-      final liveTargets = live.nodes
-          .where((node) => node.name == normalized.targetNode)
-          .toList();
-      if (liveTargets.length != 1 || liveTargets.single.status != 'online') {
+      if (!_onlineMigrationNode(live, normalized.targetNode)) {
         throw const PveFailure(
           'Destination node is no longer online. Migration was not submitted.',
         );
@@ -4925,12 +5017,7 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during migration verification.',
         );
       }
-      if (!permissions.has('VM.Migrate')) {
-        throw const PveFailure(
-          'The active token does not report VM.Migrate on this guest.',
-          status: 403,
-        );
-      }
+      _verifyMigrationPermission(permissions);
 
       final preflight = await migrationGateway.migrationPreflight(
         liveSource,
@@ -4941,21 +5028,8 @@ class AppController extends ChangeNotifier {
           'Connection or inventory changed during migration verification.',
         );
       }
-      if (preflight.incomplete ||
-          preflight.running != liveSource.isRunning ||
-          !preflight.allowsTarget(normalized.targetNode)) {
-        throw const PveFailure(
-          'Server migration preflight did not cleanly allow the selected destination.',
-        );
-      }
-      if (liveSource.kind == 'qemu' &&
-          (preflight.localDiskCount != 0 ||
-              preflight.localResources.isNotEmpty)) {
-        throw const PveFailure(
-          'This guarded QEMU migration slice requires shared storage and no local host resources. '
-          'Local-disk/resource migration options remain gated.',
-        );
-      }
+      final blocker = preflight.blocker(liveSource, normalized.targetNode);
+      if (blocker != null) throw PveFailure(blocker);
 
       await _verifyGuestStatusBeforeMutation(gateway, liveSource, stillCurrent);
       postAttempted = true;

@@ -11,6 +11,131 @@ const profile = ConnectionProfile(
 const credentials = ApiCredentials(tokenId: 'test@pve!test', secret: 'x');
 
 void main() {
+  const source = Guest(
+    node: 'pve1',
+    vmid: 101,
+    kind: 'qemu',
+    name: 'Web',
+    status: 'running',
+  );
+  const clear = {
+    'running': 1,
+    'allowed_nodes': ['pve2'],
+    'local_disks': [],
+    'local_resources': [],
+  };
+
+  test(
+    'migration rejects contradictory targets but not empty node details',
+    () {
+      GuestMigrationPreflight check(Map<String, dynamic> reasons) =>
+          GuestMigrationPreflight.fromApi({
+            ...clear,
+            'not_allowed_nodes': reasons,
+          }, kind: 'qemu');
+      final clearResult = check({
+        'pve2': {},
+        'other': {
+          'unavailable_storages': ['private-id'],
+        },
+      });
+      expect(clearResult.blocker(source, 'pve2'), isNull);
+      final conflict = check({
+        'pve2': {
+          'unavailable_storages': ['private-id'],
+          'unavailable-resources': ['private-device'],
+        },
+      });
+      expect(conflict.allowsTarget('pve2'), isFalse);
+      final reason = conflict.blocker(source, 'pve2');
+      expect(reason, contains('storage'));
+      expect(reason, contains('mapped resources'));
+      expect(reason, isNot(contains('private')));
+      expect(
+        check({
+          'pve2': {'future': 1},
+        }).blocker(source, 'pve2'),
+        isNotNull,
+      );
+    },
+  );
+
+  test('migration fails closed on incomplete and ambiguous evidence', () {
+    for (final malformed in <Map<String, dynamic>>[
+      {
+        'allowed_nodes': ['pve2', 'pve2'],
+      },
+      {
+        'allowed_nodes': [' pve2'],
+      },
+      {'local_resources': null},
+      {'not_allowed_nodes': []},
+      {
+        'not_allowed_nodes': {'pve2': null},
+      },
+      {'dependent-ha-resources': 'unknown'},
+    ]) {
+      final check = GuestMigrationPreflight.fromApi({
+        ...clear,
+        ...malformed,
+      }, kind: 'qemu');
+      expect(check.blocker(source, 'pve2'), contains('incomplete'));
+    }
+    expect(
+      () => GuestMigrationPreflight.fromApi({
+        ...clear,
+        'running': 2,
+      }, kind: 'qemu'),
+      throwsFormatException,
+    );
+    expect(
+      GuestMigrationPreflight.fromApi({
+        ...clear,
+        'running': 0,
+      }, kind: 'qemu').blocker(source, 'pve2'),
+      contains('state changed'),
+    );
+  });
+
+  test(
+    'migration refuses HA conflicts and co-migration without leaking IDs',
+    () {
+      const container = Guest(
+        node: 'pve1',
+        vmid: 101,
+        kind: 'lxc',
+        name: 'Web',
+        status: 'running',
+      );
+      final blocked = GuestMigrationPreflight.fromApi({
+        'running': 1,
+        'allowed-nodes': [],
+        'not-allowed-nodes': {
+          'pve2': {
+            'blocking-ha-resources': [
+              {'sid': 'vm:202', 'cause': 'node-affinity'},
+            ],
+          },
+        },
+      }, kind: 'lxc');
+      expect(blocked.blocker(container, 'pve2'), contains('HA'));
+      expect(blocked.blocker(container, 'pve2'), isNot(contains('202')));
+      for (final guest in [source, container]) {
+        final check = GuestMigrationPreflight.fromApi({
+          if (guest.kind == 'qemu')
+            ...clear
+          else ...{
+            'running': 1,
+            'allowed-nodes': ['pve2'],
+          },
+          'dependent-ha-resources': ['vm:202'],
+        }, kind: guest.kind);
+        expect(check.blocker(guest, 'pve2'), contains('other HA resources'));
+        expect(check.blocker(guest, 'pve2'), isNot(contains('202')));
+      }
+    },
+  );
+
   test('QEMU migration preflight parses allowed nodes and local blockers', () {
     final result = GuestMigrationPreflight.fromApi({
       'running': 1,

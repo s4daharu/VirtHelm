@@ -1914,9 +1914,28 @@ class GuestMigrationRequest {
 }
 
 class GuestMigrationPreflight {
+  // pve-container 5.3.6 (8.4) registers POST, but no GET precondition.
+  // Never substitute a mutation for a missing read-only contract.
+  static final _family = RegExp(r'^(8\.4|9\.2)(?:\.\d+)?(?:-\d+)?$');
+
+  static String? versionBlocker(String kind, String? version) {
+    final family = _family.firstMatch(version ?? '')?.group(1);
+    return switch (kind) {
+      'qemu' when family != null => null,
+      'lxc' when family == '9.2' => null,
+      'lxc' =>
+        'LXC migration checks are available only for PVE 9.2 in this app. '
+            'The reviewed 8.4 API has no read-only migration check.',
+      _ =>
+        'VM migration checks are available only for PVE 8.4 and 9.2 in this app.',
+    };
+  }
+
   const GuestMigrationPreflight({
     required this.running,
     required this.allowedNodes,
+    this.destinationBlockers = const {},
+    this.hasHaDependents = false,
     this.localDiskCount = 0,
     this.localResources = const <String>[],
     this.incomplete = false,
@@ -1924,11 +1943,49 @@ class GuestMigrationPreflight {
 
   final bool running;
   final List<String> allowedNodes;
+  final Map<String, List<String>> destinationBlockers;
+  final bool hasHaDependents;
   final int localDiskCount;
   final List<String> localResources;
   final bool incomplete;
 
-  bool allowsTarget(String node) => allowedNodes.contains(node);
+  bool allowsTarget(String node) =>
+      allowedNodes.contains(node) && !destinationBlockers.containsKey(node);
+
+  /// The same conservative policy applies to the preview and final checks.
+  /// Only fixed labels and counts are shown, never remote resource details.
+  String? blocker(Guest guest, String targetNode) {
+    if (incomplete) {
+      return 'Migration checks are incomplete. Refresh and review again.';
+    }
+    if (running != guest.isRunning) {
+      return 'Guest state changed. Refresh and review again.';
+    }
+    final reasons = <String>[];
+    if (!allowsTarget(targetNode)) {
+      final details = destinationBlockers[targetNode];
+      reasons.add(
+        details == null || details.isEmpty
+            ? 'Proxmox did not allow this destination.'
+            : 'Destination blocked: ${details.join(', ')}.',
+      );
+    }
+    if (hasHaDependents) {
+      reasons.add(
+        'This move would also migrate other HA resources. '
+        'Only single-guest moves are supported.',
+      );
+    }
+    if (guest.kind == 'qemu' &&
+        (localDiskCount != 0 || localResources.isNotEmpty)) {
+      reasons.add(
+        'Local disks: $localDiskCount. '
+        'Local host resources: ${localResources.length}. '
+        'This workflow requires shared storage and no local host resources.',
+      );
+    }
+    return reasons.isEmpty ? null : reasons.join('\n');
+  }
 
   factory GuestMigrationPreflight.fromApi(
     Map<String, dynamic> json, {
@@ -1937,31 +1994,67 @@ class GuestMigrationPreflight {
     if (kind != 'qemu' && kind != 'lxc') {
       throw const FormatException('Unsupported guest kind.');
     }
-    final running = asFlag(json['running']);
-    if (running == null) {
+    final rawRunning = json['running'];
+    if (rawRunning is! bool &&
+        rawRunning != 0 &&
+        rawRunning != 1 &&
+        rawRunning != '0' &&
+        rawRunning != '1') {
       throw const FormatException('Migration preflight is missing run state.');
     }
 
     var incomplete = false;
     final allowedKey = kind == 'qemu' ? 'allowed_nodes' : 'allowed-nodes';
     final rawAllowed = json[allowedKey];
-    final allowed = <String>[];
+    final allowed = <String>{};
     if (rawAllowed is! List) {
       incomplete = true;
     } else {
       for (final item in rawAllowed) {
-        final value = asText(item)?.trim();
-        if (value == null ||
-            value.isEmpty ||
-            value.length > 64 ||
-            !RegExp(
-              r'^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$',
-            ).hasMatch(value)) {
+        if (item is! String ||
+            item.trim() != item ||
+            !GuestMigrationRequest(targetNode: item).isValid ||
+            !allowed.add(item)) {
+          incomplete = true;
+        }
+      }
+    }
+
+    final deniedKey = kind == 'qemu'
+        ? 'not_allowed_nodes'
+        : 'not-allowed-nodes';
+    final denied = json[deniedKey];
+    final destinationBlockers = <String, List<String>>{};
+    if (denied is Map) {
+      for (final entry in denied.entries) {
+        final node = entry.key;
+        final details = entry.value;
+        if (node is! String ||
+            node.trim() != node ||
+            !GuestMigrationRequest(targetNode: node).isValid ||
+            details is! Map) {
           incomplete = true;
           continue;
         }
-        if (!allowed.contains(value)) allowed.add(value);
+        // QEMU can include an empty object for an allowed destination.
+        // Any non-empty entry, even an unknown reason, vetoes that node.
+        if (details.isEmpty && kind == 'qemu') continue;
+        bool reported(String key) =>
+            details[key] is List && (details[key] as List).isNotEmpty;
+        destinationBlockers[node] = List.unmodifiable([
+          if (reported('unavailable_storages')) 'unavailable storage',
+          if (reported('unavailable-resources')) 'missing mapped resources',
+          if (reported('blocking-ha-resources')) 'HA affinity rules',
+          if (details.containsKey('guest-identity-unsupported'))
+            'unsupported guest identity',
+        ]);
       }
+    } else if (json.containsKey(deniedKey)) {
+      incomplete = true;
+    }
+    final dependents = json['dependent-ha-resources'];
+    if (json.containsKey('dependent-ha-resources') && dependents is! List) {
+      incomplete = true;
     }
 
     var localDiskCount = 0;
@@ -1994,11 +2087,12 @@ class GuestMigrationPreflight {
       }
     }
 
-    allowed.sort();
     localResources.sort();
     return GuestMigrationPreflight(
-      running: running,
-      allowedNodes: List<String>.unmodifiable(allowed),
+      running: asFlag(rawRunning)!,
+      allowedNodes: List<String>.unmodifiable(allowed.toList()..sort()),
+      destinationBlockers: Map.unmodifiable(destinationBlockers),
+      hasHaDependents: dependents is List && dependents.isNotEmpty,
       localDiskCount: localDiskCount,
       localResources: List<String>.unmodifiable(localResources),
       incomplete: incomplete,
