@@ -1,34 +1,47 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
 import 'guest_power_outcomes.dart';
 import 'models.dart';
 
+part 'guest_power_recovery_disk_fixture.dart';
+
+const _powerRecoveryImageLimit = 16 * 1024;
+
 typedef PowerRecoveryScope = ({String profileId, String configurationId});
 
 enum PowerHoldState { unavailable, clear, blocked }
 
-/// In-memory stand-in for an atomic store. Saving/reopening a blob simulates
-/// restart; it does not exercise disk durability, Android, or OS key storage.
+/// Store for synthetic recovery tests. The default owns an in-memory image;
+/// the opt-in disk fixture owns an isolated temporary image and separate anchor.
 final class PowerRecoveryStore {
-  PowerRecoveryStore.fresh() : _pristine = true;
-  PowerRecoveryStore.reopen(this._image) : _pristine = false;
+  PowerRecoveryStore.fresh() : _pristine = true, _disk = null;
+  PowerRecoveryStore.reopen(this._image) : _pristine = false, _disk = null;
+  PowerRecoveryStore._onDisk(this._disk, this._pristine);
+
+  final _PowerRecoveryDiskBinding? _disk;
 
   String? _image;
   bool _pristine;
   Object? _owner;
   bool writesEnabled = true;
 
-  String? get image => _image;
+  String? get image => _disk == null ? _image : _disk.image;
 
-  bool _replace(String? previous, String next) {
+  bool _replace(String? previous, String next, int revision) {
     if (!writesEnabled ||
-        _image != previous ||
+        image != previous ||
         (previous == null && !_pristine)) {
       return false;
     }
-    _image = next;
+    final disk = _disk;
+    if (disk != null) {
+      if (!disk.replace(previous, next, revision)) return false;
+    } else {
+      _image = next;
+    }
     _pristine = false;
     return true;
   }
@@ -90,7 +103,6 @@ final class PowerRecoveryJournal {
   }
 
   static const _maxHolds = 32;
-  static const _maxImage = 16 * 1024;
   static const _maxNodes = 512;
   static const _maxGuests = 8192;
   static const _maxRevision = 0x7fffffff;
@@ -113,7 +125,7 @@ final class PowerRecoveryJournal {
 
   /// Only for explicitly newly created fake storage. Never repairs, resets,
   /// or treats a missing/corrupt recovered image as an empty journal.
-  bool initialize() => _current && _store._replace(null, _encode(0, {}));
+  bool initialize() => _current && _store._replace(null, _encode(0, {}), 0);
 
   PowerHoldState condition(PowerRecoveryScope scope, int vmid) {
     if (!_validScope(scope) || !_validVmid(vmid)) {
@@ -316,8 +328,9 @@ final class PowerRecoveryJournal {
   }
 
   _Journal? _decode() {
+    if (!_current) return null;
     final image = _store.image;
-    if (!_current || image == null || image.length > _maxImage) return null;
+    if (image == null || image.length > _powerRecoveryImageLimit) return null;
     final split = image.indexOf('\n');
     if (split <= 0 || split != image.length - 65) return null;
     final payload = image.substring(0, split);
@@ -370,7 +383,7 @@ final class PowerRecoveryJournal {
     // Evidence checks may invoke the supplied clock and retire this owner
     // without changing the image. CAS alone would not notice that change.
     return _current &&
-        image.length <= _maxImage &&
-        _store._replace(journal.image, image);
+        image.length <= _powerRecoveryImageLimit &&
+        _store._replace(journal.image, image, journal.revision + 1);
   }
 }
