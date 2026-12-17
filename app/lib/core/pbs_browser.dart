@@ -287,6 +287,8 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
   Future<({String version, PbsRows<String> stores})> open() async {
     _ready = false;
     _visibleDatastores = const {};
+    // Reopening replaces the whole preview, including any pending reads.
+    cancelPendingRead();
     final cancel = _cancel;
     final data = await _get(['version'], authenticated: false, token: cancel);
     final version = data is Map ? data['version'] : null;
@@ -300,6 +302,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
       (row) => _safeId(row['store'], 32),
       (store) => store,
     );
+    if (cancel.isCancelled) throw const PbsFailure(PbsFailureKind.expired);
     _visibleDatastores = Set.unmodifiable(stores.items);
     _ready = true;
     return (version: version, stores: stores);
@@ -313,14 +316,9 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
 
   @override
   Future<PbsRows<String>> namespaces(String datastore) async {
-    _assertReady();
+    final selected = _validatedVisibleStore(datastore);
     return _rows(
-      await _get([
-        'admin',
-        'datastore',
-        _validatedStore(datastore),
-        'namespace',
-      ]),
+      await _get(['admin', 'datastore', selected, 'namespace']),
       (row) => _namespace(row['ns']),
       (ns) => ns,
     );
@@ -381,12 +379,12 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
 
   @override
   Future<PbsRows<PbsGroup>> groups(String datastore, String namespace) async {
-    _assertReady();
+    final selected = _validatedVisibleStore(datastore);
     return _rows(
       await _get([
         'admin',
         'datastore',
-        _validatedStore(datastore),
+        selected,
         'groups',
       ], query: _namespaceQuery(namespace)),
       (row) => _matchesNamespace(row, namespace) ? _group(row) : null,
@@ -401,13 +399,13 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
     String namespace,
     PbsGroup group,
   ) async {
-    _assertReady();
+    final selected = _validatedVisibleStore(datastore);
     if (!_backupTypes.contains(group.type) || _safeId(group.id, 128) == null) {
       throw const PbsFailure(PbsFailureKind.invalid);
     }
     final result = _rows(
       await _get(
-        ['admin', 'datastore', _validatedStore(datastore), 'snapshots'],
+        ['admin', 'datastore', selected, 'snapshots'],
         query: {
           ..._namespaceQuery(namespace),
           'backup-type': group.type,

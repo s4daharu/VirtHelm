@@ -58,6 +58,126 @@ Object? _auth(RequestOptions request) => request.headers.entries
 
 void main() {
   test(
+    'PBS content never reads a datastore outside the visible list',
+    () async {
+      final lists = [
+        _response([
+          {'store': 'vault'},
+        ]),
+        _response(null, status: 503),
+        _response([
+          {'store': 'replacement'},
+          {'store': 123},
+        ]),
+      ].iterator;
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' when lists.moveNext() => lists.current,
+          '/api2/json/admin/datastore/replacement/namespace' => _response([
+            {'ns': 'retry'},
+          ]),
+          _ => throw StateError('No scoped read was authorized'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      final reads = <Future<Object?> Function(String)>[
+        browser.namespaces,
+        (store) => browser.groups(store, ''),
+        (store) =>
+            browser.snapshots(store, '', (type: 'vm', id: '101', count: 1)),
+      ];
+
+      await browser.open();
+      for (final read in reads) {
+        await expectLater(
+          read('never-listed'),
+          throwsA(_kind(PbsFailureKind.invalid)),
+        );
+      }
+      expect(adapter.requests, hasLength(2));
+
+      await expectLater(
+        browser.open(),
+        throwsA(_kind(PbsFailureKind.unavailable)),
+      );
+      for (final read in reads) {
+        await expectLater(
+          read('vault'),
+          throwsA(_kind(PbsFailureKind.expired)),
+        );
+      }
+
+      final refreshed = (await browser.open()).stores;
+      expect(refreshed.items, ['replacement']);
+      expect(refreshed.malformed, 1);
+      for (final read in reads) {
+        await expectLater(
+          read('vault'),
+          throwsA(_kind(PbsFailureKind.invalid)),
+        );
+      }
+      expect((await browser.namespaces('replacement')).items, ['retry']);
+      expect(adapter.requests.map((request) => request.uri.path), [
+        '/api2/json/version',
+        '/api2/json/admin/datastore',
+        '/api2/json/version',
+        '/api2/json/admin/datastore',
+        '/api2/json/version',
+        '/api2/json/admin/datastore',
+        '/api2/json/admin/datastore/replacement/namespace',
+      ]);
+    },
+  );
+
+  test(
+    'a late datastore list cannot replace the newer visible stores',
+    () async {
+      final firstListStarted = Completer<void>();
+      final oldReply = Completer<ResponseBody>();
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' when !firstListStarted.isCompleted =>
+            (() {
+              firstListStarted.complete();
+              return oldReply.future;
+            })(),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'new-vault'},
+          ]),
+          '/api2/json/admin/datastore/new-vault/namespace' => _response([
+            {'ns': 'team'},
+          ]),
+          _ => throw StateError('No scoped read was authorized'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+
+      final discarded = expectLater(
+        browser.open(),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      await firstListStarted.future;
+      expect((await browser.open()).stores.items, ['new-vault']);
+      oldReply.complete(
+        _response([
+          {'store': 'old-vault'},
+        ]),
+      );
+      await discarded;
+
+      await expectLater(
+        browser.namespaces('old-vault'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      expect((await browser.namespaces('new-vault')).items, ['team']);
+    },
+  );
+
+  test(
     'prune jobs use one scoped GET and retain only safe report fields',
     () async {
       final adapter = _Adapter(
