@@ -230,3 +230,16 @@ They do not establish live ACL behavior or rule enforcement.
 The [Raw framebuffer fixture](338-validation-qemu-raw-framebuffer.md) parses
 bounded fragments and revokes frames when the simulated exchange expires or
 invalidates. No console transport, negotiation, user input or UI is enabled.
+
+The [Datacenter firewall summary](345-implementation-datacenter-firewall-rule-summaries.md)
+uses a separate explicit GET and bounded, redacted projection. Local fixtures
+cover denied, stale and partial responses; enforcement and live ACLs are not
+inferred.
+
+The [PBS garbage collection status](346-implementation-pbs-garbage-collection-status.md)
+reads the exact previously visible datastore, displays reported state and
+timestamps only, and leaves PBS execution, retention and integrity unchanged.
+
+The [guest-power journal fixture](344-validation-guest-power-recovery-journal.md)
+exercises authenticated image reopening and uncertainty holds, not actual
+device persistence, anti-rollback or a live operation.
