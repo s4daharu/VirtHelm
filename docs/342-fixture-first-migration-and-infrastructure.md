@@ -13,3 +13,12 @@ include console and terminal transport, console UI, production batch
 orchestration and recovery, and an independently reviewed restore
 execution path. Neither this checkpoint nor a passing APK build
 satisfies the [live, device, and security release gates](278-release-acceptance-handoff.md).
+
+## Local verification
+
+Pinned Flutter 3.44.4 passed fatal-info analysis and all 1,197 tests
+with coverage. The 100 repository tooling tests, generated Android
+runner checks, three native JVM fixture groups, and guest-inventory
+benchmark analysis and smoke test passed. The version 0.1.288
+ARM64-only debug APK passed signature, ABI, and compiled-manifest
+checks. No live PVE/PBS server or physical device was tested.
