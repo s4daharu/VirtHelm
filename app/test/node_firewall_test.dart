@@ -2,7 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/node_firewall.dart';
-import 'package:virthelm/core/node_firewall_rules.dart';
+import 'package:virthelm/core/firewall_rules.dart';
 import 'package:virthelm/core/pve_api.dart';
 
 void main() {
@@ -110,7 +110,7 @@ void main() {
   test(
     'Node firewall rules keep only auditable metadata in position order',
     () {
-      final result = NodeFirewallRules.fromRows([
+      final result = FirewallRules.fromRows([
         {'pos': 4, 'type': 'group', 'action': 'private-group', 'enable': 1},
         {'pos': 2, 'type': 'forward', 'action': 'REJECT', 'enable': 0},
         {
@@ -126,32 +126,32 @@ void main() {
       expect(result.rows, [
         (
           position: 0,
-          kind: NodeFirewallRuleKind.input,
-          action: NodeFirewallRuleAction.accept,
+          kind: FirewallRuleKind.input,
+          action: FirewallRuleAction.accept,
           enabled: FirewallSetting.enabled,
         ),
         (
           position: 1,
-          kind: NodeFirewallRuleKind.output,
-          action: NodeFirewallRuleAction.unrecognized,
+          kind: FirewallRuleKind.output,
+          action: FirewallRuleAction.unrecognized,
           enabled: FirewallSetting.notReported,
         ),
         (
           position: 2,
-          kind: NodeFirewallRuleKind.forward,
-          action: NodeFirewallRuleAction.reject,
+          kind: FirewallRuleKind.forward,
+          action: FirewallRuleAction.reject,
           enabled: FirewallSetting.disabled,
         ),
         (
           position: 3,
-          kind: NodeFirewallRuleKind.unrecognized,
-          action: NodeFirewallRuleAction.unrecognized,
+          kind: FirewallRuleKind.unrecognized,
+          action: FirewallRuleAction.unrecognized,
           enabled: FirewallSetting.unrecognized,
         ),
         (
           position: 4,
-          kind: NodeFirewallRuleKind.group,
-          action: NodeFirewallRuleAction.groupReference,
+          kind: FirewallRuleKind.group,
+          action: FirewallRuleAction.groupReference,
           enabled: FirewallSetting.enabled,
         ),
       ]);
@@ -162,7 +162,7 @@ void main() {
   test(
     'Node firewall rules discard both rows of a duplicate beyond the display cap',
     () {
-      final result = NodeFirewallRules.fromRows([
+      final result = FirewallRules.fromRows([
         for (var i = 0; i < 129; i++)
           {'pos': i, 'type': 'in', 'action': 'DROP', 'enable': 1},
         {'pos': 0, 'type': '?'},
@@ -174,17 +174,17 @@ void main() {
       expect(result.rows.first.position, 1);
       expect(result.rows.last.position, 128);
       expect(result.omitted, 5);
-      final truncated = NodeFirewallRules.fromRows([
+      final truncated = FirewallRules.fromRows([
         for (var i = 0; i < 130; i++) {'pos': i},
       ]);
       expect(truncated.rows, hasLength(128));
       expect(truncated.omitted, 2);
       expect(truncated.overLimit, isFalse);
       expect(
-        NodeFirewallRules.fromRows(List.filled(1024, null)).overLimit,
+        FirewallRules.fromRows(List.filled(1024, null)).overLimit,
         isFalse,
       );
-      final tooMany = NodeFirewallRules.fromRows(List.filled(1025, null));
+      final tooMany = FirewallRules.fromRows(List.filled(1025, null));
       expect(tooMany.overLimit, isTrue);
       expect(tooMany.rows, isEmpty);
     },

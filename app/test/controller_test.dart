@@ -21,7 +21,7 @@ import 'package:virthelm/core/node_certificates.dart';
 import 'package:virthelm/core/node_clock.dart';
 import 'package:virthelm/core/node_disks.dart';
 import 'package:virthelm/core/node_firewall.dart';
-import 'package:virthelm/core/node_firewall_rules.dart';
+import 'package:virthelm/core/firewall_rules.dart';
 import 'package:virthelm/core/node_interfaces.dart';
 import 'package:virthelm/core/node_services.dart';
 import 'package:virthelm/core/node_versions.dart';
@@ -288,14 +288,14 @@ class _NodeFirewallGateway extends _BackupScanGateway
 class _NodeFirewallRulesGateway extends _NodeFirewallGateway
     implements NodeFirewallRulesGateway {
   final rulesReads = <String>[];
-  final pendingRules = Completer<NodeFirewallRules>();
+  final pendingRules = Completer<FirewallRules>();
 
   @override
-  Future<NodeFirewallRules> nodeFirewallRules(String node) async {
+  Future<FirewallRules> nodeFirewallRules(String node) async {
     rulesReads.add(node);
     switch (rulesReads.length) {
       case 1:
-        return NodeFirewallRules.fromRows([
+        return FirewallRules.fromRows([
           {'pos': 0, 'type': 'in', 'action': 'DROP', 'enable': 1},
           {'pos': 'bad'},
         ]);
@@ -303,6 +303,26 @@ class _NodeFirewallRulesGateway extends _NodeFirewallGateway
         throw const PveFailure('raw denial must stay private', status: 403);
       default:
         return pendingRules.future;
+    }
+  }
+}
+
+class _DatacenterFirewallRulesGateway extends _NodeFirewallRulesGateway
+    implements DatacenterFirewallRulesGateway {
+  int clusterRuleReads = 0;
+  final pendingClusterRules = Completer<FirewallRules>();
+
+  @override
+  Future<FirewallRules> datacenterFirewallRules() async {
+    switch (++clusterRuleReads) {
+      case 1:
+        return FirewallRules.fromRows([
+          {'pos': 0, 'type': 'out', 'action': 'ACCEPT', 'enable': 1},
+        ]);
+      case 2:
+        throw const PveFailure('fixture raw datacenter denial', status: 403);
+      default:
+        return pendingClusterRules.future;
     }
   }
 }
@@ -6714,6 +6734,146 @@ void main() {
   });
 
   testWidgets(
+    'Datacenter firewall rules opt in separately and expire across reconnect',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final gateway = _DatacenterFirewallRulesGateway()
+        ..serverVersion = '8.4.22';
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.single;
+      final scope = controller.nodeFirewallScope(node.name)!;
+      expect(controller.canInspectDatacenterFirewallRules(scope), isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _selectNodeInspector(tester, 'open-node-firewall');
+      expect(gateway.firewallReads, [node.name]);
+      expect(gateway.clusterRuleReads, 0);
+      expect(gateway.rulesReads, isEmpty);
+      final scroll = find.byType(Scrollable);
+      final nodeButton = find.byKey(const Key('load-node-firewall-rules'));
+      final clusterButton = find.byKey(
+        const Key('load-datacenter-firewall-rules'),
+      );
+      await tester.scrollUntilVisible(
+        nodeButton.hitTestable(),
+        160,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(nodeButton.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Inbound · Drop'), findsOneWidget);
+      expect(gateway.clusterRuleReads, 0);
+      await tester.scrollUntilVisible(
+        clusterButton.hitTestable(),
+        180,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(clusterButton.hitTestable());
+      await tester.pumpAndSettle();
+      final clusterRow = find.textContaining('Outbound · Accept');
+      await tester.scrollUntilVisible(
+        clusterRow.hitTestable(),
+        140,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      expect(clusterRow.hitTestable(), findsOneWidget);
+      await tester.scrollUntilVisible(
+        clusterButton.hitTestable(),
+        -150,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(clusterButton.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Sys.Audit at /'), findsOneWidget);
+      expect(find.textContaining('fixture raw'), findsNothing);
+      expect(clusterRow, findsNothing);
+      final nodeRow = find.textContaining('Inbound · Drop');
+      await tester.scrollUntilVisible(
+        nodeRow.hitTestable(),
+        -150,
+        scrollable: scroll,
+      );
+      expect(nodeRow.hitTestable(), findsOneWidget);
+      expect(gateway.rulesReads, [node.name]);
+      await tester.scrollUntilVisible(
+        clusterButton.hitTestable(),
+        150,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(clusterButton.hitTestable());
+      await tester.pump();
+      await controller.activate(controller.active!);
+      gateway.pendingClusterRules.complete(
+        FirewallRules.fromRows([
+          {'pos': 0, 'type': 'forward', 'action': 'REJECT', 'enable': 1},
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Forward · Reject'), findsNothing);
+      expect(clusterButton, findsNothing);
+      expect(controller.canInspectDatacenterFirewallRules(scope), isFalse);
+      expect(await controller.inspectDatacenterFirewallRules(scope), isNull);
+      expect(gateway.clusterRuleReads, 3);
+      expect(gateway.submissions, 0);
+      controller.setForeground(false);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'Datacenter firewall rules ignore late auth loss from a replaced observation',
+    () async {
+      final gateway = _DatacenterFirewallRulesGateway()
+        ..serverVersion = '9.2.26';
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.single;
+      final scope = controller.nodeFirewallScope(node.name)!;
+      expect(await controller.inspectDatacenterFirewallRules(scope), isNotNull);
+      await expectLater(
+        controller.inspectDatacenterFirewallRules(scope),
+        throwsA(isA<PveFailure>().having((f) => f.status, 'status', 403)),
+      );
+      final delayed = controller.inspectDatacenterFirewallRules(scope);
+      await controller.refresh();
+      gateway.pendingClusterRules.completeError(
+        const PveFailure('fixture auth loss', status: 401),
+      );
+      expect(await delayed, isNull);
+      expect(await controller.inspectDatacenterFirewallRules(scope), isNull);
+      expect(controller.message, isNull);
+      expect(
+        controller.canInspectDatacenterFirewallRules(
+          controller.nodeFirewallScope(node.name)!,
+        ),
+        isTrue,
+      );
+      expect(gateway.clusterRuleReads, 3);
+    },
+  );
+
+  testWidgets(
     'Node firewall rules load explicitly, preserve settings, and expire',
     (tester) async {
       tester.view.physicalSize = const Size(320, 850);
@@ -6781,7 +6941,7 @@ void main() {
       await tester.pump();
       controller.setForeground(false);
       gateway.pendingRules.complete(
-        NodeFirewallRules.fromRows([
+        FirewallRules.fromRows([
           {'pos': 0, 'type': 'in', 'action': 'ACCEPT', 'enable': 1},
         ]),
       );

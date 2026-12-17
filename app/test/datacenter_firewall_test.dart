@@ -109,4 +109,88 @@ void main() {
       }
     },
   );
+  test(
+    'Datacenter firewall rule wire read is limited to the cluster list',
+    () async {
+      final requests = <RequestOptions>[];
+      final http = Dio();
+      Object? body = [
+        {
+          'pos': 100,
+          'type': 'in',
+          'action': 'ACCEPT',
+          'enable': 1,
+          'source': 'private-address',
+          'dport': 'private-port',
+          'comment': 'private-note',
+        },
+        {
+          'pos': 0,
+          'type': 'group',
+          'action': 'private-group',
+          'digest': 'private-digest',
+        },
+        {'pos': 100, 'type': 'out', 'action': 'REJECT', 'enable': 1},
+      ];
+      var status = 200;
+      http.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requests.add(request);
+            final response = Response<dynamic>(
+              requestOptions: request,
+              statusCode: status,
+              data: {'data': body},
+            );
+            if (status == 200) {
+              handler.resolve(response);
+            } else {
+              handler.reject(
+                DioException.badResponse(
+                  statusCode: status,
+                  requestOptions: request,
+                  response: response,
+                ),
+              );
+            }
+          },
+        ),
+      );
+      final gateway = DioPveGateway(
+        const ConnectionProfile(
+          id: 'test',
+          name: 'Fixture',
+          endpoint: 'https://pve.example.invalid:8006',
+        ),
+        const ApiCredentials(tokenId: 'audit@pve!fixture', secret: 'synthetic'),
+        http: http,
+      );
+      addTearDown(gateway.close);
+      final result = await gateway.datacenterFirewallRules();
+      expect(result.rows.single.position, 0);
+      expect(result.rows.toString(), isNot(contains('private')));
+      expect(result.omitted, 2);
+      body = {'data': []};
+      await expectLater(
+        gateway.datacenterFirewallRules(),
+        throwsA(isA<PveFailure>()),
+      );
+      body = [];
+      expect((await gateway.datacenterFirewallRules()).rows, isEmpty);
+      for (final denial in [403, 503]) {
+        status = denial;
+        await expectLater(
+          gateway.datacenterFirewallRules(),
+          throwsA(isA<PveFailure>().having((f) => f.status, 'status', denial)),
+        );
+      }
+      expect(requests, hasLength(5));
+      for (final request in requests) {
+        expect(request.method, 'GET');
+        expect(request.uri.path, '/api2/json/cluster/firewall/rules');
+        expect(request.uri.queryParameters, isEmpty);
+        expect(request.data, isNull);
+      }
+    },
+  );
 }

@@ -32,7 +32,7 @@ import 'node_certificates.dart';
 import 'node_clock.dart';
 import 'node_disks.dart';
 import 'node_firewall.dart';
-import 'node_firewall_rules.dart';
+import 'firewall_rules.dart';
 import 'node_interfaces.dart';
 import 'node_services.dart';
 import 'node_versions.dart';
@@ -1100,19 +1100,35 @@ class AppController extends ChangeNotifier {
     read: () => (_gateway as DatacenterFirewallGateway).datacenterFirewall(),
   );
 
-  bool canInspectNodeFirewallRules(NodeObservationScope scope) =>
-      _gateway is NodeFirewallRulesGateway &&
+  bool _canInspectFirewallRules(NodeObservationScope scope) =>
       Node.canFavoriteName(scope.node) &&
-      supportsNodeFirewallRulesVersion(active?.lastServerVersion) &&
+      supportsFirewallRulesVersion(active?.lastServerVersion) &&
       nodeFirewallScope(scope.node) == scope;
 
-  Future<NodeFirewallRules?> inspectNodeFirewallRules(
+  bool canInspectNodeFirewallRules(NodeObservationScope scope) =>
+      _gateway is NodeFirewallRulesGateway && _canInspectFirewallRules(scope);
+
+  bool canInspectDatacenterFirewallRules(NodeObservationScope scope) =>
+      _gateway is DatacenterFirewallRulesGateway &&
+      _canInspectFirewallRules(scope);
+
+  Future<FirewallRules?> inspectNodeFirewallRules(NodeObservationScope scope) =>
+      _inspectNodeObservation(
+        scope,
+        currentScope: (_) => canInspectNodeFirewallRules(scope) ? scope : null,
+        read: () => (_gateway as NodeFirewallRulesGateway).nodeFirewallRules(
+          scope.node,
+        ),
+      );
+
+  Future<FirewallRules?> inspectDatacenterFirewallRules(
     NodeObservationScope scope,
   ) => _inspectNodeObservation(
     scope,
-    currentScope: (_) => canInspectNodeFirewallRules(scope) ? scope : null,
+    currentScope: (_) =>
+        canInspectDatacenterFirewallRules(scope) ? scope : null,
     read: () =>
-        (_gateway as NodeFirewallRulesGateway).nodeFirewallRules(scope.node),
+        (_gateway as DatacenterFirewallRulesGateway).datacenterFirewallRules(),
   );
 
   Future<NodeFirewall?> inspectNodeFirewall(NodeObservationScope scope) =>

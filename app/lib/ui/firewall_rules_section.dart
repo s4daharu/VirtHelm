@@ -5,26 +5,51 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/node_firewall.dart';
-import '../core/node_firewall_rules.dart';
+import '../core/firewall_rules.dart';
 import 'components.dart';
 
-/// Kept inside the enclosing node observation; expiration removes this section.
-class NodeFirewallRulesSection extends StatefulWidget {
-  const NodeFirewallRulesSection({
+enum FirewallRulesTarget {
+  node('node', 'Node', 'on this node'),
+  datacenter('datacenter', 'Datacenter', 'at /');
+
+  const FirewallRulesTarget(this.label, this.title, this.aclLocation);
+  final String label;
+  final String title;
+  final String aclLocation;
+
+  bool canRead(AppController controller, NodeObservationScope scope) =>
+      switch (this) {
+        node => controller.canInspectNodeFirewallRules(scope),
+        datacenter => controller.canInspectDatacenterFirewallRules(scope),
+      };
+
+  Future<FirewallRules?> read(
+    AppController controller,
+    NodeObservationScope scope,
+  ) => switch (this) {
+    node => controller.inspectNodeFirewallRules(scope),
+    datacenter => controller.inspectDatacenterFirewallRules(scope),
+  };
+}
+
+/// Each target has independent state in the enclosing observation.
+class FirewallRulesSection extends StatefulWidget {
+  const FirewallRulesSection({
     super.key,
     required this.controller,
     required this.scope,
+    required this.target,
   });
 
   final AppController controller;
   final NodeObservationScope scope;
+  final FirewallRulesTarget target;
 
   @override
-  State<NodeFirewallRulesSection> createState() =>
-      _NodeFirewallRulesSectionState();
+  State<FirewallRulesSection> createState() => _FirewallRulesSectionState();
 }
 
-class _NodeFirewallRulesSectionState extends State<NodeFirewallRulesSection>
+class _FirewallRulesSectionState extends State<FirewallRulesSection>
     with AutomaticKeepAliveClientMixin {
   // A scrolled-out section may keep the bounded projection only while its
   // parent still renders this exact, current firewall settings route.
@@ -32,34 +57,36 @@ class _NodeFirewallRulesSectionState extends State<NodeFirewallRulesSection>
   bool get wantKeepAlive => true;
 
   bool _reading = false;
-  NodeFirewallRules? _result;
+  FirewallRules? _result;
   String? _error;
 
   Future<void> _read() async {
     final controller = widget.controller;
     final scope = widget.scope;
-    if (_reading || !controller.canInspectNodeFirewallRules(scope)) return;
+    final target = widget.target;
+    if (_reading || !target.canRead(controller, scope)) return;
     setState(() {
       _reading = true;
       _result = null;
       _error = null;
     });
-    NodeFirewallRules? result;
+    FirewallRules? result;
     String? message;
     try {
-      result = await controller.inspectNodeFirewallRules(scope);
+      result = await target.read(controller, scope);
       if (result == null) message = 'No current rule result.';
     } on PveFailure catch (error) {
       message = error.status == 403
-          ? 'Rule permission denied. Proxmox checks Sys.Audit on this node.'
-          : 'Could not read this node’s firewall rules.';
+          ? 'Rule permission denied. Proxmox checks Sys.Audit ${target.aclLocation}.'
+          : 'Could not read ${target.label} firewall rules.';
     } catch (_) {
-      message = 'Could not read this node’s firewall rules.';
+      message = 'Could not read ${target.label} firewall rules.';
     }
     if (!mounted ||
         !identical(widget.controller, controller) ||
         widget.scope != scope ||
-        !controller.canInspectNodeFirewallRules(scope)) {
+        widget.target != target ||
+        !target.canRead(controller, scope)) {
       return;
     }
     setState(() {
@@ -69,20 +96,20 @@ class _NodeFirewallRulesSectionState extends State<NodeFirewallRulesSection>
     });
   }
 
-  String _kind(NodeFirewallRuleKind kind) => switch (kind) {
-    NodeFirewallRuleKind.input => 'Inbound',
-    NodeFirewallRuleKind.output => 'Outbound',
-    NodeFirewallRuleKind.forward => 'Forward',
-    NodeFirewallRuleKind.group => 'Security group',
-    NodeFirewallRuleKind.unrecognized => 'Unrecognized rule type',
+  String _kind(FirewallRuleKind kind) => switch (kind) {
+    FirewallRuleKind.input => 'Inbound',
+    FirewallRuleKind.output => 'Outbound',
+    FirewallRuleKind.forward => 'Forward',
+    FirewallRuleKind.group => 'Security group',
+    FirewallRuleKind.unrecognized => 'Unrecognized rule type',
   };
 
-  String _action(NodeFirewallRuleAction action) => switch (action) {
-    NodeFirewallRuleAction.accept => 'Accept',
-    NodeFirewallRuleAction.drop => 'Drop',
-    NodeFirewallRuleAction.reject => 'Reject',
-    NodeFirewallRuleAction.groupReference => 'Reference only',
-    NodeFirewallRuleAction.unrecognized => 'Unrecognized action',
+  String _action(FirewallRuleAction action) => switch (action) {
+    FirewallRuleAction.accept => 'Accept',
+    FirewallRuleAction.drop => 'Drop',
+    FirewallRuleAction.reject => 'Reject',
+    FirewallRuleAction.groupReference => 'Reference only',
+    FirewallRuleAction.unrecognized => 'Unrecognized action',
   };
 
   String _state(FirewallSetting state) => switch (state) {
@@ -95,7 +122,8 @@ class _NodeFirewallRulesSectionState extends State<NodeFirewallRulesSection>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    if (!widget.controller.canInspectNodeFirewallRules(widget.scope)) {
+    final target = widget.target;
+    if (!target.canRead(widget.controller, widget.scope)) {
       return const SizedBox.shrink();
     }
     final result = _result;
@@ -103,21 +131,23 @@ class _NodeFirewallRulesSectionState extends State<NodeFirewallRulesSection>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 16),
-        const SectionHeading(title: 'Node rule summaries'),
+        SectionHeading(title: '${target.title} rule summaries'),
         const Text(
           'Configured actions only. Match criteria and live enforcement are not shown.',
         ),
         TextButton(
-          key: const Key('load-node-firewall-rules'),
+          key: Key('load-${target.label}-firewall-rules'),
           onPressed: _reading ? null : () => unawaited(_read()),
           child: Text(
             result == null && _error == null
-                ? 'Read node rules'
-                : 'Reload node rules',
+                ? 'Read ${target.label} rules'
+                : 'Reload ${target.label} rules',
           ),
         ),
         if (_reading)
-          const LinearProgressIndicator(semanticsLabel: 'Reading node rules')
+          LinearProgressIndicator(
+            semanticsLabel: 'Reading ${target.label} rules',
+          )
         else if (_error case final error?)
           MessageCard(text: error)
         else if (result != null) ...[
@@ -134,7 +164,9 @@ class _NodeFirewallRulesSectionState extends State<NodeFirewallRulesSection>
                   : '${result.omitted} rule rows not shown. Some positions are invalid, repeated or beyond the local limit.',
             )
           else if (result.rows.isEmpty)
-            const MessageCard(text: 'No configured node rules were returned.'),
+            MessageCard(
+              text: 'No configured ${target.label} rules were returned.',
+            ),
           for (final rule in result.rows)
             ListTile(
               title: Text(

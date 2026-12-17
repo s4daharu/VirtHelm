@@ -20,7 +20,7 @@ import 'node_certificates.dart';
 import 'node_clock.dart';
 import 'node_disks.dart';
 import 'node_firewall.dart';
-import 'node_firewall_rules.dart';
+import 'firewall_rules.dart';
 import 'node_interfaces.dart';
 import 'node_services.dart';
 import 'node_versions.dart';
@@ -63,8 +63,12 @@ abstract class DatacenterFirewallGateway {
   Future<DatacenterFirewall> datacenterFirewall();
 }
 
+abstract class DatacenterFirewallRulesGateway {
+  Future<FirewallRules> datacenterFirewallRules();
+}
+
 abstract class NodeFirewallRulesGateway {
-  Future<NodeFirewallRules> nodeFirewallRules(String node);
+  Future<FirewallRules> nodeFirewallRules(String node);
 }
 
 abstract class NodeFirewallGateway {
@@ -242,6 +246,7 @@ class DioPveGateway
         NodeClockGateway,
         NodeFirewallGateway,
         NodeFirewallRulesGateway,
+        DatacenterFirewallRulesGateway,
         DatacenterFirewallGateway,
         StorageContentGateway,
         SdnInventoryGateway,
@@ -612,20 +617,23 @@ class DioPveGateway
   }
 
   @override
-  Future<NodeFirewallRules> nodeFirewallRules(String node) async {
+  Future<FirewallRules> nodeFirewallRules(String node) async {
     if (!Node.canFavoriteName(node)) {
       throw const PveFailure('Invalid node name for firewall rules.');
     }
-    final response = await _request(
-      '/nodes/${_segment(node)}/firewall/rules',
-      retryRead: false,
-    );
+    return _readFirewallRules('/nodes/${_segment(node)}/firewall/rules');
+  }
+
+  @override
+  Future<FirewallRules> datacenterFirewallRules() =>
+      _readFirewallRules('/cluster/firewall/rules');
+
+  Future<FirewallRules> _readFirewallRules(String path) async {
+    final response = await _request(path, retryRead: false);
     if (response is! List) {
-      throw const PveFailure(
-        'Proxmox returned an invalid node firewall rule list.',
-      );
+      throw const PveFailure('Proxmox returned an invalid firewall rule list.');
     }
-    return NodeFirewallRules.fromRows(response);
+    return FirewallRules.fromRows(response);
   }
 
   @override
