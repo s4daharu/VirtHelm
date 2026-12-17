@@ -4,6 +4,7 @@ import 'package:virthelm/core/models.dart';
 import 'support/restore_rehearsal.dart';
 
 final _created = DateTime.utc(2026, 1, 1);
+const _trackingWindow = Duration(seconds: 10);
 
 GuestRestorePlanPreflight _plan({
   String kind = 'qemu',
@@ -36,9 +37,21 @@ GuestRestorePlanPreflight _plan({
   storageReadComplete: true,
 );
 
-RestoreRehearsal _ready({String kind = 'qemu'}) {
+RestoreRehearsal _rehearse(
+  GuestRestorePlanPreflight plan, {
+  int reviewObservation = 4,
+  Duration Function()? elapsed,
+  Duration trackingWindow = _trackingWindow,
+}) => RestoreRehearsal(
+  plan,
+  reviewObservation: reviewObservation,
+  elapsed: elapsed ?? () => Duration.zero,
+  trackingWindow: trackingWindow,
+);
+
+RestoreRehearsal _ready({String kind = 'qemu', Duration Function()? elapsed}) {
   final plan = _plan(kind: kind);
-  final run = RestoreRehearsal(plan, reviewObservation: 4);
+  final run = _rehearse(plan, elapsed: elapsed);
   expect(run.confirm('901', refreshed: plan, observation: 5), isTrue);
   return run;
 }
@@ -67,7 +80,7 @@ Guest _guest({
 void main() {
   test('a fresh exact review and typed alternate VMID are both required', () {
     final review = _plan();
-    final run = RestoreRehearsal(review, reviewObservation: 4);
+    final run = _rehearse(review);
     expect(run.confirm('0901', refreshed: review, observation: 5), isFalse);
     expect(run.confirm('901', refreshed: review, observation: 4), isFalse);
     expect(
@@ -101,7 +114,7 @@ void main() {
 
   test('a preflight cannot rehearse restoring over its own source VMID', () {
     final plan = _plan(target: 101);
-    final run = RestoreRehearsal(plan, reviewObservation: 4);
+    final run = _rehearse(plan);
     expect(run.confirm('101', refreshed: plan, observation: 5), isFalse);
   });
 
@@ -178,12 +191,12 @@ void main() {
     'a negative initial observation cannot be promoted by a fresh check',
     () {
       final plan = _plan();
-      final invalid = RestoreRehearsal(plan, reviewObservation: -1);
+      final invalid = _rehearse(plan, reviewObservation: -1);
       expect(invalid.confirm('901', refreshed: plan, observation: 1), isFalse);
       expect(invalid.submit(observation: 1), isFalse);
       expect(invalid.intentCount, 0);
 
-      final fresh = RestoreRehearsal(plan, reviewObservation: 0);
+      final fresh = _rehearse(plan, reviewObservation: 0);
       expect(fresh.confirm('901', refreshed: plan, observation: 1), isTrue);
     },
   );
@@ -202,6 +215,137 @@ void main() {
     expect(run.state, RestoreRehearsalState.unknown);
     expect(run.confirm('901', refreshed: _plan(), observation: 9), isFalse);
     expect(run.submit(observation: 9), isFalse);
+    expect(run.intentCount, 1);
+  });
+
+  test('the receipt deadline is measured from the accepted intent', () {
+    var elapsed = Duration.zero;
+    final run = _ready(elapsed: () => elapsed);
+    elapsed = const Duration(seconds: 30);
+    expect(run.submit(observation: 5), isTrue);
+
+    elapsed = const Duration(seconds: 39);
+    expect(run.state, RestoreRehearsalState.awaitingReceipt);
+
+    elapsed = const Duration(seconds: 40);
+    run.acceptReceipt(_receipt());
+    // The late receipt must close the window at input, not on the next read.
+    elapsed = const Duration(milliseconds: 39500);
+    expect(run.state, RestoreRehearsalState.unknown);
+    run.observeTask(_receipt(), RestoreFixtureTask.succeeded, observation: 6);
+    run.observeInventory([_guest()], complete: true, observation: 7);
+    expect(run.state, RestoreRehearsalState.unknown);
+    expect(run.submit(observation: 7), isFalse);
+    expect(run.intentCount, 1);
+  });
+
+  test('running task updates do not extend the tracking deadline', () {
+    var elapsed = Duration.zero;
+    final run = _ready(elapsed: () => elapsed);
+    expect(run.submit(observation: 5), isTrue);
+    run.acceptReceipt(_receipt());
+
+    elapsed = _trackingWindow - const Duration(microseconds: 1);
+    run.observeTask(_receipt(), RestoreFixtureTask.running, observation: 6);
+    expect(run.state, RestoreRehearsalState.tracking);
+
+    elapsed = _trackingWindow;
+    run.observeTask(_receipt(), RestoreFixtureTask.succeeded, observation: 7);
+    expect(run.state, RestoreRehearsalState.unknown);
+    expect(run.submit(observation: 7), isFalse);
+    expect(run.intentCount, 1);
+  });
+
+  for (final result in RestoreFixtureTask.values.where(
+    (result) =>
+        result == RestoreFixtureTask.succeeded ||
+        result == RestoreFixtureTask.failed,
+  )) {
+    test('deadline keeps task ${result.name} but blocks late inventory', () {
+      var elapsed = Duration.zero;
+      final run = _ready(elapsed: () => elapsed);
+      expect(run.submit(observation: 5), isTrue);
+      run.acceptReceipt(_receipt());
+
+      elapsed = _trackingWindow - const Duration(microseconds: 1);
+      run.observeTask(_receipt(), result, observation: 6);
+      final expected = result == RestoreFixtureTask.succeeded
+          ? RestoreRehearsalState.taskSucceeded
+          : RestoreRehearsalState.taskFailed;
+      expect(run.state, expected);
+
+      elapsed = _trackingWindow;
+      run.observeInventory([_guest()], complete: true, observation: 7);
+      expect(run.state, expected);
+      expect(run.submit(observation: 7), isFalse);
+      expect(run.intentCount, 1);
+    });
+  }
+
+  test('a stopped target observed before the deadline remains known', () {
+    var elapsed = Duration.zero;
+    final run = _ready(elapsed: () => elapsed);
+    expect(run.submit(observation: 5), isTrue);
+    run.acceptReceipt(_receipt());
+    run.observeTask(_receipt(), RestoreFixtureTask.succeeded, observation: 6);
+
+    elapsed = _trackingWindow - const Duration(microseconds: 1);
+    run.observeInventory([_guest()], complete: true, observation: 7);
+    expect(run.state, RestoreRehearsalState.targetObserved);
+
+    elapsed = _trackingWindow;
+    expect(run.state, RestoreRehearsalState.targetObserved);
+  });
+
+  test('an awaiting run expires even without new evidence', () {
+    var elapsed = Duration.zero;
+    final run = _ready(elapsed: () => elapsed);
+    expect(run.submit(observation: 5), isTrue);
+    expect(run.state, RestoreRehearsalState.awaitingReceipt);
+
+    elapsed = _trackingWindow;
+    expect(run.state, RestoreRehearsalState.unknown);
+    expect(run.intentCount, 1);
+  });
+
+  test('a nonpositive tracking window cannot issue a synthetic intent', () {
+    final plan = _plan();
+    for (final window in [Duration.zero, const Duration(microseconds: -1)]) {
+      final run = _rehearse(plan, trackingWindow: window);
+      expect(run.confirm('901', refreshed: plan, observation: 5), isFalse);
+      expect(run.submit(observation: 5), isFalse);
+      expect(run.state, RestoreRehearsalState.expired);
+      expect(run.intentCount, 0);
+    }
+  });
+
+  test('a negative clock at submission cannot issue a synthetic intent', () {
+    var elapsed = const Duration(microseconds: -1);
+    final run = _ready(elapsed: () => elapsed);
+    expect(run.submit(observation: 5), isFalse);
+    expect(run.state, RestoreRehearsalState.expired);
+
+    elapsed = Duration.zero;
+    expect(run.submit(observation: 5), isFalse);
+    expect(run.intentCount, 0);
+  });
+
+  test('clock regression during tracking permanently blocks promotion', () {
+    var elapsed = Duration.zero;
+    final run = _ready(elapsed: () => elapsed);
+    expect(run.submit(observation: 5), isTrue);
+    run.acceptReceipt(_receipt());
+
+    elapsed = const Duration(seconds: 2);
+    run.observeTask(_receipt(), RestoreFixtureTask.running, observation: 6);
+    expect(run.state, RestoreRehearsalState.tracking);
+
+    elapsed = const Duration(seconds: 1);
+    run.observeTask(_receipt(), RestoreFixtureTask.succeeded, observation: 7);
+    elapsed = const Duration(seconds: 3);
+    run.observeTask(_receipt(), RestoreFixtureTask.succeeded, observation: 8);
+    expect(run.state, RestoreRehearsalState.unknown);
+    expect(run.submit(observation: 8), isFalse);
     expect(run.intentCount, 1);
   });
 

@@ -59,6 +59,7 @@ class _Controller extends AppController {
 
   Completer<GuestRestorePlanPreflight?>? restoreGate;
   final restoreRequests = <GuestRestorePlanRequest>[];
+  final archiveReads = <String>[];
   bool includeOlderArchive = false;
   GuestBackupArchiveInventory? archiveOverride;
   Completer<GuestBackupArchiveInventory?>? archiveGate;
@@ -273,6 +274,7 @@ class _Controller extends AppController {
     required Guest guest,
     required String storage,
   }) async {
+    archiveReads.add(storage);
     final gate = archiveGate;
     if (gate != null) return gate.future;
     return archiveOverride ??
@@ -1872,6 +1874,153 @@ void main() {
     expect(controller.restoreRequests, isEmpty);
   });
 
+  for (final (
+        scenario,
+        hasArchive,
+        ignoredRows,
+        truncated,
+        scanLimited,
+        headline,
+      )
+      in [
+        (
+          'complete empty list',
+          false,
+          0,
+          false,
+          false,
+          'Insufficient evidence',
+        ),
+        ('unusable rows', false, 2, false, false, 'Incomplete evidence'),
+        ('scan limit', false, 0, true, true, 'Incomplete evidence'),
+        ('usable partial list', true, 1, true, false, 'Partial evidence'),
+      ]) {
+    testWidgets('backup evidence explains $scenario', (tester) async {
+      final controller = await _openGuest(tester);
+      controller.archiveOverride = GuestBackupArchiveInventory(
+        storage: 'backup',
+        archives: hasArchive ? [_datedArchives.archives.first] : [],
+        ignoredRecords: ignoredRows,
+        truncated: truncated,
+        scanLimited: scanLimited,
+      );
+      await _openDialog(tester, 'archives');
+      await selectRecoverySection(tester, 'evidence');
+      expect(find.text(headline), findsOneWidget);
+      final details = find.widgetWithText(
+        ListTile,
+        'Archive visibility and identity',
+      );
+      final text = (tester.widget<ListTile>(details).subtitle! as Text).data!;
+      expect(text, contains('Selected storage: backup'));
+      expect(
+        text,
+        matches(
+          r'Archive list checked: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC',
+        ),
+      );
+      expect(
+        text.contains('No matching backup archive is currently visible.'),
+        !hasArchive && ignoredRows == 0 && !truncated,
+      );
+      expect(
+        text.contains('A matching backup may have been omitted.'),
+        !hasArchive && (ignoredRows > 0 || truncated),
+      );
+      expect(
+        text.contains('Additional matching archives may have been omitted.'),
+        hasArchive,
+      );
+      expect(text.contains('unusable archive'), ignoredRows > 0);
+      expect(
+        text.contains('Response was truncated locally.'),
+        truncated && !scanLimited,
+      );
+      expect(
+        text.contains('Response exceeded the local archive scan limit.'),
+        scanLimited,
+      );
+      expect(controller.archiveReads, ['backup']);
+      expect(controller.restoreRequests, isEmpty);
+      expect(controller.backups, isEmpty);
+    });
+  }
+
+  testWidgets(
+    'backup evidence shortcut preserves storage without reading again',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 690);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _openGuest(tester, largeText: true);
+      await _openDialog(tester, 'archives');
+      final storage = find.byKey(const Key('guest-backup-archive-storage'));
+      final scroll = find.descendant(
+        of: find.byKey(const Key('guest-recovery-list')),
+        matching: find.byType(Scrollable),
+      );
+
+      controller.storages = [...controller.storages, _secondBackup];
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(storage);
+      await tester.tap(storage);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('pbs-secondary').hitTestable().last);
+      await tester.pumpAndSettle();
+      final load = find.byKey(const Key('guest-load-backup-archives'));
+      await tester.ensureVisible(load);
+      await tester.tap(load);
+      await tester.pumpAndSettle();
+      expect(controller.archiveReads, ['backup', 'pbs-secondary']);
+
+      await selectRecoverySection(tester, 'evidence');
+      final shortcut = find.byKey(
+        const Key('guest-backup-evidence-open-backups'),
+      );
+      await tester.scrollUntilVisible(
+        shortcut.hitTestable(),
+        120,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      expect(shortcut.hitTestable(), findsOneWidget);
+      await tester.tap(shortcut);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(storage, 120, scrollable: scroll);
+      expect(
+        tester.widget<DropdownButton<String>>(storage).value,
+        'pbs-secondary',
+      );
+      expect(controller.archiveReads, ['backup', 'pbs-secondary']);
+
+      await selectRecoverySection(tester, 'evidence');
+      final details = find.widgetWithText(
+        ListTile,
+        'Archive visibility and identity',
+      );
+      await tester.scrollUntilVisible(details, 120, scrollable: scroll);
+      final text = (tester.widget<ListTile>(details).subtitle! as Text).data!;
+      expect(text, contains('Selected storage: pbs-secondary'));
+      expect(text, contains('Archive list checked: '));
+      expect(tester.takeException(), isNull);
+      for (final access in [false, true]) {
+        controller.setArchiveAccess(access);
+        await tester.pumpAndSettle();
+        expect(
+          (tester.widget<ListTile>(details).subtitle! as Text).data,
+          isNot(contains('Archive list checked: ')),
+        );
+        expect(find.text('Not assessed'), findsOneWidget);
+      }
+      expect(controller.archiveReads, ['backup', 'pbs-secondary']);
+      expect(controller.restoreRequests, isEmpty);
+      expect(controller.backups, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('restore target conflicts are shown before any server reads', (
     tester,
   ) async {
@@ -2327,6 +2476,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Partial evidence'), findsNothing);
       expect(find.text('Checking archives…'), findsOneWidget);
+      expect(find.textContaining('Archive list checked:'), findsNothing);
+      expect(
+        find.textContaining('Previous archive evidence is hidden'),
+        findsOneWidget,
+      );
 
       pending.complete(
         const GuestBackupArchiveInventory(storage: 'backup', archives: []),
@@ -2334,6 +2488,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Checking archives…'), findsNothing);
       expect(find.text('Insufficient evidence'), findsOneWidget);
+      expect(find.textContaining('Archive list checked:'), findsOneWidget);
       expect(controller.restoreRequests, isEmpty);
     },
   );

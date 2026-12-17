@@ -430,6 +430,15 @@ void main() {
       expect(tester.getSize(day).height, greaterThanOrEqualTo(48));
       expect(find.byKey(group), findsOneWidget);
       final retiredDay = tester.widget<ChoiceChip>(day).onSelected!;
+      for (final label in ['Any review status', 'Reviewed', 'Not reviewed']) {
+        final control = find.widgetWithText(ChoiceChip, label);
+        await show(control);
+        expect(control.hitTestable(), findsOneWidget);
+        final bounds = tester.getRect(control);
+        expect(bounds.height, greaterThanOrEqualTo(48));
+        expect(bounds.left, greaterThanOrEqualTo(0));
+        expect(bounds.right, lessThanOrEqualTo(320));
+      }
       await show(find.text('1 SHOWN'));
       expect(find.text('1 SHOWN'), findsOneWidget);
       await show(find.text('North recent'));
@@ -480,6 +489,136 @@ void main() {
       expect(controller.incidentHistory, same(history));
       expect(controller.incidents, isEmpty);
       expect(controller.refreshes, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'History review status uses each saved occurrence, not the live inbox',
+    (tester) async {
+      tester.view.physicalSize = const Size(720, 2200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final controller =
+          _HistoryFilterController(ProfileRepository(prefs, _EmptyVault()))
+            ..active = const ConnectionProfile(
+              id: 'a',
+              name: 'Fixture',
+              endpoint: 'https://fixture.invalid',
+            )
+            ..inventory = Inventory.fromResources([
+              {'type': 'node', 'node': 'north', 'status': 'offline'},
+            ]);
+      addTearDown(controller.dispose);
+      final now = DateTime.now();
+      IncidentHistoryEntry record(
+        String title, {
+        bool reviewed = false,
+        int days = 0,
+      }) {
+        final seen = now.subtract(Duration(days: days, minutes: 1));
+        return IncidentHistoryEntry(
+          occurrenceId: title,
+          fingerprint: 'node:north',
+          severity: CockpitIncidentSeverity.critical,
+          source: CockpitIncidentSource.node,
+          title: title,
+          detail: 'Local fixture',
+          firstSeen: seen,
+          lastSeen: seen,
+          reviewedAt: reviewed ? seen : null,
+        );
+      }
+
+      final history = [
+        record('North saved A', reviewed: true),
+        record('North saved B'),
+        record('South saved C', reviewed: true),
+        record('North saved D', reviewed: true, days: 3),
+      ];
+      controller.incidentHistory = history;
+      Future<void> mount() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: IncidentCenterTab(
+                key: ValueKey(controller.active?.id),
+                controller: controller,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tap(Finder item) async {
+        expect(item, findsOneWidget);
+        await tester.ensureVisible(item);
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      Finder chip(String label) => find.widgetWithText(ChoiceChip, label);
+      final historyView = find.byKey(const Key('incident-history-view'));
+      final search = find.byKey(const Key('incident-search'));
+      final refine = find.text('Refine results');
+      await mount();
+      await tap(historyView);
+      await tap(refine);
+      final reviewed = chip('Reviewed');
+      final unreviewed = chip('Not reviewed');
+      final any = chip('Any review status');
+      expect(reviewed, findsOneWidget);
+      expect(tester.widget<ChoiceChip>(any).selected, isTrue);
+      await tester.enterText(search, 'north');
+      await tester.pumpAndSettle();
+      await tap(chip('Past 24 hours'));
+      await tap(reviewed);
+      expect(find.text('1 SHOWN'), findsOneWidget);
+      expect(find.text('North saved A'), findsOneWidget);
+      expect(find.text('North saved B'), findsNothing);
+      await tap(unreviewed);
+      expect(find.text('North saved B'), findsOneWidget);
+      expect(find.text('North saved A'), findsNothing);
+      final retired = tester.widget<ChoiceChip>(reviewed).onSelected!;
+      await tap(chip('Needs review (1)'));
+      expect(find.text('Node north is offline'), findsOneWidget);
+      expect(any, findsNothing);
+      retired(true);
+      await tester.pumpAndSettle();
+      await tap(historyView);
+      expect(tester.widget<ChoiceChip>(unreviewed).selected, isTrue);
+      await tap(any);
+      expect(find.text('2 SHOWN'), findsOneWidget);
+      expect(tester.widget<ChoiceChip>(chip('Past 24 hours')).selected, isTrue);
+      expect(tester.widget<TextField>(search).controller!.text, 'north');
+      await tap(unreviewed);
+      await tester.enterText(search, 'south');
+      await tester.pumpAndSettle();
+      expect(find.text('No matching signals'), findsOneWidget);
+      await tap(find.byKey(const Key('incident-reset-filters')));
+      expect(tester.widget<ChoiceChip>(any).selected, isTrue);
+      expect(find.text('4 SHOWN'), findsOneWidget);
+      expect(controller.incidentHistory, same(history));
+      expect(controller.refreshes, 0);
+      expect(prefs.getKeys(), isEmpty);
+      await tap(unreviewed);
+      controller.active = const ConnectionProfile(
+        id: 'b',
+        name: 'Other',
+        endpoint: 'https://other.invalid',
+      );
+      controller.incidentHistory = [];
+      await mount();
+      retired(true);
+      await tester.pumpAndSettle();
+      await tap(historyView);
+      await tap(refine);
+      expect(tester.widget<ChoiceChip>(any).selected, isTrue);
+      expect(find.text('No saved history'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

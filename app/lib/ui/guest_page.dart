@@ -1850,40 +1850,68 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   String _backupValidationArchiveText(
-    GuestBackupValidationAssessment assessment,
-  ) {
-    final archive = assessment.latestArchive;
-    if (!assessment.archiveReadCompleted) {
-      return 'Not loaded. Load backup archives for the selected storage.';
-    }
-    if (archive == null) {
-      return assessment.confidence == BackupValidationConfidence.incomplete
-          ? 'Archive list incomplete. A matching backup may have been omitted.'
-          : 'No matching backup archive is currently visible.';
-    }
-    final parts = <String>[
-      '${assessment.visibleArchiveCount} matching archive'
-          '${assessment.visibleArchiveCount == 1 ? '' : 's'} visible',
-      'exact ${archive.kind.toUpperCase()} ${archive.vmid} identity',
+    GuestBackupValidationAssessment assessment, {
+    required String? selectedStorage,
+    required GuestBackupArchiveInventory? listing,
+  }) {
+    final lines = [
+      if (selectedStorage != null)
+        'Selected storage: $selectedStorage'
+      else
+        'No backup storage selected.',
     ];
-    parts.add('PVE storage: ${archive.storage}');
-    if (archive.createdAt case final created?) {
-      parts.add(
-        canReportRestoreTest(archive)
-            ? 'latest visible created ${archiveTimestamp(created)} (${formatAge(created)})'
-            : 'creation time unreliable',
+    if (loadingBackupArchives) {
+      lines.add('Previous archive evidence is hidden while checking.');
+      return lines.join('\n');
+    }
+    if (listing == null) {
+      lines.add(
+        selectedStorage == null
+            ? 'Not loaded. Open Backups to choose a storage and load archives.'
+            : 'Not loaded. Open Backups to load archives for this storage.',
+      );
+      return lines.join('\n');
+    }
+    if (backupArchivesLoadedAt case final observed?) {
+      lines.add('Archive list checked: ${archiveTimestamp(observed)}');
+    }
+
+    final archive = assessment.latestArchive;
+    if (archive == null) {
+      lines.add(
+        listing.incomplete
+            ? 'Archive list incomplete. A matching backup may have been omitted.'
+            : 'No matching backup archive is currently visible.',
+      );
+    } else {
+      lines.add(
+        [
+          '${assessment.visibleArchiveCount} matching archive'
+              '${assessment.visibleArchiveCount == 1 ? '' : 's'} visible',
+          'exact ${archive.kind.toUpperCase()} ${archive.vmid} identity',
+          if (archive.createdAt case final created?)
+            canReportRestoreTest(archive)
+                ? 'latest visible created ${archiveTimestamp(created)} (${formatAge(created)})'
+                : 'creation time unreliable',
+          if (archive.sizeBytes != null) formatBytes(archive.sizeBytes),
+        ].join(' • '),
+      );
+      if (listing.incomplete) {
+        lines.add('Additional matching archives may have been omitted.');
+      }
+    }
+    final ignored = listing.ignoredRecords;
+    if (ignored > 0) {
+      lines.add(
+        '$ignored unusable archive ${ignored == 1 ? 'row' : 'rows'} ignored.',
       );
     }
-    if (archive.sizeBytes != null) {
-      parts.add(formatBytes(archive.sizeBytes));
+    if (listing.scanLimited) {
+      lines.add('Response exceeded the local archive scan limit.');
+    } else if (listing.truncated) {
+      lines.add('Response was truncated locally.');
     }
-    if (assessment.ignoredArchiveRows > 0) {
-      parts.add('${assessment.ignoredArchiveRows} unusable row(s) ignored');
-    }
-    if (assessment.archiveListTruncated) {
-      parts.add('response truncated locally');
-    }
-    return parts.join(' • ');
+    return lines.join('\n');
   }
 
   String _backupValidationTaskText(GuestBackupValidationAssessment assessment) {
@@ -4222,10 +4250,10 @@ class _GuestPageState extends State<GuestPage> {
     final incompleteTaskHistory =
         widget.controller.serverTaskMessage != null ||
         widget.controller.refreshing;
-    final visibleBackupArchives = _visibleBackupArchives(
-      guest,
-      _effectiveBackupArchiveStorage(_backupStorageIds(guest)),
+    final archiveStorage = _effectiveBackupArchiveStorage(
+      _backupStorageIds(guest),
     );
+    final visibleBackupArchives = _visibleBackupArchives(guest, archiveStorage);
     final backupValidation = GuestBackupValidationAssessment.evaluate(
       archives: visibleBackupArchives,
       backupTasks: incompleteTaskHistory ? const [] : backupTasks,
@@ -4288,6 +4316,27 @@ class _GuestPageState extends State<GuestPage> {
                       ? 'Waiting for the current storage response.'
                       : 'Archive visibility has not been loaded for the selected storage.',
               }, style: Theme.of(context).textTheme.bodySmall),
+              if (guest != null) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    key: const Key('guest-backup-evidence-open-backups'),
+                    onPressed: () {
+                      if (!mounted ||
+                          currentGuest() == null ||
+                          _recoverySection != _RecoverySection.evidence) {
+                        return;
+                      }
+                      setState(
+                        () => _recoverySection = _RecoverySection.backups,
+                      );
+                    },
+                    icon: const Icon(Icons.backup_outlined),
+                    label: const Text('Open Backups'),
+                  ),
+                ),
+              ],
               const Divider(height: 24),
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -4295,9 +4344,11 @@ class _GuestPageState extends State<GuestPage> {
                 leading: const Icon(Icons.inventory_2_outlined),
                 title: const Text('Archive visibility and identity'),
                 subtitle: Text(
-                  loadingBackupArchives
-                      ? 'Previous archive evidence is hidden while checking.'
-                      : _backupValidationArchiveText(backupValidation),
+                  _backupValidationArchiveText(
+                    backupValidation,
+                    selectedStorage: archiveStorage,
+                    listing: visibleBackupArchives,
+                  ),
                 ),
               ),
               ListTile(

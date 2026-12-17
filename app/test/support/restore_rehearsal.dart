@@ -17,22 +17,36 @@ enum RestoreRehearsalState {
 }
 
 /// A synchronous, test-only rehearsal for a single synthetic restore intent.
-/// Callers supply evidence in observation order, and expire scope explicitly.
-/// It owns neither application state nor any way to contact a server.
+/// Callers supply ordered observations and monotonic elapsed time. The positive
+/// window begins at submission and is checked on input or state reads, without
+/// a timer. Explicit scope expiry is also supported. No application state or
+/// server is used.
 final class RestoreRehearsal {
-  RestoreRehearsal(this._review, {required int reviewObservation})
-    : _lastObservation = reviewObservation {
-    if (reviewObservation < 0) expire();
+  RestoreRehearsal(
+    this._review, {
+    required int reviewObservation,
+    required this._elapsed,
+    required this._trackingWindow,
+  }) : _lastObservation = reviewObservation {
+    if (reviewObservation < 0 || _trackingWindow <= Duration.zero) expire();
   }
 
   final GuestRestorePlanPreflight _review;
+  final Duration Function() _elapsed;
+  final Duration _trackingWindow;
   int _lastObservation;
+  Duration? _trackingStarted;
+  Duration _lastElapsed = Duration.zero;
   RestoreFixtureReceipt? _receipt;
   bool _expired = false;
   int _intentCount = 0;
   RestoreRehearsalState _state = RestoreRehearsalState.reviewing;
 
-  RestoreRehearsalState get state => _state;
+  RestoreRehearsalState get state {
+    _scopeCurrent();
+    return _state;
+  }
+
   int get intentCount => _intentCount;
 
   bool confirm(
@@ -40,7 +54,8 @@ final class RestoreRehearsal {
     required GuestRestorePlanPreflight refreshed,
     required int observation,
   }) {
-    if (_state != RestoreRehearsalState.reviewing ||
+    if (!_scopeCurrent() ||
+        _state != RestoreRehearsalState.reviewing ||
         !_advance(observation) ||
         typedVmid != _review.targetVmid.toString() ||
         !_complete(_review) ||
@@ -53,18 +68,25 @@ final class RestoreRehearsal {
   }
 
   bool submit({required int observation}) {
-    if (_expired || _state != RestoreRehearsalState.confirmed) return false;
-    if (observation != _lastObservation) {
+    if (!_scopeCurrent() || _state != RestoreRehearsalState.confirmed) {
+      return false;
+    }
+    final started = _elapsed();
+    if (observation != _lastObservation || started.isNegative) {
       expire();
       return false;
     }
+    _trackingStarted = started;
+    _lastElapsed = started;
     _intentCount++;
     _state = RestoreRehearsalState.awaitingReceipt;
     return true;
   }
 
   void acceptReceipt(RestoreFixtureReceipt? receipt) {
-    if (_expired || _state != RestoreRehearsalState.awaitingReceipt) return;
+    if (!_scopeCurrent() || _state != RestoreRehearsalState.awaitingReceipt) {
+      return;
+    }
     if (receipt == null ||
         receipt.id <= 0 ||
         receipt.node != _review.targetNode ||
@@ -82,7 +104,9 @@ final class RestoreRehearsal {
     RestoreFixtureTask result, {
     required int observation,
   }) {
-    if (_state != RestoreRehearsalState.tracking || !_advance(observation)) {
+    if (!_scopeCurrent() ||
+        _state != RestoreRehearsalState.tracking ||
+        !_advance(observation)) {
       return;
     }
     _state = receipt != _receipt
@@ -100,7 +124,8 @@ final class RestoreRehearsal {
     required bool complete,
     required int observation,
   }) {
-    if (_state != RestoreRehearsalState.taskSucceeded ||
+    if (!_scopeCurrent() ||
+        _state != RestoreRehearsalState.taskSucceeded ||
         !_advance(observation) ||
         !complete) {
       return;
@@ -127,10 +152,22 @@ final class RestoreRehearsal {
     };
   }
 
-  bool _advance(int observation) {
-    if (_expired || observation < 0 || observation <= _lastObservation) {
+  bool _scopeCurrent() {
+    if (_expired) return false;
+    final started = _trackingStarted;
+    if (started == null) return true;
+    final current = _elapsed();
+    // Difference, rather than an absolute deadline, avoids adding durations.
+    if (current < _lastElapsed || current - started >= _trackingWindow) {
+      expire();
       return false;
     }
+    _lastElapsed = current;
+    return true;
+  }
+
+  bool _advance(int observation) {
+    if (observation < 0 || observation <= _lastObservation) return false;
     _lastObservation = observation;
     return true;
   }
