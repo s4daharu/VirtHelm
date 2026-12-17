@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
+import 'package:virthelm/core/restore_archive_config.dart';
 import 'package:virthelm/core/restore_test_record.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/snapshot_action_dialog.dart';
@@ -79,6 +80,27 @@ class _Controller extends AppController {
   Completer<GuestRestorePlanPreflight?>? restoreGate;
   bool Function()? restoreReviewIsCurrent;
   final restoreRequests = <GuestRestorePlanRequest>[];
+  bool canReadArchiveConfig = false;
+  int archiveConfigReads = 0;
+  Future<void>? archiveConfigRetired;
+  Completer<RestoreArchiveConfigEvidence?>? archiveConfigGate;
+
+  @override
+  Duration? restoreArchiveConfigRemaining(GuestRestorePlanPreflight plan) =>
+      canReadArchiveConfig ? const Duration(seconds: 30) : null;
+
+  @override
+  Future<RestoreArchiveConfigEvidence?> inspectRestoreArchiveConfig(
+    GuestRestorePlanPreflight plan, {
+    required bool Function() isReviewCurrent,
+    Future<void>? retired,
+  }) async {
+    if (!isReviewCurrent()) return null;
+    archiveConfigReads++;
+    archiveConfigRetired = retired;
+    return archiveConfigGate?.future;
+  }
+
   final archiveReads = <String>[];
   bool includeOlderArchive = false;
   GuestBackupArchiveInventory? archiveOverride;
@@ -2822,6 +2844,86 @@ void main() {
       expect(controller.restoreRequests, hasLength(1));
     },
   );
+
+  for (final coverPending in [false, true]) {
+    testWidgets(
+      'archive configuration is opt-in, typed and route-scoped: cover=$coverPending',
+      (tester) async {
+        final controller = await _openGuest(tester);
+        final source = _datedArchives.archives.first;
+        controller.archiveOverride = _datedArchives;
+        controller.canReadArchiveConfig = true;
+        controller.restoreGate = Completer<GuestRestorePlanPreflight?>()
+          ..complete(_checkedRestoreDestination(sourceArchive: source));
+        final pending = controller.archiveConfigGate =
+            Completer<RestoreArchiveConfigEvidence?>();
+        await _openDialog(tester, 'restore');
+        await _enterRestoreDestination(tester, 901);
+        await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
+        await tester.pumpAndSettle();
+
+        final action = find.byKey(const Key('guest-inspect-archive-config'));
+        await tester.scrollUntilVisible(
+          action.hitTestable(),
+          130,
+          scrollable: _recoveryScroll(),
+        );
+        expect(controller.archiveConfigReads, 0);
+        await tester.tap(action.hitTestable());
+        await tester.pump();
+        expect(controller.archiveConfigReads, 1);
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        if (coverPending) {
+          unawaited(
+            navigator.push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    const Scaffold(body: Text('Cover restore review')),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Cover restore review'), findsOneWidget);
+          var retired = false;
+          unawaited(
+            controller.archiveConfigRetired!.then((_) => retired = true),
+          );
+          await tester.pump();
+          expect(retired, isTrue);
+        }
+        pending.complete(
+          RestoreArchiveConfigEvidence.parse(
+            'onboot: 1\nnet0: CONFIDENTIAL-VALUE',
+            kind: 'qemu',
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (coverPending) {
+          navigator.pop();
+          await tester.pumpAndSettle();
+          expect(find.text('Network interface declared'), findsNothing);
+        } else {
+          final note = find.text('Network interface declared');
+          await tester.scrollUntilVisible(
+            note,
+            100,
+            scrollable: _recoveryScroll(),
+          );
+          expect(note, findsOneWidget);
+          expect(find.textContaining('CONFIDENTIAL-VALUE'), findsNothing);
+          expect(
+            find.textContaining('capacity were not verified'),
+            findsOneWidget,
+          );
+          await tester.pump(const Duration(seconds: 31));
+          expect(note, findsNothing);
+          expect(action, findsNothing);
+        }
+        expect(controller.archiveConfigReads, 1);
+        expect(controller.backups, isEmpty);
+      },
+    );
+  }
 
   testWidgets('a handoff is withheld for a different listed source archive', (
     tester,

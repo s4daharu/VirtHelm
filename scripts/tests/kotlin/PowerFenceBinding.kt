@@ -27,7 +27,7 @@ internal class PowerFenceBinding(private val mac: PowerFenceMac) {
         kind: FenceGuestKind,
         action: FencePowerAction,
     ): OpaquePowerTarget? {
-        if (lifetimeUuid.length != 36 || !uuidPattern.matches(lifetimeUuid) ||
+        if (!isLifetimeUuid(lifetimeUuid) ||
             !isExactHttpsOrigin(httpsOrigin) || committedEdition == null || committedEdition < 1 ||
             vmid !in 100..999_999_999 || node.length !in 1..64 || !nodePattern.matches(node) ||
             node == "Unknown" || node.equals("localhost", ignoreCase = true)
@@ -86,17 +86,20 @@ internal class PowerFenceBinding(private val mac: PowerFenceMac) {
         }
     }
 
-    private companion object {
-        const val hex = "0123456789abcdef"
-        const val domainPrefix = "virthelm.power-fence.binding.v1/"
-        const val https = "https://"
-        const val maxOriginLength = 267 // scheme + 253 ASCII host bytes + ':' + 5 port digits
-        val uuidPattern =
+    internal companion object {
+        private const val hex = "0123456789abcdef"
+        private const val domainPrefix = "virthelm.power-fence.binding.v1/"
+        private const val https = "https://"
+        private const val maxOriginLength = 267 // scheme + 253 ASCII host bytes + ':' + 5 port digits
+        private val uuidPattern =
             Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-        val nodePattern = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
-        val hostLabelPattern = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-        val authorityPattern =
+        private val nodePattern = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+        private val hostLabelPattern = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+        private val authorityPattern =
             Regex("(?:[a-z0-9][a-z0-9.-]{0,252}|\\[[0-9a-f:]{2,39}\\]):[1-9][0-9]{0,4}")
+
+        fun isLifetimeUuid(value: String): Boolean =
+            value.length == 36 && uuidPattern.matches(value)
 
         fun isExactHttpsOrigin(value: String): Boolean {
             if (value.length !in 1..maxOriginLength || !value.startsWith(https)) return false
@@ -130,7 +133,7 @@ internal class PowerFenceBinding(private val mac: PowerFenceMac) {
         // network or platform resolver policy. Only the lowercase shortest
         // spelling, compressing the leftmost longest zero run, is accepted.
         // Embedded dotted addresses and scope/zone suffixes are unsupported.
-        fun canonicalIpv6(host: String): Boolean {
+        private fun canonicalIpv6(host: String): Boolean {
             val halves = host.split("::", limit = 3)
             if (halves.size > 2) return false
             fun groups(part: String): List<Int>? {

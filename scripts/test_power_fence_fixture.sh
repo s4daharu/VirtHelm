@@ -28,6 +28,8 @@ deps="${stdlibs[0]}:${jnas[0]}"
   -d "$work/test.jar" \
   "$fixtures/PowerFenceBinding.kt" \
   "$fixtures/PowerFenceBindingTest.kt" \
+  "$fixtures/PowerFenceCatalog.kt" \
+  "$fixtures/PowerFenceCatalogFixtureTest.kt" \
   "$fixtures/PowerFenceContract.kt" \
   "$fixtures/PowerFenceSqliteFixture.kt" \
   "$fixtures/PowerFenceSqliteFixtureTest.kt"

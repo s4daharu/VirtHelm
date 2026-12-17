@@ -43,6 +43,7 @@ import 'profile_portability.dart';
 import 'profile_repository.dart';
 import 'rejected_connection_recovery.dart';
 import 'pve_api.dart';
+import 'restore_archive_config.dart';
 import 'sdn_inventory.dart';
 import 'storage_content.dart';
 import 'task_audit.dart';
@@ -194,6 +195,22 @@ typedef _RestorePermissionRead = ({
   int? status,
 });
 
+final class _RestoreArchiveConfigLease {
+  _RestoreArchiveConfigLease({
+    required this.gateway,
+    required this.session,
+    required this.inventory,
+    required this.storages,
+  });
+
+  final RestoreArchiveConfigGateway gateway;
+  final ForegroundReadSession session;
+  final Inventory inventory;
+  final List<StoragePool> storages;
+  final age = Stopwatch()..start();
+  bool used = false;
+}
+
 final _reviewedRestoreSourceAclVersion = RegExp(
   r'^(?:8\.4|9\.2)(?:\.\d+)?(?:-\d+)?$',
 );
@@ -237,6 +254,8 @@ class AppController extends ChangeNotifier {
   final DateTime Function() _inventoryClock;
   static const _inventoryFreshFor = Duration(minutes: 2);
   final Duration taskVerificationTtl;
+  static const _restoreArchiveConfigMaxAge = Duration(minutes: 1);
+  final _restoreArchiveConfigLeases = Expando<_RestoreArchiveConfigLease>();
 
   List<ConnectionProfile> profiles = [];
   ConnectionProfile? active;
@@ -1792,10 +1811,12 @@ class AppController extends ChangeNotifier {
     }
 
     final inventorySnapshot = inventory;
+    final storageSnapshot = storages;
     bool stillCurrent() =>
         _foregroundReadSession == session &&
         identical(gateway, _gateway) &&
         identical(inventorySnapshot, inventory) &&
+        identical(storageSnapshot, storages) &&
         currentGuest() != null &&
         reviewIsCurrent?.call() != false;
 
@@ -1870,11 +1891,13 @@ class AppController extends ChangeNotifier {
     );
     if (storageRead == null || !stillCurrent()) return null;
 
-    final targetNodes = live.nodes.where(
-      (item) => item.name == normalized.targetNode,
-    );
+    final targetNodes = live.nodes
+        .where((item) => item.name.trim() == normalized.targetNode)
+        .take(2);
     final targetNodeOnline =
-        targetNodes.length == 1 && targetNodes.single.status == 'online';
+        targetNodes.length == 1 &&
+        targetNodes.single.name == normalized.targetNode &&
+        targetNodes.single.status == 'online';
     var targetVmidAvailable = !live.guests.any(
       (item) => item.vmid == normalized.targetVmid,
     );
@@ -2118,7 +2141,7 @@ class AppController extends ChangeNotifier {
       );
     }
 
-    return GuestRestorePlanPreflight(
+    final plan = GuestRestorePlanPreflight(
       sourceArchive: confirmedArchive ?? archive,
       targetNode: normalized.targetNode,
       targetVmid: normalized.targetVmid,
@@ -2142,6 +2165,102 @@ class AppController extends ChangeNotifier {
       targetStorageAvailableBytes: targetStorage?.available,
       blockers: List<String>.unmodifiable(blockers),
     );
+    // Separate archive inspection needs a supported canonical volume and the
+    // same version hints in both the selected and newly observed listings.
+    // This binds the request scope, not the immutable bytes or integrity.
+    if (plan.preflightComplete &&
+        stillCurrent() &&
+        gateway is RestoreArchiveConfigGateway &&
+        inventorySnapshot != null &&
+        confirmedArchive != null &&
+        supportsRestoreArchiveConfig(confirmedArchive) &&
+        archive.createdAt != null &&
+        archive.sizeBytes != null &&
+        archive.sizeBytes! > 0 &&
+        confirmedArchive.sizeBytes == archive.sizeBytes) {
+      _restoreArchiveConfigLeases[plan] = _RestoreArchiveConfigLease(
+        gateway: gateway as RestoreArchiveConfigGateway,
+        session: session,
+        inventory: inventorySnapshot,
+        storages: storageSnapshot,
+      );
+    }
+    return plan;
+  }
+
+  bool canInspectRestoreArchiveConfig(GuestRestorePlanPreflight plan) =>
+      restoreArchiveConfigRemaining(plan) != null;
+
+  Duration? restoreArchiveConfigRemaining(GuestRestorePlanPreflight plan) {
+    final lease = _restoreArchiveConfigLeases[plan];
+    if (lease == null ||
+        _foregroundReadSession != lease.session ||
+        !identical(_gateway, lease.gateway) ||
+        !identical(inventory, lease.inventory) ||
+        !identical(storages, lease.storages) ||
+        !isInventoryFresh ||
+        refreshing ||
+        isProvisioningTargetBlocked(
+          plan.sourceArchive.kind,
+          plan.targetNode,
+          plan.targetVmid,
+        )) {
+      return null;
+    }
+    final remaining = _restoreArchiveConfigMaxAge - lease.age.elapsed;
+    return remaining > Duration.zero ? remaining : null;
+  }
+
+  /// Advisory declarations for this exact read-only plan; consumes the one
+  /// opt-in read before awaiting so no repeated/overlapping GET can start.
+  Future<RestoreArchiveConfigEvidence?> inspectRestoreArchiveConfig(
+    GuestRestorePlanPreflight plan, {
+    required bool Function() isReviewCurrent,
+    Future<void>? retired,
+  }) async {
+    final lease = _restoreArchiveConfigLeases[plan];
+    final revoked = Completer<void>();
+    bool current() =>
+        !revoked.isCompleted &&
+        isReviewCurrent() &&
+        canInspectRestoreArchiveConfig(plan);
+    if (lease == null || lease.used || !current()) return null;
+    lease.used = true;
+
+    void revoke() {
+      if (!revoked.isCompleted) revoked.complete();
+    }
+
+    void stopWhenStale() {
+      if (!current()) revoke();
+    }
+
+    final deadline = Timer(
+      _restoreArchiveConfigMaxAge - lease.age.elapsed,
+      revoke,
+    );
+    if (retired != null) unawaited(retired.then((_) => revoke()));
+    addListener(stopWhenStale);
+    try {
+      final evidence = await lease.gateway.archiveConfiguration(
+        plan.sourceArchive,
+        isCurrent: current,
+        revoked: revoked.future,
+      );
+      return current() ? evidence : null;
+    } on PveFailure catch (error) {
+      if (current() && error.status == 401) {
+        await _recordAuthenticatedReadLoss(
+          lease.session.connection.generation,
+          error.message,
+        );
+      }
+      return null;
+    } finally {
+      deadline.cancel();
+      removeListener(stopWhenStale);
+      revoke();
+    }
   }
 
   GuestNetworkScope? guestNetworkScope({

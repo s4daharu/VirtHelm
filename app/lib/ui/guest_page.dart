@@ -9,6 +9,7 @@ import '../core/guest_history_comparison.dart';
 import '../core/guest_network.dart';
 import '../core/models.dart';
 import '../core/recovery_handoff.dart';
+import '../core/restore_archive_config.dart';
 import '../core/restore_test_record.dart';
 import '../core/snapshot_ancestry.dart';
 import 'backup_recovery_point_history.dart';
@@ -96,6 +97,22 @@ final class _PagePowerAttempt {
   GuestPowerWorkerClue? worker;
 }
 
+final class _GuestArchiveConfigReview {
+  final retired = Completer<void>();
+  bool loading = true;
+  RestoreArchiveConfigEvidence? value;
+  VoidCallback? detach;
+
+  void close() {
+    if (retired.isCompleted) return;
+    retired.complete();
+    loading = false;
+    value = null;
+    detach?.call();
+    detach = null;
+  }
+}
+
 class _GuestPageState extends State<GuestPage> {
   _RecoverySection _recoverySection = _RecoverySection.snapshots;
   bool submitting = false;
@@ -155,6 +172,7 @@ class _GuestPageState extends State<GuestPage> {
   DateTime? restorePlanLoadedAt;
   _RestoreDestinationObservation? _restoreDestinationObservation;
   int _restorePlanRevision = 0;
+  _GuestArchiveConfigReview? _archiveConfigReview;
   final _configuration = _GuestRead<GuestConfiguration>();
   final _permissions = _GuestRead<GuestPermissionSnapshot>();
   final _configurationSearch = TextEditingController();
@@ -176,7 +194,10 @@ class _GuestPageState extends State<GuestPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Covering this page ends its local follow-up, including pending futures.
-    if (ModalRoute.isCurrentOf(context) != true) _powerAttempt = null;
+    if (ModalRoute.isCurrentOf(context) != true) {
+      _powerAttempt = null;
+      _archiveConfigReview?.close();
+    }
   }
 
   @override
@@ -204,6 +225,7 @@ class _GuestPageState extends State<GuestPage> {
   @override
   void dispose() {
     widget.controller.removeListener(_expireGuestReads);
+    _archiveConfigReview?.close();
     _configurationSearch.dispose();
     super.dispose();
   }
@@ -270,6 +292,8 @@ class _GuestPageState extends State<GuestPage> {
   }
 
   void _clearRestorePlan() {
+    _archiveConfigReview?.close();
+    _archiveConfigReview = null;
     _restorePlanRevision++;
     loadingRestorePlan = false;
     restorePlan = null;
@@ -3704,6 +3728,158 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
+  Future<void> _inspectSelectedArchiveConfiguration(
+    GuestRestorePlanPreflight plan,
+    GuestBackupArchive selected,
+    GuestBackupArchiveInventory listing,
+    TabController tabs,
+  ) async {
+    final route = ModalRoute.of(context);
+    final controller = widget.controller;
+    bool current() =>
+        mounted &&
+        route?.isCurrent == true &&
+        tabs.index == _GuestSectionMenu.sections.length - 1 &&
+        identical(widget.controller, controller) &&
+        _isRestoreHandoffScopeCurrent(plan, selected, listing) &&
+        controller.canInspectRestoreArchiveConfig(plan);
+    if (_archiveConfigReview != null || !current()) return;
+    final timeLeft = controller.restoreArchiveConfigRemaining(plan);
+    if (timeLeft == null) {
+      setState(() {});
+      return;
+    }
+
+    final review = _GuestArchiveConfigReview();
+    setState(() => _archiveConfigReview = review);
+    void retire() {
+      if (review.retired.isCompleted) return;
+      review.close();
+      if (mounted && identical(_archiveConfigReview, review)) setState(() {});
+    }
+
+    bool currentReview() =>
+        identical(_archiveConfigReview, review) &&
+        !review.retired.isCompleted &&
+        current();
+    void retireIfStale() {
+      if (!currentReview()) retire();
+    }
+
+    void routeChanged(AnimationStatus _) => retireIfStale();
+
+    final transition = route?.secondaryAnimation;
+    transition?.addStatusListener(routeChanged);
+    tabs.addListener(retireIfStale);
+    controller.addListener(retireIfStale);
+    final deadline = Timer(timeLeft, retire);
+    review.detach = () {
+      deadline.cancel();
+      controller.removeListener(retireIfStale);
+      tabs.removeListener(retireIfStale);
+      transition?.removeStatusListener(routeChanged);
+    };
+
+    RestoreArchiveConfigEvidence? evidence;
+    try {
+      evidence = await controller.inspectRestoreArchiveConfig(
+        plan,
+        isReviewCurrent: currentReview,
+        retired: review.retired.future,
+      );
+    } catch (_) {
+      // The route never shows transport/body diagnostics or raw config values.
+    }
+    if (!currentReview()) {
+      retire();
+      return;
+    }
+    setState(() {
+      review.loading = false;
+      review.value = evidence;
+    });
+  }
+
+  Widget _archiveConfigurationReview(
+    GuestRestorePlanPreflight plan,
+    GuestBackupArchive selected,
+    GuestBackupArchiveInventory listing,
+  ) {
+    if (!_isRestoreHandoffScopeCurrent(plan, selected, listing) ||
+        !widget.controller.canInspectRestoreArchiveConfig(plan)) {
+      return const SizedBox.shrink();
+    }
+    final review = _archiveConfigReview;
+    if (review?.retired.isCompleted == true) return const SizedBox.shrink();
+    final evidence = review?.value;
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (review == null)
+            Builder(
+              builder: (context) => OutlinedButton(
+                key: const Key('guest-inspect-archive-config'),
+                onPressed: () => unawaited(
+                  _inspectSelectedArchiveConfiguration(
+                    plan,
+                    selected,
+                    listing,
+                    DefaultTabController.of(context),
+                  ),
+                ),
+                child: const Text('Inspect archive configuration'),
+              ),
+            )
+          else
+            Semantics(
+              liveRegion: true,
+              container: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (review.loading)
+                    const Text('Inspecting archive configuration…')
+                  else if (evidence == null)
+                    const Text(
+                      'Archive configuration could not be inspected. '
+                      'Run a new preflight to check again.',
+                    )
+                  else ...[
+                    Text(
+                      'Archive configuration declarations',
+                      style: theme.textTheme.labelLarge,
+                    ),
+                    if (evidence.findings.isEmpty)
+                      const Text('No reviewed declarations were found.'),
+                    for (final finding in RestoreArchiveFinding.values)
+                      if (evidence.findings.contains(finding))
+                        Text(switch (finding) {
+                          RestoreArchiveFinding.autoStartDeclared =>
+                            'Automatic startup declared',
+                          RestoreArchiveFinding.networkDeclared =>
+                            'Network interface declared',
+                          RestoreArchiveFinding.hostDeviceOrShareDeclared =>
+                            'Host device or share declared',
+                          RestoreArchiveFinding.mountDeclared =>
+                            'Mount declared',
+                          RestoreArchiveFinding.hookDeclared =>
+                            'Hook script declared',
+                        }),
+                    const Text(
+                      'Target isolation and required free capacity were not verified.',
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _restoreResultCard(
     GuestRestorePlanPreflight plan, {
     required GuestBackupArchive selected,
@@ -3799,6 +3975,7 @@ class _GuestPageState extends State<GuestPage> {
               'No restore request has been submitted. Archive integrity and recoverability were not tested.',
             ),
             const Text('This check does not reserve the VMID.'),
+            _archiveConfigurationReview(plan, selected, listing),
             if (handoff != null) ...[
               const SizedBox(height: 8),
               Align(

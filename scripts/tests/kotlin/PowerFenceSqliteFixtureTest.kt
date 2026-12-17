@@ -225,5 +225,6 @@ fun main(args: Array<String>) {
     check(PowerFenceSqliteFixture.openExisting(unavailable) == null)
     check(Files.readAllBytes(unavailable).contentEquals(damaged))
     runPowerFenceBindingTests(directory)
+    runPowerFenceCatalogTests(directory)
     println("Power fence fixture: real SQLite reserve, reopen, malformed denial, boundary failures, Linux child-process interruption and concurrent CAS passed.")
 }

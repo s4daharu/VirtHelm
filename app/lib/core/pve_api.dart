@@ -1,5 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
@@ -24,6 +27,7 @@ import 'firewall_rules.dart';
 import 'node_interfaces.dart';
 import 'node_services.dart';
 import 'node_versions.dart';
+import 'restore_archive_config.dart';
 import 'sdn_inventory.dart';
 import 'storage_content.dart';
 import 'task_audit.dart';
@@ -143,6 +147,144 @@ abstract class PathPermissionGateway {
     String path, {
     bool retryRead = true,
   });
+}
+
+abstract class RestoreArchiveConfigGateway {
+  Future<RestoreArchiveConfigEvidence> archiveConfiguration(
+    GuestBackupArchive archive, {
+    required bool Function() isCurrent,
+    Future<void>? revoked,
+  });
+}
+
+enum _ArchiveWireRejection { invalid, oversized }
+
+/// Dio 5.11 subscribes eagerly even for a streamed response. Enforce this
+/// operation's budget immediately upstream of Dio's buffering or decoding.
+final class _BoundedArchiveAdapter implements HttpClientAdapter {
+  _BoundedArchiveAdapter(
+    this._transport, {
+    required this.ownsTransport,
+    required this.canRead,
+  });
+
+  final HttpClientAdapter _transport;
+  final bool ownsTransport;
+  final bool Function() canRead;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final response = await _transport.fetch(
+      options,
+      requestStream,
+      cancelFuture,
+    );
+    // Let the HTTP client recognize 401/403 without subscribing to their body.
+    if (response.statusCode != 200) return response;
+    ResponseBody reject(_ArchiveWireRejection reason) {
+      // Do not subscribe to the raw stream. Dio owns closing the response;
+      // the scoped client's finally block also closes the underlying socket.
+      response.stream = Stream<Uint8List>.error(reason);
+      return response;
+    }
+
+    if (!canRead()) return reject(_ArchiveWireRejection.invalid);
+    List<String> header(String name) => [
+      for (final entry in response.headers.entries)
+        if (entry.key.toLowerCase() == name) ...entry.value,
+    ];
+    final encoding = header(Headers.contentEncodingHeader);
+    final transfer = header(HttpHeaders.transferEncodingHeader);
+    final lengths = header(Headers.contentLengthHeader);
+    final length =
+        lengths.length == 1 && RegExp(r'^[0-9]+$').hasMatch(lengths.single)
+        ? int.tryParse(lengths.single)
+        : null;
+    if ((encoding.isNotEmpty &&
+            (encoding.length != 1 ||
+                encoding.single.toLowerCase() != 'identity')) ||
+        (transfer.isNotEmpty &&
+            (transfer.length != 1 ||
+                transfer.single.toLowerCase() != 'chunked')) ||
+        (lengths.isNotEmpty && (length == null || transfer.isNotEmpty)) ||
+        header(HttpHeaders.contentRangeHeader).isNotEmpty) {
+      return reject(_ArchiveWireRejection.invalid);
+    }
+    if (length != null && length > restoreArchiveConfigMaxWireBytes) {
+      return reject(_ArchiveWireRejection.oversized);
+    }
+    final wire = response.stream;
+    Stream<Uint8List> boundedWire() async* {
+      var total = 0;
+      await for (final chunk in wire) {
+        if (!canRead()) throw _ArchiveWireRejection.invalid;
+        if (chunk.length > restoreArchiveConfigMaxWireBytes - total) {
+          throw _ArchiveWireRejection.oversized;
+        }
+        total += chunk.length;
+        if (length != null && total > length) {
+          throw _ArchiveWireRejection.invalid;
+        }
+        if (chunk.isNotEmpty) yield chunk;
+      }
+      if (length != null && total != length) {
+        throw _ArchiveWireRejection.invalid;
+      }
+    }
+
+    response.stream = boundedWire();
+    return response;
+  }
+
+  @override
+  void close({bool force = false}) {
+    if (ownsTransport) _transport.close(force: force);
+  }
+}
+
+/// JSON object decoders coalesce duplicate keys. Match exactly one literal
+/// member first; decode just its JSON string, including valid string escapes.
+String _decodeArchiveConfigEnvelope(String envelope) {
+  const invalid = FormatException('Unexpected archive configuration response.');
+  var cursor = 0;
+  void skipWhitespace() {
+    while (cursor < envelope.length) {
+      final unit = envelope.codeUnitAt(cursor);
+      if (unit != 0x20 && unit != 0x09 && unit != 0x0a && unit != 0x0d) break;
+      cursor++;
+    }
+  }
+
+  void expect(String token) {
+    skipWhitespace();
+    if (!envelope.startsWith(token, cursor)) throw invalid;
+    cursor += token.length;
+  }
+
+  expect('{');
+  expect('"data"');
+  expect(':');
+  expect('"');
+  final start = cursor - 1;
+  while (cursor < envelope.length) {
+    final unit = envelope.codeUnitAt(cursor++);
+    if (unit == 0x5c) {
+      cursor++; // Skip the next escaped unit; the scalar decoder validates it.
+    } else if (unit == 0x22) {
+      final close = cursor;
+      expect('}');
+      skipWhitespace();
+      if (cursor != envelope.length) throw invalid;
+      return jsonDecode(envelope.substring(start, close)) as String;
+    } else if (unit < 0x20) {
+      throw invalid;
+    }
+  }
+  throw invalid;
 }
 
 abstract class GuestBackupGateway implements PathPermissionGateway {
@@ -290,6 +432,7 @@ class DioPveGateway
         GuestFirewallGateway,
         GuestFirewallRulesGateway,
         GuestBackupGateway,
+        RestoreArchiveConfigGateway,
         GuestSnapshotCreateGateway,
         GuestSnapshotMutationGateway,
         GuestCloneGateway,
@@ -304,7 +447,9 @@ class DioPveGateway
     Future<void> Function(Duration)? retryWait,
     Random? retryRandom,
   }) : _http = http ?? Dio(),
+       _usesInjectedTransport = http != null,
        _tokenId = credentials.tokenId,
+       _strictTls = !profile.allowInvalidCertificates,
        _retryWait = retryWait ?? _defaultRetryWait,
        _retryRandom = retryRandom ?? Random() {
     if (!credentials.isValid) {
@@ -340,7 +485,9 @@ class DioPveGateway
   }
 
   final Dio _http;
+  final bool _usesInjectedTransport;
   final String _tokenId;
+  final bool _strictTls;
   final Future<void> Function(Duration) _retryWait;
   final Random _retryRandom;
   bool _closed = false;
@@ -461,6 +608,115 @@ class DioPveGateway
   }
 
   static String _segment(String value) => Uri.encodeComponent(value);
+
+  /// An explicitly selected archive only. Stream and cap bytes BEFORE JSON
+  /// decoding, and never pass any raw body or diagnostic text to callers.
+  @override
+  Future<RestoreArchiveConfigEvidence> archiveConfiguration(
+    GuestBackupArchive archive, {
+    required bool Function() isCurrent,
+    Future<void>? revoked,
+  }) async {
+    const expired = PveFailure('Archive configuration review expired.');
+    const unavailable = PveFailure('Archive configuration was not available.');
+    const oversized = PveFailure(
+      'Archive configuration exceeds the review limit.',
+    );
+    if (_closed || !isCurrent()) throw expired;
+    if (!_strictTls || !supportsRestoreArchiveConfig(archive)) {
+      throw unavailable;
+    }
+    const timeLimit = Duration(seconds: 15);
+    final cancel = CancelToken();
+    final elapsed = Stopwatch()..start();
+    final injected = _usesInjectedTransport ? _http.httpClientAdapter : null;
+    // A one-shot client with no transparent decompression or shared I/O.
+    // The validated origin and token are identical to the active gateway.
+    final archiveHttp =
+        Dio(
+            BaseOptions(
+              baseUrl: _http.options.baseUrl,
+              headers: {
+                HttpHeaders.authorizationHeader:
+                    _http.options.headers['Authorization'],
+                HttpHeaders.acceptEncodingHeader: 'identity',
+              },
+              connectTimeout: const Duration(seconds: 10),
+            ),
+          )
+          ..httpClientAdapter = _BoundedArchiveAdapter(
+            injected ??
+                IOHttpClientAdapter(
+                  createHttpClient: () => HttpClient()..autoUncompress = false,
+                ),
+            ownsTransport: injected == null,
+            canRead: () =>
+                !_closed &&
+                !cancel.isCancelled &&
+                isCurrent() &&
+                elapsed.elapsed < timeLimit,
+          );
+    if (revoked != null) unawaited(revoked.then((_) => cancel.cancel()));
+    final deadline = Timer(timeLimit, cancel.cancel);
+    try {
+      final response = await archiveHttp.get<ResponseBody>(
+        '/nodes/${_segment(archive.node)}/vzdump/extractconfig',
+        queryParameters: {'volume': archive.volid},
+        cancelToken: cancel,
+        options: Options(
+          responseType: ResponseType.stream,
+          receiveDataWhenStatusError: false,
+          followRedirects: false,
+          maxRedirects: 0,
+          receiveTimeout: const Duration(seconds: 10),
+          validateStatus: (status) => status == 200,
+        ),
+      );
+      if (_closed || !isCurrent()) throw expired;
+      final stream = response.data?.stream;
+      if (stream == null) throw unavailable;
+      final buffer = BytesBuilder();
+      await for (final bytes in stream.timeout(const Duration(seconds: 10))) {
+        if (_closed || !isCurrent()) throw expired;
+        if (elapsed.elapsed >= timeLimit) throw unavailable;
+        if (bytes.length > restoreArchiveConfigMaxWireBytes - buffer.length) {
+          throw oversized;
+        }
+        buffer.add(bytes);
+      }
+      if (_closed || !isCurrent()) throw expired;
+      if (cancel.isCancelled || elapsed.elapsed >= timeLimit) {
+        throw unavailable;
+      }
+      return RestoreArchiveConfigEvidence.parse(
+        _decodeArchiveConfigEnvelope(utf8.decode(buffer.takeBytes())),
+        kind: archive.kind,
+      );
+    } on DioException catch (error) {
+      if (_closed || !isCurrent()) throw expired;
+      if (error.error == _ArchiveWireRejection.oversized) throw oversized;
+      throw switch (error.response?.statusCode) {
+        401 => const PveFailure('Authentication was rejected.', status: 401),
+        403 => const PveFailure(
+          'Archive configuration access was denied.',
+          status: 403,
+        ),
+        _ => unavailable,
+      };
+    } on _ArchiveWireRejection catch (error) {
+      throw error == _ArchiveWireRejection.oversized ? oversized : unavailable;
+    } catch (error) {
+      if (identical(error, oversized)) throw oversized;
+      if (!identical(error, expired) && !_closed && isCurrent()) {
+        throw unavailable;
+      }
+      throw expired;
+    } finally {
+      deadline.cancel();
+      cancel.cancel();
+      archiveHttp.close(force: true);
+    }
+  }
 
   Future<dynamic> _request(
     String path, {

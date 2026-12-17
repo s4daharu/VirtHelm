@@ -9,6 +9,7 @@ import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/core/restore_archive_config.dart';
 
 const _profile = ConnectionProfile(
   id: 'synthetic-restore-read',
@@ -63,6 +64,9 @@ final class _RestoreFixture implements HttpClientAdapter {
   Completer<void>? holdSourcePermission;
   String reviewPausePath = '/vms/101';
   String? malformedAuthPath;
+  int configStatus = 200;
+  final configReadStarted = Completer<void>();
+  Completer<void>? holdConfigRead;
 
   String get volume =>
       'archive:backup/vzdump-$kind-101-2026_01_01-00_00_00.'
@@ -82,6 +86,7 @@ final class _RestoreFixture implements HttpClientAdapter {
         'vmid': '101',
       },
       '/api2/json/cluster/nextid' => const {'vmid': '901'},
+      '/api2/json/nodes/lab/vzdump/extractconfig' => {'volume': volume},
       '/api2/json/access/permissions' => switch (uri.queryParameters['path']) {
         '/vms/901' => const {'path': '/vms/901'},
         '/vms/101' => const {'path': '/vms/101'},
@@ -188,6 +193,15 @@ final class _RestoreFixture implements HttpClientAdapter {
         ];
       case '/api2/json/cluster/nextid':
         data = evidence == _Evidence.vmidUnconfirmed ? 902 : 901;
+      case '/api2/json/nodes/lab/vzdump/extractconfig':
+        expect(request.responseType, ResponseType.stream);
+        if (!configReadStarted.isCompleted) configReadStarted.complete();
+        if (holdConfigRead case final pending?) await pending.future;
+        if (configStatus == 401) {
+          return ResponseBody.fromString('{INVALID', 401);
+        }
+        data =
+            'onboot: 1\nnet0: private-network\ncipassword: private-password\n';
       case '/api2/json/access/permissions':
         if (uri.queryParameters['path'] == reviewPausePath &&
             holdSourcePermission != null) {
@@ -462,6 +476,88 @@ void main() {
         );
         expect(fixture.paths.last, '/api2/json/access/permissions:$path');
         expect(controller.isInventoryWriteSafe, isFalse);
+      },
+    );
+  }
+
+  test(
+    'archive config requires exact preflight ownership and permits one explicit GET',
+    () async {
+      final (:controller, :fixture, :guest, :archive) = await _openRestoreScope(
+        '9.2.0',
+      );
+      final plan = (await _inspectScope(controller, guest, archive))!;
+      expect(
+        fixture.paths.where((path) => path.endsWith('extractconfig')),
+        isEmpty,
+      );
+      expect(controller.canInspectRestoreArchiveConfig(plan), isTrue);
+      fixture.paths.clear();
+      final evidence = await controller.inspectRestoreArchiveConfig(
+        plan,
+        isReviewCurrent: () => true,
+      );
+      expect(evidence?.findings, {
+        RestoreArchiveFinding.autoStartDeclared,
+        RestoreArchiveFinding.networkDeclared,
+      });
+      expect(fixture.paths, ['/api2/json/nodes/lab/vzdump/extractconfig']);
+      expect(
+        await controller.inspectRestoreArchiveConfig(
+          plan,
+          isReviewCurrent: () => true,
+        ),
+        isNull,
+      );
+      expect(fixture.paths, hasLength(1));
+    },
+  );
+
+  test(
+    'archive config never borrows a fresh permission result after source size drift',
+    () async {
+      final (:controller, :fixture, :guest, :archive) = await _openRestoreScope(
+        '9.2.0',
+      );
+      fixture.evidence = _Evidence.revisedArchiveSize;
+      final drift = (await _inspectScope(controller, guest, archive))!;
+      expect(drift.preflightComplete, isTrue);
+      expect(controller.canInspectRestoreArchiveConfig(drift), isFalse);
+      fixture.paths.clear();
+      expect(
+        await controller.inspectRestoreArchiveConfig(
+          drift,
+          isReviewCurrent: () => true,
+        ),
+        isNull,
+      );
+      expect(fixture.paths, isEmpty);
+    },
+  );
+
+  for (final authLost in [false, true]) {
+    test(
+      'archive configuration response respects exact scope: authLost=$authLost',
+      () async {
+        final (:controller, :fixture, :guest, :archive) =
+            await _openRestoreScope('9.2.0');
+        final plan = (await _inspectScope(controller, guest, archive))!;
+        fixture.paths.clear();
+        final pause = fixture.holdConfigRead = Completer<void>();
+        if (authLost) fixture.configStatus = 401;
+        var live = true;
+        final pending = controller.inspectRestoreArchiveConfig(
+          plan,
+          isReviewCurrent: () => live,
+        );
+        await fixture.configReadStarted.future.timeout(
+          const Duration(seconds: 5),
+        );
+        if (!authLost) live = false;
+        pause.complete();
+        expect(await pending, isNull);
+        expect(fixture.paths, ['/api2/json/nodes/lab/vzdump/extractconfig']);
+        expect(controller.isInventoryWriteSafe, !authLost);
       },
     );
   }
