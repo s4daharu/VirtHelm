@@ -10,6 +10,7 @@ import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/shell.dart';
 
 const _profile = ConnectionProfile(
@@ -558,6 +559,101 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Review expired'), findsOneWidget);
       expect(find.textContaining('Power permission reported'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'guided power review pauses for explicit decisions and never acts or rebinds',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final server = _PowerServer()
+        ..inventoryGuestStatus = 'stopped'
+        ..extraInventoryRows.addAll([
+          _workload(102, status: 'unknown'),
+          _workload(103),
+        ]);
+      final (:controller, stop: _) = (await tester.runAsync(
+        () async => _connect(await _repository(), server),
+      ))!;
+      final snapshot = controller.inventory!;
+      final before = server.requests.length;
+      await _openPowerReview(tester, controller);
+      final retiredCheck = tester
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'Check with Proxmox'),
+          )
+          .onPressed!;
+      final retiredEdit = tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Edit selection'))
+          .onPressed!;
+      await _show(tester, 'Start guided review');
+      await tester.tap(find.text('Start guided review'));
+      await tester.pumpAndSettle();
+
+      final open = find.byKey(const Key('guided-power-open'));
+      final record = find.byKey(const Key('guided-power-record'));
+      final defer = find.byKey(const Key('guided-power-defer'));
+      Future<void> tap(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        expect(target.hitTestable(), findsOneWidget);
+        expect(tester.getSize(target).height, greaterThanOrEqualTo(48));
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      retiredCheck();
+      retiredEdit();
+      await tester.pumpAndSettle();
+      expect(find.text('Workload 1 of 3'), findsOneWidget);
+      expect(server.requests, hasLength(before));
+      await _show(tester, 'Open guest details');
+      final retiredOpen = tester.widget<OutlinedButton>(open).onPressed!;
+      await tap(open);
+      final detail = tester.widget<GuestPage>(find.byType(GuestPage));
+      expect(detail.guest, same(snapshot.guests.first));
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Workload 1 of 3'), findsOneWidget);
+
+      await _show(tester, 'Record review');
+      final retiredReview = tester.widget<FilledButton>(record).onPressed!;
+      await tap(record);
+      expect(find.text('Workload 2 of 3'), findsOneWidget);
+      retiredOpen();
+      retiredReview();
+      await tester.pumpAndSettle();
+      expect(find.byType(GuestPage), findsNothing);
+      expect(tester.widget<FilledButton>(record).onPressed, isNull);
+      expect(tester.widget<OutlinedButton>(open).onPressed, isNull);
+      expect(find.textContaining('guest state is unknown'), findsOneWidget);
+      await _show(tester, 'Defer workload');
+      await tap(defer);
+      expect(find.text('Workload 3 of 3'), findsOneWidget);
+      await _show(tester, 'Record review');
+      await tap(record);
+      expect(find.text('Review checklist finished'), findsOneWidget);
+      expect(find.text('2 reviewed · 1 deferred'), findsOneWidget);
+      expect(find.textContaining('was not tracked'), findsOneWidget);
+      await _show(tester, 'Workload 102 · Deferred');
+      expect(server.requests, hasLength(before));
+      expect(server.posts, 0);
+      expect(controller.tasks, isEmpty);
+
+      await tester.runAsync(controller.refresh);
+      await tester.pumpAndSettle();
+      expect(controller.inventory, isNot(same(snapshot)));
+      expect(find.textContaining('Review expired'), findsOneWidget);
+      expect(find.text('2 reviewed · 1 deferred'), findsNothing);
+      retiredOpen();
+      await tester.pumpAndSettle();
+      expect(find.byType(GuestPage), findsNothing);
+      expect(server.posts, 0);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
     },
   );
 

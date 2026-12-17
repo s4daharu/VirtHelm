@@ -112,6 +112,202 @@ TaskInspection _page(int start) => TaskInspection(
 );
 
 void main() {
+  testWidgets(
+    'Task Insights reflects only the current evidence, without extra reads, at 320dp and 200 percent',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 680);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final controller = await _controller();
+      const upid = 'UPID:pve-lab:A:B:C:vzdump:101:fixture@pve:';
+      const newUpid = 'UPID:pve-lab:A:B:D:vzdump:102:fixture@pve:';
+      final old = TaskInspection(
+        status: const ServerTaskStatus(
+          status: 'stopped',
+          exitStatus: 'fixture error',
+        ),
+        log: TaskLogResult(
+          malformedRecords: 0,
+          entries: [
+            const TaskLogEntry(
+              number: 1,
+              text: 'TASK ERROR: private-fixture-data: No space left on device',
+            ),
+            for (var i = 2; i <= 100; i++)
+              TaskLogEntry(number: i, text: 'Line $i'),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(_workspace(controller, upid, scale: 2));
+      controller.replies.single.complete(old);
+      await tester.pumpAndSettle();
+      final scroll = find.descendant(
+        of: find.byKey(const Key('task-detail-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      final tile = find.byKey(const Key('task-insights'));
+      Future<void> show(Finder target, double delta) async {
+        await tester.scrollUntilVisible(
+          target.hitTestable(),
+          delta,
+          scrollable: scroll,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> open() async {
+        await show(tile, 140);
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+      }
+
+      final capacity = find.text('Log clue: Storage space');
+      await open();
+      await show(capacity, 130);
+      expect(capacity.hitTestable(), findsOneWidget);
+      expect(
+        find.descendant(
+          of: tile,
+          matching: find.textContaining('private-fixture-data'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: tile,
+          matching: find.textContaining('fixture error'),
+        ),
+        findsNothing,
+      );
+      expect(controller.reads, [(upid: upid, start: 0)]);
+
+      await tester.tap(find.text('Next 100'));
+      await tester.pump();
+      expect(capacity, findsNothing);
+      controller.replies.last.complete(
+        const TaskInspection(
+          status: ServerTaskStatus(
+            status: 'stopped',
+            exitStatus: 'fixture error',
+          ),
+          log: TaskLogResult(
+            malformedRecords: 1,
+            entries: [
+              TaskLogEntry(number: 101, text: 'TASK ERROR: Permission denied'),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await open();
+      await show(find.text('Log evidence: This page is incomplete.'), 140);
+      expect(capacity, findsNothing);
+      expect(find.text('Log clue: Access or permissions'), findsNothing);
+      expect(controller.reads, [
+        (upid: upid, start: 0),
+        (upid: upid, start: 100),
+      ]);
+
+      await tester.pumpWidget(_workspace(controller, newUpid, scale: 2));
+      await tester.pump();
+      expect(capacity, findsNothing);
+      controller.changeForeground(false);
+      controller.replies.last.complete(
+        old,
+      ); // An obsolete response after backgrounding.
+      await tester.pumpAndSettle();
+      expect(find.text('Task details expired.'), findsOneWidget);
+      expect(tile, findsNothing);
+      expect(controller.reads, [
+        (upid: upid, start: 0),
+        (upid: upid, start: 100),
+        (upid: newUpid, start: 0),
+      ]);
+      controller.changeForeground(true);
+      await tester.pumpWidget(_workspace(controller, upid, scale: 2));
+      controller.replies.last.complete(old);
+      await tester.pumpAndSettle();
+      await open();
+      await show(capacity, 130);
+      final readsBeforeSwitch = controller.reads.toList();
+      controller.active = const ConnectionProfile(
+        id: 'another-profile',
+        name: 'Other fixture',
+        endpoint: 'https://other.invalid',
+      );
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Task details expired.'), findsOneWidget);
+      expect(tile, findsNothing);
+      expect(capacity, findsNothing);
+      expect(controller.reads, readsBeforeSwitch);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ambiguous exits never produce a failed header, raw exit or log clue',
+    (tester) async {
+      final controller = await _controller();
+      const upid = 'UPID:pve-lab:A:B:C:vzdump:101:fixture@pve:';
+      await tester.pumpWidget(_workspace(controller, upid));
+      final refresh = find.byKey(const Key('task-detail-refresh'));
+      Future<void> respond(String exit, {bool reload = true}) async {
+        if (reload) {
+          await tester.tap(refresh);
+          await tester.pump();
+        }
+        controller.replies.last.complete(
+          TaskInspection(
+            status: ServerTaskStatus(status: 'stopped', exitStatus: exit),
+            log: const TaskLogResult(
+              malformedRecords: 0,
+              entries: [
+                TaskLogEntry(
+                  number: 1,
+                  text: 'TASK ERROR: No space left on device',
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      final tile = find.byKey(const Key('task-insights'));
+      await respond('unknown', reload: false);
+      for (final exit in [
+        'unknown',
+        'ok',
+        '',
+        'ambiguous\u0000exit',
+        'x' * 501,
+      ]) {
+        if (exit != 'unknown') await respond(exit);
+        expect(find.text('Unknown'), findsOneWidget);
+        expect(find.text('Failed'), findsNothing);
+        expect(find.textContaining('Exit:'), findsNothing);
+        await tester.ensureVisible(tile);
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Task status: Worker stopped; the result is unknown.'),
+          findsOneWidget,
+        );
+        expect(find.text('Log clue: Storage space'), findsNothing);
+      }
+      await respond('fixture failure');
+      expect(find.text('Failed'), findsOneWidget);
+      expect(find.text('Exit: fixture failure'), findsOneWidget);
+      await respond('OK');
+      expect(find.text('Succeeded'), findsOneWidget);
+      expect(find.text('Exit: OK'), findsOneWidget);
+      expect(controller.reads.length, 7);
+    },
+  );
+
   testWidgets('HA migration worker OK only labels request acceptance', (
     tester,
   ) async {

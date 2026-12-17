@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/task_audit.dart';
+import '../core/task_insights.dart';
 import 'components.dart';
 import 'theme.dart';
 
@@ -28,8 +29,8 @@ class TaskDetailsPage extends StatefulWidget {
 }
 
 class _TaskDetailsPageState extends State<TaskDetailsPage> {
-  static const _pageSize = 100;
-  static const _limit = 500;
+  static const _pageSize = taskInsightPageSize;
+  static const _limit = taskInsightLogLimit;
 
   ForegroundReadSession? _session;
   Future<TaskInspection?>? _inspection;
@@ -206,25 +207,28 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     bool reachedLimit,
   ) {
     final theme = Theme.of(context);
-    final status = detail.status;
     final controller = widget.controller;
     final evidence = TaskAuditIndex(
       controller.tasks,
       controller.serverTasks,
     ).evidenceFor(widget.node, widget.upid);
+    final pageStart = _pageStart;
+    final haRequest = isHaMigrationWorker(widget.node, widget.upid);
+    final worker = observeTaskWorker(detail, haRequest: haRequest);
     final isTerminalHaWorker =
-        status?.isDone == true && isHaMigrationWorker(widget.node, widget.upid);
-    final label = isTerminalHaWorker
-        ? (status!.succeeded ? 'Request accepted' : 'Request unconfirmed')
-        : status == null
-        ? 'Unavailable'
-        : !status.isDone
-        ? status.status
-        : status.succeeded
-        ? 'Succeeded'
-        : status.exitStatus == null
-        ? 'Unknown'
-        : 'Failed';
+        worker == TaskWorkerObservation.haAccepted ||
+        worker == TaskWorkerObservation.haUnconfirmed;
+    final exit = usableTaskExit(detail);
+    final label = switch (worker) {
+      TaskWorkerObservation.unavailable => 'Unavailable',
+      TaskWorkerObservation.unknown ||
+      TaskWorkerObservation.stoppedUnknown => 'Unknown',
+      TaskWorkerObservation.running => 'Running',
+      TaskWorkerObservation.stoppedOk => 'Succeeded',
+      TaskWorkerObservation.stoppedNonOk => 'Failed',
+      TaskWorkerObservation.haAccepted => 'Request accepted',
+      TaskWorkerObservation.haUnconfirmed => 'Request unconfirmed',
+    };
     return CustomScrollView(
       key: const Key('task-detail-scroll'),
       slivers: [
@@ -246,7 +250,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                           subtitle: 'Node: ${widget.node}',
                           status: StatusChip(
                             status: label,
-                            icon: label.trim().toLowerCase() == 'running'
+                            icon: worker == TaskWorkerObservation.running
                                 ? Icons.timelapse_rounded
                                 : null,
                           ),
@@ -258,7 +262,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                                 'The HA worker exit does not confirm placement.',
                           ),
                         ],
-                        if (status?.exitStatus case final exit?) ...[
+                        if (exit != null) ...[
                           const SizedBox(height: 8),
                           Text('Exit: $exit'),
                         ],
@@ -281,6 +285,25 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                     historyWarning: controller.serverTaskMessage,
                   ),
                 ExpansionTile(
+                  key: const Key('task-insights'),
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 12),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                  leading: const Icon(Icons.manage_search_rounded),
+                  title: const Text('Task insights'),
+                  children: [
+                    Builder(
+                      builder: (_) => _TaskInsightsEvidence(
+                        insight: TaskInsights.fromInspection(
+                          detail,
+                          pageStart: pageStart,
+                          haRequest: haRequest,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                ExpansionTile(
                   key: const Key('task-technical-id'),
                   tilePadding: EdgeInsets.zero,
                   childrenPadding: const EdgeInsets.only(bottom: 12),
@@ -293,7 +316,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                 SectionHeading(
                   title: 'Task log',
                   trailing:
-                      'REQUESTED LINES ${_pageStart + 1}–${_pageStart + _pageSize}',
+                      'REQUESTED LINES ${pageStart + 1}–${pageStart + _pageSize}',
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -370,6 +393,82 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
               style: theme.textTheme.bodySmall,
             ),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TaskInsightsEvidence extends StatelessWidget {
+  const _TaskInsightsEvidence({required this.insight});
+
+  final TaskInsights insight;
+
+  @override
+  Widget build(BuildContext context) {
+    final worker = switch (insight.worker) {
+      TaskWorkerObservation.unavailable => 'Unavailable.',
+      TaskWorkerObservation.unknown => 'Unrecognized.',
+      TaskWorkerObservation.running => 'Server reported it running.',
+      TaskWorkerObservation.stoppedUnknown =>
+        'Worker stopped; the result is unknown.',
+      TaskWorkerObservation.stoppedOk => 'Worker stopped with an OK result.',
+      TaskWorkerObservation.stoppedNonOk =>
+        'Worker stopped with a non-OK result.',
+      TaskWorkerObservation.haAccepted =>
+        'HA request accepted; placement is not confirmed.',
+      TaskWorkerObservation.haUnconfirmed =>
+        'HA worker stopped; request acceptance is not confirmed.',
+    };
+    final log = switch (insight.logCoverage) {
+      TaskLogCoverage.unavailable => 'Page unavailable.',
+      TaskLogCoverage.emptyPage => 'No lines returned for this page.',
+      TaskLogCoverage.incompletePage => 'This page is incomplete.',
+      TaskLogCoverage.visiblePage => 'Current page only.',
+    };
+    final clue = switch (insight.clue) {
+      TaskLogClue.storageSpace => 'Log clue: Storage space',
+      TaskLogClue.permission => 'Log clue: Access or permissions',
+      TaskLogClue.connection => 'Log clue: Connection failure',
+      TaskLogClue.lock => 'Log clue: Lock contention',
+      TaskLogClue.noneRecognized => 'No supported error clue in this page.',
+      TaskLogClue.multiple => 'Several different error clues in this page.',
+      null => null,
+    };
+    final next = switch (insight.nextCheck) {
+      TaskNextCheck.lookUpStatus =>
+        'Look up this task in Proxmox and confirm its result before repeating the operation.',
+      TaskNextCheck.waitForStatus =>
+        'Check this task again before repeating the operation.',
+      TaskNextCheck.checkResult => 'Check that the expected result is visible.',
+      TaskNextCheck.reviewOperation =>
+        'Review this task’s full history and check the resource state before repeating the operation.',
+      TaskNextCheck.reviewStorage =>
+        'Review available space and storage health for this operation.',
+      TaskNextCheck.reviewAccess =>
+        'Review the task actor’s access to the affected resource.',
+      TaskNextCheck.reviewConnection =>
+        'Review the connection between the systems involved in the operation.',
+      TaskNextCheck.reviewLocks =>
+        'Check for another operation on the resource or a lock shown in Proxmox.',
+      TaskNextCheck.reviewHaPlacement =>
+        'Check HA resource status and the guest’s placement in Proxmox.',
+    };
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Observed', style: theme.textTheme.titleSmall),
+        Text('Task status: $worker'),
+        Text('Log evidence: $log'),
+        if (clue != null) Text(clue),
+        const SizedBox(height: 8),
+        Text('Suggested next check', style: theme.textTheme.titleSmall),
+        Text(next),
+        const SizedBox(height: 8),
+        Text(
+          'A log clue does not establish the cause. This view takes no action.',
+          style: theme.textTheme.bodySmall,
         ),
       ],
     );

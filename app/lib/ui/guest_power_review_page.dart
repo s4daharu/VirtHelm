@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import '../core/guest_list_filter.dart';
+import '../core/guest_power_review_queue.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'guest_page.dart';
 
 String _findingLabel(GuestPowerReviewFinding finding) => switch (finding) {
   GuestPowerReviewFinding.expired => 'Blocked: review expired.',
@@ -51,7 +53,12 @@ class GuestPowerReviewPage extends StatefulWidget {
 }
 
 class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
-  static const limit = 10;
+  static const limit = GuestPowerReviewQueue.maxTargets;
+  late final AppController _originalController;
+  late final Inventory _originalSnapshot;
+  late final String _originalProfile;
+  late final int _originalGeneration;
+  GuestPowerReviewQueue? _queue;
   final _selected = <Guest>{};
   late final _index = GuestListIndex(
     widget.snapshot.guests.where((guest) => !guest.isTemplate).toList(),
@@ -65,8 +72,15 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
   int _attempt = 0;
   final _checks = <Guest, GuestPowerReviewFinding>{};
 
+  bool get _sameRoute =>
+      identical(widget.controller, _originalController) &&
+      identical(widget.snapshot, _originalSnapshot) &&
+      widget.profileId == _originalProfile &&
+      widget.generation == _originalGeneration;
+
   bool get _valid =>
       !_expired &&
+      _sameRoute &&
       identical(
         widget.snapshot,
         widget.controller.powerReviewInventory(
@@ -78,15 +92,30 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
   @override
   void initState() {
     super.initState();
+    _originalController = widget.controller;
+    _originalSnapshot = widget.snapshot;
+    _originalProfile = widget.profileId;
+    _originalGeneration = widget.generation;
     _expired = !_valid;
-    widget.controller.addListener(_observationChanged);
+    _originalController.addListener(_observationChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant GuestPowerReviewPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_sameRoute) _expireReview();
+  }
+
+  void _expireReview() {
+    _expired = true;
+    _selected.clear();
+    _queue = null;
+    _clearChecks();
   }
 
   void _observationChanged() {
     if (!_valid) {
-      _expired = true;
-      _selected.clear();
-      _clearChecks();
+      _expireReview();
     } else {
       _checks.removeWhere(
         (guest, _) => widget.controller.isGuestActionBlocked(guest),
@@ -97,7 +126,7 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
 
   @override
   void dispose() {
-    widget.controller.removeListener(_observationChanged);
+    _originalController.removeListener(_observationChanged);
     super.dispose();
   }
 
@@ -117,13 +146,20 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
   }
 
   Future<void> _check() async {
-    if (!_valid || !_review || _checking) return;
+    if (!_valid ||
+        !_review ||
+        _checking ||
+        _queue != null ||
+        !_onReviewRoute()) {
+      return;
+    }
     final route = ModalRoute.of(context);
     final attempt = ++_attempt;
     bool current() =>
         mounted &&
         _valid &&
         _review &&
+        _queue == null &&
         attempt == _attempt &&
         route?.isCurrent != false;
     final targets = _selected.toList(growable: false);
@@ -153,6 +189,171 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
     }
   }
 
+  GuestPowerReviewFinding _finding(Guest guest) {
+    final local = _local(guest);
+    return local == GuestPowerReviewFinding.reportedMatch
+        ? _checks[guest] ?? local
+        : local;
+  }
+
+  bool _ownsGuide(GuestPowerReviewQueue queue) =>
+      mounted &&
+      _valid &&
+      _review &&
+      queue.action == _action &&
+      identical(_queue, queue);
+
+  bool _onReviewRoute() => mounted && ModalRoute.of(context)?.isCurrent == true;
+
+  void _startGuide(GuestPowerReviewQueue queue, int attempt) {
+    if (!_onReviewRoute() ||
+        !_valid ||
+        !_review ||
+        _checking ||
+        _attempt != attempt ||
+        _queue != null ||
+        queue.action != _action ||
+        queue.targets.length != _selected.length) {
+      return;
+    }
+    final current = _selected.iterator;
+    for (final guest in queue.targets) {
+      if (!current.moveNext() || !identical(guest, current.current)) return;
+    }
+    setState(() {
+      _attempt++;
+      _queue = queue;
+    });
+  }
+
+  void _recordDecision(
+    GuestPowerReviewQueue queue,
+    Guest guest,
+    GuestPowerReviewDecision decision,
+  ) {
+    if (!_ownsGuide(queue) || !_onReviewRoute()) return;
+    final updated = queue.record(
+      currentSnapshot: widget.snapshot,
+      guest: guest,
+      finding: _finding(guest),
+      decision: decision,
+    );
+    if (updated != null) setState(() => _queue = updated);
+  }
+
+  void _openGuidedGuest(GuestPowerReviewQueue queue, Guest guest) {
+    bool canOpen() =>
+        _ownsGuide(queue) &&
+        identical(queue.current, guest) &&
+        GuestPowerReviewQueue.canRecordReview(_finding(guest));
+    if (!_onReviewRoute() || !canOpen()) return;
+    final controller = widget.controller;
+    final profile = widget.profileId;
+    final generation = widget.generation;
+    Widget? entry;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => entry ??= canOpen()
+            ? GuestPage(
+                controller: controller,
+                guest: guest,
+                profileId: profile,
+                generation: generation,
+              )
+            : Scaffold(
+                appBar: AppBar(title: const Text('Guest unavailable')),
+                body: const Center(
+                  child: Text(
+                    'The original power review is no longer current.',
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+
+  List<Widget> _guide(
+    GuestPowerReviewQueue queue,
+    Map<Guest, GuestPowerReviewFinding> findings,
+  ) {
+    final guest = queue.current;
+    final finding = guest == null ? null : findings[guest];
+    final canReview =
+        finding != null && GuestPowerReviewQueue.canRecordReview(finding);
+    return [
+      Text('Reviewing: ${queue.action.label}'),
+      Text('${queue.reviewed} reviewed · ${queue.deferred} deferred'),
+      const SizedBox(height: 10),
+      if (guest == null) ...[
+        const SectionHeading(title: 'Review checklist finished'),
+        const Text(
+          'Only your review decisions were recorded. Power action execution '
+          'was not tracked.',
+        ),
+        for (var index = 0; index < queue.targets.length; index++)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              '${queue.targets[index].name} · '
+              '${queue.decisions[index] == GuestPowerReviewDecision.reviewed ? 'Review recorded' : 'Deferred'}'
+              '\n${_identity(queue.targets[index])}',
+            ),
+          ),
+      ] else ...[
+        SectionHeading(
+          title: 'Workload ${queue.position + 1} of ${queue.targets.length}',
+        ),
+        const SizedBox(height: 6),
+        Text(guest.name),
+        Text(_identity(guest)),
+        if (finding != null) Text(_findingLabel(finding)),
+        const SizedBox(height: 8),
+        Text(
+          canReview
+              ? 'A review is not authorization. Open the normal guest details '
+                    'to use the separately guarded controls. If inventory '
+                    'changes, this checklist expires.'
+              : 'Resolve this finding separately or explicitly defer this '
+                    'workload. No other workload opens automatically.',
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          key: const Key('guided-power-open'),
+          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+          onPressed: canReview ? () => _openGuidedGuest(queue, guest) : null,
+          child: const Text('Open guest details'),
+        ),
+        FilledButton(
+          key: const Key('guided-power-record'),
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+          onPressed: canReview
+              ? () => _recordDecision(
+                  queue,
+                  guest,
+                  GuestPowerReviewDecision.reviewed,
+                )
+              : null,
+          child: const Text('Record review'),
+        ),
+        TextButton(
+          key: const Key('guided-power-defer'),
+          style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
+          onPressed: () =>
+              _recordDecision(queue, guest, GuestPowerReviewDecision.deferred),
+          child: const Text('Defer workload'),
+        ),
+      ],
+      const SizedBox(height: 8),
+      TextButton(
+        onPressed: () {
+          if (!_ownsGuide(queue) || !_onReviewRoute()) return;
+          setState(() => _queue = null);
+        },
+        child: const Text('End guided review'),
+      ),
+    ];
+  }
+
   String _identity(Guest guest) =>
       '${guest.node} · ${guest.kind == 'qemu' ? 'VM' : 'Container'} ${guest.vmid}'
       ' · Reported ${guest.status}';
@@ -160,6 +361,11 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
   @override
   Widget build(BuildContext context) {
     final valid = _valid;
+    final queue = valid ? _queue : null;
+    final attempt = _attempt;
+    final availableQueue = valid && _review && queue == null
+        ? GuestPowerReviewQueue.start(widget.snapshot, _action, _selected)
+        : null;
     final local = <Guest, GuestPowerReviewFinding>{
       if (valid && _review)
         for (final guest in _selected) guest: _local(guest),
@@ -180,7 +386,7 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
     final matched = findings.values
         .where((f) => f == GuestPowerReviewFinding.checkedMatch)
         .length;
-    final rows = valid
+    final rows = valid && queue == null
         ? _review
               ? [
                   ...blockers,
@@ -191,11 +397,17 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
         : const <Guest>[];
     return Scaffold(
       appBar: AppBar(
-        title: Text(_review ? 'Power review' : 'Review guest power'),
+        title: Text(
+          queue != null && MediaQuery.textScalerOf(context).scale(20) < 30
+              ? 'Guided power review'
+              : _review
+              ? 'Power review'
+              : 'Review guest power',
+        ),
       ),
       body: SafeArea(
         child: CustomScrollView(
-          key: ValueKey(_review),
+          key: ValueKey((_review, queue?.position)),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
             SliverPadding(
@@ -214,7 +426,9 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
                       SectionHeading(title: widget.controller.active!.name),
                       const Text('Read only. No power commands will be sent.'),
                       const SizedBox(height: 12),
-                      if (_review) ...[
+                      if (queue != null)
+                        ..._guide(queue, findings)
+                      else if (_review) ...[
                         Text('${_action.label} · ${_selected.length} selected'),
                         if (_checks.isEmpty && !_checking) ...[
                           Text(
@@ -245,9 +459,26 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
                             ),
                           ),
                         ],
+                        if (availableQueue != null)
+                          FilledButton.tonal(
+                            onPressed: _checking
+                                ? null
+                                : () => _startGuide(availableQueue, attempt),
+                            child: const Text('Start guided review'),
+                          )
+                        else
+                          const Text(
+                            'Guided review needs exact workload identities. '
+                            'Edit the selection to resolve ambiguity.',
+                          ),
                         TextButton(
                           onPressed: () {
-                            if (!_valid) return;
+                            if (!_valid ||
+                                !_review ||
+                                _queue != null ||
+                                !_onReviewRoute()) {
+                              return;
+                            }
                             setState(() {
                               _clearChecks();
                               _review = false;
@@ -270,7 +501,10 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
                               ),
                           ],
                           onChanged: (action) {
-                            if (_valid && action != null) {
+                            if (_valid &&
+                                !_review &&
+                                _onReviewRoute() &&
+                                action != null) {
                               setState(() => _action = action);
                             }
                           },
@@ -278,7 +512,11 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
                         const SizedBox(height: 8),
                         TextFormField(
                           initialValue: _query,
-                          onChanged: (value) => setState(() => _query = value),
+                          onChanged: (value) {
+                            if (_valid && !_review && _onReviewRoute()) {
+                              setState(() => _query = value);
+                            }
+                          },
                           autocorrect: false,
                           enableSuggestions: false,
                           enableIMEPersonalizedLearning: false,
@@ -316,7 +554,11 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
                             value: selected,
                             onChanged: selected || _selected.length < limit
                                 ? (value) {
-                                    if (!_valid) return;
+                                    if (!_valid ||
+                                        _review ||
+                                        !_onReviewRoute()) {
+                                      return;
+                                    }
                                     setState(() {
                                       if (value == true &&
                                           _selected.length < limit) {
@@ -343,7 +585,12 @@ class _GuestPowerReviewPageState extends State<GuestPowerReviewPage> {
                 onPressed: _selected.isEmpty
                     ? null
                     : () {
-                        if (!_valid || _selected.isEmpty) return;
+                        if (!_valid ||
+                            _review ||
+                            _selected.isEmpty ||
+                            !_onReviewRoute()) {
+                          return;
+                        }
                         FocusScope.of(context).unfocus();
                         setState(() => _review = true);
                       },
