@@ -20,6 +20,7 @@ import 'node_certificates.dart';
 import 'node_clock.dart';
 import 'node_disks.dart';
 import 'node_firewall.dart';
+import 'node_firewall_rules.dart';
 import 'node_interfaces.dart';
 import 'node_services.dart';
 import 'node_versions.dart';
@@ -60,6 +61,10 @@ abstract class StorageContentGateway {
 
 abstract class DatacenterFirewallGateway {
   Future<DatacenterFirewall> datacenterFirewall();
+}
+
+abstract class NodeFirewallRulesGateway {
+  Future<NodeFirewallRules> nodeFirewallRules(String node);
 }
 
 abstract class NodeFirewallGateway {
@@ -236,6 +241,7 @@ class DioPveGateway
         NodeVersionsGateway,
         NodeClockGateway,
         NodeFirewallGateway,
+        NodeFirewallRulesGateway,
         DatacenterFirewallGateway,
         StorageContentGateway,
         SdnInventoryGateway,
@@ -603,6 +609,23 @@ class DioPveGateway
       throw const PveFailure('Proxmox returned invalid firewall settings.');
     }
     return NodeFirewall.fromOptions(response);
+  }
+
+  @override
+  Future<NodeFirewallRules> nodeFirewallRules(String node) async {
+    if (!Node.canFavoriteName(node)) {
+      throw const PveFailure('Invalid node name for firewall rules.');
+    }
+    final response = await _request(
+      '/nodes/${_segment(node)}/firewall/rules',
+      retryRead: false,
+    );
+    if (response is! List) {
+      throw const PveFailure(
+        'Proxmox returned an invalid node firewall rule list.',
+      );
+    }
+    return NodeFirewallRules.fromRows(response);
   }
 
   @override

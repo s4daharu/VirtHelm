@@ -7,6 +7,7 @@ import '../core/datacenter_firewall.dart';
 import '../core/models.dart';
 import '../core/node_firewall.dart';
 import 'components.dart';
+import 'node_firewall_rules_section.dart';
 
 class NodeFirewallPage extends StatefulWidget {
   const NodeFirewallPage({
@@ -194,6 +195,11 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
                         ),
                     ],
                   ),
+                ),
+              if (widget.controller.canInspectNodeFirewallRules(widget.scope))
+                NodeFirewallRulesSection(
+                  controller: widget.controller,
+                  scope: widget.scope,
                 ),
               if (widget.controller.canInspectDatacenterFirewall(
                 widget.scope,

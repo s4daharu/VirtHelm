@@ -32,6 +32,7 @@ import 'node_certificates.dart';
 import 'node_clock.dart';
 import 'node_disks.dart';
 import 'node_firewall.dart';
+import 'node_firewall_rules.dart';
 import 'node_interfaces.dart';
 import 'node_services.dart';
 import 'node_versions.dart';
@@ -1083,6 +1084,21 @@ class AppController extends ChangeNotifier {
     scope,
     currentScope: (_) => canInspectDatacenterFirewall(scope) ? scope : null,
     read: () => (_gateway as DatacenterFirewallGateway).datacenterFirewall(),
+  );
+
+  bool canInspectNodeFirewallRules(NodeObservationScope scope) =>
+      _gateway is NodeFirewallRulesGateway &&
+      Node.canFavoriteName(scope.node) &&
+      supportsNodeFirewallRulesVersion(active?.lastServerVersion) &&
+      nodeFirewallScope(scope.node) == scope;
+
+  Future<NodeFirewallRules?> inspectNodeFirewallRules(
+    NodeObservationScope scope,
+  ) => _inspectNodeObservation(
+    scope,
+    currentScope: (_) => canInspectNodeFirewallRules(scope) ? scope : null,
+    read: () =>
+        (_gateway as NodeFirewallRulesGateway).nodeFirewallRules(scope.node),
   );
 
   Future<NodeFirewall?> inspectNodeFirewall(NodeObservationScope scope) =>

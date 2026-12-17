@@ -21,6 +21,7 @@ import 'package:virthelm/core/node_certificates.dart';
 import 'package:virthelm/core/node_clock.dart';
 import 'package:virthelm/core/node_disks.dart';
 import 'package:virthelm/core/node_firewall.dart';
+import 'package:virthelm/core/node_firewall_rules.dart';
 import 'package:virthelm/core/node_interfaces.dart';
 import 'package:virthelm/core/node_services.dart';
 import 'package:virthelm/core/node_versions.dart';
@@ -281,6 +282,28 @@ class _NodeFirewallGateway extends _BackupScanGateway
       throw const PveFailure('not allowed', status: 403);
     }
     return lateFirewall.future;
+  }
+}
+
+class _NodeFirewallRulesGateway extends _NodeFirewallGateway
+    implements NodeFirewallRulesGateway {
+  final rulesReads = <String>[];
+  final pendingRules = Completer<NodeFirewallRules>();
+
+  @override
+  Future<NodeFirewallRules> nodeFirewallRules(String node) async {
+    rulesReads.add(node);
+    switch (rulesReads.length) {
+      case 1:
+        return NodeFirewallRules.fromRows([
+          {'pos': 0, 'type': 'in', 'action': 'DROP', 'enable': 1},
+          {'pos': 'bad'},
+        ]);
+      case 2:
+        throw const PveFailure('raw denial must stay private', status: 403);
+      default:
+        return pendingRules.future;
+    }
   }
 }
 
@@ -6689,6 +6712,103 @@ void main() {
     expect(gateway.submissions, 0);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Node firewall rules load explicitly, preserve settings, and expire',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final gateway = _NodeFirewallRulesGateway()..serverVersion = '9.2.26';
+      final controller = await _backupScanController(gateway);
+      final node = controller.inventory!.nodes.single;
+      final scope = controller.nodeFirewallScope(node.name)!;
+      expect(controller.canInspectNodeFirewallRules(scope), isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodePage(
+            controller: controller,
+            node: node,
+            profileId: controller.active!.id,
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.rulesReads, isEmpty);
+      await _selectNodeInspector(tester, 'open-node-firewall');
+      expect(gateway.firewallReads, [node.name]);
+      expect(gateway.rulesReads, isEmpty);
+      final button = find.byKey(const Key('load-node-firewall-rules'));
+      final scroll = find.byType(Scrollable);
+      await tester.scrollUntilVisible(
+        button.hitTestable(),
+        160,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('1 rule row not shown'), findsOneWidget);
+      final rule = find.textContaining('Inbound · Drop');
+      await tester.scrollUntilVisible(
+        rule.hitTestable(),
+        150,
+        scrollable: scroll,
+      );
+      expect(rule.hitTestable(), findsOneWidget);
+      expect(find.text('Enabled in configuration'), findsOneWidget);
+      expect(gateway.firewallReads, [node.name]);
+      await tester.scrollUntilVisible(
+        button.hitTestable(),
+        -180,
+        scrollable: scroll,
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Sys.Audit'), findsOneWidget);
+      expect(find.textContaining('raw denial'), findsNothing);
+      expect(find.textContaining('Inbound · Drop'), findsNothing);
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button.hitTestable());
+      await tester.pump();
+      controller.setForeground(false);
+      gateway.pendingRules.complete(
+        NodeFirewallRules.fromRows([
+          {'pos': 0, 'type': 'in', 'action': 'ACCEPT', 'enable': 1},
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Inbound · Accept'), findsNothing);
+      expect(button, findsNothing);
+      expect(controller.canInspectNodeFirewallRules(scope), isFalse);
+      expect(await controller.inspectNodeFirewallRules(scope), isNull);
+      expect(gateway.rulesReads, [node.name, node.name, node.name]);
+      expect(gateway.submissions, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'Node firewall rule scope rejects unreviewed versions independently',
+    () async {
+      final gateway = _NodeFirewallRulesGateway()..serverVersion = '9.1.4';
+      final controller = await _backupScanController(gateway);
+      final scope = controller.nodeFirewallScope(
+        controller.inventory!.nodes.single.name,
+      )!;
+      expect(controller.canInspectNodeFirewallRules(scope), isFalse);
+      expect(await controller.inspectNodeFirewallRules(scope), isNull);
+      expect(gateway.rulesReads, isEmpty);
+    },
+  );
 
   testWidgets(
     'Node clock is explicit, accessible, and drops late readings after network loss',
