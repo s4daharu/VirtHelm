@@ -293,3 +293,16 @@ acceptance remains open.
 [PBS visible datastore browsing](362-fix-pbs-content-datastore-scope.md) scopes namespace, group and
 snapshot reads to the current visible datastore without adding an API
 route. Live PBS 4.2 ACL and physical Android acceptance remain open.
+
+[Snapshot rollback and deletion confirmation](365-fix-snapshot-rollback-delete-review.md) rechecks the
+typed name and originating app route before dispatching an existing
+controller action. It adds no mutation and does not replace live
+PVE 8.4/9.2 rollback/delete or physical Android lifecycle checks.
+
+[PBS job namespace search](366-implementation-pbs-job-namespace-search.md) matches the displayed namespace of an
+already-loaded verification or prune job. This local discovery aid adds
+no request and does not establish live PBS 4.2 or Android acceptance.
+
+[Storage reported-content filtering](367-implementation-storage-reported-content.md) filters the visible
+storage list locally. It does not query the server or imply compatibility
+or capacity; live ACL/backend and physical Android acceptance remain open.

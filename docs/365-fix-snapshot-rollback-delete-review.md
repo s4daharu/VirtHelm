@@ -2,8 +2,8 @@
 
 The existing QEMU/LXC rollback and deletion dialogs still require the
 snapshot name. Approval now reads the live field again rather than relying
-on a previously enabled button. A covered dialog cannot approve the
-operation or dismiss the route above it. Once the dialog sees that it was
+on a previously enabled button. The approval control of a covered dialog
+cannot approve the operation or dismiss the route above it. Once the dialog sees that it was
 covered, confirmation expires and the operator must open a new review.
 
 Guest detail also checks that its original route and session are still

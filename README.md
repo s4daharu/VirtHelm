@@ -1,5 +1,11 @@
 # VirtHelm — Flutter/Dart Android client for Proxmox VE
 
+VirtHelm 0.1.293 [keeps snapshot rollback and deletion confirmation current](docs/365-fix-snapshot-rollback-delete-review.md),
+[finds displayed Backup Server job namespaces](docs/366-implementation-pbs-job-namespace-search.md), and
+[filters the current storage list by reported content](docs/367-implementation-storage-reported-content.md).
+These changes add no API routes. Live console, terminal, bulk execution and
+device acceptance gates are unchanged.
+
 VirtHelm 0.1.292 [cancels snapshot creation when its review is no longer current](docs/361-fix-snapshot-create-review-scope.md)
 and lets you [clear individual active Tasks filters](docs/363-implementation-task-filter-removal.md) without
 resetting the rest. It also [keeps Backup Server browsing within the visible datastore](docs/362-fix-pbs-content-datastore-scope.md).
