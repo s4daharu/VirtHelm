@@ -47,6 +47,39 @@ CockpitIncident _nodeIncident(String node, DateTime observedAt) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test(
+    'history windows include exact cutoffs and omit future observations',
+    () {
+      final now = DateTime.utc(2026, 12, 17, 10);
+      for (final (period, duration) in [
+        (IncidentHistoryPeriod.day, const Duration(days: 1)),
+        (IncidentHistoryPeriod.week, const Duration(days: 7)),
+      ]) {
+        final cutoff = now.subtract(duration);
+        expect(period.includes(cutoff, now: now), isTrue);
+        expect(period.includes(now, now: now), isTrue);
+        expect(
+          period.includes(
+            cutoff.subtract(const Duration(microseconds: 1)),
+            now: now,
+          ),
+          isFalse,
+        );
+        expect(
+          period.includes(now.add(const Duration(microseconds: 1)), now: now),
+          isFalse,
+        );
+      }
+      expect(
+        IncidentHistoryPeriod.all.includes(
+          now.add(const Duration(days: 1)),
+          now: now,
+        ),
+        isTrue,
+      );
+    },
+  );
+
   test('durable task history excludes task UPIDs', () {
     final now = DateTime.utc(2026, 11, 12, 1);
     final incident = CockpitIncident(

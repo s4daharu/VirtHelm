@@ -7,6 +7,7 @@ import 'package:virthelm/core/incident_center.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/incident_center_tab.dart';
+import 'package:virthelm/ui/theme.dart';
 
 class _EmptyVault implements CredentialVault {
   @override
@@ -17,6 +18,18 @@ class _EmptyVault implements CredentialVault {
 
   @override
   Future<void> remove(String id) async {}
+}
+
+class _HistoryFilterController extends AppController {
+  _HistoryFilterController(ProfileRepository repository)
+    : super(repository: repository);
+
+  int refreshes = 0;
+
+  @override
+  Future<void> refreshManually() async {
+    refreshes++;
+  }
 }
 
 void main() {
@@ -301,6 +314,173 @@ void main() {
       expect(find.text('Saved node event'), findsOneWidget);
       expect(find.textContaining('recovery was not verified'), findsOneWidget);
       expect(find.text('Acknowledge'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'History narrows by last observation without filtering live views or losing search',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final controller =
+          _HistoryFilterController(
+              ProfileRepository(
+                await SharedPreferences.getInstance(),
+                _EmptyVault(),
+              ),
+            )
+            ..active = const ConnectionProfile(
+              id: 'test',
+              name: 'Fixture',
+              endpoint: 'https://fixture.invalid',
+            );
+      addTearDown(controller.dispose);
+      final now = DateTime.now();
+      IncidentHistoryEntry record(
+        String title,
+        Duration age, {
+        CockpitIncidentSource source = CockpitIncidentSource.task,
+        CockpitIncidentSeverity severity = CockpitIncidentSeverity.critical,
+      }) => IncidentHistoryEntry(
+        occurrenceId: title,
+        fingerprint: title,
+        severity: severity,
+        source: source,
+        title: title,
+        detail: 'Local fixture',
+        firstSeen: now.subtract(const Duration(days: 31)),
+        lastSeen: now.subtract(age),
+        reviewedAt: now.subtract(const Duration(minutes: 2)),
+      );
+      final history = <IncidentHistoryEntry>[
+        record('North recent', const Duration(hours: 3)),
+        record('North week-only', const Duration(days: 2)),
+        record('North old', const Duration(days: 12)),
+        record('North future', const Duration(hours: -2)),
+        record('South recent', const Duration(hours: 2)),
+        record(
+          'North node',
+          const Duration(hours: 2),
+          source: CockpitIncidentSource.node,
+        ),
+        record(
+          'North warning',
+          const Duration(hours: 2),
+          severity: CockpitIncidentSeverity.warning,
+        ),
+      ];
+      controller.incidentHistory = history;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: virthelmTheme(Brightness.dark, highContrast: true),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: Scaffold(body: IncidentCenterTab(controller: controller)),
+        ),
+      );
+      final scroll = find
+          .descendant(
+            of: find.byKey(const Key('incident-inbox-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      const group = Key('incident-history-period');
+      final historyView = find.byKey(const Key('incident-history-view'));
+      final search = find.byKey(const Key('incident-search'));
+      final refine = find.text('Refine results');
+
+      Future<void> show(Finder item, {double delta = 140}) async {
+        if (item.evaluate().isEmpty) {
+          await tester.scrollUntilVisible(item, delta, scrollable: scroll);
+        }
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tap(Finder item, {double delta = 140}) async {
+        await show(item, delta: delta);
+        expect(item.hitTestable(), findsOneWidget);
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> revealPeriods({double delta = 140}) async {
+        await show(refine, delta: delta);
+        if (find.byKey(group).evaluate().isEmpty) await tap(refine);
+      }
+
+      expect(find.byKey(group), findsNothing);
+      await tap(historyView);
+      expect(find.text('History (7)'), findsOneWidget);
+      await show(search);
+      await tester.enterText(search, 'north');
+      await tester.pumpAndSettle();
+      await tap(refine);
+      await tap(find.widgetWithText(ChoiceChip, 'Critical'));
+      await tap(find.widgetWithText(ChoiceChip, 'Tasks'));
+      final day = find.byKey(const Key('incident-history-period-day'));
+      await tap(day);
+      expect(tester.getSize(day).height, greaterThanOrEqualTo(48));
+      expect(find.byKey(group), findsOneWidget);
+      final retiredDay = tester.widget<ChoiceChip>(day).onSelected!;
+      await show(find.text('1 SHOWN'));
+      expect(find.text('1 SHOWN'), findsOneWidget);
+      await show(find.text('North recent'));
+      expect(find.text('North week-only'), findsNothing);
+      expect(find.text('North old'), findsNothing);
+      expect(find.text('North future'), findsNothing);
+      expect(find.text('North node'), findsNothing);
+      expect(find.text('North warning'), findsNothing);
+      expect(find.text('South recent'), findsNothing);
+
+      await revealPeriods(delta: -140);
+      await tap(find.byKey(const Key('incident-history-period-week')));
+      await show(find.text('2 SHOWN'));
+      expect(find.text('2 SHOWN'), findsOneWidget);
+      await show(find.text('North week-only'));
+      final current = find.widgetWithText(ChoiceChip, 'Needs review (0)');
+      await tap(current, delta: -140);
+      retiredDay(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(group), findsNothing);
+      expect(find.textContaining('Last observed: Past 7 days'), findsNothing);
+
+      await tap(historyView, delta: -140);
+      await revealPeriods();
+      final week = find.byKey(const Key('incident-history-period-week'));
+      await show(week);
+      expect(tester.widget<ChoiceChip>(week).selected, isTrue);
+      final anyTime = find.byKey(const Key('incident-history-period-all'));
+      await tap(anyTime);
+      await show(find.text('4 SHOWN'));
+      await show(search, delta: -140);
+      expect(tester.widget<TextField>(search).controller!.text, 'north');
+      expect(find.text('Critical • Task signals'), findsOneWidget);
+      await revealPeriods();
+      await tap(day);
+      await show(search, delta: -140);
+      await tester.enterText(search, 'week-only');
+      await tester.pumpAndSettle();
+      await show(find.text('No matching signals'));
+      expect(find.textContaining('last-observed period'), findsOneWidget);
+      await tap(find.byKey(const Key('incident-reset-filters')));
+      await show(search, delta: -140);
+      expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+      await revealPeriods();
+      expect(find.text('All severities • All sources'), findsOneWidget);
+      await show(anyTime);
+      expect(tester.widget<ChoiceChip>(anyTime).selected, isTrue);
+      expect(controller.incidentHistory, same(history));
+      expect(controller.incidents, isEmpty);
+      expect(controller.refreshes, 0);
+      expect(tester.takeException(), isNull);
     },
   );
 

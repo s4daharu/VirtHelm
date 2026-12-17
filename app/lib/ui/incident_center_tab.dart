@@ -40,6 +40,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
   _IncidentFilter filter = _IncidentFilter.all;
   _IncidentSourceFilter source = _IncidentSourceFilter.all;
   _IncidentTriageView view = _IncidentTriageView.needsReview;
+  IncidentHistoryPeriod _historyPeriod = IncidentHistoryPeriod.all;
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   IncidentNotificationFocus? _notificationFocus;
@@ -110,7 +111,9 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
   bool get _hasManualFilters =>
       filter != _IncidentFilter.all ||
       source != _IncidentSourceFilter.all ||
-      _query.trim().isNotEmpty;
+      _query.trim().isNotEmpty ||
+      (view == _IncidentTriageView.history &&
+          _historyPeriod != IncidentHistoryPeriod.all);
 
   void _clearFilters() {
     _searchController.clear();
@@ -119,6 +122,9 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
       _cancelNotificationFocus();
       filter = _IncidentFilter.all;
       source = _IncidentSourceFilter.all;
+      if (view == _IncidentTriageView.history) {
+        _historyPeriod = IncidentHistoryPeriod.all;
+      }
     });
   }
 
@@ -175,8 +181,13 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
 
   List<IncidentHistoryEntry> _visibleHistory(
     List<IncidentHistoryEntry> entries,
+    DateTime now,
   ) => entries
-      .where((entry) => _matches(entry.incident))
+      .where(
+        (entry) =>
+            _historyPeriod.includes(entry.lastSeen, now: now) &&
+            _matches(entry.incident),
+      )
       .toList(growable: false);
 
   Future<void> _acknowledgeVisible(
@@ -355,6 +366,8 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     final controller = widget.controller;
     final detailSession = controller.incidentDetailSession;
     final renderingReviewSession = controller.incidentReviewSession;
+    final profileId = controller.active?.id;
+    final generation = controller.connectionGeneration;
     final incidents = controller.incidents;
     final incidentNodeContexts = buildCurrentIncidentNodeContexts(incidents);
     final current = controller.currentIncidentTriage;
@@ -392,7 +405,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             _IncidentTriageView.history => const <IncidentTriageRecord>[],
           }, focusedIncidentKey);
     final selectedHistory = view == _IncidentTriageView.history
-        ? _visibleHistory(history)
+        ? _visibleHistory(history, DateTime.now())
         : const <IncidentHistoryEntry>[];
     final hasSelected = view == _IncidentTriageView.history
         ? selectedHistory.isNotEmpty
@@ -414,6 +427,9 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
         _IncidentSourceFilter.tasks => 'Task signals',
         _IncidentSourceFilter.rules => 'Rule signals',
       },
+      if (view == _IncidentTriageView.history &&
+          _historyPeriod != IncidentHistoryPeriod.all)
+        'Last observed: ${_historyPeriod.label}',
     ].join(' • ');
 
     return RefreshIndicator(
@@ -672,6 +688,44 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                   ],
                 ),
               ),
+              if (view == _IncidentTriageView.history && profileId != null) ...[
+                const SizedBox(height: 12),
+                const SectionHeading(title: 'Last observed'),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(
+                    key: const Key('incident-history-period'),
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final period in IncidentHistoryPeriod.values)
+                        ChoiceChip(
+                          key: ValueKey(
+                            'incident-history-period-${period.name}',
+                          ),
+                          label: Text(period.label),
+                          materialTapTargetSize: MaterialTapTargetSize.padded,
+                          selected: _historyPeriod == period,
+                          onSelected: (_) {
+                            if (!mounted ||
+                                !identical(widget.controller, controller) ||
+                                controller.active?.id != profileId ||
+                                controller.connectionGeneration != generation ||
+                                view != _IncidentTriageView.history ||
+                                _historyPeriod == period) {
+                              return;
+                            }
+                            setState(() {
+                              _historyPeriod = period;
+                              _cancelNotificationFocus();
+                            });
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
           if (hasSelected) ...[
@@ -726,8 +780,11 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                   ? 'No matching signals'
                   : 'Notification signal is not in this view',
               body: focusedIncidentKey == null
-                  ? 'Try a different search, severity or source. '
-                        'The unfiltered incident count has not changed.'
+                  ? view == _IncidentTriageView.history
+                        ? 'Try a different search, severity, source or last-observed period. '
+                              'The saved history count has not changed.'
+                        : 'Try a different search, severity or source. '
+                              'The unfiltered incident count has not changed.'
                   : 'Choose Show all to return to the full list.',
               action: focusedIncidentKey != null
                   ? null

@@ -4,6 +4,24 @@ import 'incident_triage.dart';
 const int maxPersistedIncidentHistory = 80;
 const savedTaskIncidentDetail = 'Check Tasks for details.';
 
+/// Local views of saved observations, not a live incident or recovery check.
+enum IncidentHistoryPeriod {
+  all('Any time', null),
+  day('Past 24 hours', Duration(hours: 24)),
+  week('Past 7 days', Duration(days: 7));
+
+  const IncidentHistoryPeriod(this.label, this._duration);
+
+  final String label;
+  final Duration? _duration;
+
+  bool includes(DateTime lastSeen, {required DateTime now}) {
+    final span = _duration;
+    return span == null ||
+        (!lastSeen.isBefore(now.subtract(span)) && !lastSeen.isAfter(now));
+  }
+}
+
 const int _maxOccurrenceIdLength = 96;
 const int _maxFingerprintLength = 320;
 const int _maxTitleLength = 180;
