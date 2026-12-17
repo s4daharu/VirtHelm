@@ -227,11 +227,13 @@ final class PowerRecoveryJournal {
 
   /// Evidence may clear only the hold this inventory read was created for.
   /// A bad read or failed storage commit leaves the reservation in place.
+  /// A batch owner may also reject its route or scope at the commit boundary.
   bool finishReconciliation(
     PowerRecoveryTicket ticket,
     PowerRecoveryScope current,
-    Inventory? fresh,
-  ) {
+    Inventory? fresh, {
+    bool Function()? canCommit,
+  }) {
     if (!_current || !identical(ticket._journal, this) || ticket._consumed) {
       return false;
     }
@@ -249,7 +251,9 @@ final class PowerRecoveryJournal {
     final outcomes = ticket._outcomes;
     outcomes.finishInventoryRead(_session, ticket._read, fresh);
     final stage = outcomes.stage(ticket._guest);
-    if (stage != PowerBatchStage.succeeded && stage != PowerBatchStage.failed) {
+    if ((stage != PowerBatchStage.succeeded &&
+            stage != PowerBatchStage.failed) ||
+        canCommit?.call() == false) {
       return false;
     }
     journal.holds.remove(ticket._key);

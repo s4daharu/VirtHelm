@@ -161,6 +161,29 @@ final class PowerBatchOutcomes {
     row.stage = PowerBatchStage.awaitingInventory;
   }
 
+  /// Projects the existing terminal result only after the fixture journal
+  /// has committed the exact row's reconciliation. A failed journal write
+  /// withholds settlement but does not discard the observed task outcome.
+  void recordJournalReconciliation(
+    PowerBatchSession source,
+    Guest target, {
+    required bool committed,
+  }) {
+    final row = _rows[target];
+    if (source != session ||
+        row == null ||
+        row.stage != PowerBatchStage.awaitingInventory) {
+      return;
+    }
+    row.stage = committed
+        ? switch (row.outcome) {
+            OperationOutcome.succeeded => PowerBatchStage.succeeded,
+            OperationOutcome.failed => PowerBatchStage.failed,
+            _ => PowerBatchStage.unknown,
+          }
+        : PowerBatchStage.unknown;
+  }
+
   PowerInventoryRead? beginInventoryRead(PowerBatchSession source) {
     if (source != session || _read != null) return null;
     final ready = [

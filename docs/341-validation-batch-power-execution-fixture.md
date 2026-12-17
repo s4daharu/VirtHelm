@@ -1,5 +1,9 @@
 # Offline batch power execution fixture
 
+This page records the first, in-memory reservation fixture. The later
+[journal handoff](356-validation-batch-power-journal-handoff.md) replaces its
+reservation set without changing the read-only app boundary.
+
 This extends the [per-guest outcome reducer](334-implementation-guest-power-outcomes.md)
 for GUEST-023 / AC-07. The app's [power review](330-implementation-guest-power-checks.md)
 is still read-only. The runner accepts only a final in-memory scripted

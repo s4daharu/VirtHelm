@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/guest_power_execution_fixture.dart';
 import 'package:virthelm/core/guest_power_outcomes.dart';
+import 'package:virthelm/core/guest_power_recovery_journal.dart';
 import 'package:virthelm/core/models.dart';
 
 const _session = (profileId: 'fixture', generation: 8);
 final _scope = (
   session: _session,
+  configurationId: 'fixture-config',
   route: Object(),
   foregroundEpoch: 2,
   networkEpoch: 3,
@@ -61,6 +63,15 @@ PowerBatchFixtureScript _script(
   reconcile: reconciled ?? _inventory(_guest(guest.vmid, stopped: true)),
 );
 
+PowerBatchFixtureGateway _gateway(Map<Guest, PowerBatchFixtureScript> script) {
+  final journal = PowerRecoveryJournal(
+    PowerRecoveryStore.fresh(),
+    List<int>.filled(32, 7),
+    clock: () => _time,
+  )..initialize();
+  return PowerBatchFixtureGateway(script, journal: journal);
+}
+
 PowerBatchExecutionFixture _fixture(
   Map<Guest, GuestPowerReviewFinding> review,
   PowerBatchFixtureGateway gateway, {
@@ -84,7 +95,7 @@ void main() {
     () async {
       final guest = _guest(101);
       final blocked = _guest(102);
-      final fake = PowerBatchFixtureGateway({guest: _script(guest)});
+      final fake = _gateway({guest: _script(guest)});
       final review = {
         guest: _checked,
         blocked: GuestPowerReviewFinding.reportedMatch,
@@ -119,7 +130,7 @@ void main() {
       final disputed = _guest(103);
       final denied = _guest(104);
       final omitted = _guest(105);
-      final fake = PowerBatchFixtureGateway({
+      final fake = _gateway({
         vm: _script(vm, statuses: [_running, _ok]),
         ct: _script(ct, statuses: [_failed]),
         disputed: _script(disputed, wrongReceipt: true),
@@ -178,9 +189,7 @@ void main() {
         ),
       ]) {
         final vm = _guest(101);
-        final fake = PowerBatchFixtureGateway({
-          vm: _script(vm, recheck: current),
-        });
+        final fake = _gateway({vm: _script(vm, recheck: current)});
         final fixture = _fixture({vm: _checked}, fake);
         expect(await fixture.run(fixture.confirm(_action, [vm])!), isTrue);
         expect(_events(fake), 'recheck:101');
@@ -194,7 +203,7 @@ void main() {
     'three running observations mark unknown without a fourth read or another submit',
     () async {
       final vm = _guest(101);
-      final fake = PowerBatchFixtureGateway({
+      final fake = _gateway({
         vm: _script(vm, statuses: [_running, _running, _running, _ok]),
       });
       final fixture = _fixture({vm: _checked}, fake);
@@ -212,7 +221,7 @@ void main() {
     'successful task keeps separate evidence when reconciliation is stale',
     () async {
       final vm = _guest(101);
-      final fake = PowerBatchFixtureGateway({
+      final fake = _gateway({
         vm: _script(
           vm,
           reconciled: _inventory(
@@ -236,6 +245,7 @@ void main() {
         null,
         (
           session: _scope.session,
+          configurationId: _scope.configurationId,
           route: Object(),
           foregroundEpoch: _scope.foregroundEpoch,
           networkEpoch: _scope.networkEpoch,
@@ -244,6 +254,7 @@ void main() {
         ),
         (
           session: _scope.session,
+          configurationId: _scope.configurationId,
           route: _scope.route,
           foregroundEpoch: 3,
           networkEpoch: _scope.networkEpoch,
@@ -252,6 +263,7 @@ void main() {
         ),
         (
           session: _scope.session,
+          configurationId: _scope.configurationId,
           route: _scope.route,
           foregroundEpoch: _scope.foregroundEpoch,
           networkEpoch: 4,
@@ -260,6 +272,7 @@ void main() {
         ),
         (
           session: _scope.session,
+          configurationId: _scope.configurationId,
           route: _scope.route,
           foregroundEpoch: _scope.foregroundEpoch,
           networkEpoch: _scope.networkEpoch,
@@ -268,6 +281,7 @@ void main() {
         ),
         (
           session: _scope.session,
+          configurationId: _scope.configurationId,
           route: _scope.route,
           foregroundEpoch: _scope.foregroundEpoch,
           networkEpoch: _scope.networkEpoch,
@@ -275,7 +289,17 @@ void main() {
           observation: _scope.observation,
         ),
         (
+          session: _scope.session,
+          configurationId: 'replacement-config',
+          route: _scope.route,
+          foregroundEpoch: _scope.foregroundEpoch,
+          networkEpoch: _scope.networkEpoch,
+          authorizationEpoch: _scope.authorizationEpoch,
+          observation: _scope.observation,
+        ),
+        (
           session: (profileId: 'fixture', generation: 9),
+          configurationId: _scope.configurationId,
           route: _scope.route,
           foregroundEpoch: _scope.foregroundEpoch,
           networkEpoch: _scope.networkEpoch,
@@ -286,7 +310,7 @@ void main() {
         final first = _guest(101), second = _guest(102);
         final pending = Completer<Inventory?>();
         PowerBatchFixtureScope? current = _scope;
-        final fake = PowerBatchFixtureGateway({
+        final fake = _gateway({
           first: _script(first, recheck: pending.future),
           second: _script(second),
         });
@@ -315,7 +339,7 @@ void main() {
     () async {
       final first = _guest(101), second = _guest(102);
       final pending = Completer<String?>();
-      final fake = PowerBatchFixtureGateway({
+      final fake = _gateway({
         first: PowerBatchFixtureScript(
           finding: _checked,
           recheck: _inventory(first),
@@ -341,7 +365,7 @@ void main() {
   test('a hung submission times out without reading its late receipt', () async {
     final first = _guest(101), second = _guest(102);
     final pending = Completer<String?>();
-    final fake = PowerBatchFixtureGateway({
+    final fake = _gateway({
       first: PowerBatchFixtureScript(
         finding: _checked,
         recheck: _inventory(first),
@@ -382,7 +406,7 @@ void main() {
         'WARNINGS: 1',
       ]) {
         final vm = _guest(101);
-        final fake = PowerBatchFixtureGateway({
+        final fake = _gateway({
           vm: _script(
             vm,
             statuses: [
@@ -404,7 +428,7 @@ void main() {
     () async {
       final first = _guest(101), second = _guest(102);
       final pending = Completer<Inventory?>();
-      final fake = PowerBatchFixtureGateway({
+      final fake = _gateway({
         first: PowerBatchFixtureScript(
           finding: _checked,
           recheck: _inventory(first),
@@ -438,7 +462,7 @@ void main() {
       final finished = Completer<void>();
       runZonedGuarded(() async {
         final rejected = Completer<String?>();
-        final fake = PowerBatchFixtureGateway({
+        final fake = _gateway({
           vm: _script(vm),
           omitted: PowerBatchFixtureScript(
             finding: _checked,
@@ -461,7 +485,7 @@ void main() {
     'an ambiguous receipt keeps that VMID locked across drafts on the same fixture gateway',
     () async {
       final first = _guest(101), second = _guest(102);
-      final fake = PowerBatchFixtureGateway({
+      final fake = _gateway({
         first: _script(first, wrongReceipt: true),
         second: _script(second),
       });
@@ -487,7 +511,7 @@ void main() {
 
   test('enforces ten distinct originally reviewed targets', () async {
     final first = _guest(101);
-    final fake = PowerBatchFixtureGateway({});
+    final fake = _gateway({});
     expect(
       () =>
           _fixture({first: _checked, _guest(101, kind: 'lxc'): _checked}, fake),

@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'guest_power_outcomes.dart';
+import 'guest_power_recovery_journal.dart';
 import 'models.dart';
 
 typedef PowerBatchFixtureScope = ({
   PowerBatchSession session,
+  String configurationId,
   Object route,
   int foregroundEpoch,
   int networkEpoch,
@@ -52,14 +54,16 @@ FutureOr<T?> _fixtureFuture<T>(FutureOr<T?> value) => value is Future<T?>
 /// The only supported gateway is a final in-memory fixture. A submit event
 /// records an intent in the trace; there are no request paths or transport.
 final class PowerBatchFixtureGateway {
-  PowerBatchFixtureGateway(Map<Guest, PowerBatchFixtureScript> script)
-    : _script = Map.unmodifiable(
-        Map<Guest, PowerBatchFixtureScript>.identity()..addAll(script),
-      );
+  PowerBatchFixtureGateway(
+    Map<Guest, PowerBatchFixtureScript> script, {
+    required this._journal,
+  }) : _script = Map.unmodifiable(
+         Map<Guest, PowerBatchFixtureScript>.identity()..addAll(script),
+       );
 
   final Map<Guest, PowerBatchFixtureScript> _script;
   final _events = <PowerBatchFixtureCall>[];
-  final _unresolved = <({PowerBatchSession session, int vmid})>{};
+  final PowerRecoveryJournal _journal;
   bool _busy = false;
 
   List<PowerBatchFixtureCall> get events => List.unmodifiable(_events);
@@ -182,8 +186,10 @@ final class PowerBatchExecutionFixture {
   bool _current() {
     if (_cancelled) return false;
     final now = _currentScope();
-    if (now == null ||
+    if (_cancelled ||
+        now == null ||
         now.session != _scope.session ||
+        now.configurationId != _scope.configurationId ||
         !identical(now.route, _scope.route) ||
         now.foregroundEpoch != _scope.foregroundEpoch ||
         now.networkEpoch != _scope.networkEpoch ||
@@ -211,12 +217,18 @@ final class PowerBatchExecutionFixture {
 
   Future<void> _runGuest(Guest guest) async {
     final scope = _scope.session;
-    final key = (session: scope, vmid: guest.vmid);
-    if (_gateway._unresolved.contains(key)) {
-      _preflights[guest] = GuestPowerReviewFinding.unresolvedOperation;
+    final journal = _gateway._journal;
+    final binding = (
+      profileId: scope.profileId,
+      configurationId: _scope.configurationId,
+    );
+    final hold = journal.condition(binding, guest.vmid);
+    if (hold != PowerHoldState.clear) {
+      _preflights[guest] = _holdFinding(hold);
       return;
     }
     final started = _clock();
+    if (!_current()) return;
     final inventory = await _step(
       PowerBatchFixtureEvent.recheck,
       guest,
@@ -225,23 +237,35 @@ final class PowerBatchExecutionFixture {
     if (!_current()) return;
     final finding = _gateway._script[guest]?.finding;
     final recheck = _check(guest, finding, inventory, started);
+    if (!_current()) return;
     _preflights[guest] = recheck;
     if (recheck == GuestPowerReviewFinding.expired) cancel();
     if (recheck != GuestPowerReviewFinding.checkedMatch) return;
 
-    _gateway._unresolved.add(key);
+    // The journal is the only unresolved-hold authority. A failed or lost
+    // acknowledgement never permits a synthetic submit, even if it persisted.
+    final lease = journal.reserve(binding, guest, _action);
+    if (lease == null) {
+      _preflights[guest] = _holdFinding(journal.condition(binding, guest.vmid));
+      return;
+    }
+    if (!_current()) return;
     final upid = await _step(
       PowerBatchFixtureEvent.submit,
       guest,
       (script) => script.receipt,
     );
-    final current = _current();
-    _outcomes.recordReceipt(scope, guest, current ? upid : null);
+    final savedReceipt = _current() && journal.recordReceipt(lease, upid);
+    _outcomes.recordReceipt(
+      scope,
+      guest,
+      savedReceipt && _current() ? upid : null,
+    );
     if (stage(guest) != PowerBatchStage.running) return;
     final task = (node: guest.node, upid: upid!);
-
+    ServerTaskStatus? status;
     for (var i = 0; i < 3; i++) {
-      final status = await _step(
+      status = await _step(
         PowerBatchFixtureEvent.status,
         guest,
         (script) => i >= script.statuses.length ? null : script.statuses[i],
@@ -254,20 +278,40 @@ final class PowerBatchExecutionFixture {
       return;
     }
 
-    final read = _outcomes.beginInventoryRead(scope);
-    if (read == null) return;
+    if (stage(guest) != PowerBatchStage.awaitingInventory || status == null) {
+      return;
+    }
+    final read = journal.beginReconciliation(
+      binding,
+      guest,
+      _action,
+      receipt: task.upid,
+      status: status,
+    );
+    if (read == null || !_current()) {
+      _outcomes.recordJournalReconciliation(scope, guest, committed: false);
+      return;
+    }
     final reconciled = await _step(
       PowerBatchFixtureEvent.reconcile,
       guest,
       (script) => script.reconcile,
     );
-    _outcomes.finishInventoryRead(scope, read, _current() ? reconciled : null);
-    final finalStage = stage(guest);
-    if (finalStage == PowerBatchStage.succeeded ||
-        finalStage == PowerBatchStage.failed) {
-      _gateway._unresolved.remove(key);
-    }
+    final committed =
+        _current() &&
+        journal.finishReconciliation(
+          read,
+          binding,
+          reconciled,
+          canCommit: _current,
+        );
+    _outcomes.recordJournalReconciliation(scope, guest, committed: committed);
   }
+
+  static GuestPowerReviewFinding _holdFinding(PowerHoldState state) =>
+      state == PowerHoldState.blocked
+      ? GuestPowerReviewFinding.unresolvedOperation
+      : GuestPowerReviewFinding.readUnavailable;
 
   GuestPowerReviewFinding _check(
     Guest guest,
