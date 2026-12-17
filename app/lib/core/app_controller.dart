@@ -678,6 +678,10 @@ class AppController extends ChangeNotifier {
   final _recentResources = <Object>[];
   RecentResourceScope? _recentScope;
 
+  // A regular refresh can keep the search field, but only the complete
+  // observation below can supply rows or authorize a detail shortcut.
+  ForegroundReadSession? get resourceSearchSession => _foregroundReadSession;
+
   RecentResourceScope? get recentResourceScope {
     final session = _foregroundReadSession;
     if (session == null ||

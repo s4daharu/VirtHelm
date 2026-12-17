@@ -30,6 +30,8 @@ required = [
   'app/lib/ui/background_checks_page.dart','app/lib/ui/settings_page.dart',
   'app/lib/ui/guest_page.dart','app/lib/ui/node_page.dart','app/lib/ui/storage_page.dart',
   'app/lib/ui/inventory_browser_page.dart','app/lib/ui/node_browser_page.dart',
+  'app/lib/ui/resource_navigation.dart','app/lib/ui/resource_search_page.dart',
+  'app/lib/core/inventory_search.dart','app/test/resource_search_widget_test.dart',
   'app/lib/ui/cached_guests_panel.dart','app/lib/ui/cached_resource_details.dart',
   'app/lib/ui/storage_browser_page.dart',
   'app/lib/ui/alert_rules_page.dart','app/lib/ui/incident_center_tab.dart',
@@ -381,7 +383,10 @@ assert 'Future<NodeMetricSeries> nodeMetrics' in files['app/lib/core/pve_api.dar
 assert "'/nodes/${_segment(normalizedNode)}/rrddata'" in files['app/lib/core/pve_api.dart']
 assert 'inspectNodeMetrics' in files['app/lib/core/app_controller.dart']
 assert 'class NodePage' in files['app/lib/ui/node_page.dart']
-assert 'NodePage(' in files['app/lib/ui/shell.dart']
+assert 'openCurrentResource(' in files['app/lib/ui/shell.dart']
+assert 'ResourceSearchPage(' in files['app/lib/ui/shell.dart']
+assert 'openCurrentResource(' in files['app/lib/ui/resource_search_page.dart']
+assert 'NodePage(' in files['app/lib/ui/resource_navigation.dart']
 assert 'StorageMetricTimeframe' in files['app/lib/core/models.dart']
 assert 'Future<StorageMetricSeries> storageMetrics' in files['app/lib/core/pve_api.dart']
 assert "'/nodes/${_segment(normalizedNode)}/storage/'" in files['app/lib/core/pve_api.dart']

@@ -27,8 +27,9 @@ import 'home_workload_preview.dart';
 import 'incident_center_tab.dart';
 import 'lxc_create_page.dart';
 import 'node_browser_page.dart';
-import 'node_page.dart';
 import 'qemu_create_page.dart';
+import 'resource_navigation.dart';
+import 'resource_search_page.dart';
 import 'settings_page.dart';
 import 'storage_browser_page.dart';
 import 'storage_page.dart';
@@ -140,6 +141,7 @@ class _ShellPageState extends State<ShellPage> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final profile = controller.active;
+    final searchSession = controller.recentResourceScope?.session;
     final insecure = profile?.allowInvalidCertificates == true;
     final inventory = controller.inventory;
     final textScaler = MediaQuery.textScalerOf(context);
@@ -176,6 +178,26 @@ class _ShellPageState extends State<ShellPage> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
+          IconButton(
+            tooltip: 'Search resources',
+            icon: const Icon(Icons.search_rounded),
+            onPressed: searchSession == null
+                ? null
+                : () {
+                    if (controller.recentResourceScope?.session !=
+                        searchSession) {
+                      return;
+                    }
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ResourceSearchPage(
+                          controller: controller,
+                          session: searchSession,
+                        ),
+                      ),
+                    );
+                  },
+          ),
           if (controller.validatingConnection || controller.refreshing)
             Padding(
               padding: const EdgeInsets.all(16),
@@ -634,7 +656,7 @@ class _OverviewTab extends StatelessWidget {
                       !controller.recentResources.contains(target)) {
                     return;
                   }
-                  _openCurrentResource(
+                  openCurrentResource(
                     context,
                     controller,
                     profileId: profileId,
@@ -648,16 +670,7 @@ class _OverviewTab extends StatelessWidget {
                   children: [
                     const Icon(Icons.history_rounded),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(switch (target) {
-                        Node node => 'Node · ${node.name}',
-                        Guest guest =>
-                          '${guest.kind.toUpperCase()} ${guest.vmid} · ${guest.name} · ${guest.node}',
-                        StoragePool pool =>
-                          'Storage · ${pool.id} · ${pool.node}',
-                        _ => throw StateError('Unknown resource'),
-                      }),
-                    ),
+                    Expanded(child: Text(resourceLabel(target))),
                   ],
                 ),
               ),
@@ -853,7 +866,7 @@ class _OverviewTab extends StatelessWidget {
               storageCurrent: controller.hasCurrentCapacityStorage,
               onOpen: profileId == null
                   ? null
-                  : (signal) => _openCurrentResource(
+                  : (signal) => openCurrentResource(
                       context,
                       controller,
                       profileId: profileId,
@@ -2209,58 +2222,6 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
       ),
     );
   }
-}
-
-void _openCurrentResource(
-  BuildContext context,
-  AppController controller, {
-  required String profileId,
-  required int generation,
-  required Inventory inventory,
-  required List<StoragePool> storageRows,
-  required Object target,
-}) {
-  if (controller.active?.id != profileId ||
-      controller.connectionGeneration != generation ||
-      !controller.isInventoryFresh ||
-      controller.inventoryWarning != null ||
-      controller.refreshing ||
-      !identical(controller.inventory, inventory) ||
-      !controller.containsCurrentResource(target)) {
-    return;
-  }
-
-  final Widget page;
-  switch (target) {
-    case final Node node:
-      page = NodePage(
-        controller: controller,
-        node: node,
-        profileId: profileId,
-        generation: generation,
-      );
-    case final Guest guest:
-      page = GuestPage(
-        controller: controller,
-        guest: guest,
-        profileId: profileId,
-        generation: generation,
-      );
-    case final StoragePool storage:
-      if (!controller.hasCurrentCapacityStorage ||
-          !identical(controller.storages, storageRows)) {
-        return;
-      }
-      page = StoragePage(
-        controller: controller,
-        storage: storage,
-        profileId: profileId,
-        generation: generation,
-      );
-    default:
-      return;
-  }
-  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 }
 
 void _openTaskDetails(
