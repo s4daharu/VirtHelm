@@ -21,7 +21,9 @@ enum RestoreRehearsalState {
 /// It owns neither application state nor any way to contact a server.
 final class RestoreRehearsal {
   RestoreRehearsal(this._review, {required int reviewObservation})
-    : _lastObservation = reviewObservation;
+    : _lastObservation = reviewObservation {
+    if (reviewObservation < 0) expire();
+  }
 
   final GuestRestorePlanPreflight _review;
   int _lastObservation;

@@ -54,12 +54,14 @@ Guest _guest({
   String kind = 'qemu',
   String node = 'lab',
   bool running = false,
+  bool template = false,
 }) => Guest(
   node: node,
   vmid: 901,
   kind: kind,
   name: 'Fixture target',
   status: running ? 'running' : 'stopped',
+  isTemplate: template,
 );
 
 void main() {
@@ -150,6 +152,58 @@ void main() {
       expect(run.intentCount, 1);
     });
   }
+
+  for (final entry in {
+    'another node': _guest(node: 'other'),
+    'another guest kind': _guest(kind: 'lxc'),
+    'a template': _guest(template: true),
+  }.entries) {
+    test('a single matching VMID is not enough: ${entry.key}', () {
+      final run = _ready();
+      expect(run.submit(observation: 5), isTrue);
+      run.acceptReceipt(_receipt());
+      run.observeTask(_receipt(), RestoreFixtureTask.succeeded, observation: 6);
+
+      run.observeInventory([entry.value], complete: true, observation: 7);
+      expect(run.state, RestoreRehearsalState.taskSucceeded);
+      expect(run.submit(observation: 7), isFalse);
+
+      run.observeInventory([_guest()], complete: true, observation: 8);
+      expect(run.state, RestoreRehearsalState.targetObserved);
+      expect(run.intentCount, 1);
+    });
+  }
+
+  test(
+    'a negative initial observation cannot be promoted by a fresh check',
+    () {
+      final plan = _plan();
+      final invalid = RestoreRehearsal(plan, reviewObservation: -1);
+      expect(invalid.confirm('901', refreshed: plan, observation: 1), isFalse);
+      expect(invalid.submit(observation: 1), isFalse);
+      expect(invalid.intentCount, 0);
+
+      final fresh = RestoreRehearsal(plan, reviewObservation: 0);
+      expect(fresh.confirm('901', refreshed: plan, observation: 1), isTrue);
+    },
+  );
+
+  test('scope expiry while tracking rejects late success and replay', () {
+    final run = _ready();
+    expect(run.submit(observation: 5), isTrue);
+    run.acceptReceipt(_receipt());
+    run.observeTask(_receipt(), RestoreFixtureTask.running, observation: 6);
+    expect(run.state, RestoreRehearsalState.tracking);
+
+    run.expire();
+    expect(run.state, RestoreRehearsalState.unknown);
+    run.observeTask(_receipt(), RestoreFixtureTask.succeeded, observation: 7);
+    run.observeInventory([_guest()], complete: true, observation: 8);
+    expect(run.state, RestoreRehearsalState.unknown);
+    expect(run.confirm('901', refreshed: _plan(), observation: 9), isFalse);
+    expect(run.submit(observation: 9), isFalse);
+    expect(run.intentCount, 1);
+  });
 
   test('missing or wrong receipts hold uncertainty and never replay', () {
     for (final reply in [

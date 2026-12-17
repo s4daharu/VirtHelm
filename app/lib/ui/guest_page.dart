@@ -3414,7 +3414,12 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
-  Widget _restoreResultCard(GuestRestorePlanPreflight plan) {
+  Widget _restoreResultCard(
+    GuestRestorePlanPreflight plan, {
+    RestoreTestRecord? reportedTest,
+  }) {
+    final source = plan.sourceArchive;
+    final created = source.createdAt;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final complete = plan.preflightComplete;
@@ -3484,6 +3489,29 @@ class _GuestPageState extends State<GuestPage> {
               'No restore request has been submitted. Archive integrity and recoverability were not tested.',
             ),
             const Text('This check does not reserve the VMID.'),
+            if (plan.sourceArchiveVisible) ...[
+              const Divider(height: 24),
+              Text(
+                'Source archive re-confirmed',
+                style: theme.textTheme.titleSmall,
+              ),
+              Text('Volume: ${source.volid}'),
+              if (created == null)
+                const Text('Creation time not reported.')
+              else if (canReportRestoreTest(source))
+                Text('Created: ${archiveTimestamp(created)}')
+              else
+                const Text('Reported creation time is unreliable.'),
+              if (reportedTest != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'External restore test for this archive',
+                  style: theme.textTheme.titleSmall,
+                ),
+                Text(reportedRestoreTest(reportedTest)),
+                const Text('Not verified by VirtHelm.'),
+              ],
+            ],
             const Divider(height: 24),
             Text(
               'Destination: VMID ${plan.targetVmid}',
@@ -3827,6 +3855,23 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
+  RestoreTestRecord? _reportForRestorePlan(
+    GuestRestorePlanPreflight plan,
+    GuestBackupArchive selected,
+    Map<GuestBackupArchive, RestoreTestRecord> visibleReports,
+  ) {
+    final report = visibleReports[selected];
+    final profile = widget.controller.active;
+    if (report == null || profile == null || !plan.sourceArchiveVisible) {
+      return null;
+    }
+    // A reused volume path or changed size does not inherit the old report.
+    return restoreTestKey(profile, selected) ==
+            restoreTestKey(profile, plan.sourceArchive)
+        ? report
+        : null;
+  }
+
   Future<void> _editRestoreTest(
     Guest guest,
     GuestBackupArchiveInventory listing,
@@ -4155,7 +4200,11 @@ class _GuestPageState extends State<GuestPage> {
                   child: Text(error, style: TextStyle(color: scheme.error)),
                 ),
               ),
-            if (visibleRestorePlan case final plan?) _restoreResultCard(plan),
+            if (visibleRestorePlan case final plan?)
+              _restoreResultCard(
+                plan,
+                reportedTest: _reportForRestorePlan(plan, archive, reports),
+              ),
           ],
         ],
         const SizedBox(height: 6),

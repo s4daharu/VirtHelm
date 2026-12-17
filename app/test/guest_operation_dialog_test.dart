@@ -1932,6 +1932,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Preflight complete'), findsOneWidget);
       expect(find.textContaining('does not reserve the VMID'), findsOneWidget);
+      expect(find.text('Creation time not reported.'), findsOneWidget);
 
       controller.reservedRestoreVmids.add(902);
       controller.notifyListeners();
@@ -2075,6 +2076,121 @@ void main() {
     expect(submit, findsNothing);
     expect(controller.restoreRequests, isEmpty);
   });
+
+  for (final (scenario, sourceVisible, freshSize, listingComplete, showReport)
+      in [
+        ('exact match', true, 1024, true, true),
+        ('changed size', true, 2048, true, false),
+        ('incomplete listing', true, 1024, false, false),
+        ('unconfirmed source', false, 1024, true, false),
+      ]) {
+    testWidgets('restore preflight source provenance: $scenario', (
+      tester,
+    ) async {
+      final controller = await _openGuest(tester);
+      final profile = controller.active!;
+      const volume = 'backup:backup/vzdump-qemu-101-selected.vma.zst';
+      GuestBackupArchive datedArchive(int size) => GuestBackupArchive(
+        node: 'pve1',
+        storage: 'backup',
+        volid: volume,
+        kind: 'qemu',
+        vmid: 101,
+        createdAt: DateTime.utc(2024, 3, 1, 12),
+        sizeBytes: size,
+      );
+
+      final selected = datedArchive(1024);
+      final other = _datedArchives.archives.last;
+      controller.archiveOverride = GuestBackupArchiveInventory(
+        storage: 'backup',
+        archives: [selected, other],
+        ignoredRecords: listingComplete ? 0 : 1,
+      );
+      await controller.repository.save(
+        profile,
+        const ApiCredentials(tokenId: 'test@pve!test', secret: 'example'),
+      );
+      await controller.repository.saveRestoreTest(profile, selected, (
+        day: '2024-03-02',
+        outcome: RestoreTestOutcome.appPassed,
+      ));
+      await controller.repository.saveRestoreTest(profile, other, (
+        day: '2024-03-03',
+        outcome: RestoreTestOutcome.failed,
+      ));
+      final prefs = await SharedPreferences.getInstance();
+      Map<String, Object?> preferences() => {
+        for (final key in prefs.getKeys()) key: prefs.get(key),
+      };
+      final before = preferences();
+
+      controller.restoreGate = Completer<GuestRestorePlanPreflight?>()
+        ..complete(
+          GuestRestorePlanPreflight(
+            sourceArchive: datedArchive(freshSize),
+            targetNode: 'pve1',
+            targetVmid: 901,
+            targetStorage: 'local-lvm',
+            status: sourceVisible
+                ? GuestRestorePlanStatus.preflightComplete
+                : GuestRestorePlanStatus.blocked,
+            sourceArchiveVisible: sourceVisible,
+            sourceStorageUsable: true,
+            targetNodeOnline: true,
+            targetVmidAvailable: true,
+            targetStorageUsable: true,
+            vmAllocateAvailable: true,
+            datastoreAllocateSpaceAvailable: true,
+            storageReadComplete: true,
+            blockers: sourceVisible ? [] : ['Archive was not re-confirmed.'],
+          ),
+        );
+      await _openDialog(tester, 'restore');
+      await _enterRestoreDestination(tester, 901);
+      await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
+      await tester.pumpAndSettle();
+
+      final card = find.byKey(const Key('guest-restore-plan-preflight'));
+      final list = find.descendant(
+        of: find.byKey(const Key('guest-recovery-list')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(card, 160, scrollable: list);
+      Finder inCard(String text) =>
+          find.descendant(of: card, matching: find.textContaining(text));
+
+      expect(
+        inCard('Volume: $volume'),
+        sourceVisible ? findsOneWidget : findsNothing,
+      );
+      expect(
+        inCard('Created: 2024-03-01 12:00:00 UTC'),
+        sourceVisible ? findsOneWidget : findsNothing,
+      );
+      expect(
+        inCard('User-reported • 2024-03-02 UTC'),
+        showReport ? findsOneWidget : findsNothing,
+      );
+      expect(
+        inCard('Restore and app checks passed'),
+        showReport ? findsOneWidget : findsNothing,
+      );
+      expect(
+        inCard('Not verified by VirtHelm'),
+        showReport ? findsOneWidget : findsNothing,
+      );
+      expect(inCard('2024-03-03 UTC'), findsNothing);
+      expect(inCard('Destination: VMID 901'), findsOneWidget);
+      expect(
+        inCard('Archive integrity and recoverability were not tested'),
+        findsOneWidget,
+      );
+      expect(preferences(), before);
+      expect(controller.restoreRequests, hasLength(1));
+      expect(controller.backups, isEmpty);
+    });
+  }
 
   testWidgets('restore blockers appear beside the selected archive', (
     tester,
