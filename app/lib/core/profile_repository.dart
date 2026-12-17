@@ -11,6 +11,7 @@ import 'incident_history.dart';
 import 'models.dart';
 import 'offline_inventory.dart';
 import 'offline_overview.dart';
+import 'restore_test_record.dart';
 
 abstract class CredentialVault {
   Future<void> store(String id, ApiCredentials credentials);
@@ -844,6 +845,85 @@ class ProfileRepository {
     if (!saved) throw StateError('Could not clear incident history.');
   }
 
+  String _restoreTestsKey(String id) => 'restore_tests_v1:$id';
+
+  // SharedPreferences updates the in-memory cache before the platform write
+  // succeeds. Do not display or carry forward an unacknowledged declaration.
+  final _priorRestoreTests = <String, String?>{};
+
+  String? _savedRestoreTests(String key) => _priorRestoreTests.containsKey(key)
+      ? _priorRestoreTests[key]
+      : _storedString(key);
+
+  bool _sameRestoreProfile(ConnectionProfile profile) => readProfiles().any(
+    (saved) =>
+        saved.id == profile.id &&
+        saved.endpoint == profile.endpoint &&
+        saved.allowInvalidCertificates == profile.allowInvalidCertificates,
+  );
+
+  Map<GuestBackupArchive, RestoreTestRecord> readRestoreTests(
+    ConnectionProfile profile,
+    Iterable<GuestBackupArchive> visibleArchives,
+  ) {
+    final data = _savedRestoreTests(_restoreTestsKey(profile.id));
+    if (data == null || !_sameRestoreProfile(profile)) return const {};
+    final reports = decodeRestoreTests(data);
+    if (reports.isEmpty) return const {};
+    return {
+      for (final archive in visibleArchives)
+        if (reports[restoreTestKey(profile, archive)] case final report?)
+          if (restoreTestDayError(report.day, archive) == null) archive: report,
+    };
+  }
+
+  Future<void> saveRestoreTest(
+    ConnectionProfile profile,
+    GuestBackupArchive archive,
+    RestoreTestRecord? report, {
+    bool Function()? canWrite,
+  }) => _mutate(() async {
+    if (canWrite?.call() == false) return;
+    if (!_sameRestoreProfile(profile)) {
+      throw StateError('Connection changed or no longer exists.');
+    }
+    if (report != null && restoreTestDayError(report.day, archive) != null) {
+      throw const FormatException('Invalid restore test date.');
+    }
+    final key = _restoreTestsKey(profile.id);
+    final reports = decodeRestoreTests(_savedRestoreTests(key));
+    final digest = restoreTestKey(profile, archive);
+    reports.remove(digest);
+    if (report != null) reports[digest] = report;
+    if (reports.length > maxRestoreTests) reports.remove(reports.keys.first);
+    await _replaceRestoreTests(
+      key,
+      reports.isEmpty
+          ? null
+          : jsonEncode({
+              for (final entry in reports.entries)
+                entry.key: {
+                  'day': entry.value.day,
+                  'outcome': entry.value.outcome.name,
+                },
+            }),
+    );
+  });
+
+  Future<void> _replaceRestoreTests(String key, String? contents) async {
+    if (contents == null &&
+        _prefs.get(key) == null &&
+        !_priorRestoreTests.containsKey(key)) {
+      return;
+    }
+    _priorRestoreTests.putIfAbsent(key, () => _storedString(key));
+    final saved = contents == null
+        ? await _prefs.remove(key)
+        : await _prefs.setString(key, contents);
+    if (!saved) throw StateError('Could not update local restore tests.');
+    _priorRestoreTests.remove(key);
+  }
+
   String _nodeFavoritesKey(String id) => 'node_favorites_v1:$id';
 
   Set<String> readNodeFavorites(String profileId) {
@@ -1127,6 +1207,7 @@ class ProfileRepository {
           // observations before the credential/profile identity is replaced.
           await _clearOfflineOverview(profile.id);
           await _clearOfflineInventory(profile.id);
+          await _replaceRestoreTests(_restoreTestsKey(profile.id), null);
           if (profiles[index].endpoint != profile.endpoint) {
             await _clearNodeFavorites(profile.id);
           }
@@ -1163,6 +1244,11 @@ class ProfileRepository {
         try {
           await _clearOfflineOverview(profile.id);
           await _clearOfflineInventory(profile.id);
+          if (profiles[index].endpoint != profile.endpoint ||
+              profiles[index].allowInvalidCertificates !=
+                  profile.allowInvalidCertificates) {
+            await _replaceRestoreTests(_restoreTestsKey(profile.id), null);
+          }
           if (profiles[index].endpoint != profile.endpoint) {
             await _clearNodeFavorites(profile.id);
           }
@@ -1207,6 +1293,9 @@ class ProfileRepository {
     // turn a successful security-sensitive deletion into a reported failure.
     try {
       await _clearGuestFavorites(id);
+    } catch (_) {}
+    try {
+      await _replaceRestoreTests(_restoreTestsKey(id), null);
     } catch (_) {}
     try {
       await _clearNodeFavorites(id);

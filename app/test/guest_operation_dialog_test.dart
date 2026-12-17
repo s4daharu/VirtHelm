@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
+import 'package:virthelm/core/restore_test_record.dart';
 import 'package:virthelm/ui/guest_page.dart';
 import 'package:virthelm/ui/snapshot_action_dialog.dart';
 
@@ -356,7 +357,226 @@ Future<void> _openDialog(WidgetTester tester, String operation) async {
   await tester.pumpAndSettle();
 }
 
+final _datedArchives = GuestBackupArchiveInventory(
+  storage: 'backup',
+  archives: [
+    for (final (name, created) in [
+      ('newer', DateTime.utc(2024, 3, 1, 12)),
+      ('older', DateTime.utc(2024, 2, 28, 12)),
+    ])
+      GuestBackupArchive(
+        node: 'pve1',
+        storage: 'backup',
+        volid: 'backup:backup/vzdump-qemu-101-$name.vma.zst',
+        kind: 'qemu',
+        vmid: 101,
+        createdAt: created,
+      ),
+  ],
+);
+
 void main() {
+  testWidgets('same-day restore reports do not imply a single latest result', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    final profile = controller.active!;
+    await controller.repository.save(
+      profile,
+      const ApiCredentials(tokenId: 'test@pve!test', secret: 'example'),
+    );
+    controller.archiveOverride = _datedArchives;
+    await controller.repository.saveRestoreTest(
+      profile,
+      _datedArchives.archives.first,
+      (day: '2024-03-02', outcome: RestoreTestOutcome.appPassed),
+    );
+    await controller.repository.saveRestoreTest(
+      profile,
+      _datedArchives.archives.last,
+      (day: '2024-03-02', outcome: RestoreTestOutcome.failed),
+    );
+    await _openDialog(tester, 'archives');
+    await selectRecoverySection(tester, 'evidence');
+    expect(find.text('Partial evidence'), findsOneWidget);
+    expect(find.textContaining('2 reports on 2024-03-02 UTC'), findsOneWidget);
+    expect(find.textContaining('Restore and app checks passed'), findsNothing);
+    controller.setArchiveAccess(false);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2 reports on 2024-03-02 UTC'), findsNothing);
+    expect(find.text('Not assessed'), findsOneWidget);
+  });
+
+  testWidgets(
+    'future archive is not the latest backup or eligible for reporting',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      controller.archiveOverride = GuestBackupArchiveInventory(
+        storage: 'backup',
+        archives: [
+          GuestBackupArchive(
+            node: 'pve1',
+            storage: 'backup',
+            volid: 'backup:backup/vzdump-qemu-101-future.vma.zst',
+            kind: 'qemu',
+            vmid: 101,
+            createdAt: DateTime.utc(2999),
+          ),
+        ],
+      );
+      await _openDialog(tester, 'archives');
+      expect(find.textContaining('future.vma.zst'), findsOneWidget);
+      expect(find.textContaining('Latest •'), findsNothing);
+      expect(find.textContaining('Created just now'), findsNothing);
+      expect(find.byKey(const Key('restore-test-0')), findsNothing);
+      await selectRecoverySection(tester, 'evidence');
+      expect(find.textContaining('creation time unreliable'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'manual restore report stays local and separate from confidence',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 690);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _openGuest(tester, largeText: true);
+      await controller.repository.save(
+        controller.active!,
+        const ApiCredentials(tokenId: 'test@pve!test', secret: 'example'),
+      );
+      controller.archiveOverride = _datedArchives;
+      await _openDialog(tester, 'archives');
+      final scroll = find
+          .descendant(
+            of: find.byKey(const Key('guest-recovery-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final record = find.byKey(const Key('restore-test-1'));
+      await tester.scrollUntilVisible(record, 180, scrollable: scroll);
+      await tester.pumpAndSettle();
+      await tester.tap(record);
+      await tester.pumpAndSettle();
+      final date = find.byKey(const Key('restore-test-day'));
+      final outcome = find.text('Restore succeeded, apps not checked');
+      final save = find.byKey(const Key('restore-test-save'));
+      expect(find.text('Record restore test'), findsWidgets);
+      expect(find.textContaining('older.vma.zst'), findsWidgets);
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      await tester.ensureVisible(date);
+      await tester.enterText(date, '2024-02-27');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(outcome);
+      await tester.pumpAndSettle();
+      await tester.tap(outcome);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      await tester.ensureVisible(date);
+      await tester.enterText(date, '2024-03-02');
+      await tester.pumpAndSettle();
+      expect(save.hitTestable(), findsOneWidget);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+
+      final summary = find.textContaining('User-reported • 2024-03-02 UTC');
+      expect(summary, findsOneWidget);
+      expect(
+        find.textContaining('Restore succeeded, apps not checked'),
+        findsOneWidget,
+      );
+      await selectRecoverySection(tester, 'evidence');
+      expect(find.text('Partial evidence'), findsOneWidget);
+      await tester.scrollUntilVisible(summary, 140, scrollable: scroll);
+      expect(summary, findsOneWidget);
+      expect(find.textContaining('older.vma.zst'), findsOneWidget);
+      expect(find.textContaining('never authorizes restore'), findsOneWidget);
+      expect(find.textContaining('2024-03-01 12:00:00 UTC'), findsOneWidget);
+      await selectRecoverySection(tester, 'backups');
+      await tester.scrollUntilVisible(record, 180, scrollable: scroll);
+      await tester.pumpAndSettle();
+      await tester.tap(record);
+      await tester.pumpAndSettle();
+      final clear = find.byKey(const Key('restore-test-clear'));
+      await tester.ensureVisible(clear);
+      await tester.pumpAndSettle();
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(summary, findsNothing);
+      expect(controller.restoreRequests, isEmpty);
+      expect(controller.backups, isEmpty);
+      expect(controller.snapshotMutations, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('stale restore report editor redacts and cannot save', (
+    tester,
+  ) async {
+    final controller = await _openGuest(tester);
+    await controller.repository.save(
+      controller.active!,
+      const ApiCredentials(tokenId: 'test@pve!test', secret: 'example'),
+    );
+    controller.archiveOverride = _datedArchives;
+    await _openDialog(tester, 'archives');
+    final record = find.byKey(const Key('restore-test-0'));
+    await tester.ensureVisible(record);
+    await tester.pumpAndSettle();
+    final open = tester.widget<TextButton>(record).onPressed!;
+    open();
+    open();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog, skipOffstage: false), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const Key('restore-test-day')),
+      '2024-03-02',
+    );
+    await tester.pumpAndSettle();
+    final outcome = find.text('Restore failed');
+    await tester.ensureVisible(outcome);
+    await tester.pumpAndSettle();
+    await tester.tap(outcome);
+    await tester.pumpAndSettle();
+    final save = find.byKey(const Key('restore-test-save'));
+    final oldSave = tester.widget<FilledButton>(save).onPressed!;
+    controller.setArchiveAccess(false);
+    controller.setArchiveAccess(true);
+    await tester.pumpAndSettle();
+    expect(find.text('Confirmation expired'), findsOneWidget);
+    expect(find.textContaining('newer.vma.zst'), findsNothing);
+    expect(save, findsNothing);
+    oldSave();
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.get('restore_tests_v1:a'), isNull);
+    expect(controller.restoreRequests, isEmpty);
+    expect(controller.backups, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'incomplete and undated archive lists do not offer declarations',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      await _openDialog(tester, 'archives');
+      expect(find.byKey(const Key('restore-test-0')), findsNothing);
+      await selectRecoverySection(tester, 'evidence');
+      expect(find.textContaining('No dated archive'), findsOneWidget);
+      await selectRecoverySection(tester, 'backups');
+      controller.archiveOverride = GuestBackupArchiveInventory(
+        storage: 'backup',
+        archives: _datedArchives.archives,
+        truncated: true,
+      );
+      await tester.tap(find.byKey(const Key('guest-load-backup-archives')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('newer.vma.zst'), findsOneWidget);
+      expect(find.byKey(const Key('restore-test-0')), findsNothing);
+    },
+  );
+
   for (final operation in ['backup', 'snapshot', 'migration', 'delete']) {
     testWidgets('$operation review cancel has a labeled Android tap target', (
       tester,

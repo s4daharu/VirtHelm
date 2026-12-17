@@ -7,6 +7,7 @@ import '../core/app_controller.dart';
 import '../core/guest_history_comparison.dart';
 import '../core/guest_network.dart';
 import '../core/models.dart';
+import '../core/restore_test_record.dart';
 import '../core/snapshot_ancestry.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
@@ -18,6 +19,7 @@ import 'guest_firewall_page.dart';
 import 'history_comparison_ui.dart';
 import 'inventory_presentation.dart';
 import 'operation_review_dialog.dart';
+import 'restore_test_dialog.dart';
 import 'snapshot_action_dialog.dart';
 import 'snapshot_ancestry_page.dart';
 import 'template_clone_page.dart';
@@ -1757,7 +1759,7 @@ class _GuestPageState extends State<GuestPage> {
 
   String _backupArchiveSubtitle(GuestBackupArchive archive) {
     final parts = <String>[archive.storage];
-    if (archive.createdAt != null) {
+    if (canReportRestoreTest(archive)) {
       parts.add('Created ${formatAge(archive.createdAt!)}');
     } else {
       parts.add('Creation time unavailable');
@@ -1791,8 +1793,13 @@ class _GuestPageState extends State<GuestPage> {
           '${assessment.visibleArchiveCount == 1 ? '' : 's'} visible',
       'exact ${archive.kind.toUpperCase()} ${archive.vmid} identity',
     ];
-    if (archive.createdAt != null) {
-      parts.add('latest visible created ${formatAge(archive.createdAt!)}');
+    parts.add('PVE storage: ${archive.storage}');
+    if (archive.createdAt case final created?) {
+      parts.add(
+        canReportRestoreTest(archive)
+            ? 'latest visible created ${archiveTimestamp(created)} (${formatAge(created)})'
+            : 'creation time unreliable',
+      );
     }
     if (archive.sizeBytes != null) {
       parts.add(formatBytes(archive.sizeBytes));
@@ -3774,6 +3781,101 @@ class _GuestPageState extends State<GuestPage> {
       ? backupArchiveInventory
       : null;
 
+  Map<GuestBackupArchive, RestoreTestRecord> _visibleRestoreTests(
+    GuestBackupArchiveInventory? listing,
+  ) {
+    final profile = widget.controller.active;
+    if (profile == null ||
+        !_currentSession ||
+        listing == null ||
+        listing.incomplete) {
+      return const {};
+    }
+    return widget.controller.repository.readRestoreTests(
+      profile,
+      listing.archives,
+    );
+  }
+
+  Future<void> _editRestoreTest(
+    Guest guest,
+    GuestBackupArchiveInventory listing,
+    GuestBackupArchive archive,
+    RestoreTestRecord? initial,
+  ) async {
+    final controller = widget.controller;
+    final profile = controller.active;
+    final session = _archiveSession;
+    if (profile == null ||
+        session == null ||
+        listing.incomplete ||
+        !listing.archives.contains(archive) ||
+        archive.node != guest.node ||
+        archive.kind != guest.kind ||
+        archive.vmid != guest.vmid) {
+      return;
+    }
+
+    bool current() =>
+        mounted &&
+        identical(widget.controller, controller) &&
+        _currentSession &&
+        identical(currentGuest(), guest) &&
+        !controller.refreshing &&
+        !loadingBackupArchives &&
+        _archiveSession == session &&
+        identical(_visibleBackupArchives(guest, archive.storage), listing) &&
+        canReportRestoreTest(archive);
+    if (!current() || ModalRoute.of(context)?.isCurrent != true) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => RestoreTestDialog(
+        archive: archive,
+        connection:
+            'Connection: ${profile.name}'
+            '${profile.allowInvalidCertificates ? '\nINSECURE: server certificate verification is disabled.' : ''}',
+        initial: initial,
+        changes: controller,
+        isCurrent: current,
+        save: (report) async {
+          await controller.repository.saveRestoreTest(
+            profile,
+            archive,
+            report,
+            canWrite: current,
+          );
+          if (current()) setState(() {});
+        },
+      ),
+    );
+  }
+
+  String _reportedTestEvidence(GuestBackupArchiveInventory? listing) {
+    if (listing == null || listing.incomplete) {
+      return 'Load a complete archive list in Backups to see local reports.';
+    }
+    if (!listing.archives.any(canReportRestoreTest)) {
+      return 'No dated archive is available for a local report.';
+    }
+    final reports = _visibleRestoreTests(listing);
+    if (reports.isEmpty) {
+      return 'No local report for these archives. Record an external test in Backups.';
+    }
+    final latest = reports.entries.reduce(
+      (a, b) => b.value.day.compareTo(a.value.day) > 0 ? b : a,
+    );
+    final ties = reports.values
+        .where((item) => item.day == latest.value.day)
+        .length;
+    if (ties > 1) {
+      return 'User-reported • $ties reports on ${latest.value.day} UTC. '
+          'See Backups for each result. Not verified by VirtHelm.';
+    }
+    return '${reportedRestoreTest(latest.value)}\n${latest.key.volid}\n'
+        'Latest report for the visible archives on this device. Not verified by VirtHelm.';
+  }
+
   List<Widget> _recoveryBackups(Guest? guest) {
     final backupStorages = _backupStorageIds(guest);
     final effectiveBackupArchiveStorage = _effectiveBackupArchiveStorage(
@@ -3783,6 +3885,7 @@ class _GuestPageState extends State<GuestPage> {
       guest,
       effectiveBackupArchiveStorage,
     );
+    final reports = _visibleRestoreTests(visibleBackupArchives);
     final backupArchives =
         visibleBackupArchives?.archives ?? const <GuestBackupArchive>[];
     final restoreTargetStorages = _restoreTargetStorageIds(guest);
@@ -3946,7 +4049,7 @@ class _GuestPageState extends State<GuestPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    index == 0 && archive.createdAt != null
+                    index == 0 && canReportRestoreTest(archive)
                         ? '${visibleBackupArchives.incomplete ? 'Latest visible' : 'Latest'} • ${archive.displayName}'
                         : archive.displayName,
                     style: Theme.of(context).textTheme.titleSmall,
@@ -3968,6 +4071,28 @@ class _GuestPageState extends State<GuestPage> {
                   ),
                   if (restoreTargetStorages.isEmpty)
                     const Text('No compatible target storage on this node.'),
+                  if (!visibleBackupArchives.incomplete &&
+                      canReportRestoreTest(archive)) ...[
+                    if (reports[archive] case final report?)
+                      Text(reportedRestoreTest(report)),
+                    TextButton.icon(
+                      key: ValueKey('restore-test-$index'),
+                      onPressed: widget.controller.refreshing
+                          ? null
+                          : () => _editRestoreTest(
+                              guest!,
+                              visibleBackupArchives,
+                              archive,
+                              reports[archive],
+                            ),
+                      icon: const Icon(Icons.edit_note),
+                      label: Text(
+                        reports.containsKey(archive)
+                            ? 'Edit restore test'
+                            : 'Record restore test',
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -4105,14 +4230,12 @@ class _GuestPageState extends State<GuestPage> {
                   'Unavailable in this PVE-only workflow. No PBS verification result or checksum validation is consumed.',
                 ),
               ),
-              const ListTile(
+              ListTile(
                 contentPadding: EdgeInsets.zero,
                 dense: true,
-                leading: Icon(Icons.settings_backup_restore_outlined),
-                title: Text('Restore test'),
-                subtitle: Text(
-                  'Unavailable. VirtHelm has not performed or recorded a tested restore for this archive.',
-                ),
+                leading: const Icon(Icons.settings_backup_restore_outlined),
+                title: const Text('Restore test'),
+                subtitle: Text(_reportedTestEvidence(visibleBackupArchives)),
               ),
               const SizedBox(height: 4),
               Text(
