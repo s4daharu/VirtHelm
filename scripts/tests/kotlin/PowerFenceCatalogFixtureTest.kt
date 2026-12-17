@@ -11,7 +11,6 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
-import java.security.MessageDigest
 import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -23,31 +22,6 @@ private fun catalogFixtureMac(seed: Byte): PowerFenceMac = PowerFenceMac {
     }
 }
 
-private fun CatalogWitnessState.wire(): String {
-    fun receipt(marker: String, value: CatalogMigrationReceipt): String =
-        listOf(marker, value.scope, value.predecessorRevision, value.predecessorDigest,
-            value.successorRevision, value.successorDigest, value.rosterDigest).joinToString(":")
-    return when (this) {
-        is CatalogWitnessState.Virgin -> listOf("v", scope, emptyDigest, rosterDigest).joinToString(":")
-        is CatalogWitnessState.Pending -> receipt("p", receipt)
-        is CatalogWitnessState.Anchored -> receipt("a", receipt)
-    }
-}
-
-private fun parseHostWitness(body: String): CatalogWitnessState? {
-    val fields = body.split(':')
-    val hex = Regex("[0-9a-f]{64}")
-    if (fields.size == 4 && fields.first() == "v" && fields.drop(1).all(hex::matches)) {
-        return CatalogWitnessState.Virgin(fields[1], fields[2], fields[3])
-    }
-    if (fields.size != 7 || fields[0] !in setOf("p", "a") ||
-        listOf(1, 3, 5, 6).any { !hex.matches(fields[it]) } ||
-        fields[2] != "0" || fields[4] != "1") return null
-    val receipt = CatalogMigrationReceipt(fields[1], 0, fields[3], 1, fields[5], fields[6])
-    return if (fields[0] == "p") CatalogWitnessState.Pending(receipt)
-           else CatalogWitnessState.Anchored(receipt)
-}
-
 /**
  * Host-test witness only. It has its own file, MAC domain and test key, outside
  * SQLite. Both files remain in the disposable harness and share the same host
@@ -55,59 +29,37 @@ private fun parseHostWitness(body: String): CatalogWitnessState? {
  */
 private class HostCatalogWitness(
     private val path: Path,
-    private val mac: PowerFenceMac,
+    mac: PowerFenceMac,
 ) : CatalogWitnessTransactions {
     private val lock = path.resolveSibling("${path.fileName}.lock")
     var refuseFinalBeforeCommit = false
     var loseFinalAcknowledgement = false
 
-    private fun signature(body: String): ByteArray =
-        mac.sign(("virthelm/catalog-migration-host-witness/v1\n" + body).toByteArray(Charsets.US_ASCII))
-
-    private fun encode(value: CatalogWitnessState): ByteArray {
-        val body = value.wire()
-        val hex = java.util.HexFormat.of().formatHex(signature(body))
-        return "$body\n$hex".toByteArray(Charsets.US_ASCII)
-    }
+    private val envelope = CatalogWitnessEnvelope(mac, CatalogWitnessDomain.HOST)
 
     override fun read(): CatalogWitnessState? = runCatching {
         if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) return null
-        val bytes = Files.newInputStream(path, READ, NOFOLLOW_LINKS).use { it.readNBytes(513) }
-        if (bytes.size !in 1..512 || bytes.any { it != 10.toByte() && it.toInt() !in 33..126 }) return null
-        val text = bytes.toString(Charsets.US_ASCII)
-        if (text.count { it == '\n' } != 1) return null
-        val body = text.substringBefore('\n')
-        val tag = text.substringAfter('\n')
-        if (!Regex("[0-9a-f]{64}").matches(tag) ||
-            !MessageDigest.isEqual(signature(body), java.util.HexFormat.of().parseHex(tag))) return null
-        parseHostWitness(body)
+        val bytes = Files.newInputStream(path, READ, NOFOLLOW_LINKS).use {
+            it.readNBytes(CatalogWitnessEnvelope.maxBytes + 1)
+        }
+        envelope.decode(bytes)
     }.getOrNull()
 
     fun provisionVirgin(value: CatalogWitnessState.Virgin) {
         Files.createFile(lock)
-        durableCreate(path, encode(value))
+        durableCreate(path, checkNotNull(envelope.encode(value)))
         syncDirectory()
     }
 
-    private fun allowedTransition(expected: CatalogWitnessState, next: CatalogWitnessState): Boolean =
-        when (expected) {
-            is CatalogWitnessState.Virgin -> next is CatalogWitnessState.Pending &&
-                next.receipt.scope == expected.scope && next.receipt.predecessorRevision == 0 &&
-                next.receipt.predecessorDigest == expected.emptyDigest && next.receipt.successorRevision == 1 &&
-                next.receipt.rosterDigest == expected.rosterDigest
-            is CatalogWitnessState.Pending -> next == CatalogWitnessState.Anchored(expected.receipt)
-            is CatalogWitnessState.Anchored -> false
-        }
-
     override fun compareAndCommit(expected: CatalogWitnessState, next: CatalogWitnessState): Boolean =
         runCatching {
-            if (!allowedTransition(expected, next) || !Files.isRegularFile(lock, NOFOLLOW_LINKS)) return false
+            if (!catalogWitnessAllows(expected, next) || !Files.isRegularFile(lock, NOFOLLOW_LINKS)) return false
             FileChannel.open(lock, WRITE).use { channel ->
                 channel.lock().use {
                     if (read() != expected) return false
                     if (next is CatalogWitnessState.Anchored && refuseFinalBeforeCommit) return false
                     val pending = path.resolveSibling("${path.fileName}.next")
-                    durableCreate(pending, encode(next))
+                    durableCreate(pending, checkNotNull(envelope.encode(next)))
                     // Failure does not remove a potentially committed checkpoint.
                     Files.move(pending, path, ATOMIC_MOVE, REPLACE_EXISTING)
                     syncDirectory()
@@ -161,7 +113,41 @@ private class CatalogCase(parent: Path, name: String, scope: String = "c".repeat
     }): CatalogObservation = PowerFenceCatalog(storage, witness, codec).open(fixtureRows)
 }
 
+private fun checkWitnessEnvelope() {
+    val android = CatalogWitnessEnvelope(catalogFixtureMac(61), CatalogWitnessDomain.ANDROID)
+    val host = CatalogWitnessEnvelope(catalogFixtureMac(61), CatalogWitnessDomain.HOST)
+    val scope = "a".repeat(64)
+    val before = "b".repeat(64)
+    val roster = "c".repeat(64)
+    val next = "d".repeat(64)
+    val virgin = CatalogWitnessState.Virgin(scope, before, roster)
+    val golden = ("v:$scope:$before:$roster\n" +
+        "8b963ed8ce2a753c2a65098ca8da605a3c07e27abe15c32ab615101e1337708e").toByteArray()
+    check(android.decode(golden) == virgin) { "Android witness must authenticate the canonical domain golden" }
+    check(android.encode(virgin)?.contentEquals(golden) == true)
+    check(host.decode(golden) == null)
+    check(CatalogWitnessEnvelope(catalogFixtureMac(62), CatalogWitnessDomain.ANDROID).decode(golden) == null)
+    check(android.decode(golden + byteArrayOf(10)) == null)
+    check(android.decode(ByteArray(CatalogWitnessEnvelope.maxBytes + 1)) == null)
+    fun signedBody(body: String): ByteArray =
+        "$body\n${java.util.HexFormat.of().formatHex(catalogFixtureMac(61).sign(
+            "virthelm/catalog-migration-android-witness/v1\n$body".toByteArray(Charsets.US_ASCII)))}".toByteArray()
+    check(android.decode(signedBody("a:$scope:00:$before:1:$next:$roster")) == null)
+    check(android.decode(signedBody("p:$scope:0:$before:2:$next:$roster")) == null)
+    val receipt = CatalogMigrationReceipt(scope, 0, before, 1, next, roster)
+    val pending = CatalogWitnessState.Pending(receipt)
+    val anchored = CatalogWitnessState.Anchored(receipt)
+    check(android.decode(checkNotNull(android.encode(anchored))) == anchored)
+    check(catalogWitnessAllows(virgin, pending))
+    check(!catalogWitnessAllows(virgin, CatalogWitnessState.Pending(receipt.copy(rosterDigest = next))))
+    check(!catalogWitnessAllows(virgin, CatalogWitnessState.Pending(receipt.copy(successorRevision = 2))))
+    check(catalogWitnessAllows(pending, anchored))
+    check(!catalogWitnessAllows(pending, CatalogWitnessState.Anchored(receipt.copy(successorDigest = roster))))
+    check(!catalogWitnessAllows(virgin, anchored) && !catalogWitnessAllows(anchored, virgin))
+}
+
 internal fun runPowerFenceCatalogTests(directory: Path) {
+    checkWitnessEnvelope()
     val valid = CatalogCase(directory, "valid")
     val receipt = valid.virgin().use { db ->
         val catalog = PowerFenceCatalog(db, valid.witness, valid.codec)

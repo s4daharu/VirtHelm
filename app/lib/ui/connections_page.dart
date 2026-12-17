@@ -571,7 +571,10 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                 ],
               ],
               const SizedBox(height: 10),
-              const OpenPbsBrowserButton(),
+              OpenPbsBrowserButton(
+                presetRepository:
+                    widget.controller.repository.pbsEndpointPresets,
+              ),
               const SizedBox(height: 10),
               Text(
                 'Connection tests are read-only. They check the configured '

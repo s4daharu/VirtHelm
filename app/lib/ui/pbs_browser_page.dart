@@ -4,29 +4,63 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart' show formatBytes;
 import '../core/pbs_browser.dart';
+import '../core/pbs_endpoint_presets.dart';
 import 'components.dart';
 
 class OpenPbsBrowserButton extends StatelessWidget {
-  const OpenPbsBrowserButton({super.key});
+  const OpenPbsBrowserButton({super.key, this.presetRepository});
+
+  final PbsPresetRepository? presetRepository;
 
   @override
   Widget build(BuildContext context) => OutlinedButton.icon(
     key: const Key('open-pbs-browser'),
     icon: const Icon(Icons.backup_outlined),
     label: const Text('Browse Backup Server'),
-    onPressed: () => Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const PbsBrowserPage())),
+    onPressed: () => Navigator.of(context).push(
+      PbsBrowserRoute(
+        builder: (_) => PbsBrowserPage(presetRepository: presetRepository),
+      ),
+    ),
   );
+}
+
+/// Like the local settings review route, retire synchronously even when a
+/// popup covers and uncovers the page before a dependency rebuild.
+class PbsBrowserRoute extends MaterialPageRoute<void> {
+  PbsBrowserRoute({required super.builder});
+
+  int _coverEpoch = 0;
+  VoidCallback? _onRetire;
+
+  void _retire() {
+    _coverEpoch++;
+    _onRetire?.call();
+  }
+
+  @override
+  void didChangeNext(Route<dynamic>? nextRoute) {
+    if (nextRoute != null) _retire();
+    super.didChangeNext(nextRoute);
+  }
+
+  @override
+  bool didPop(void result) {
+    final popped = super.didPop(result);
+    if (popped) _retire();
+    return popped;
+  }
 }
 
 class PbsBrowserPage extends StatefulWidget {
   const PbsBrowserPage({
     super.key,
     this.gatewayFactory = DioPbsBrowserGateway.new,
+    this.presetRepository,
   });
 
   final PbsGatewayFactory gatewayFactory;
+  final PbsPresetRepository? presetRepository;
 
   @override
   State<PbsBrowserPage> createState() => _PbsBrowserPageState();
@@ -74,6 +108,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   final _token = TextEditingController();
   final _secret = TextEditingController();
   final _filter = TextEditingController();
+  final _presetLabel = TextEditingController();
+  final _verificationMenu = MenuController();
+  final _jobOutcomeMenu = MenuController();
   final _form = GlobalKey<FormState>();
   final _parentPositions = <_BrowsePosition>[];
 
@@ -93,63 +130,151 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   bool _busy = false;
   int _sequence = 0;
   int _visible = _pageSize;
+  bool _foreground = true;
+  int _formEpoch = 0;
+  bool _editingPreset = false;
+  bool _presetBusy = false;
+  String? _presetMessage;
+  PbsBrowserRoute? _ownerRoute;
+  bool _routeWipePending = false;
 
   @override
   void initState() {
     super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    final owner = route is PbsBrowserRoute ? route : null;
+    if (!identical(owner, _ownerRoute)) {
+      _ownerRoute?._onRetire = null;
+      if (_ownerRoute != null) _retireRoute();
+      _ownerRoute = owner;
+      owner?._onRetire = _retireRoute;
+    }
+  }
+
+  bool get _routeLive =>
+      mounted &&
+      _foreground &&
+      !_routeWipePending &&
+      _ownerRoute?.isCurrent == true;
+
+  void _retireRoute() {
+    // Invalidate queued actions and requests before Navigator can uncover us.
+    _sequence++;
+    _formEpoch++;
+    final gateway = _gateway;
+    _gateway = null;
+    gateway?.close();
+    if (_routeWipePending) return;
+    _routeWipePending = true;
+    // Navigator may call during build; don't notify attached text fields
+    // then. Body is already withheld and no request may start or commit.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_routeWipePending) return;
+      _routeWipePending = false;
+      _disconnect(clearAddress: true);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void didUpdateWidget(PbsBrowserPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.presetRepository, widget.presetRepository) ||
+        oldWidget.gatewayFactory != widget.gatewayFactory) {
+      _disconnect(clearAddress: true, repaint: false);
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _ownerRoute?._onRetire = null;
     _sequence++;
     _gateway?.close();
     _address.dispose();
     _token.dispose();
     _secret.dispose();
     _filter.dispose();
+    _presetLabel.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) {
+    final nowForeground = state == AppLifecycleState.resumed;
+    if (_foreground == nowForeground) return;
+    _foreground = nowForeground;
+    if (nowForeground && mounted) {
+      setState(() {});
+    } else {
       _disconnect(clearAddress: true);
     }
   }
 
-  void _disconnect({bool clearAddress = false, String? error}) {
+  void _clearCredentialForm() {
+    _formEpoch++;
+    _token.clear();
+    _secret.clear();
+    _presetLabel.clear();
+    _editingPreset = false;
+    _presetBusy = false;
+    _presetMessage = null;
+  }
+
+  void _disconnect({
+    bool clearAddress = false,
+    String? error,
+    bool repaint = true,
+  }) {
     final gateway = _gateway;
     _sequence++;
     gateway?.close();
     if (clearAddress) _address.clear();
-    _token.clear();
-    _secret.clear();
+    _clearCredentialForm();
     _filter.clear();
     _parentPositions.clear();
-    if (!mounted) return;
-    setState(() {
-      _gateway = null;
-      _server = null;
-      _version = null;
-      _store = null;
-      _namespace = null;
-      _group = null;
-      _level = _PbsLevel.stores;
-      _verification = null;
-      _jobOutcome = null;
-      _busy = false;
-      _error = error;
-      _partial = false;
-      _rows = const [];
-      _gc = null;
-      _visible = _pageSize;
-    });
+    _gateway = null;
+    _server = null;
+    _version = null;
+    _store = null;
+    _namespace = null;
+    _group = null;
+    _level = _PbsLevel.stores;
+    _verification = null;
+    _jobOutcome = null;
+    _busy = false;
+    _error = error;
+    _partial = false;
+    _rows = const [];
+    _gc = null;
+    _visible = _pageSize;
+    if (mounted && repaint) setState(() {});
   }
 
-  Future<void> _connect() async {
-    if (_busy || !(_form.currentState?.validate() ?? false)) return;
+  bool _formCurrent(int epoch) =>
+      _routeLive && _formEpoch == epoch && _version == null && !_busy;
+
+  void _addressEdited(String _) {
+    if (!_formCurrent(_formEpoch)) return;
+    // Even two distinct HTTPS names resolving to one machine are distinct
+    // possible token recipients. No draft token survives any origin edit.
+    _disconnect();
+  }
+
+  Future<void> _connect(int epoch) async {
+    if (!_formCurrent(epoch) ||
+        _presetBusy ||
+        !(_form.currentState?.validate() ?? false)) {
+      return;
+    }
     final PbsConnection connection;
     try {
       connection = PbsConnection(
@@ -168,12 +293,18 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     try {
       gateway = widget.gatewayFactory(connection);
     } catch (_) {
-      _disconnect(error: 'Could not open the PBS connection.');
+      if (_formCurrent(epoch)) {
+        _disconnect(error: 'Could not open the PBS connection.');
+      }
+      return;
+    }
+    if (!_formCurrent(epoch)) {
+      gateway.close();
       return;
     }
     _gateway?.close();
     _gateway = gateway;
-    _server = connection.origin.authority;
+    _server = connection.address;
     await _load();
   }
 
@@ -207,10 +338,16 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
 
   Future<void> _load({int visible = _pageSize}) async {
     final gateway = _gateway;
-    if (gateway == null || _busy) return;
+    final route = _ownerRoute;
+    if (gateway == null || route == null || !_routeLive || _busy) return;
     final request = ++_sequence;
+    final routeEpoch = route._coverEpoch;
     bool current() =>
-        mounted && request == _sequence && identical(gateway, _gateway);
+        _routeLive &&
+        identical(route, _ownerRoute) &&
+        routeEpoch == route._coverEpoch &&
+        request == _sequence &&
+        identical(gateway, _gateway);
     final level = _level;
     setState(() {
       _busy = true;
@@ -424,90 +561,373 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   String? _required(String? value) =>
       value == null || value.trim().isEmpty ? 'Required' : null;
 
-  Widget _connectPane() => Form(
-    key: _form,
-    child: ListView(
-      key: const Key('pbs-connect-list'),
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      children: [
-        const SectionHeading(title: 'Connect to PBS 4.2'),
-        const SizedBox(height: 8),
-        const Text(
-          'Read-only. This session is separate from PVE and is not saved.',
-        ),
-        const SizedBox(height: 16),
-        TextFormField(
-          key: const Key('pbs-address'),
-          controller: _address,
-          enabled: !_busy,
-          maxLength: 300,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          keyboardType: TextInputType.url,
-          textInputAction: TextInputAction.next,
-          validator: _required,
-          decoration: const InputDecoration(
-            labelText: 'PBS HTTPS address',
-            hintText: 'pbs.example:8007',
-            counterText: '',
-          ),
-        ),
+  bool _presetCurrent(int epoch, PbsPresetRepository repository) =>
+      _formCurrent(epoch) && identical(widget.presetRepository, repository);
+
+  void _usePreset(
+    PbsEndpointPreset preset,
+    PbsPresetSnapshot snapshot,
+    PbsPresetRepository repository,
+    int epoch,
+  ) {
+    if (!_presetCurrent(epoch, repository) ||
+        _presetBusy ||
+        !identical(snapshot, repository.snapshot)) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    _disconnect(repaint: false);
+    setState(() => _address.text = preset.address);
+  }
+
+  Future<void> _savePreset(
+    PbsPresetRepository repository,
+    PbsPresetSnapshot snapshot,
+    int epoch,
+  ) async {
+    if (!_presetCurrent(epoch, repository) || _presetBusy || !_editingPreset) {
+      return;
+    }
+    final PbsEndpointPreset preset;
+    try {
+      preset = PbsEndpointPreset.create(
+        address: _address.text,
+        label: _presetLabel.text,
+      );
+    } on FormatException catch (error) {
+      setState(() => _presetMessage = error.message);
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    await _mutatePreset(
+      repository,
+      epoch,
+      adding: true,
+      write: () {
+        return repository.save(
+          preset,
+          expected: snapshot,
+          isCurrent: () => _presetCurrent(epoch, repository),
+        );
+      },
+    );
+  }
+
+  Future<void> _removePreset(
+    PbsPresetRepository repository,
+    PbsPresetSnapshot snapshot,
+    PbsEndpointPreset preset,
+    int epoch,
+  ) async {
+    if (!_presetCurrent(epoch, repository) ||
+        _presetBusy ||
+        !identical(snapshot, repository.snapshot)) {
+      return;
+    }
+    if (_address.text == preset.address) {
+      // Do not leave a removed preset's former draft credentials in the form.
+      _disconnect(clearAddress: true, repaint: false);
+    }
+    final activeEpoch = _formEpoch;
+    await _mutatePreset(
+      repository,
+      activeEpoch,
+      adding: false,
+      write: () {
+        return repository.remove(
+          preset,
+          expected: snapshot,
+          isCurrent: () => _presetCurrent(activeEpoch, repository),
+        );
+      },
+    );
+  }
+
+  Future<void> _mutatePreset(
+    PbsPresetRepository repository,
+    int epoch, {
+    required bool adding,
+    required Future<PbsPresetChange> Function() write,
+  }) async {
+    setState(() {
+      _presetBusy = true;
+      _presetMessage = null;
+    });
+    final result = await write();
+    if (!_presetCurrent(epoch, repository)) return;
+    setState(() {
+      _presetBusy = false;
+      _presetMessage = switch (result) {
+        PbsPresetChange.saved =>
+          adding ? 'Address saved on this device.' : 'Saved address removed.',
+        PbsPresetChange.duplicate => 'This HTTPS address is already saved.',
+        PbsPresetChange.full => 'Up to eight addresses can be saved.',
+        PbsPresetChange.stale => 'Saved addresses changed. Try again.',
+        PbsPresetChange.unavailable => 'Saved addresses are unavailable.',
+        PbsPresetChange.unconfirmed =>
+          'Could not confirm the change. Check the saved addresses before trying again.',
+      };
+      if (result == PbsPresetChange.saved && adding) {
+        _editingPreset = false;
+        _presetLabel.clear();
+      }
+    });
+  }
+
+  Future<void> _reloadPresets(PbsPresetRepository repository, int epoch) async {
+    if (!_presetCurrent(epoch, repository) || _presetBusy) return;
+    setState(() {
+      _presetBusy = true;
+      _presetMessage = null;
+    });
+    final ok = await repository.reload(
+      isCurrent: () => _presetCurrent(epoch, repository),
+    );
+    if (!_presetCurrent(epoch, repository)) return;
+    setState(() {
+      _presetBusy = false;
+      if (!ok) _presetMessage = 'Saved addresses are unavailable.';
+    });
+  }
+
+  List<Widget> _savedAddresses(
+    PbsPresetRepository repository,
+    PbsPresetSnapshot snapshot,
+    int epoch,
+  ) {
+    if (!_foreground) return [];
+    return [
+      if (snapshot.presets.isNotEmpty) ...[
         const SizedBox(height: 12),
-        TextFormField(
-          key: const Key('pbs-token'),
-          controller: _token,
-          enabled: !_busy,
-          maxLength: 192,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          textInputAction: TextInputAction.next,
-          validator: _required,
-          decoration: const InputDecoration(
-            labelText: 'PBS token ID',
-            hintText: 'user@pbs!virt',
-            counterText: '',
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextFormField(
-          key: const Key('pbs-secret'),
-          controller: _secret,
-          enabled: !_busy,
-          maxLength: 256,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          textInputAction: TextInputAction.done,
-          validator: _required,
-          onFieldSubmitted: (_) => _connect(),
-          decoration: const InputDecoration(
-            labelText: 'Token secret',
-            counterText: '',
-          ),
-        ),
-        const SizedBox(height: 16),
-        if (_error case final message?)
-          MessageCard(text: message, tone: MessageTone.warning),
-        FilledButton.icon(
-          key: const Key('pbs-connect'),
-          onPressed: _busy ? null : _connect,
-          icon: const Icon(Icons.login_rounded),
-          label: Text(_busy ? 'Connecting…' : 'Connect to PBS'),
-        ),
-        if (_busy)
-          TextButton(
-            onPressed: () => _disconnect(),
-            child: const Text('Cancel'),
+        const SectionHeading(title: 'Saved addresses'),
+        for (final (index, preset) in snapshot.presets.indexed)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    preset.label,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  Text(preset.address, textDirection: TextDirection.ltr),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        key: ValueKey('pbs-preset-use-$index'),
+                        onPressed: _busy || _presetBusy
+                            ? null
+                            : () => _usePreset(
+                                preset,
+                                snapshot,
+                                repository,
+                                epoch,
+                              ),
+                        child: const Text('Use address'),
+                      ),
+                      TextButton(
+                        key: ValueKey('pbs-preset-remove-$index'),
+                        onPressed: _busy || _presetBusy
+                            ? null
+                            : () => unawaited(
+                                _removePreset(
+                                  repository,
+                                  snapshot,
+                                  preset,
+                                  epoch,
+                                ),
+                              ),
+                        child: const Text('Remove'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ),
       ],
-    ),
-  );
+      if (!snapshot.available) ...[
+        const Text(
+          'Saved addresses are unavailable. You can still enter an address manually.',
+        ),
+        TextButton(
+          onPressed: _busy || _presetBusy
+              ? null
+              : () => unawaited(_reloadPresets(repository, epoch)),
+          child: const Text('Reload saved addresses'),
+        ),
+      ],
+    ];
+  }
+
+  List<Widget> _presetEditor(
+    PbsPresetRepository repository,
+    PbsPresetSnapshot snapshot,
+    int epoch,
+  ) {
+    if (!_foreground) return [];
+    return [
+      if (_presetMessage case final message?)
+        Semantics(liveRegion: true, child: Text(message)),
+      if (snapshot.available)
+        if (_editingPreset) ...[
+          const SizedBox(height: 6),
+          TextField(
+            key: const Key('pbs-preset-label'),
+            controller: _presetLabel,
+            enabled: !_busy && !_presetBusy,
+            maxLength: 48,
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
+            decoration: const InputDecoration(
+              labelText: 'Address label',
+              counterText: '',
+            ),
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton(
+                key: const Key('pbs-preset-save'),
+                onPressed: _busy || _presetBusy
+                    ? null
+                    : () => unawaited(_savePreset(repository, snapshot, epoch)),
+                child: const Text('Save address'),
+              ),
+              TextButton(
+                onPressed: _busy || _presetBusy
+                    ? null
+                    : () {
+                        if (!_presetCurrent(epoch, repository)) return;
+                        setState(() {
+                          _editingPreset = false;
+                          _presetLabel.clear();
+                          _presetMessage = null;
+                        });
+                      },
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
+        ] else
+          TextButton(
+            key: const Key('pbs-preset-add'),
+            onPressed: _busy || _presetBusy
+                ? null
+                : () {
+                    if (!_presetCurrent(epoch, repository)) return;
+                    setState(() {
+                      _editingPreset = true;
+                      _presetMessage = null;
+                    });
+                  },
+            child: const Text('Save address on this device'),
+          ),
+    ];
+  }
+
+  Widget _connectPane() {
+    final repository = widget.presetRepository;
+    final snapshot = repository?.snapshot;
+    final epoch = _formEpoch;
+    return Form(
+      key: _form,
+      child: ListView(
+        key: const Key('pbs-connect-list'),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        children: [
+          const SectionHeading(title: 'Connect to PBS 4.2'),
+          const SizedBox(height: 8),
+          const Text(
+            'Read-only. Tokens and sessions are not saved. '
+            'PBS always checks the server certificate.',
+          ),
+          if (repository != null && snapshot != null)
+            ..._savedAddresses(repository, snapshot, epoch),
+          const SizedBox(height: 16),
+          TextFormField(
+            key: const Key('pbs-address'),
+            controller: _address,
+            textDirection: TextDirection.ltr,
+            enabled: _foreground && !_busy && !_presetBusy,
+            onChanged: _addressEdited,
+            maxLength: 300,
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.next,
+            validator: _required,
+            decoration: const InputDecoration(
+              labelText: 'PBS HTTPS address',
+              hintText: 'pbs.example:8007',
+              counterText: '',
+            ),
+          ),
+          if (repository != null && snapshot != null)
+            ..._presetEditor(repository, snapshot, epoch),
+          const SizedBox(height: 12),
+          TextFormField(
+            key: const Key('pbs-token'),
+            controller: _token,
+            enabled: _foreground && !_busy && !_presetBusy,
+            maxLength: 192,
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
+            textInputAction: TextInputAction.next,
+            validator: _required,
+            decoration: const InputDecoration(
+              labelText: 'PBS token ID',
+              hintText: 'user@pbs!virt',
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            key: const Key('pbs-secret'),
+            controller: _secret,
+            enabled: _foreground && !_busy && !_presetBusy,
+            maxLength: 256,
+            obscureText: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
+            textInputAction: TextInputAction.done,
+            validator: _required,
+            onFieldSubmitted: (_) => unawaited(_connect(epoch)),
+            decoration: const InputDecoration(
+              labelText: 'Token secret',
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (_error case final message?)
+            MessageCard(text: message, tone: MessageTone.warning),
+          FilledButton.icon(
+            key: const Key('pbs-connect'),
+            onPressed: !_foreground || _busy || _presetBusy
+                ? null
+                : () => unawaited(_connect(epoch)),
+            icon: const Icon(Icons.login_rounded),
+            label: Text(_busy ? 'Connecting…' : 'Connect to PBS'),
+          ),
+          if (_busy)
+            TextButton(
+              onPressed: () => _disconnect(),
+              child: const Text('Cancel'),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _reportFilter<T extends Enum>({
+    required MenuController controller,
     required String prefix,
     required String title,
     required String tooltip,
@@ -520,30 +940,59 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     final level = _level;
     String choiceLabel(T? value) =>
         value == null ? 'All results' : label(value);
-    return PopupMenuButton<String>(
-      key: Key('$prefix-filter'),
-      tooltip: tooltip,
-      onSelected: (name) {
-        if (!mounted || sequence != _sequence || _level != level) return;
-        setState(() {
-          update(values.asNameMap()[name]);
-          _visible = _pageSize;
-        });
-      },
-      itemBuilder: (_) => [
+    // These are local view filters, not routes that may cover the browser's
+    // authority. A real Navigator cover still invalidates the owner epoch.
+    bool current() => _routeLive && sequence == _sequence && _level == level;
+    final menuWidth = (MediaQuery.sizeOf(context).width - 24)
+        .clamp(0.0, 360.0)
+        .toDouble();
+    return MenuAnchor(
+      controller: controller,
+      consumeOutsideTap: true,
+      crossAxisUnconstrained: false,
+      style: MenuStyle(
+        maximumSize: WidgetStatePropertyAll(Size(menuWidth, double.infinity)),
+      ),
+      menuChildren: [
         for (final state in <T?>[null, ...values])
-          CheckedPopupMenuItem<String>(
-            key: ValueKey('$prefix-${state?.name ?? 'all'}'),
-            value: state?.name ?? 'all',
-            checked: selected == state,
-            child: Text(choiceLabel(state)),
+          MenuItemButton(
+            autofocus: selected == state,
+            leadingIcon: selected == state
+                ? const Icon(Icons.check)
+                : const SizedBox(width: 20),
+            onPressed: () {
+              if (!current()) return;
+              setState(() {
+                update(state);
+                _visible = _pageSize;
+              });
+            },
+            child: Semantics(
+              selected: selected == state,
+              child: Text(
+                choiceLabel(state),
+                key: ValueKey('$prefix-${state?.name ?? 'all'}'),
+              ),
+            ),
           ),
       ],
-      child: ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(title),
-        subtitle: Text(choiceLabel(selected)),
-        trailing: const Icon(Icons.arrow_drop_down),
+      builder: (context, menu, child) => Tooltip(
+        message: tooltip,
+        child: ListTile(
+          key: Key('$prefix-filter'),
+          contentPadding: EdgeInsets.zero,
+          title: Text(title),
+          subtitle: Text(choiceLabel(selected)),
+          trailing: const Icon(Icons.arrow_drop_down),
+          onTap: () {
+            if (!current()) return;
+            if (menu.isOpen) {
+              menu.close();
+            } else {
+              menu.open();
+            }
+          },
+        ),
       ),
     );
   }
@@ -760,6 +1209,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           if (_level == _PbsLevel.snapshots &&
               (_rows.length > 1 || _verification != null))
             _reportFilter<PbsVerification>(
+              controller: _verificationMenu,
               prefix: 'pbs-verification',
               title: 'Verification',
               tooltip: 'Filter by reported verification',
@@ -775,6 +1225,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             ),
           if (jobView && (_rows.length > 1 || _jobOutcome != null))
             _reportFilter<PbsJobOutcome>(
+              controller: _jobOutcomeMenu,
               prefix: 'pbs-job-outcome',
               title: 'Last job result',
               tooltip: 'Filter by last reported job result',
@@ -818,7 +1269,14 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   Widget build(BuildContext context) => PopScope<void>(
     canPop: _version == null || _level == _PbsLevel.stores,
     onPopInvokedWithResult: (popped, _) {
-      if (!popped) _up();
+      if (popped) return;
+      for (final menu in [_verificationMenu, _jobOutcomeMenu]) {
+        if (menu.isOpen) {
+          menu.close();
+          return;
+        }
+      }
+      _up();
     },
     child: Scaffold(
       appBar: AppBar(
@@ -828,7 +1286,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          if (_version != null)
+          if (_routeLive && _version != null)
             IconButton(
               key: const Key('pbs-disconnect'),
               onPressed: () => _disconnect(clearAddress: true),
@@ -837,7 +1295,13 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             ),
         ],
       ),
-      body: SafeArea(child: _version == null ? _connectPane() : _browserPane()),
+      body: SafeArea(
+        child: _routeWipePending
+            ? const SizedBox.shrink()
+            : _version == null
+            ? _connectPane()
+            : _browserPane(),
+      ),
     ),
   );
 }

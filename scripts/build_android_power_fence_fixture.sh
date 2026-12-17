@@ -30,7 +30,11 @@ mkdir "$work/dex"
   org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -jvm-target 17 -no-stdlib -no-reflect \
   -classpath "$android:${stdlibs[0]}" -d "$work/fixture.jar" \
   "$root/scripts/tests/kotlin/PowerFenceContract.kt" \
-  "$fixture/FenceInstrumentation.kt" "$fixture/AndroidPowerFenceStore.kt"
+  "$root/scripts/tests/kotlin/PowerFenceBinding.kt" \
+  "$root/scripts/tests/kotlin/PowerFenceCatalog.kt" \
+  "$root/scripts/tests/kotlin/CatalogWitnessEnvelope.kt" \
+  "$fixture/FenceInstrumentation.kt" "$fixture/AndroidPowerFenceStore.kt" \
+  "$fixture/AndroidCatalogCase.kt" "$fixture/AndroidCatalogCases.kt" "$fixture/AndroidCatalogWitness.kt"
 "$bt/d8" -JXmx512m --min-api 26 --lib "$android" --output "$work/dex" \
   "$work/fixture.jar" "${stdlibs[0]}"
 "$bt/aapt2" link -I "$android" --manifest "$fixture/AndroidManifest.xml" -o "$work/resources.apk"
@@ -69,6 +73,8 @@ if grep -aEq 'Ljava/util/HexFormat;|Lcom/sun/jna/|Lio/flutter/' "$work/compiled.
   exit 1
 fi
 grep -aFq 'Lcom/s4daharu/virthelm/fencefixture/FenceInstrumentation;' "$work/compiled.dex"
+grep -aFq 'Lcom/s4daharu/virthelm/fencefixture/AndroidCatalogCases;' "$work/compiled.dex"
+grep -aFq 'Lcom/s4daharu/virthelm/fencefixture/AndroidCatalogWitness;' "$work/compiled.dex"
 # Shell noclobber also protects a file created after the initial output check.
 (set -o noclobber; cat "$work/signed.apk" > "$output")
 sha256sum "$output"

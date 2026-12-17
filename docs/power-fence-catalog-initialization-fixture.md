@@ -60,7 +60,8 @@ SQLite fault before and after commit, loss before/after witness acknowledgement,
 missing/corrupt counterpart rejection, receipt verification after reopen, and
 the profile/VMID binding checks using reopened lifetime identities. These
 include controlled synthetic store faults, not platform power-loss tests or
-Android runtime evidence.
+Android runtime evidence. The separate [Android instrumentation candidate](power-fence-android-fixture.md)
+contains matching platform assertions; its local build is compile-only.
 
 Production credibility still requires a trusted prior-initialization policy,
 exact source-profile snapshot attestation and concurrency on Android, a

@@ -38,6 +38,44 @@ has run the tests.
   does not. These cases do not cover Android process death, power cuts, OEM
   filesystem behavior, app-data transfer or device backup.
 
+## Android catalog adapter
+
+The runner also contains the [catalog initialization fixture](power-fence-catalog-initialization-fixture.md),
+using the same test package, permissionless manifest and API-28 gate. In a fresh
+random credential-protected no-backup case it provisions a WAL/FULL primary
+and a separately authenticated witness file using two distinct, non-exportable
+Android Keystore HMAC aliases. It uses only synthetic metadata and mints a
+one-use fixture permit only after explicit virgin-state provisioning. It
+cannot select existing profiles, use connection credentials or change a
+server, and it never creates an absent member during reopen.
+
+Witness writes serialize through a precreated lock and a process-wide
+monitor. They compare the exact authenticated predecessor, sync a new
+exclusive no-follow sibling file, atomically rename it over the witness and
+sync the verified directory descriptor before exact read-back. Inspection
+cannot switch keys, rename a leftover temporary file or repair a missing
+counterpart. An unavailable lock, key, file or directory sync fails closed
+rather than using a weaker path. A later observation can verify a final
+rename with an uncertain acknowledgement only after a new successful
+directory sync and exact validation of both stores.
+
+The instrumentation assertions cover exact receipt and stable lifetime on
+fresh handles, same-VMID identity across fictional credential editions,
+one winner across two concurrent CAS attempts, mismatched roster, loss of
+either key or file (including the lock), a symbolic-link witness, an
+authenticated older primary under the current witness, and controlled cuts
+before and after the final witness rename. They are **compiled only** until
+a dedicated Android runtime reports success. The controlled cuts are not
+process death, power-loss, OEM, app-data transfer or rollback testing.
+
+Both stores and aliases are held by one fixture UID in a common device
+failure domain. Neither a non-exportable key nor exact local read-back gives
+the app a monotonic freshness source or proves a genuinely virgin device
+after all previous state disappears. A coordinated replay of authentic
+older states is not ruled out. No production migration authority,
+credential edition, profile/cluster attestation, operation dispatch or
+recovery permission is added.
+
 ## Compile-only validation
 
 With preinstalled Android API 36 and Build Tools 36.0.0, Java 17+,
@@ -64,7 +102,9 @@ policy, process-death and portability review, physical/OEM validation and
 independent security review remain gates. Do not enable any app or server
 operation on the evidence of this fixture.
 
-Primary references: [Android SQLite open parameters](https://developer.android.com/reference/android/database/sqlite/SQLiteDatabase.OpenParams.Builder),
+Primary references: [Android file syscalls](https://developer.android.com/reference/android/system/Os),
+[Android file locks](https://developer.android.com/reference/java/nio/channels/FileLock),
+[Android SQLite open parameters](https://developer.android.com/reference/android/database/sqlite/SQLiteDatabase.OpenParams.Builder),
 [Android auto backup](https://developer.android.com/identity/data/autobackup),
 [Android Keystore](https://developer.android.com/privacy-and-security/keystore),
 [Android instrumentation manifest](https://developer.android.com/guide/topics/manifest/instrumentation-element),

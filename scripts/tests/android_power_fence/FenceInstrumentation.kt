@@ -32,6 +32,7 @@ class FenceInstrumentation : Instrumentation() {
                 return
             }
             AndroidFenceCases.run(target)
+            AndroidCatalogCases.run(target)
             result.putString("fence-result", "PASSED")
             finish(Activity.RESULT_OK, result)
         } catch (failure: Exception) {

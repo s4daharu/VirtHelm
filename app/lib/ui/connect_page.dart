@@ -700,7 +700,12 @@ class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
                           if (!hasProfile && !editing) ...[
                             const SizedBox(height: 24),
                             if (step == 0 && !busy) ...[
-                              const OpenPbsBrowserButton(),
+                              OpenPbsBrowserButton(
+                                presetRepository: widget
+                                    .controller
+                                    .repository
+                                    .pbsEndpointPresets,
+                              ),
                               const SizedBox(height: 12),
                             ],
                             Text(

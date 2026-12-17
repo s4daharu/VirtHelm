@@ -22,6 +22,11 @@ Test fixtures and default-off demonstrations do not count.
 | Insights | Partial | [Task log evidence](274-fix-task-log-page-evidence.md) supports inspection. A coherent local explanation joining cause, evidence, unknowns and the next check is not complete. |
 | Ecosystem | Partial | A [read-only, session-only PBS browser](180-implementation-pbs-browser-preview.md) is available. Durable PBS profiles, PDM and a scoped multi-site summary remain separate. |
 
+Post-audit refinement: [local PBS address presets](pbs-endpoint-presets.md)
+remove repeated address entry while preserving manual PBS credentials and
+session-only browsing. This does not complete durable PBS profiles or
+change the Ecosystem assessment.
+
 ## Implementation handoff
 
 Nine domains have bounded reachable paths, three are partial, and one is

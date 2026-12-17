@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/pbs_browser.dart';
+import 'package:virthelm/core/pbs_endpoint_presets.dart';
 import 'package:virthelm/ui/pbs_browser_page.dart';
 import 'package:virthelm/ui/theme.dart';
 
@@ -102,7 +104,12 @@ class _Browser implements PbsBrowserGateway {
   void close() => closed = true;
 }
 
-Future<void> _mount(WidgetTester tester, _Browser browser) async {
+Future<void> _mount(
+  WidgetTester tester,
+  _Browser browser, {
+  PbsPresetRepository? presets,
+  void Function(PbsConnection)? onConnect,
+}) async {
   tester.view.physicalSize = const Size(320, 680);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -114,7 +121,15 @@ Future<void> _mount(WidgetTester tester, _Browser browser) async {
         data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)),
         child: child!,
       ),
-      home: PbsBrowserPage(gatewayFactory: (_) => browser),
+      onGenerateRoute: (_) => PbsBrowserRoute(
+        builder: (_) => PbsBrowserPage(
+          presetRepository: presets,
+          gatewayFactory: (connection) {
+            onConnect?.call(connection);
+            return browser;
+          },
+        ),
+      ),
     ),
   );
 }
@@ -156,7 +171,290 @@ Future<void> _fill(WidgetTester tester) async {
   await tester.tap(connect);
 }
 
+final class _PresetStorage implements PbsPresetStorage {
+  String? saved;
+  Completer<bool>? pendingWrite;
+  int writes = 0;
+
+  @override
+  Object? read() => saved;
+
+  @override
+  Future<void> reload() async {}
+
+  @override
+  Future<bool> write(String value) async {
+    writes++;
+    final ok = await (pendingWrite?.future ?? Future.value(true));
+    if (ok) saved = value;
+    return ok;
+  }
+}
+
+Future<void> _formInput(WidgetTester tester, String key, String text) async {
+  final field = find.byKey(Key(key));
+  await _bring(tester, field, 'pbs-connect-list');
+  await tester.enterText(field, text);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _startOfPbsForm(WidgetTester tester) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pumpAndSettle();
+  await tester.drag(
+    find.byKey(const Key('pbs-connect-list')),
+    const Offset(0, 1400),
+  );
+  await tester.pumpAndSettle();
+}
+
+String _value(WidgetTester tester, String id) =>
+    tester.widget<TextFormField>(find.byKey(Key(id))).controller!.text;
+
 void main() {
+  testWidgets(
+    'PBS preset save, use and forget are local at 320dp and 200% text',
+    (tester) async {
+      final browser = _Browser();
+      final storage = _PresetStorage();
+      final presets = PbsPresetRepository(storage);
+      await _mount(tester, browser, presets: presets);
+      expect(_value(tester, 'pbs-address'), isEmpty);
+      await _formInput(tester, 'pbs-address', 'https://[2001:db8::7]:443/');
+      await _formInput(tester, 'pbs-token', 'audit@pbs!private');
+      await _formInput(tester, 'pbs-secret', 'private-typed-secret');
+
+      final show = find.byKey(const Key('pbs-preset-add'));
+      await tester.drag(
+        find.byKey(const Key('pbs-connect-list')),
+        const Offset(0, 1200),
+      );
+      await _bring(tester, show, 'pbs-connect-list');
+      await tester.tap(show.hitTestable());
+      await tester.pumpAndSettle();
+      await _formInput(tester, 'pbs-preset-label', 'Cold backups');
+      final save = find.byKey(const Key('pbs-preset-save'));
+      await _bring(tester, save, 'pbs-connect-list');
+      await tester.tap(save.hitTestable());
+      await tester.pumpAndSettle();
+      expect(browser.calls, isEmpty);
+      expect(storage.saved, contains('https://[2001:db8::7]:443'));
+      expect(storage.saved, isNot(contains('audit@pbs')));
+      expect(storage.saved, isNot(contains('private-typed-secret')));
+
+      await _startOfPbsForm(tester);
+      final use = find.byKey(const ValueKey('pbs-preset-use-0'));
+      await _bring(tester, use, 'pbs-connect-list');
+      await tester.tap(use.hitTestable());
+      await tester.pumpAndSettle();
+      expect(browser.calls, isEmpty);
+      final token = find.byKey(const Key('pbs-token'));
+      await _bring(tester, token, 'pbs-connect-list');
+      expect(_value(tester, 'pbs-token'), isEmpty);
+      final secret = find.byKey(const Key('pbs-secret'));
+      await _bring(tester, secret, 'pbs-connect-list');
+      expect(_value(tester, 'pbs-secret'), isEmpty);
+      await _startOfPbsForm(tester);
+      final address = find.byKey(const Key('pbs-address'));
+      await _bring(tester, address, 'pbs-connect-list');
+      expect(_value(tester, 'pbs-address'), 'https://[2001:db8::7]:443');
+
+      await _startOfPbsForm(tester);
+      final forget = find.byKey(const ValueKey('pbs-preset-remove-0'));
+      await _bring(tester, forget, 'pbs-connect-list');
+      await tester.tap(forget.hitTestable());
+      await tester.pumpAndSettle();
+      expect(presets.snapshot.presets, isEmpty);
+      expect(browser.calls, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'stale PBS Connect cannot send a typed token after an origin edit',
+    (tester) async {
+      final browser = _Browser();
+      final storage = _PresetStorage();
+      final presets = PbsPresetRepository(storage);
+      await presets.save(
+        PbsEndpointPreset.create(
+          address: 'original.invalid:443',
+          label: 'Source PBS',
+        ),
+        expected: presets.snapshot,
+        isCurrent: () => true,
+      );
+      final origins = <Uri>[];
+      await _mount(
+        tester,
+        browser,
+        presets: presets,
+        onConnect: (connection) => origins.add(connection.origin),
+      );
+      final use = find.byKey(const ValueKey('pbs-preset-use-0'));
+      await _bring(tester, use, 'pbs-connect-list');
+      await tester.tap(use.hitTestable());
+      await tester.pumpAndSettle();
+      await _formInput(tester, 'pbs-token', 'audit@pbs!old');
+      await _formInput(tester, 'pbs-secret', 'old-private');
+      final connect = find.byKey(const Key('pbs-connect'));
+      await _bring(tester, connect, 'pbs-connect-list');
+      final staleConnect = tester.widget<FilledButton>(connect).onPressed!;
+
+      await _startOfPbsForm(tester);
+      await _formInput(tester, 'pbs-address', 'alias.invalid:443');
+      await _bring(
+        tester,
+        find.byKey(const Key('pbs-token')),
+        'pbs-connect-list',
+      );
+      expect(_value(tester, 'pbs-token'), isEmpty);
+      await _bring(
+        tester,
+        find.byKey(const Key('pbs-secret')),
+        'pbs-connect-list',
+      );
+      expect(_value(tester, 'pbs-secret'), isEmpty);
+      await _startOfPbsForm(tester);
+      await _bring(tester, use, 'pbs-connect-list');
+      await tester.tap(use.hitTestable());
+      await tester.pumpAndSettle();
+      await _formInput(tester, 'pbs-token', 'audit@pbs!new');
+      await _formInput(tester, 'pbs-secret', 'new-private');
+      staleConnect();
+      await tester.pumpAndSettle();
+      expect(origins, isEmpty);
+      expect(browser.calls, isEmpty);
+      await _bring(tester, connect, 'pbs-connect-list');
+      await tester.tap(connect.hitTestable());
+      await tester.pumpAndSettle();
+      expect(origins.single.host, 'original.invalid');
+      expect(origins.single.port, 443);
+      expect(browser.calls, ['open']);
+      expect(storage.saved, isNot(contains('private')));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final pendingConnect in [false, true]) {
+    testWidgets(
+      'same-frame PBS cover retires the exact session: pending=$pendingConnect',
+      (tester) async {
+        final browser = _Browser()..pendingOpen = Completer<_Session>();
+        final presets = PbsPresetRepository(_PresetStorage());
+        await _mount(tester, browser, presets: presets);
+        await _formInput(tester, 'pbs-address', 'covered.invalid');
+        await _formInput(tester, 'pbs-token', 'audit@pbs!covered');
+        await _formInput(tester, 'pbs-secret', 'covered-private');
+        final connect = find.byKey(const Key('pbs-connect'));
+        await _bring(tester, connect, 'pbs-connect-list');
+        final staleConnect = tester.widget<FilledButton>(connect).onPressed!;
+        if (pendingConnect) {
+          staleConnect();
+          await tester.pump();
+          expect(browser.calls, ['open']);
+        }
+        final previousRoute = tester.element(connect);
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        // Popup routes do not provide a Material page secondary animation.
+        // No pump or dependency rebuild between covering and uncovering.
+        unawaited(
+          showGeneralDialog<void>(
+            context: previousRoute,
+            transitionDuration: Duration.zero,
+            pageBuilder: (_, _, _) => const SizedBox(),
+          ),
+        );
+        navigator.pop();
+        if (!pendingConnect) staleConnect();
+        browser.pendingOpen!.complete((
+          version: '4.2',
+          stores: const PbsRows(items: ['late-secret-store']),
+        ));
+        await tester.pumpAndSettle();
+        expect(browser.calls, pendingConnect ? ['open'] : isEmpty);
+        if (pendingConnect) expect(browser.closed, isTrue);
+        expect(find.text('late-secret-store'), findsNothing);
+        await _startOfPbsForm(tester);
+        await _bring(
+          tester,
+          find.byKey(const Key('pbs-address')),
+          'pbs-connect-list',
+        );
+        expect(_value(tester, 'pbs-address'), isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final exit in ['cover', 'background', 'stay']) {
+    testWidgets('PBS preset late acknowledgment stays scoped: $exit', (
+      tester,
+    ) async {
+      final browser = _Browser();
+      final storage = _PresetStorage()..pendingWrite = Completer<bool>();
+      final presets = PbsPresetRepository(storage);
+      await _mount(tester, browser, presets: presets);
+      await _formInput(tester, 'pbs-address', 'private-preset.invalid');
+      final show = find.byKey(const Key('pbs-preset-add'));
+      await _bring(tester, show, 'pbs-connect-list');
+      await tester.tap(show.hitTestable());
+      await tester.pumpAndSettle();
+      await _formInput(tester, 'pbs-preset-label', 'Pending label');
+      final save = find.byKey(const Key('pbs-preset-save'));
+      await _bring(tester, save, 'pbs-connect-list');
+      await tester.tap(save.hitTestable());
+      await tester.pumpAndSettle();
+      expect(storage.writes, 1);
+      expect(presets.snapshot.presets, isEmpty);
+
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      if (exit == 'cover') {
+        unawaited(
+          navigator.push<void>(
+            MaterialPageRoute(
+              builder: (_) => const Scaffold(body: Text('Cover PBS')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Cover PBS'), findsOneWidget);
+      } else if (exit == 'background') {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pumpAndSettle();
+      }
+      storage.pendingWrite!.complete(false);
+      await tester.pumpAndSettle();
+      if (exit == 'cover') {
+        navigator.pop();
+      } else if (exit == 'background') {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+      }
+      await tester.pumpAndSettle();
+
+      final unconfirmed = find.textContaining('Could not confirm the change');
+      if (exit == 'stay') {
+        expect(unconfirmed, findsOneWidget);
+      } else {
+        expect(unconfirmed, findsNothing);
+        await _startOfPbsForm(tester);
+        await _bring(
+          tester,
+          find.byKey(const Key('pbs-address')),
+          'pbs-connect-list',
+        );
+        expect(_value(tester, 'pbs-address'), isEmpty);
+        expect(find.text('Pending label'), findsNothing);
+      }
+      expect(browser.calls, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final (view, list, action) in [
     ('pbs-verification-jobs', 'pbs-verificationJobs', 'verify'),
     ('pbs-prune-jobs', 'pbs-pruneJobs', 'prune'),
@@ -248,6 +546,22 @@ void main() {
       }
 
       final reads = browser.calls.toList();
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pbs-job-outcome-all')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pbs-job-outcome-all')), findsNothing);
+      expect(browser.calls, reads);
+      expect(browser.closed, isFalse);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pbs-job-outcome-all')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pbs-job-outcome-all')), findsNothing);
+      expect(control, findsOneWidget);
+      expect(browser.calls, reads);
       for (final (state, summary) in [
         ('warnings', 'Completed with warnings'),
         ('other', 'Other result reported'),
@@ -309,13 +623,22 @@ void main() {
       await tester.pumpAndSettle();
       await _bring(tester, control, list);
       await choose('unrecognized');
+      await backTo(control);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      final oldChoice = find.ancestor(
+        of: find.byKey(const ValueKey('pbs-job-outcome-warnings')),
+        matching: find.byType(MenuItemButton),
+      );
       final obsoleteSelect = tester
-          .widget<PopupMenuButton<String>>(control)
-          .onSelected!;
+          .widget<MenuItemButton>(oldChoice)
+          .onPressed!;
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await openJobs();
-      obsoleteSelect('warnings');
+      obsoleteSelect();
       await tester.pumpAndSettle();
       await _bring(tester, find.text('routine-0'), list);
       expect(find.text('sample-unrecognized'), findsNothing);

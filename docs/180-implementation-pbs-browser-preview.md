@@ -21,10 +21,12 @@ protection does not prove integrity or recoverability.
   compare a token scoped to one child namespace against the official client
   with the same group ID in root and the child; do not widen access just
   because root is denied.
-- This is a foreground, session-only connection. Credentials, endpoints,
-  and backup metadata are not saved. Backgrounding or closing the screen
+- This is a foreground, session-only connection. Credentials and backup
+  metadata are not saved. Backgrounding, covering or closing the screen
   discards its data, closes the client and prevents late responses from
-  reopening it. A persistent, separately secured PBS profile is deferred.
+  reopening it. The disconnected form can keep an explicitly saved
+  [local address preset](pbs-endpoint-presets.md), not a saved PBS session
+  or token. A persistent, separately secured PBS profile is deferred.
 - The browser adds only five GET endpoints: version, datastore list,
   namespace list, groups and snapshots filtered by exact namespace and
   group. It does not fetch backup contents, edit, verify, prune or restore.

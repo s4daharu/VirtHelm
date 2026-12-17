@@ -1,6 +1,6 @@
 # PVE 8.4 and 9.2 restore request and receipt evidence
 
-**Source review only; restore remains disabled.** This narrows the request and
+**Source review and offline fixture only; restore remains disabled.** This narrows the request and
 receipt questions left by the [read-only preflight](92-implementation-restore-plan-preflight.md),
 [offline rehearsal](377-validation-offline-restore-rehearsal.md) and
 [disabled interlock](restore-interlock-contract.md). No PVE/PBS API requests, live accounts, archives or devices were used.
@@ -45,7 +45,8 @@ is an overwrite case, not new-guest authorization. Separately, the
 source-datastore `Datastore.AllocateSpace` and `VM.Backup` on the source
 volume's owning guest on the ordinary scoped alternate-VMID path. Do
 not widen permissions to bypass a denial. The current read-only planner
-does not establish that source authorization. QEMU checks archive-derived
+reports those exact ACL observations where supported, but cannot authorize
+execution or attest what the worker will accept. QEMU checks archive-derived
 bridge and mapping permissions; LXC checks inherited bridges, storage and
 privilege mode. The inspected 9.2 LXC worker can require `Sys.Modify` at
 root for a new privileged CT. Checks can fail after receipt.
@@ -111,8 +112,31 @@ isolation. A restored archive can also still be a template.
    persistence and independent reconciliation. Absence of a task is not
    permission to replay.
 
-No wire helper or validator was added: the installed version, isolation,
-admission and uncertain-outcome gates remain unresolved. The
+## Fixture-only QEMU argument validation
+
+A socket-free test fixture now compares only the three pre-supplied argument
+names and their exact values: `vmid`, `archive` and `storage`. It rejects
+duplicates and unknown names, including explicitly false overwrite, startup,
+live-restore, HA and address-change options. It accepts only a same-node,
+alternate-VMID QEMU `.vma.zst` file-name identity with ordinary directory source
+and destination observations. Installing a package or restoring a backup is
+not a feature of this fixture. It does not assemble, serialize, log or send a
+request, format a route, authorize an operation or change the app.
+
+Two separately modeled preflight objects in the same current synthetic scope
+must have increasing sequence numbers and agree on
+the exact reviewed archive, its known creation time and positive reported
+file size, and the destination. Both must have complete preflight evidence
+and report the exact upstream source sample: [manager 9.2.0][manager92],
+[qemu-server 9.1.15][q92log], [storage 9.1.5][storage92log],
+[common 9.1.12][common92log] and [guest-common 6.0.3][guest92log].
+Distinct fixture objects and their sequence do not attest provenance.
+These samples are not proven to be an installed combination or compatible
+with any deployment. Run the fixture with
+`flutter test --no-pub test/restore_qemu_wire_intent_test.dart` from `app/`.
+
+The installed-version, trusted-origin, durable admission, isolation,
+capacity and uncertain-outcome gates remain unresolved. The
 [disaster recovery plan](26-backup-disaster-recovery-pbs.md) and
 [release acceptance limits](278-release-acceptance-handoff.md) still apply.
 
@@ -159,3 +183,7 @@ admission and uncertain-outcome gates remain unresolved. The
 [task84]: https://github.com/proxmox/pve-manager/blob/2a5fa54a8503f96d4c7a3e2787e47538b5aae609/PVE/API2/Tasks.pm#L436-L527
 [task92]: https://github.com/proxmox/pve-manager/blob/b7c212906d08bc7ca3ad76e9e7068b8f3c3df7d7/PVE/API2/Tasks.pm#L454-L544
 [upidresult]: https://github.com/proxmox/pve-common/blob/24efad6f8bc20dd5bd0fd06cfd9dfadb42248b8a/src/PVE/UPID.pm#L70-L105
+
+[storage92log]: https://github.com/proxmox/pve-storage/blob/f7a34eb9e12da52d6ce8a2379702f7a330fe40aa/debian/changelog#L1-L6
+[common92log]: https://github.com/proxmox/pve-common/blob/24efad6f8bc20dd5bd0fd06cfd9dfadb42248b8a/debian/changelog#L1-L7
+[guest92log]: https://github.com/proxmox/pve-guest-common/blob/572ed3533d5ba75e82a5a0e367e2db1aff290c09/debian/changelog#L1-L8

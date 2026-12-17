@@ -5,7 +5,8 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
-final _hostLabel = RegExp(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$');
+import 'pbs_origin.dart';
+
 final _credentialId = RegExp(
   r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+![A-Za-z0-9_.-]+$',
 );
@@ -21,46 +22,12 @@ class PbsConnection {
     required String address,
     required String tokenId,
     required String secret,
-  }) : origin = _parseOrigin(address),
+  }) : origin = parsePbsOrigin(address),
        _authorization = _parseToken(tokenId, secret);
 
   final Uri origin;
+  String get address => formatPbsOrigin(origin);
   final String _authorization;
-
-  static Uri _parseOrigin(String value) {
-    final raw = value.trim();
-    if (raw.isEmpty ||
-        raw.length > 300 ||
-        RegExp(r'[\s\\\x00-\x1f\x7f]').hasMatch(raw)) {
-      throw const FormatException('Enter a PBS HTTPS address.');
-    }
-    final candidate = raw.contains('://') ? raw : 'https://$raw';
-    final match = RegExp(
-      r'^https://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::([0-9]{1,5}))?/?$',
-      caseSensitive: false,
-    ).firstMatch(candidate);
-    final uri = Uri.tryParse(candidate);
-    final port = int.tryParse(match?.group(1) ?? '') ?? 8007;
-    if (match == null ||
-        uri == null ||
-        uri.host.isEmpty ||
-        port < 1 ||
-        port > 65535) {
-      throw const FormatException(
-        'Use an HTTPS origin without a path or credentials.',
-      );
-    }
-    final host = uri.host;
-    final validHost =
-        !host.contains('%') &&
-        (host.contains(':')
-            ? InternetAddress.tryParse(host)?.type == InternetAddressType.IPv6
-            : host.length <= 253 && host.split('.').every(_hostLabel.hasMatch));
-    if (!validHost) {
-      throw const FormatException('Enter a valid PBS hostname or IP address.');
-    }
-    return Uri(scheme: 'https', host: host, port: port);
-  }
 
   static String _parseToken(String tokenId, String secret) {
     final id = tokenId.trim();

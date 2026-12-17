@@ -11,6 +11,7 @@ import 'incident_history.dart';
 import 'models.dart';
 import 'offline_inventory.dart';
 import 'offline_overview.dart';
+import 'pbs_endpoint_presets.dart';
 import 'profile_portability.dart';
 import 'rejected_connection_recovery.dart';
 import 'restore_test_record.dart';
@@ -59,6 +60,10 @@ class ProfileRepository {
   ProfileRepository(this._prefs, this.vault);
   final SharedPreferences _prefs;
   final CredentialVault vault;
+  late final pbsEndpointPresets = PbsPresetRepository.fromPreferences(
+    _prefs,
+    serializeWithProfilePreferences: _mutate,
+  );
 
   static const _profilesKey = 'profile_metadata_v1';
   static const _activeKey = 'active_profile_v1';
