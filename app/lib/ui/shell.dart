@@ -1597,68 +1597,23 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
     final id = profileId;
     if (id == null) return;
     final generation = controller.connectionGeneration;
+    bool isCurrent() =>
+        _isCurrentSession(id, generation) &&
+        identical(widget.controller, controller);
+
     FocusScope.of(context).unfocus();
     final choice = await showModalBottomSheet<_GuestViewAction>(
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (sheetContext) => AnimatedBuilder(
-        animation: controller,
-        builder: (_, _) {
-          final current = _isCurrentSession(id, generation);
-          final views = current
-              ? controller.guestSavedViews
-              : const <SavedGuestView>[];
-          return _GuestControlsSheet(
-            title: 'Saved guest views',
-            children: [
-              if (!current)
-                const Text('The connection changed. Reopen saved views.')
-              else ...[
-                ListTile(
-                  leading: const Icon(Icons.bookmark_add_outlined),
-                  title: const Text('Save current view'),
-                  onTap: () => Navigator.pop(
-                    sheetContext,
-                    const _GuestViewAction(_GuestViewActionKind.save),
-                  ),
-                ),
-                if (views.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
-                    child: Text('No saved views on this connection.'),
-                  ),
-                for (final view in views)
-                  ListTile(
-                    key: ValueKey('guest-saved-view-${view.id}'),
-                    selected: activeViewId == view.id,
-                    title: Text(view.name),
-                    subtitle: Text(_guestViewSummary(view)),
-                    onTap: () => Navigator.pop(
-                      sheetContext,
-                      _GuestViewAction(_GuestViewActionKind.apply, view),
-                    ),
-                    trailing: IconButton(
-                      tooltip: 'Remove saved view ${view.name}',
-                      icon: const Icon(Icons.delete_outline_rounded),
-                      onPressed: () => Navigator.pop(
-                        sheetContext,
-                        _GuestViewAction(_GuestViewActionKind.remove, view),
-                      ),
-                    ),
-                  ),
-              ],
-            ],
-          );
-        },
+      builder: (_) => _GuestSavedViewsSheet(
+        controller: controller,
+        isSessionCurrent: isCurrent,
+        activeViewId: activeViewId,
       ),
     );
-    if (!context.mounted ||
-        choice == null ||
-        !_isCurrentSession(id, generation)) {
-      return;
-    }
+    if (!context.mounted || choice == null || !isCurrent()) return;
     switch (choice.kind) {
       case _GuestViewActionKind.save:
         await _saveCurrentView(context);
@@ -3089,6 +3044,139 @@ class _GuestViewAction {
   const _GuestViewAction(this.kind, [this.view]);
   final _GuestViewActionKind kind;
   final SavedGuestView? view;
+}
+
+class _GuestSavedViewsSheet extends StatefulWidget {
+  const _GuestSavedViewsSheet({
+    required this.controller,
+    required this.isSessionCurrent,
+    required this.activeViewId,
+  });
+
+  final AppController controller;
+  final bool Function() isSessionCurrent;
+  final String? activeViewId;
+
+  @override
+  State<_GuestSavedViewsSheet> createState() => _GuestSavedViewsSheetState();
+}
+
+class _GuestSavedViewsSheetState extends State<_GuestSavedViewsSheet> {
+  final _search = TextEditingController();
+
+  String get _query => _search.text.trim().toLowerCase();
+
+  bool _matches(SavedGuestView view, String query) =>
+      view.name.toLowerCase().contains(query);
+
+  bool get _canInteract =>
+      mounted &&
+      widget.isSessionCurrent() &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  void _choose(_GuestViewActionKind kind, [SavedGuestView? view]) {
+    if (!_canInteract || (view != null && !_matches(view, _query))) return;
+    Navigator.of(context).pop(_GuestViewAction(kind, view));
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.controller,
+    builder: (context, _) {
+      final current = widget.isSessionCurrent();
+      final all = current
+          ? widget.controller.guestSavedViews
+          : const <SavedGuestView>[];
+      final previousText = _search.text;
+      final query = _query;
+      final visible = query.isEmpty
+          ? all
+          : all.where((view) => _matches(view, query)).toList(growable: false);
+      return Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: _GuestControlsSheet(
+          title: 'Saved guest views',
+          children: [
+            if (!current)
+              const Text('The connection changed. Reopen saved views.')
+            else ...[
+              ListTile(
+                leading: const Icon(Icons.bookmark_add_outlined),
+                title: const Text('Save current view'),
+                onTap: () => _choose(_GuestViewActionKind.save),
+              ),
+              if (all.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text('No saved views on this connection.'),
+                )
+              else ...[
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('guest-saved-view-search'),
+                  controller: _search,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  textInputAction: TextInputAction.search,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: 'Find saved views',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: previousText.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear saved view search',
+                            onPressed: () {
+                              if (_canInteract &&
+                                  _search.text == previousText) {
+                                setState(_search.clear);
+                              }
+                            },
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                  ),
+                ),
+                if (query.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        '${visible.length} of ${all.length} saved views',
+                      ),
+                    ),
+                  ),
+                if (visible.isEmpty) const Text('No saved view names match.'),
+                for (final view in visible)
+                  ListTile(
+                    key: ValueKey('guest-saved-view-${view.id}'),
+                    selected: widget.activeViewId == view.id,
+                    title: Text(view.name),
+                    subtitle: Text(_guestViewSummary(view)),
+                    onTap: () => _choose(_GuestViewActionKind.apply, view),
+                    trailing: IconButton(
+                      tooltip: 'Remove saved view ${view.name}',
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      onPressed: () =>
+                          _choose(_GuestViewActionKind.remove, view),
+                    ),
+                  ),
+              ],
+            ],
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _GuestControlsSheet extends StatelessWidget {

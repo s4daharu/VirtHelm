@@ -5482,6 +5482,232 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'saved guest view search only filters names in the picker at large text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final repo = ProfileRepository(prefs, _EmptyVault());
+      const profile = ConnectionProfile(
+        id: 'fixture-one',
+        name: 'Main fixture',
+        endpoint: 'https://main.example',
+      );
+      const other = ConnectionProfile(
+        id: 'fixture-two',
+        name: 'Other fixture',
+        endpoint: 'https://other.example',
+      );
+      for (final connection in [profile, other]) {
+        await repo.save(
+          connection,
+          const ApiCredentials(tokenId: 'test@pve!fixture', secret: 'fixture'),
+        );
+      }
+      final running = SavedGuestView.create(
+        name: 'Evening checks',
+        search: 'Alpha',
+        status: 'running',
+      );
+      final stopped = SavedGuestView.create(
+        name: 'Night checks',
+        status: 'stopped',
+        tag: 'diagnostics',
+      );
+      await repo.saveGuestView(profile.id, running);
+      await repo.saveGuestView(profile.id, stopped);
+      await repo.saveGuestView(
+        other.id,
+        SavedGuestView.create(name: 'Evening other'),
+      );
+      var gatewayCalls = 0;
+      final controller = AppController(
+        repository: repo,
+        gatewayFactory: (_, _) {
+          gatewayCalls++;
+          throw StateError('The saved-view picker must not connect.');
+        },
+      );
+      addTearDown(controller.dispose);
+      controller.active = profile;
+      controller.guestSavedViews = repo.readGuestViews(profile.id);
+      controller.inventory = Inventory.fromResources([
+        {
+          'type': 'qemu',
+          'node': 'pve1',
+          'vmid': 100,
+          'name': 'Alpha',
+          'status': 'running',
+        },
+        {
+          'type': 'lxc',
+          'node': 'pve1',
+          'vmid': 101,
+          'name': 'Beta',
+          'status': 'stopped',
+        },
+      ]);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: virthelmTheme(Brightness.light),
+          highContrastTheme: virthelmTheme(
+            Brightness.light,
+            highContrast: true,
+          ),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(2), highContrast: true),
+            child: child!,
+          ),
+          home: ListenableBuilder(
+            listenable: controller,
+            builder: (_, _) => ShellPage(controller: controller),
+          ),
+        ),
+      );
+
+      await _tapAndSettle(tester, find.byType(NavigationDestination).at(1));
+      final guestSearch = find.byKey(const Key('guest-search'));
+      await tester.enterText(guestSearch, 'Beta');
+      await tester.pumpAndSettle();
+
+      final open = find.byKey(const Key('guest-views-button'));
+      final search = find.byKey(const Key('guest-saved-view-search'));
+      final clear = find.byTooltip('Clear saved view search');
+      final savedRunning = find.byKey(
+        ValueKey('guest-saved-view-${running.id}'),
+      );
+      final savedStopped = find.byKey(
+        ValueKey('guest-saved-view-${stopped.id}'),
+      );
+
+      await _tapAndSettle(tester, open);
+      expect(savedRunning, findsOneWidget);
+      expect(savedStopped, findsOneWidget);
+      expect(find.text('Evening other'), findsNothing);
+      expect(search, findsOneWidget);
+      final input = tester.widget<TextField>(search);
+      expect(input.autocorrect, isFalse);
+      expect(input.enableSuggestions, isFalse);
+      expect(input.enableIMEPersonalizedLearning, isFalse);
+      final oldStoppedTap = tester.widget<ListTile>(savedStopped).onTap!;
+      final oldRemove =
+          (tester.widget<ListTile>(savedStopped).trailing! as IconButton)
+              .onPressed!;
+      await tester.enterText(search, '  EvEnInG  ');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 2 saved views'), findsOneWidget);
+      expect(savedRunning, findsOneWidget);
+      expect(savedStopped, findsNothing);
+      expect(find.text('Evening other'), findsNothing);
+      await tester.ensureVisible(search);
+      await tester.pumpAndSettle();
+      expect(search.hitTestable(), findsOneWidget);
+      expect(clear.hitTestable(), findsOneWidget);
+      oldStoppedTap();
+      oldRemove();
+      await tester.pumpAndSettle();
+      expect(find.text('Saved guest views'), findsOneWidget);
+      expect(find.text('Remove saved view?'), findsNothing);
+      final staleClear =
+          (tester.widget<TextField>(search).decoration!.suffixIcon!
+                  as IconButton)
+              .onPressed!;
+
+      await tester.enterText(search, 'diagnostics');
+      await tester.pumpAndSettle();
+      staleClear();
+      await tester.pumpAndSettle();
+      expect(find.text('No saved view names match.'), findsOneWidget);
+      expect(find.text('0 of 2 saved views'), findsOneWidget);
+      expect(savedStopped, findsNothing);
+      final save = find.text('Save current view');
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      expect(save.hitTestable(), findsOneWidget);
+      await _tapAndSettle(tester, clear);
+      expect(savedRunning, findsOneWidget);
+      expect(savedStopped, findsOneWidget);
+
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(guestSearch).controller?.text, 'Beta');
+      expect(find.widgetWithText(ListTile, 'Beta'), findsOneWidget);
+      await _tapAndSettle(tester, open);
+      await tester.enterText(search, 'evening');
+      await _tapAndSettle(tester, savedRunning);
+      expect(tester.widget<TextField>(guestSearch).controller?.text, 'Alpha');
+      expect(find.text('View: Evening checks'), findsOneWidget);
+      expect(find.text('1 workload'), findsOneWidget);
+      final alpha = find.widgetWithText(ListTile, 'Alpha');
+      await tester.scrollUntilVisible(
+        alpha,
+        120,
+        scrollable: find.descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(alpha.hitTestable(), findsOneWidget);
+      await _tapAndSettle(tester, open);
+      expect(tester.widget<TextField>(search).controller?.text, isEmpty);
+      expect(tester.widget<ListTile>(savedRunning).selected, isTrue);
+      expect(savedStopped, findsOneWidget);
+      final settledTap = tester.widget<ListTile>(savedRunning).onTap!;
+
+      unawaited(
+        showDialog<void>(
+          context: navigator.currentContext!,
+          builder: (_) => const AlertDialog(title: Text('Covering dialog')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      settledTap();
+      await tester.pumpAndSettle();
+      expect(find.text('Covering dialog'), findsOneWidget);
+      navigator.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      controller.active = other;
+      controller.guestSavedViews = repo.readGuestViews(other.id);
+      controller.notifyListeners();
+      settledTap();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('The connection changed. Reopen saved views.'),
+        findsOneWidget,
+      );
+      expect(find.text('Evening other'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await _tapAndSettle(tester, open);
+      expect(find.text('Evening other'), findsOneWidget);
+      expect(savedRunning, findsNothing);
+      expect(repo.readGuestViews(profile.id).map((view) => view.id), [
+        running.id,
+        stopped.id,
+      ]);
+      expect(gatewayCalls, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('saved profiles without an active selection show chooser', (
     tester,
   ) async {
