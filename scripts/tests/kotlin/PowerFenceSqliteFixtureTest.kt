@@ -108,6 +108,13 @@ fun main(args: Array<String>) {
         }).use { PowerFenceContract(it, testMac()).reserve(fenceTarget(101)) }
         error("Expected the fixture parent to kill the process")
     }
+    val allBytes = ByteArray(256) { it.toByte() }
+    val encoded = PowerFenceHex.encode(allBytes)
+    check(encoded == HexFormat.of().formatHex(allBytes))
+    check(PowerFenceHex.decode(encoded)?.contentEquals(allBytes) == true)
+    for (malformed in listOf("0", "AB", " g", "K0")) {
+        check(PowerFenceHex.decode(malformed) == null)
+    }
     val directory = fixtureRoot()
     val mac = testMac()
     val target = fenceTarget(101)
@@ -217,5 +224,6 @@ fun main(args: Array<String>) {
     Files.write(unavailable, damaged)
     check(PowerFenceSqliteFixture.openExisting(unavailable) == null)
     check(Files.readAllBytes(unavailable).contentEquals(damaged))
+    runPowerFenceBindingTests(directory)
     println("Power fence fixture: real SQLite reserve, reopen, malformed denial, boundary failures, Linux child-process interruption and concurrent CAS passed.")
 }

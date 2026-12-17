@@ -1267,10 +1267,11 @@ class _GuestPageState extends State<GuestPage> {
     Guest source,
     GuestBackupArchive archive,
   ) async {
+    final reviewRoute = ModalRoute.of(context);
     if (!_currentSession ||
         loadingRestorePlan ||
         submitting ||
-        ModalRoute.of(context)?.isCurrent != true) {
+        reviewRoute?.isCurrent != true) {
       return;
     }
     final targetStorages = _restoreTargetStorageIds(source);
@@ -1482,8 +1483,8 @@ class _GuestPageState extends State<GuestPage> {
                   title: const Text('What preflight checks'),
                   children: const [
                     Text(
-                      'VirtHelm rechecks the archive, cluster inventory, target storage, '
-                      'VM.Allocate, and Datastore.AllocateSpace. Archive size is not '
+                      'VirtHelm rechecks the archive, cluster inventory, storage and '
+                      'exact source and destination permissions. Archive size is not '
                       'a restored-disk allocation estimate.',
                     ),
                   ],
@@ -1496,6 +1497,7 @@ class _GuestPageState extends State<GuestPage> {
     );
     if (request == null ||
         expiration != null ||
+        reviewRoute?.isCurrent != true ||
         reviewBlock() != null ||
         _restoreVmidConflict(
               source.kind,
@@ -1519,6 +1521,30 @@ class _GuestPageState extends State<GuestPage> {
     });
     final revision = _restorePlanRevision;
     final reviewedArchiveSession = _archiveSession;
+    final routeTransition = reviewRoute?.secondaryAnimation;
+    var routeWasCovered = false;
+    void observeCover(AnimationStatus _) {
+      if (reviewRoute?.isCurrent != true) routeWasCovered = true;
+    }
+
+    routeTransition?.addStatusListener(observeCover);
+
+    // Read by the controller before and after each GET. This lease cannot
+    // change the review, launch another read or clear another route's state.
+    bool reviewIsCurrent() =>
+        mounted &&
+        !routeWasCovered &&
+        reviewRoute?.isCurrent == true &&
+        identical(widget.controller, controller) &&
+        _currentSession &&
+        revision == _restorePlanRevision &&
+        identical(currentGuest(), source) &&
+        identical(_restoreArchive, archive) &&
+        identical(backupArchiveInventory, reviewedArchives) &&
+        reviewedArchiveSession != null &&
+        _backupArchiveSession(archive.storage) == reviewedArchiveSession &&
+        _restoreDestinationExpiry() == null;
+
     bool acceptsResult() {
       if (!mounted || !_currentSession || revision != _restorePlanRevision) {
         return false;
@@ -1532,16 +1558,17 @@ class _GuestPageState extends State<GuestPage> {
         setState(() => _expireRestoreDestination(reason));
         return false;
       }
-      return true;
+      return reviewIsCurrent();
     }
 
     try {
-      final result = await widget.controller.inspectGuestRestorePlan(
+      final result = await controller.inspectGuestRestorePlan(
         profileId: widget.profileId,
         generation: widget.generation,
         guest: source,
         archive: archive,
         request: request,
+        reviewIsCurrent: reviewIsCurrent,
       );
       if (!acceptsResult()) return;
       setState(() {
@@ -1567,8 +1594,16 @@ class _GuestPageState extends State<GuestPage> {
         restorePlanError = 'Could not complete restore preflight.';
       });
     } finally {
+      routeTransition?.removeStatusListener(observeCover);
       if (mounted && _currentSession && revision == _restorePlanRevision) {
-        setState(() => loadingRestorePlan = false);
+        final expired = !reviewIsCurrent();
+        setState(() {
+          loadingRestorePlan = false;
+          if (expired) {
+            restorePlanError =
+                'Restore preflight is no longer current. Refresh and review the archive again.';
+          }
+        });
       }
     }
   }
@@ -3691,6 +3726,13 @@ class _GuestPageState extends State<GuestPage> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final complete = plan.preflightComplete;
+    String sourceGrantLabel(RestoreSourceGrant grant) => switch (grant) {
+      RestoreSourceGrant.reported => 'Reported',
+      RestoreSourceGrant.missing => 'Not reported',
+      RestoreSourceGrant.denied => 'Check denied',
+      RestoreSourceGrant.unavailable => 'Not confirmed',
+      RestoreSourceGrant.notChecked => 'Not checked',
+    };
     final checks = [
       (
         plan.sourceArchiveVisible && plan.sourceStorageUsable,
@@ -3793,6 +3835,17 @@ class _GuestPageState extends State<GuestPage> {
                 const Text('Not verified by VirtHelm.'),
               ],
             ],
+            const Divider(height: 24),
+            Text('Source access', style: theme.textTheme.titleSmall),
+            Text(
+              'VM.Backup: ${sourceGrantLabel(plan.sourceVmBackup)}',
+              key: const Key('guest-restore-source-vm-backup'),
+            ),
+            Text(
+              'Datastore.AllocateSpace: '
+              '${sourceGrantLabel(plan.sourceDatastoreAllocateSpace)}',
+              key: const Key('guest-restore-source-storage-permission'),
+            ),
             const Divider(height: 24),
             Text(
               'Destination: VMID ${plan.targetVmid}',

@@ -189,6 +189,16 @@ typedef _HaPlacementCheck = ({
   Set<String> targets,
 });
 
+typedef _RestorePermissionRead = ({
+  GuestPermissionSnapshot? snapshot,
+  int? status,
+});
+
+final _reviewedRestoreSourceAclVersion = RegExp(
+  r'^(?:8\.4|9\.2)(?:\.\d+)?(?:-\d+)?$',
+);
+final _restoreSourceStorageId = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
+
 typedef _PowerActionTarget = ({Guest guest, GuestAction action});
 typedef _PowerWorkerCheck = ({
   _PowerActionTarget target,
@@ -1719,6 +1729,7 @@ class AppController extends ChangeNotifier {
     required Guest guest,
     required GuestBackupArchive archive,
     required GuestRestorePlanRequest request,
+    bool Function()? reviewIsCurrent,
   }) async {
     final gateway = _gateway;
     final session = _foregroundReadSession;
@@ -1730,14 +1741,14 @@ class AppController extends ChangeNotifier {
         : null;
 
     Guest? currentGuest() {
-      final matches = inventory?.guests.where(
-        (item) =>
-            item.node == guest.node &&
-            item.kind == guest.kind &&
-            item.vmid == guest.vmid,
-      );
+      final matches = inventory?.guests
+          .where((item) => item.vmid == guest.vmid)
+          .take(2);
       if (matches == null || matches.length != 1) return null;
-      return matches.single;
+      final match = matches.single;
+      return match.node == guest.node && match.kind == guest.kind
+          ? match
+          : null;
     }
 
     if (session == null ||
@@ -1745,7 +1756,8 @@ class AppController extends ChangeNotifier {
         session.connection.profileId != profileId ||
         gateway == null ||
         backupGateway == null ||
-        createGateway == null) {
+        createGateway == null ||
+        reviewIsCurrent?.call() == false) {
       return null;
     }
 
@@ -1758,15 +1770,15 @@ class AppController extends ChangeNotifier {
         'Selected backup archive no longer matches this guest.',
       );
     }
-    final cachedSourceStorage = storages.where(
-      (item) =>
-          item.node == source.node &&
-          item.id == archive.storage &&
-          item.enabled == true &&
-          item.active == true &&
-          item.contentTypes.contains('backup'),
-    );
-    if (cachedSourceStorage.length != 1) {
+    bool backupCapable(StoragePool item) =>
+        item.enabled == true &&
+        item.active == true &&
+        item.contentTypes.contains('backup');
+    final cachedSourceStorage = storages
+        .where((item) => item.node == source.node && item.id == archive.storage)
+        .take(2);
+    if (cachedSourceStorage.length != 1 ||
+        !backupCapable(cachedSourceStorage.single)) {
       return null;
     }
 
@@ -1784,7 +1796,8 @@ class AppController extends ChangeNotifier {
         _foregroundReadSession == session &&
         identical(gateway, _gateway) &&
         identical(inventorySnapshot, inventory) &&
-        currentGuest() != null;
+        currentGuest() != null &&
+        reviewIsCurrent?.call() != false;
 
     Future<T?> authenticatedRead<T extends Object>(
       Future<T> Function() read,
@@ -1811,14 +1824,11 @@ class AppController extends ChangeNotifier {
     }
 
     final liveSources = live.guests
-        .where(
-          (item) =>
-              item.node == source.node &&
-              item.kind == source.kind &&
-              item.vmid == source.vmid,
-        )
-        .toList(growable: false);
-    if (liveSources.length != 1) {
+        .where((item) => item.vmid == source.vmid)
+        .take(2);
+    if (liveSources.length != 1 ||
+        liveSources.single.node != source.node ||
+        liveSources.single.kind != source.kind) {
       throw const PveFailure(
         'The source guest moved or disappeared during restore planning.',
       );
@@ -1887,16 +1897,18 @@ class AppController extends ChangeNotifier {
       }
       if (!stillCurrent()) return null;
     }
-    final sourceStorageMatches = storageRead.values.where(
-      (item) =>
-          item.node == source.node &&
-          item.id == archive.storage &&
-          item.enabled == true &&
-          item.active == true &&
-          item.contentTypes.contains('backup'),
-    );
+    // Count all claims before checking usability. A disabled duplicate does
+    // not leave the enabled copy as trusted exact-path evidence.
+    final sourceStorageMatches = storageRead.values
+        .where((item) => item.node == source.node && item.id == archive.storage)
+        .take(2);
+    final sourceStorage = sourceStorageMatches.length == 1
+        ? sourceStorageMatches.single
+        : null;
     final sourceStorageUsable =
-        storageRead.complete && sourceStorageMatches.length == 1;
+        storageRead.complete &&
+        sourceStorage != null &&
+        backupCapable(sourceStorage);
 
     final requiredTargetContent = source.kind == 'qemu' ? 'images' : 'rootdir';
     final targetStorageMatches = storageRead.values.where(
@@ -1914,29 +1926,80 @@ class AppController extends ChangeNotifier {
         targetStorage.active == true &&
         targetStorage.contentTypes.contains(requiredTargetContent);
 
-    // Keep independently verified observations when either ACL endpoint is
-    // denied. Null from authenticatedRead still means the session expired.
-    Future<({GuestPermissionSnapshot? snapshot})?> permissionEvidence(
+    // Keep independently observed evidence, but a 401 still invalidates the
+    // whole plan. Cache one result per exact ACL path for this preflight only.
+    final permissionReads = <String, _RestorePermissionRead>{};
+    Future<_RestorePermissionRead?> permissionEvidence(
+      String path,
       Future<GuestPermissionSnapshot> Function() read,
-    ) => authenticatedRead(() async {
-      try {
-        return (snapshot: await read());
-      } on PveFailure catch (error) {
-        if (error.status != 403) rethrow;
-        return (snapshot: null);
-      }
-    });
+    ) async {
+      if (!stillCurrent()) return null;
+      final cached = permissionReads[path];
+      if (cached != null) return cached;
+      final result = await authenticatedRead<_RestorePermissionRead>(() async {
+        try {
+          return (snapshot: await read(), status: null);
+        } on PveFailure catch (error) {
+          if (error.status == 401) rethrow;
+          return (snapshot: null, status: error.status);
+        }
+      });
+      if (result != null) permissionReads[path] = result;
+      return result;
+    }
 
-    final vmPermissions = await permissionEvidence(
-      () => createGateway.permissionsForVmid(normalized.targetVmid),
-    );
+    Future<_RestorePermissionRead?> vmidPermission(int vmid) =>
+        permissionEvidence(
+          '/vms/$vmid',
+          () => createGateway.permissionsForVmid(vmid, retryRead: false),
+        );
+    Future<_RestorePermissionRead?> storagePermission(String storage) =>
+        permissionEvidence(
+          '/storage/$storage',
+          () => backupGateway.permissionsForPath(
+            '/storage/$storage',
+            retryRead: false,
+          ),
+        );
+
+    final vmPermissions = await vmidPermission(normalized.targetVmid);
     if (vmPermissions == null || !stillCurrent()) return null;
-    final storagePermissions = await permissionEvidence(
-      () => backupGateway.permissionsForPath(
-        '/storage/${normalized.targetStorage}',
-      ),
+    final storagePermissions = await storagePermission(
+      normalized.targetStorage,
     );
     if (storagePermissions == null || !stillCurrent()) return null;
+
+    final version = active?.lastServerVersion;
+    // These are hints from the reviewed ordinary PVE file-archive contract,
+    // not a verified installed package tuple or proof of archive contents.
+    final supportedSourceAclScope =
+        version != null &&
+        _reviewedRestoreSourceAclVersion.hasMatch(version) &&
+        active?.allowInvalidCertificates == false &&
+        Node.isExactTargetName(source.node) &&
+        source.vmid >= 100 &&
+        source.vmid <= 999999999 &&
+        _restoreSourceStorageId.hasMatch(archive.storage) &&
+        const {'dir', 'nfs', 'cifs'}.contains(sourceStorage?.type) &&
+        confirmedArchive != null &&
+        confirmedArchive.volid.startsWith(
+          '${archive.storage}:backup/vzdump-${source.kind}-${source.vmid}-',
+        );
+
+    _RestorePermissionRead? sourceVmPermissions;
+    _RestorePermissionRead? sourceStoragePermissions;
+    if (sourceStorageUsable && supportedSourceAclScope) {
+      sourceVmPermissions = await permissionEvidence(
+        '/vms/${source.vmid}',
+        () => backupGateway.permissionsForPath(
+          '/vms/${source.vmid}',
+          retryRead: false,
+        ),
+      );
+      if (sourceVmPermissions == null || !stillCurrent()) return null;
+      sourceStoragePermissions = await storagePermission(archive.storage);
+      if (sourceStoragePermissions == null || !stillCurrent()) return null;
+    }
 
     if (isProvisioningTargetBlocked(
       source.kind,
@@ -1948,12 +2011,14 @@ class AppController extends ChangeNotifier {
           'Target VMID has a pending or uncertain operation in this session.';
     }
     String? permissionBlocker(
-      GuestPermissionSnapshot? snapshot,
+      _RestorePermissionRead read,
       String privilege,
       String target,
     ) {
+      final snapshot = read.snapshot;
       if (snapshot == null) {
-        return 'Permission check denied for $target; $privilege could not be confirmed.';
+        final state = read.status == 403 ? 'denied' : 'unavailable';
+        return 'Permission check $state for $target; $privilege could not be confirmed.';
       }
       if (!snapshot.exactPathReported) {
         return 'No exact permission report for $target; $privilege could not be confirmed.';
@@ -1966,15 +2031,31 @@ class AppController extends ChangeNotifier {
     }
 
     final vmPermissionBlocker = permissionBlocker(
-      vmPermissions.snapshot,
+      vmPermissions,
       'VM.Allocate',
       'target VMID ${normalized.targetVmid}',
     );
     final storagePermissionBlocker = permissionBlocker(
-      storagePermissions.snapshot,
+      storagePermissions,
       'Datastore.AllocateSpace',
       'target storage "${normalized.targetStorage}"',
     );
+
+    RestoreSourceGrant sourceGrant(
+      _RestorePermissionRead? read,
+      String privilege,
+    ) {
+      if (read == null) return RestoreSourceGrant.notChecked;
+      if (read.status == 403) return RestoreSourceGrant.denied;
+      final snapshot = read.snapshot;
+      if (snapshot == null || !snapshot.exactPathReported) {
+        return RestoreSourceGrant.unavailable;
+      }
+      if (snapshot.has(privilege)) return RestoreSourceGrant.reported;
+      return snapshot.truncated || snapshot.malformedPrivileges != 0
+          ? RestoreSourceGrant.unavailable
+          : RestoreSourceGrant.missing;
+    }
 
     final blockers = <String>[];
     if (!sourceArchiveVisible) {
@@ -2017,6 +2098,26 @@ class AppController extends ChangeNotifier {
       blockers.add(storagePermissionBlocker);
     }
 
+    if (sourceVmPermissions != null && sourceStoragePermissions != null) {
+      final sourceVmBlocker = permissionBlocker(
+        sourceVmPermissions,
+        'VM.Backup',
+        'source archive guest',
+      );
+      final sourceStorageBlocker = permissionBlocker(
+        sourceStoragePermissions,
+        'Datastore.AllocateSpace',
+        'source backup storage',
+      );
+      if (sourceVmBlocker != null) blockers.add(sourceVmBlocker);
+      if (sourceStorageBlocker != null) blockers.add(sourceStorageBlocker);
+    } else if (sourceArchiveVisible && sourceStorageUsable) {
+      blockers.add(
+        'Source permissions were not checked for this connection version, '
+        'certificate policy or backup type.',
+      );
+    }
+
     return GuestRestorePlanPreflight(
       sourceArchive: confirmedArchive ?? archive,
       targetNode: normalized.targetNode,
@@ -2033,6 +2134,11 @@ class AppController extends ChangeNotifier {
       vmAllocateAvailable: vmPermissionBlocker == null,
       datastoreAllocateSpaceAvailable: storagePermissionBlocker == null,
       storageReadComplete: storageRead.complete,
+      sourceVmBackup: sourceGrant(sourceVmPermissions, 'VM.Backup'),
+      sourceDatastoreAllocateSpace: sourceGrant(
+        sourceStoragePermissions,
+        'Datastore.AllocateSpace',
+      ),
       targetStorageAvailableBytes: targetStorage?.available,
       blockers: List<String>.unmodifiable(blockers),
     );

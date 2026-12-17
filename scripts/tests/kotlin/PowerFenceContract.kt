@@ -1,7 +1,6 @@
 package com.s4daharu.virthelm
 
 import java.security.MessageDigest
-import java.util.HexFormat
 
 // Test-only, Android-independent candidate contract. Inputs are already
 // domain-separated digests; there is no dispatch, lease, reset, or release API.
@@ -22,7 +21,28 @@ internal interface PowerFenceTransactions {
 internal const val powerFenceImageLimit = 16 * 1024
 private const val maxHolds = 32
 private val hexDigest = Regex("[0-9a-f]{64}")
-private val hex = HexFormat.of()
+// Shared only by the standalone fixtures. java.util.HexFormat needs Android 34.
+internal object PowerFenceHex {
+    private const val digits = "0123456789abcdef"
+
+    fun encode(bytes: ByteArray): String = buildString(bytes.size * 2) {
+        for (byte in bytes) {
+            val value = byte.toInt() and 0xff
+            append(digits[value ushr 4])
+            append(digits[value and 15])
+        }
+    }
+
+    fun decode(text: String): ByteArray? {
+        if (text.length % 2 != 0) return null
+        return ByteArray(text.length / 2) { index ->
+            val high = digits.indexOf(text[index * 2])
+            val low = digits.indexOf(text[index * 2 + 1])
+            if (high < 0 || low < 0) return null
+            ((high shl 4) or low).toByte()
+        }
+    }
+}
 
 internal class PowerFenceContract(
     private val store: PowerFenceTransactions,
@@ -75,7 +95,7 @@ internal object PowerFenceSnapshot {
             for ((key, binding) in holds.toSortedMap()) append('\n').append(key).append(':').append(binding)
         }
         val signature = sign(data, mac) ?: return null
-        return "$data\n${hex.formatHex(signature)}".takeIf { it.length <= powerFenceImageLimit }
+        return "$data\n${PowerFenceHex.encode(signature)}".takeIf { it.length <= powerFenceImageLimit }
     }
 
     fun decode(image: String, mac: PowerFenceMac): Map<String, String>? {
@@ -86,7 +106,8 @@ internal object PowerFenceSnapshot {
             !hexDigest.matches(lines.last())
         ) return null
         val signature = sign(image.substringBeforeLast('\n'), mac) ?: return null
-        if (!MessageDigest.isEqual(signature, hex.parseHex(lines.last()))) return null
+        val recorded = PowerFenceHex.decode(lines.last()) ?: return null
+        if (!MessageDigest.isEqual(signature, recorded)) return null
         val holds = linkedMapOf<String, String>()
         var previous = ""
         for (line in lines.subList(1, lines.lastIndex)) {

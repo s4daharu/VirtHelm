@@ -28,6 +28,8 @@ GuestRestorePlanPreflight _plan({
   targetVmid: target,
   targetStorage: storage,
   status: GuestRestorePlanStatus.preflightComplete,
+  sourceVmBackup: RestoreSourceGrant.reported,
+  sourceDatastoreAllocateSpace: RestoreSourceGrant.reported,
   sourceArchiveVisible: true,
   sourceStorageUsable: true,
   targetNodeOnline: true,

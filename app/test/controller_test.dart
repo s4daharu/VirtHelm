@@ -144,7 +144,10 @@ class _ReadAccessGateway extends _BackupScanGateway {
   FutureOr<GuestPermissionSnapshot> Function(String)? audit;
 
   @override
-  Future<GuestPermissionSnapshot> permissionsForPath(String path) async {
+  Future<GuestPermissionSnapshot> permissionsForPath(
+    String path, {
+    bool retryRead = true,
+  }) async {
     paths.add(path);
     final respond = audit;
     if (respond != null) return respond(path);
@@ -710,6 +713,7 @@ class _Gateway
   LxcCreateRequest? lastLxcCreateRequest;
   final Map<String, GuestPermissionSnapshot> pathPermissionResults = {};
   PveFailure? pathPermissionFailure;
+  final pathPermissionFailures = <String, PveFailure>{};
   LxcCreateOptions lxcCreateOptionsResult = const LxcCreateOptions(
     rootfsStorages: ['local-lvm'],
     templates: [
@@ -1019,7 +1023,10 @@ class _Gateway
   }
 
   @override
-  Future<GuestPermissionSnapshot> permissionsForVmid(int vmid) async {
+  Future<GuestPermissionSnapshot> permissionsForVmid(
+    int vmid, {
+    bool retryRead = true,
+  }) async {
     clonePermissionVmids.add(vmid);
     if (vmidPermissionFailure case final failure?) throw failure;
     if (provisioningPermissionGate != null) {
@@ -1085,9 +1092,15 @@ class _Gateway
   }
 
   @override
-  Future<GuestPermissionSnapshot> permissionsForPath(String path) async {
+  Future<GuestPermissionSnapshot> permissionsForPath(
+    String path, {
+    bool retryRead = true,
+  }) async {
     permissionPaths.add(path);
-    if (pathPermissionFailure case final failure?) throw failure;
+    if ((pathPermissionFailures[path] ?? pathPermissionFailure)
+        case final failure?) {
+      throw failure;
+    }
     return pathPermissionResults[path] ??
         const GuestPermissionSnapshot(privileges: <String>{});
   }
@@ -1197,6 +1210,9 @@ Future<(AppController, _Gateway)> _auditController({
       )
       ..pathPermissionResults['/storage/local-lvm'] =
           const GuestPermissionSnapshot(privileges: {'Datastore.AllocateSpace'})
+      ..pathPermissionResults['/vms/101'] = const GuestPermissionSnapshot(
+        privileges: {'VM.Backup'},
+      )
       ..pathPermissionResults['/storage/backup'] =
           const GuestPermissionSnapshot(
             privileges: {'Datastore.AllocateSpace'},
@@ -9084,6 +9100,13 @@ void main() {
           ..pathPermissionResults['/storage/local-lvm'] =
               const GuestPermissionSnapshot(
                 privileges: {'Datastore.AllocateSpace'},
+              )
+          ..pathPermissionResults['/vms/101'] = const GuestPermissionSnapshot(
+            privileges: {'VM.Backup'},
+          )
+          ..pathPermissionResults['/storage/backup'] =
+              const GuestPermissionSnapshot(
+                privileges: {'Datastore.AllocateSpace'},
               ),
       );
       addTearDown(ctl.dispose);
@@ -9122,7 +9145,11 @@ void main() {
       expect(result.blockers, isEmpty);
       expect(gateway.backupArchiveCalls, 1);
       expect(gateway.clonePermissionVmids, [901]);
-      expect(gateway.permissionPaths, ['/storage/local-lvm']);
+      expect(gateway.permissionPaths, [
+        '/storage/local-lvm',
+        '/vms/101',
+        '/storage/backup',
+      ]);
       expect(gateway.assertedCloneVmids, [901]);
       expect(gateway.submissions, 0);
       expect(gateway.backupSubmissions, 0);
@@ -9303,7 +9330,7 @@ void main() {
       if (denyVmid) {
         gateway.vmidPermissionFailure = denied;
       } else {
-        gateway.pathPermissionFailure = denied;
+        gateway.pathPermissionFailures['/storage/local-lvm'] = denied;
       }
 
       final result = (await _auditRestorePlan(controller, gateway))!;
@@ -9323,7 +9350,11 @@ void main() {
         ),
       );
       expect(gateway.clonePermissionVmids, [901]);
-      expect(gateway.permissionPaths, ['/storage/local-lvm']);
+      expect(gateway.permissionPaths, [
+        '/storage/local-lvm',
+        '/vms/101',
+        '/storage/backup',
+      ]);
       expect(controller.isInventoryWriteSafe, isTrue);
       expect(controller.tasks, isEmpty);
       expect(gateway.backupSubmissions, 0);
@@ -9405,6 +9436,29 @@ void main() {
     expect(controller.isInventoryWriteSafe, isFalse);
     expect(controller.tasks, isEmpty);
   });
+
+  test(
+    'duplicate cached source storage claims stop restore planning before reads',
+    () async {
+      final (controller, gateway) = await _auditController();
+      controller.storages = [
+        ...controller.storages,
+        const StoragePool(
+          node: 'pve1',
+          id: 'backup',
+          type: 'dir',
+          enabled: false,
+          active: false,
+          contentTypes: ['backup'],
+        ),
+      ];
+      final inventoryReads = gateway.inventoryCalls;
+      expect(await _auditRestorePlan(controller, gateway), isNull);
+      expect(gateway.inventoryCalls, inventoryReads);
+      expect(gateway.backupArchiveCalls, 0);
+      expect(gateway.permissionPaths, isEmpty);
+    },
+  );
 
   test('restore preflight refuses a conflicting source VMID', () async {
     final (controller, gateway) = await _auditController();

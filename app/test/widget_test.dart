@@ -223,6 +223,7 @@ class _GuestSnapshotController extends AppController {
     required Guest guest,
     required GuestBackupArchive archive,
     required GuestRestorePlanRequest request,
+    bool Function()? reviewIsCurrent,
   }) async {
     requestedRestoreVmids.add(request.targetVmid);
     return GuestRestorePlanPreflight(
@@ -231,6 +232,8 @@ class _GuestSnapshotController extends AppController {
       targetVmid: request.targetVmid,
       targetStorage: request.targetStorage,
       status: GuestRestorePlanStatus.preflightComplete,
+      sourceVmBackup: RestoreSourceGrant.reported,
+      sourceDatastoreAllocateSpace: RestoreSourceGrant.reported,
       sourceArchiveVisible: true,
       sourceStorageUsable: true,
       targetNodeOnline: true,

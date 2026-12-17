@@ -26,6 +26,8 @@ deps="${stdlibs[0]}:${jnas[0]}"
   org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   -jvm-target 17 -no-stdlib -no-reflect -classpath "$deps" \
   -d "$work/test.jar" \
+  "$fixtures/PowerFenceBinding.kt" \
+  "$fixtures/PowerFenceBindingTest.kt" \
   "$fixtures/PowerFenceContract.kt" \
   "$fixtures/PowerFenceSqliteFixture.kt" \
   "$fixtures/PowerFenceSqliteFixtureTest.kt"

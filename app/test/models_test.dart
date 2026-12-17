@@ -753,6 +753,8 @@ void main() {
       targetVmid: 901,
       targetStorage: 'local-lvm',
       status: GuestRestorePlanStatus.preflightComplete,
+      sourceVmBackup: RestoreSourceGrant.reported,
+      sourceDatastoreAllocateSpace: RestoreSourceGrant.reported,
       sourceArchiveVisible: true,
       sourceStorageUsable: true,
       targetNodeOnline: true,

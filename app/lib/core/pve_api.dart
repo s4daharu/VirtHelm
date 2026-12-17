@@ -139,7 +139,10 @@ abstract class GuestPermissionGateway {
 }
 
 abstract class PathPermissionGateway {
-  Future<GuestPermissionSnapshot> permissionsForPath(String path);
+  Future<GuestPermissionSnapshot> permissionsForPath(
+    String path, {
+    bool retryRead = true,
+  });
 }
 
 abstract class GuestBackupGateway implements PathPermissionGateway {
@@ -167,7 +170,10 @@ abstract class GuestSnapshotMutationGateway {
 abstract class GuestCloneGateway {
   Future<int> nextFreeVmid();
   Future<void> assertVmidAvailable(int vmid);
-  Future<GuestPermissionSnapshot> permissionsForVmid(int vmid);
+  Future<GuestPermissionSnapshot> permissionsForVmid(
+    int vmid, {
+    bool retryRead = true,
+  });
   Future<String> cloneTemplate(Guest source, GuestCloneRequest request);
 }
 
@@ -188,14 +194,20 @@ abstract class GuestDeleteGateway {
 abstract class GuestCreateGateway {
   Future<int> nextFreeVmid();
   Future<void> assertVmidAvailable(int vmid);
-  Future<GuestPermissionSnapshot> permissionsForVmid(int vmid);
+  Future<GuestPermissionSnapshot> permissionsForVmid(
+    int vmid, {
+    bool retryRead = true,
+  });
   Future<String> createQemu(QemuCreateRequest request);
 }
 
 abstract class LxcCreateGateway implements PathPermissionGateway {
   Future<int> nextFreeVmid();
   Future<void> assertVmidAvailable(int vmid);
-  Future<GuestPermissionSnapshot> permissionsForVmid(int vmid);
+  Future<GuestPermissionSnapshot> permissionsForVmid(
+    int vmid, {
+    bool retryRead = true,
+  });
   Future<LxcCreateOptions> lxcCreateOptions(String node);
   Future<String> createLxc(LxcCreateRequest request);
 }
@@ -1756,13 +1768,21 @@ class DioPveGateway
       permissionsForVmid(guest.vmid);
 
   @override
-  Future<GuestPermissionSnapshot> permissionsForVmid(int vmid) async {
+  Future<GuestPermissionSnapshot> permissionsForVmid(
+    int vmid, {
+    bool retryRead = true,
+  }) async {
     if (vmid < 1 || vmid > 999999999) {
       throw const FormatException('Invalid VMID.');
     }
     final raw = await _request(
       '/access/permissions',
       queryParameters: {'path': '/vms/$vmid'},
+      retryRead: retryRead,
+      // Preserve a definitive HTTP denial even when its body is unreadable.
+      malformedResponseFailure: retryRead
+          ? null
+          : const PveFailure('Unexpected permission response.'),
     );
     if (raw is! Map) {
       throw const PveFailure('Unexpected guest permission response.');
@@ -2018,7 +2038,10 @@ class DioPveGateway
   }
 
   @override
-  Future<GuestPermissionSnapshot> permissionsForPath(String path) async {
+  Future<GuestPermissionSnapshot> permissionsForPath(
+    String path, {
+    bool retryRead = true,
+  }) async {
     final normalizedPath = path.trim();
     if (normalizedPath.isEmpty ||
         normalizedPath.length > 256 ||
@@ -2029,6 +2052,11 @@ class DioPveGateway
     final raw = await _request(
       '/access/permissions',
       queryParameters: {'path': normalizedPath},
+      retryRead: retryRead,
+      // Preserve a definitive HTTP denial even when its body is unreadable.
+      malformedResponseFailure: retryRead
+          ? null
+          : const PveFailure('Unexpected permission response.'),
     );
     if (raw is! Map) {
       throw const PveFailure('Unexpected permission response.');

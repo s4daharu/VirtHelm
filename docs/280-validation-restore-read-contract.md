@@ -12,9 +12,13 @@ using the revoked session yields no result and sends no requests.
 
 The adapter enforces the configured origin, token, no redirects, GET-only
 method and exact query fields. The preview sequence verifies a fresh
-archive query scoped to the guest, the server VMID assertion and both
-exact destination permission paths. It never creates a task or submits
-a restore.
+archive query scoped to the guest, the server VMID assertion, the exact destination permission paths, and the
+[source ACL paths](restore-source-access-evidence.md). Shared source and target
+storage uses one permission observation. Separate failure cases show that
+a denied, wrong-path, incomplete, or unavailable source access report cannot
+complete the preflight; a malformed-body 401 still retires the session; a
+retired page prevents later ACL reads. The fixture never creates a task or
+submits a restore.
 
 This covers app-side behavior using hand-authored responses for existing
 [restore preview contracts](92-implementation-restore-plan-preflight.md),

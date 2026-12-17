@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/recovery_handoff.dart';
+import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/restore_test_record.dart';
 
 import 'support/recovery_handoff_fixtures.dart';
@@ -35,6 +36,8 @@ void main() {
       for (final plan in [
         handoffPlan(complete: false),
         handoffPlan(sourceVisible: false),
+        handoffPlan(sourceVmBackup: RestoreSourceGrant.denied),
+        handoffPlan(sourceStorageAccess: RestoreSourceGrant.notChecked),
         handoffPlan(storageReadComplete: false),
         handoffPlan(canAllocate: false),
         handoffPlan(matchingNode: false),

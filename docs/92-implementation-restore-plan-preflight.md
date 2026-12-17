@@ -23,6 +23,9 @@ Immediately after the operator chooses the target, the controller revalidates:
 7. target content compatibility: `images` for QEMU or `rootdir` for LXC;
 8. effective `VM.Allocate` on the target VMID;
 9. effective `Datastore.AllocateSpace` on the target storage.
+10. [source access](restore-source-access-evidence.md) for the reviewed file-archive
+    scope: effective `VM.Backup` on the source archive guest and effective
+    `Datastore.AllocateSpace` on the source backup datastore.
 
 Any missing evidence is rendered as a blocker. A conflict never becomes an overwrite offer in this milestone.
 

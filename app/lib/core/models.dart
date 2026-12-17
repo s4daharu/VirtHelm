@@ -1180,6 +1180,8 @@ class GuestRestorePlanRequest {
 
 enum GuestRestorePlanStatus { blocked, preflightComplete }
 
+enum RestoreSourceGrant { reported, missing, denied, unavailable, notChecked }
+
 /// Read-only restore planning evidence.
 ///
 /// This object never authorizes or submits a restore. It records a point-in-time
@@ -1199,6 +1201,8 @@ class GuestRestorePlanPreflight {
     required this.vmAllocateAvailable,
     required this.datastoreAllocateSpaceAvailable,
     required this.storageReadComplete,
+    this.sourceVmBackup = RestoreSourceGrant.notChecked,
+    this.sourceDatastoreAllocateSpace = RestoreSourceGrant.notChecked,
     this.targetStorageAvailableBytes,
     this.blockers = const <String>[],
   });
@@ -1216,16 +1220,17 @@ class GuestRestorePlanPreflight {
   final bool vmAllocateAvailable;
   final bool datastoreAllocateSpaceAvailable;
   final bool storageReadComplete;
+  final RestoreSourceGrant sourceVmBackup;
+  final RestoreSourceGrant sourceDatastoreAllocateSpace;
   final int? targetStorageAvailableBytes;
   final List<String> blockers;
 
   bool get preflightComplete =>
-      status == GuestRestorePlanStatus.preflightComplete;
+      status == GuestRestorePlanStatus.preflightComplete &&
+      sourceVmBackup == RestoreSourceGrant.reported &&
+      sourceDatastoreAllocateSpace == RestoreSourceGrant.reported;
 
-  String get headline => switch (status) {
-    GuestRestorePlanStatus.blocked => 'Blocked',
-    GuestRestorePlanStatus.preflightComplete => 'Preflight complete',
-  };
+  String get headline => preflightComplete ? 'Preflight complete' : 'Blocked';
 }
 
 class GuestSnapshotCreateRequest {

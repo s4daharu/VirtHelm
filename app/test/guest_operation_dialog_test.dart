@@ -77,6 +77,7 @@ class _Controller extends AppController {
       super.isProvisioningTargetBlocked(kind, node, vmid);
 
   Completer<GuestRestorePlanPreflight?>? restoreGate;
+  bool Function()? restoreReviewIsCurrent;
   final restoreRequests = <GuestRestorePlanRequest>[];
   final archiveReads = <String>[];
   bool includeOlderArchive = false;
@@ -326,8 +327,10 @@ class _Controller extends AppController {
     required Guest guest,
     required GuestBackupArchive archive,
     required GuestRestorePlanRequest request,
+    bool Function()? reviewIsCurrent,
   }) async {
     restoreRequests.add(request);
+    restoreReviewIsCurrent = reviewIsCurrent;
     return restoreGate?.future;
   }
 }
@@ -552,6 +555,8 @@ GuestRestorePlanPreflight _checkedRestoreDestination({
   targetVmid: 901,
   targetStorage: 'local-lvm',
   status: GuestRestorePlanStatus.preflightComplete,
+  sourceVmBackup: RestoreSourceGrant.reported,
+  sourceDatastoreAllocateSpace: RestoreSourceGrant.reported,
   sourceArchiveVisible: true,
   sourceStorageUsable: true,
   targetNodeOnline: true,
@@ -2761,6 +2766,63 @@ void main() {
     expect(controller.backups, isEmpty);
   });
 
+  testWidgets(
+    'restore source access stays separate from destination and gates handoff',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      final source = _datedArchives.archives.first;
+      controller.archiveOverride = _datedArchives;
+      controller.restoreGate = Completer<GuestRestorePlanPreflight?>()
+        ..complete(
+          GuestRestorePlanPreflight(
+            sourceArchive: source,
+            targetNode: 'pve1',
+            targetVmid: 901,
+            targetStorage: 'local-lvm',
+            status: GuestRestorePlanStatus.preflightComplete,
+            sourceArchiveVisible: true,
+            sourceStorageUsable: true,
+            sourceVmBackup: RestoreSourceGrant.denied,
+            sourceDatastoreAllocateSpace: RestoreSourceGrant.reported,
+            targetNodeOnline: true,
+            targetVmidAvailable: true,
+            targetStorageUsable: true,
+            vmAllocateAvailable: true,
+            datastoreAllocateSpaceAvailable: true,
+            storageReadComplete: true,
+          ),
+        );
+      await _openDialog(tester, 'restore');
+      await _enterRestoreDestination(tester, 901);
+      await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
+      await tester.pumpAndSettle();
+
+      final sourceAcl = find.byKey(const Key('guest-restore-source-vm-backup'));
+      await tester.scrollUntilVisible(
+        sourceAcl,
+        100,
+        scrollable: _recoveryScroll(),
+      );
+      expect(find.text('VM.Backup: Check denied'), findsOneWidget);
+      expect(find.text('Datastore.AllocateSpace: Reported'), findsOneWidget);
+      expect(find.byKey(const Key('guest-open-restore-handoff')), findsNothing);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('guest-restore-plan-headline')))
+            .data,
+        'Blocked',
+      );
+      final targetAcl = find.text('VM.Allocate permission reported');
+      await tester.scrollUntilVisible(
+        targetAcl,
+        100,
+        scrollable: _recoveryScroll(),
+      );
+      expect(targetAcl, findsOneWidget);
+      expect(controller.restoreRequests, hasLength(1));
+    },
+  );
+
   testWidgets('a handoff is withheld for a different listed source archive', (
     tester,
   ) async {
@@ -3298,6 +3360,38 @@ void main() {
     },
   );
 
+  testWidgets(
+    'covering a restore review retires its pending reads after return',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      controller.restoreGate = Completer<GuestRestorePlanPreflight?>();
+      await _openDialog(tester, 'restore');
+      await _enterRestoreDestination(tester, 901);
+      await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
+      await tester.pumpAndSettle();
+      expect(controller.restoreReviewIsCurrent?.call(), isTrue);
+      final nav = Navigator.of(tester.element(find.byType(GuestPage)));
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('Temporary cover')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(controller.restoreReviewIsCurrent?.call(), isFalse);
+      nav.pop();
+      await tester.pumpAndSettle();
+      expect(controller.restoreReviewIsCurrent?.call(), isFalse);
+      controller.restoreGate!.complete(_checkedRestoreDestination());
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('guest-restore-plan-preflight')),
+        findsNothing,
+      );
+    },
+  );
+
   testWidgets('refreshing archives discards an in-flight restore plan result', (
     tester,
   ) async {
@@ -3312,6 +3406,7 @@ void main() {
     await tester.tap(find.byKey(const Key('guest-restore-plan-submit')));
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
+    expect(controller.restoreReviewIsCurrent?.call(), isTrue);
     final scrollable = find.descendant(
       of: find.byKey(const Key('guest-recovery-list')),
       matching: find.byType(Scrollable),
@@ -3323,6 +3418,7 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('guest-load-backup-archives')));
     await tester.pumpAndSettle();
+    expect(controller.restoreReviewIsCurrent?.call(), isFalse);
     controller.restoreGate!.complete(
       const GuestRestorePlanPreflight(
         sourceArchive: GuestBackupArchive(
@@ -3336,6 +3432,8 @@ void main() {
         targetVmid: 901,
         targetStorage: 'local-lvm',
         status: GuestRestorePlanStatus.preflightComplete,
+        sourceVmBackup: RestoreSourceGrant.reported,
+        sourceDatastoreAllocateSpace: RestoreSourceGrant.reported,
         sourceArchiveVisible: true,
         sourceStorageUsable: true,
         targetNodeOnline: true,

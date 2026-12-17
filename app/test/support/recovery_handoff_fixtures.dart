@@ -5,6 +5,8 @@ final handoffObservation = DateTime.utc(2026, 7, 2, 12);
 GuestRestorePlanPreflight handoffPlan({
   bool complete = true,
   bool sourceVisible = true,
+  RestoreSourceGrant sourceVmBackup = RestoreSourceGrant.reported,
+  RestoreSourceGrant sourceStorageAccess = RestoreSourceGrant.reported,
   bool storageReadComplete = true,
   bool canAllocate = true,
   bool matchingNode = true,
@@ -28,6 +30,8 @@ GuestRestorePlanPreflight handoffPlan({
       ? GuestRestorePlanStatus.preflightComplete
       : GuestRestorePlanStatus.blocked,
   sourceArchiveVisible: sourceVisible,
+  sourceVmBackup: sourceVmBackup,
+  sourceDatastoreAllocateSpace: sourceStorageAccess,
   sourceStorageUsable: true,
   targetNodeOnline: true,
   targetVmidAvailable: true,
