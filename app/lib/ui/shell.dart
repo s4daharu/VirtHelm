@@ -2433,13 +2433,59 @@ class _TasksTabState extends State<_TasksTab> {
         ? 'All actors'
         : '${actorFilter.actor ?? _unknownActorLabel}'
               '${missingActor ? ' (not visible)' : ''}';
-    final filterSummary = [
-      if (stateFilter != ServerTaskStateFilter.all) stateLabel,
-      if (nodeFilter.isNotEmpty) 'Node: $nodeLabel',
-      if (actorFilter.applied) 'Actor: $actorLabel',
-      if (operation != null) 'Operation: $operationLabel',
-      if (startPeriod != TaskStartPeriod.all) 'Started: ${startPeriod.label}',
-    ].join(' • ');
+    final profileId = controller.active?.id;
+    final generation = controller.connectionGeneration;
+    final selectedState = stateFilter;
+    final selectedNode = nodeFilter;
+    final selectedActor = actorFilter;
+    final selectedStart = startPeriod;
+    final startAnchor = _startAnchor;
+    final refinements =
+        <
+          ({
+            String name,
+            String value,
+            bool Function() stillSelected,
+            VoidCallback clear,
+          })
+        >[
+          if (selectedState != ServerTaskStateFilter.all)
+            (
+              name: 'State',
+              value: stateLabel,
+              stillSelected: () => stateFilter == selectedState,
+              clear: () => stateFilter = ServerTaskStateFilter.all,
+            ),
+          if (selectedNode.isNotEmpty)
+            (
+              name: 'Node',
+              value: nodeLabel,
+              stillSelected: () => nodeFilter == selectedNode,
+              clear: () => nodeFilter = '',
+            ),
+          if (selectedActor.applied)
+            (
+              name: 'Actor',
+              value: actorLabel,
+              stillSelected: () => actorFilter == selectedActor,
+              clear: () => actorFilter = anyTaskActor,
+            ),
+          if (operation != null)
+            (
+              name: 'Operation',
+              value: operationLabel,
+              stillSelected: () => operationFilter == operation,
+              clear: () => operationFilter = null,
+            ),
+          if (selectedStart != TaskStartPeriod.all)
+            (
+              name: 'Started',
+              value: selectedStart.label,
+              stillSelected: () =>
+                  startPeriod == selectedStart && _startAnchor == startAnchor,
+              clear: () => startPeriod = TaskStartPeriod.all,
+            ),
+        ];
     final selection = index.refine(
       search: query,
       node: nodeFilter,
@@ -2572,9 +2618,9 @@ class _TasksTabState extends State<_TasksTab> {
                           if (expanded) FocusScope.of(context).unfocus();
                         },
                         subtitle: Text(
-                          filterSummary.isEmpty
+                          refinements.isEmpty
                               ? 'State, node, actor, operation and start time'
-                              : filterSummary,
+                              : '${refinements.length} active',
                         ),
                         children: [
                           Padding(
@@ -2686,6 +2732,49 @@ class _TasksTabState extends State<_TasksTab> {
                           ),
                         ],
                       ),
+                      if (refinements.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              for (final filter in refinements)
+                                OutlinedButton.icon(
+                                  key: ValueKey(
+                                    'task-remove-${filter.name.toLowerCase()}-filter',
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(48, 48),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.close_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    '${filter.name}: ${filter.value}',
+                                    semanticsLabel:
+                                        'Remove ${filter.name.toLowerCase()} filter: ${filter.value}',
+                                  ),
+                                  onPressed: () {
+                                    if (!mounted ||
+                                        !identical(
+                                          controller,
+                                          widget.controller,
+                                        ) ||
+                                        controller.active?.id != profileId ||
+                                        controller.connectionGeneration !=
+                                            generation ||
+                                        !filter.stillSelected()) {
+                                      return;
+                                    }
+                                    setState(filter.clear);
+                                    FocusScope.of(context).unfocus();
+                                  },
+                                ),
+                            ],
+                          ),
+                        ),
                       if (_hasActiveFilters)
                         Align(
                           alignment: AlignmentDirectional.centerStart,

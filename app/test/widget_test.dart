@@ -2976,9 +2976,139 @@ void main() {
     final backupOnly = find.text('2 OF 3 VISIBLE');
     await tester.scrollUntilVisible(backupOnly, 130, scrollable: scroll);
     expect(backupOnly, findsOneWidget);
+
+    await tester.scrollUntilVisible(failed, -130, scrollable: scroll);
+    await _tapAndSettle(tester, failed);
+    final removeState = find.byKey(const Key('task-remove-state-filter'));
+    await tester.scrollUntilVisible(removeState, 130, scrollable: scroll);
+    await _tapAndSettle(tester, removeState);
+    await tester.scrollUntilVisible(backupOnly, -130, scrollable: scroll);
+    expect(backupOnly, findsOneWidget);
+    expect(tester.widget<TextField>(search).controller!.text, 'backup');
     expect(controller.requestedStarts, isEmpty);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'collapsed task refinements can be removed one at a time at 200% text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final controller =
+          _TaskInspectionController(
+              ProfileRepository(
+                await SharedPreferences.getInstance(),
+                _EmptyVault(),
+              ),
+            )
+            ..active = const ConnectionProfile(
+              id: 'remove-refinements',
+              name: 'Synthetic',
+              endpoint: 'https://fixture.example:8006',
+            );
+      addTearDown(controller.dispose);
+      const actor = 'automation-operators-and-nightly-maintenance@pve!backup';
+      RecentServerTask row(String id, String node, String taskActor) =>
+          RecentServerTask(
+            upid: id,
+            node: node,
+            operation: 'vzdump',
+            resourceId: id,
+            status: 'stopped',
+            exitStatus: 'OK',
+            actor: taskActor,
+          );
+      controller.serverTasks = [
+        row('101', 'east', actor),
+        row('102', 'west', actor),
+        row('103', 'east', 'other@pve'),
+        row('700', 'east', actor),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: virthelmTheme(Brightness.dark, highContrast: true),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: ShellPage(controller: controller),
+        ),
+      );
+      await _tapAndSettle(tester, find.byType(NavigationDestination).at(2));
+      final scroll = find
+          .descendant(
+            of: find.byKey(const Key('task-history-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final search = find.byKey(const Key('task-history-search'));
+      final refine = find.byKey(const Key('task-refine-filters'));
+      await tester.scrollUntilVisible(search, 120, scrollable: scroll);
+      await tester.enterText(search, '10');
+      await tester.pumpAndSettle();
+      await _tapAndSettle(tester, refine);
+      await _tapAndSettle(tester, find.byKey(const Key('task-node-filter')));
+      await _tapAndSettle(tester, find.text('east'));
+      await _tapAndSettle(tester, find.byKey(const Key('task-actor-filter')));
+      await _tapAndSettle(tester, find.text(actor));
+      await _tapAndSettle(tester, find.text('Refine recent tasks'));
+
+      final node = find.byKey(const Key('task-remove-node-filter'));
+      final actorFilter = find.byKey(const Key('task-remove-actor-filter'));
+      expect(find.byKey(const Key('task-node-filter')), findsNothing);
+      expect(find.text('1 OF 4 VISIBLE'), findsOneWidget);
+      final semantics = tester.ensureSemantics();
+      try {
+        expect(node, findsOneWidget);
+        await tester.ensureVisible(node);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(node).height, greaterThanOrEqualTo(48));
+        expect(
+          find.bySemanticsLabel('Remove node filter: east'),
+          findsOneWidget,
+        );
+        final oldRemoveEast = tester.widget<OutlinedButton>(node).onPressed!;
+        await _tapAndSettle(tester, node);
+        expect(node, findsNothing);
+        expect(find.text('2 OF 4 VISIBLE'), findsOneWidget);
+        expect(tester.widget<TextField>(search).controller!.text, '10');
+
+        await _tapAndSettle(tester, find.text('Refine recent tasks'));
+        await _tapAndSettle(tester, find.byKey(const Key('task-node-filter')));
+        await _tapAndSettle(tester, find.text('west'));
+        await _tapAndSettle(tester, find.text('Refine recent tasks'));
+        expect(find.text('Node: west'), findsOneWidget);
+        oldRemoveEast();
+        await tester.pumpAndSettle();
+        expect(find.text('Node: west'), findsOneWidget);
+        expect(find.text('1 OF 4 VISIBLE'), findsOneWidget);
+        await _tapAndSettle(tester, node);
+        expect(find.text('2 OF 4 VISIBLE'), findsOneWidget);
+
+        await tester.ensureVisible(actorFilter);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(actorFilter).height, greaterThanOrEqualTo(48));
+        expect(
+          find.bySemanticsLabel('Remove actor filter: $actor'),
+          findsOneWidget,
+        );
+        await _tapAndSettle(tester, actorFilter);
+        expect(actorFilter, findsNothing);
+        expect(find.text('3 OF 4 VISIBLE'), findsOneWidget);
+        expect(tester.widget<TextField>(search).controller!.text, '10');
+        expect(find.byKey(const Key('task-node-filter')), findsNothing);
+        expect(controller.requestedStarts, isEmpty);
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
 
   testWidgets('task operation picker searches labels and keeps exact scoping', (
     tester,
@@ -3057,7 +3187,7 @@ void main() {
     );
     await tester.scrollUntilVisible(missing, 130, scrollable: scroll);
     expect(missing, findsOneWidget);
-    final clear = find.byKey(const Key('task-clear-filters'));
+    final clear = find.byKey(const Key('task-remove-operation-filter'));
     await tester.scrollUntilVisible(clear, 130, scrollable: scroll);
     await _tapAndSettle(tester, clear);
     final unfiltered = find.text('2 OF 2 VISIBLE');
@@ -3137,7 +3267,7 @@ void main() {
     final total = find.text('1 OF 3 VISIBLE');
     await tester.scrollUntilVisible(total, -130, scrollable: scroll);
     expect(total, findsOneWidget);
-    final clear = find.byKey(const Key('task-clear-filters'));
+    final clear = find.byKey(const Key('task-remove-started-filter'));
     await tester.scrollUntilVisible(clear, 130, scrollable: scroll);
     await _tapAndSettle(tester, clear);
     final all = find.text('3 OF 3 VISIBLE');
@@ -3310,7 +3440,8 @@ void main() {
       expect(find.text('node-2'), findsNothing);
       await _tapAndSettle(tester, find.text('node-24'));
       await _tapAndSettle(tester, find.text('Refine recent tasks'));
-      expect(find.text('Node: node-24 • Actor: Unknown actor'), findsOneWidget);
+      expect(find.text('Node: node-24'), findsOneWidget);
+      expect(find.text('Actor: Unknown actor'), findsOneWidget);
       expect(find.text('1 OF 30 VISIBLE'), findsOneWidget);
 
       controller.serverTasks = tasks
@@ -3318,10 +3449,7 @@ void main() {
           .toList();
       controller.notifyListeners();
       await tester.pumpAndSettle();
-      expect(
-        find.text('Node: node-24 (not visible) • Actor: Unknown actor'),
-        findsOneWidget,
-      );
+      expect(find.text('Node: node-24 (not visible)'), findsOneWidget);
       expect(find.text('0 OF 29 VISIBLE'), findsOneWidget);
       await _tapAndSettle(tester, find.text('Refine recent tasks'));
       await _tapAndSettle(tester, node);
