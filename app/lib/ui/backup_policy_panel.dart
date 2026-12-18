@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/backup_policy_comparison.dart';
 import '../core/backup_schedule.dart';
+import 'backup_ledger_row.dart';
 
 class BackupPolicyPanel extends StatefulWidget {
   const BackupPolicyPanel({
@@ -92,7 +93,7 @@ class _PolicyDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final count = group.overrides.length;
-    return Card(
+    return BackupLedgerRow(
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(

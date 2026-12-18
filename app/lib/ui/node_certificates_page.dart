@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/node_certificates.dart';
 import 'components.dart';
+import 'node_brief.dart';
 
 class NodeCertificatesPage extends StatefulWidget {
   const NodeCertificatesPage({
@@ -92,7 +93,7 @@ class _NodeCertificatesPageState extends State<NodeCertificatesPage> {
   Widget build(BuildContext context) {
     final current = _current;
     final result = current ? _result : null;
-    return Scaffold(
+    return NodeBriefScaffold(
       appBar: AppBar(
         title: const Text(
           'Node certificates',
@@ -122,10 +123,7 @@ class _NodeCertificatesPageState extends State<NodeCertificatesPage> {
                             'This node is no longer current. Reopen Node certificates from its overview.',
                       )
                     else ...[
-                      Text(
-                        widget.scope.node,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                      NodeBriefLeafMasthead(name: widget.scope.node),
                       const Text(
                         'Stored certificates, not the live TLS connection.',
                       ),
@@ -162,20 +160,17 @@ class _NodeCertificatesPageState extends State<NodeCertificatesPage> {
                     final theme = Theme.of(context);
                     final row = result.rows[index];
 
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              row.kind.label,
-                              style: theme.textTheme.titleMedium,
-                            ),
-                            Text('Expires: ${_date(row.expires)}'),
-                            Text('Starts: ${_date(row.starts)}'),
-                          ],
-                        ),
+                    return NodeBriefRow(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            row.kind.label,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          Text('Expires: ${_date(row.expires)}'),
+                          Text('Starts: ${_date(row.starts)}'),
+                        ],
                       ),
                     );
                   },

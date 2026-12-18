@@ -142,10 +142,7 @@ class _ShellPageState extends State<ShellPage> {
   }
 
   @override
-  Widget build(BuildContext context) => WatchBriefTheme(
-    enabled: selectedIndex == 0 || selectedIndex == 1 || selectedIndex == 3,
-    child: Builder(builder: _buildScaffold),
-  );
+  Widget build(BuildContext context) => _buildScaffold(context);
 
   Widget _buildScaffold(BuildContext context) {
     final controller = widget.controller;
@@ -173,9 +170,13 @@ class _ShellPageState extends State<ShellPage> {
       'Incidents',
       'Settings',
     ];
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final palette = WatchBriefPalette.of(context);
     return Scaffold(
       appBar: AppBar(
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
         toolbarHeight: compactTitle
             ? (textScaler.scale(20) * 1.25 + 14).clamp(56.0, 84.0)
             : 56,
@@ -319,10 +320,8 @@ class _ShellPageState extends State<ShellPage> {
       ),
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
-          color:
-              Theme.of(context).navigationBarTheme.backgroundColor ??
-              colors.surface,
-          border: Border(top: BorderSide(color: colors.outlineVariant)),
+          color: theme.navigationBarTheme.backgroundColor ?? palette.canvas,
+          border: Border(top: BorderSide(color: palette.line)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -334,11 +333,19 @@ class _ShellPageState extends State<ShellPage> {
                   child: Text(
                     labels[selectedIndex],
                     key: const Key('shell-selected-destination'),
-                    style: Theme.of(context).textTheme.labelLarge,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: palette.accent,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
             NavigationBar(
+              elevation: 0,
+              surfaceTintColor: Colors.transparent,
+              indicatorShape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
               selectedIndex: selectedIndex,
               labelBehavior: compactNavigation
                   ? NavigationDestinationLabelBehavior.alwaysHide
@@ -407,17 +414,15 @@ class _ConnectionStrip extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final style = theme.textTheme.bodySmall;
-    final status = theme.extension<VirtHelmStatusColors>();
-    final freshnessColor = fresh
-        ? (status?.positive ?? colors.primary)
-        : colors.error;
+    final palette = WatchBriefPalette.of(context);
+    final freshnessColor = fresh ? palette.link : palette.attention;
     return Container(
       key: const Key('shell-connection-context'),
       alignment: AlignmentDirectional.centerStart,
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
       decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        border: Border(bottom: BorderSide(color: colors.outlineVariant)),
+        color: palette.surface,
+        border: Border(bottom: BorderSide(color: palette.line)),
       ),
       child: Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -2537,10 +2542,16 @@ class _TasksTabState extends State<_TasksTab> {
       startWindow: startPeriod.endingAt(_startAnchor),
     );
     final visible = selection.visible;
+    final reading = controller.refreshing || controller.validatingConnection;
+    final warning = controller.serverTaskMessage;
+    // Keep source limits with the server result count and filters. If there
+    // is no other task content, surface the notice directly in the brief.
+    final warningInBrief =
+        serverTasks.isEmpty && sessionTasks.isEmpty && !_hasActiveFilters;
     final empty =
         sessionTasks.isEmpty &&
         serverTasks.isEmpty &&
-        controller.serverTaskMessage == null &&
+        warning == null &&
         !_hasActiveFilters;
     return RefreshIndicator(
       onRefresh: controller.refreshManually,
@@ -2549,24 +2560,47 @@ class _TasksTabState extends State<_TasksTab> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          if (empty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: EmptyState(
-                icon: Icons.receipt_long_outlined,
-                title: 'No recent tasks visible',
-                body:
-                    'Pull to refresh. Task visibility depends on Proxmox permissions.',
-                action: FilledButton.tonalIcon(
-                  onPressed: controller.canRefreshManually
-                      ? controller.refreshManually
-                      : null,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: const Text('Refresh'),
-                ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _TaskHistoryBrief(
+                    reading: reading && !empty,
+                    lastObserved:
+                        serverTasks.isNotEmpty && !controller.isInventoryFresh,
+                    warning: warningInBrief ? warning : null,
+                  ),
+                  if (empty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 14, bottom: 22),
+                      child: _TaskHistoryNotice(
+                        icon: reading
+                            ? Icons.sync_rounded
+                            : Icons.receipt_long_outlined,
+                        title: reading
+                            ? 'Task history is loading'
+                            : 'No recent tasks visible',
+                        detail: reading
+                            ? 'Wait for the current refresh to finish.'
+                            : 'Pull to refresh. Task visibility depends on Proxmox permissions.',
+                        action: reading
+                            ? null
+                            : FilledButton.tonalIcon(
+                                onPressed: controller.canRefreshManually
+                                    ? controller.refreshManually
+                                    : null,
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: const Text('Refresh'),
+                              ),
+                      ),
+                    ),
+                ],
               ),
-            )
-          else ...[
+            ),
+          ),
+          if (!empty) ...[
             if (serverTasks.isNotEmpty)
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
@@ -2585,9 +2619,10 @@ class _TasksTabState extends State<_TasksTab> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(18, 20, 18, 0),
                 sliver: SliverToBoxAdapter(
-                  child: SectionHeading(
+                  child: _TaskLedgerHeading(
+                    section: '02 / TRACKED LOCALLY',
                     title: 'This session',
-                    trailing: '${sessionTasks.length} TRACKED',
+                    count: '${sessionTasks.length} TRACKED',
                   ),
                 ),
               ),
@@ -2595,13 +2630,10 @@ class _TasksTabState extends State<_TasksTab> {
                 padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
                 sliver: SliverList.builder(
                   itemCount: sessionTasks.length,
-                  itemBuilder: (context, index) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _SessionTaskCard(
-                      task: sessionTasks[index],
-                      controller: controller,
-                      inspectionSession: inspectionSession,
-                    ),
+                  itemBuilder: (context, index) => _SessionTaskCard(
+                    task: sessionTasks[index],
+                    controller: controller,
+                    inspectionSession: inspectionSession,
                   ),
                 ),
               ),
@@ -2617,15 +2649,22 @@ class _TasksTabState extends State<_TasksTab> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SectionHeading(
+                    _TaskLedgerHeading(
+                      section: sessionTasks.isEmpty
+                          ? '02 / SERVER HISTORY'
+                          : '03 / SERVER HISTORY',
                       title: 'Recent server tasks',
-                      trailing: serverTasks.isEmpty
+                      count: serverTasks.isEmpty
                           ? ''
                           : '${visible.length} OF ${serverTasks.length} VISIBLE',
                     ),
                     const SizedBox(height: 10),
-                    if (controller.serverTaskMessage != null) ...[
-                      MessageCard(text: controller.serverTaskMessage!),
+                    if (warning != null && !warningInBrief) ...[
+                      _TaskHistoryNotice(
+                        icon: Icons.info_outline_rounded,
+                        title: 'Task history has gaps',
+                        detail: warning,
+                      ),
                       const SizedBox(height: 10),
                     ],
                     if (repeatScope != null) ...[
@@ -2679,6 +2718,16 @@ class _TasksTabState extends State<_TasksTab> {
                       ExpansionTile(
                         key: const Key('task-refine-filters'),
                         tilePadding: EdgeInsets.zero,
+                        shape: Border(
+                          bottom: BorderSide(
+                            color: WatchBriefPalette.of(context).line,
+                          ),
+                        ),
+                        collapsedShape: Border(
+                          bottom: BorderSide(
+                            color: WatchBriefPalette.of(context).line,
+                          ),
+                        ),
                         leading: const Icon(Icons.filter_alt_outlined),
                         title: const Text('Refine recent tasks'),
                         onExpansionChanged: (expanded) {
@@ -2857,12 +2906,14 @@ class _TasksTabState extends State<_TasksTab> {
                 ),
               ),
             ),
-            if (serverTasks.isEmpty && controller.serverTaskMessage == null)
+            if (serverTasks.isEmpty && warning == null && !reading)
               const SliverPadding(
                 padding: EdgeInsets.fromLTRB(18, 12, 18, 30),
                 sliver: SliverToBoxAdapter(
-                  child: MessageCard(
-                    text: 'No recent server tasks are visible to this token.',
+                  child: _TaskHistoryNotice(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'No server rows',
+                    detail: 'No recent server tasks are visible to this token.',
                   ),
                 ),
               )
@@ -2870,8 +2921,10 @@ class _TasksTabState extends State<_TasksTab> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 30),
                 sliver: SliverToBoxAdapter(
-                  child: MessageCard(
-                    text: missingNode || missingActor || missingOperation
+                  child: _TaskHistoryNotice(
+                    icon: Icons.filter_alt_off_outlined,
+                    title: 'No matches',
+                    detail: missingNode || missingActor || missingOperation
                         ? 'No recent tasks match. A selected node, actor or operation is not visible in this snapshot.'
                         : 'No recent tasks match these filters. Clear filters or try another start time, state, node, actor, or operation.',
                   ),
@@ -2882,16 +2935,13 @@ class _TasksTabState extends State<_TasksTab> {
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 30),
                 sliver: SliverList.builder(
                   itemCount: visible.length,
-                  itemBuilder: (context, index) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _ServerTaskCard(
-                      task: visible[index],
-                      controller: controller,
-                      inspectionSession: inspectionSession,
-                      matchesSession: audit.hasMatch(
-                        visible[index].node,
-                        visible[index].upid,
-                      ),
+                  itemBuilder: (context, index) => _ServerTaskCard(
+                    task: visible[index],
+                    controller: controller,
+                    inspectionSession: inspectionSession,
+                    matchesSession: audit.hasMatch(
+                      visible[index].node,
+                      visible[index].upid,
                     ),
                   ),
                 ),
@@ -2899,6 +2949,243 @@ class _TasksTabState extends State<_TasksTab> {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _TaskHistoryBrief extends StatelessWidget {
+  const _TaskHistoryBrief({
+    required this.reading,
+    required this.lastObserved,
+    required this.warning,
+  });
+
+  final bool reading;
+  final bool lastObserved;
+  final String? warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = WatchBriefPalette.of(context);
+    final text = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _HomeBriefLabel('01 / TASK REVIEW'),
+        const SizedBox(height: 5),
+        Text(
+          'Worker activity',
+          style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          'This session and recent server tasks.',
+          style: text.bodySmall?.copyWith(color: palette.muted),
+        ),
+        const SizedBox(height: 10),
+        if (warning != null)
+          _TaskHistoryNotice(
+            icon: Icons.info_outline_rounded,
+            title: 'Task history has gaps',
+            detail: warning!,
+          ),
+        if (reading || lastObserved) ...[
+          if (warning != null) const SizedBox(height: 8),
+          Semantics(
+            liveRegion: reading,
+            child: Text(
+              reading
+                  ? 'Refreshing task history. Shown rows may be out of date.'
+                  : 'Last observed rows. Current task history is not confirmed.',
+              style: text.bodySmall?.copyWith(color: palette.attention),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _TaskHistoryNotice extends StatelessWidget {
+  const _TaskHistoryNotice({
+    required this.icon,
+    required this.title,
+    required this.detail,
+    this.action,
+  });
+
+  final IconData icon;
+  final String title;
+  final String detail;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = WatchBriefPalette.of(context);
+    final text = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: BorderDirectional(
+          start: BorderSide(color: palette.accent, width: 2),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 0, 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ExcludeSemantics(
+              child: Icon(icon, size: 20, color: palette.accent),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                    header: true,
+                    liveRegion: true,
+                    child: Text(
+                      title,
+                      style: text.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    detail,
+                    style: text.bodySmall?.copyWith(color: palette.muted),
+                  ),
+                  if (action != null) ...[const SizedBox(height: 8), action!],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskLedgerHeading extends StatelessWidget {
+  const _TaskLedgerHeading({
+    required this.section,
+    required this.title,
+    required this.count,
+  });
+
+  final String section;
+  final String title;
+  final String count;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Divider(height: 1),
+      const SizedBox(height: 9),
+      _HomeBriefLabel(section),
+      const SizedBox(height: 4),
+      SectionHeading(title: title, trailing: count),
+    ],
+  );
+}
+
+enum _TaskResultTone { regular, attention, failed }
+
+class _TaskLedgerRow extends StatelessWidget {
+  const _TaskLedgerRow({
+    required this.title,
+    required this.location,
+    required this.status,
+    required this.statusIcon,
+    required this.tone,
+    required this.children,
+    this.onTap,
+  });
+
+  final String title;
+  final String location;
+  final String status;
+  final IconData statusIcon;
+  final _TaskResultTone tone;
+  final List<Widget> children;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = WatchBriefPalette.of(context);
+    final text = Theme.of(context).textTheme;
+    final resultColor = switch (tone) {
+      _TaskResultTone.regular => palette.link,
+      _TaskResultTone.attention => palette.attention,
+      _TaskResultTone.failed => Theme.of(context).colorScheme.error,
+    };
+    final showChevron =
+        onTap != null && MediaQuery.textScalerOf(context).scale(14) < 23;
+    final content = Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(0, 11, 0, 11),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  location,
+                  style: text.bodySmall?.copyWith(color: palette.muted),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ExcludeSemantics(
+                      child: Icon(statusIcon, size: 16, color: resultColor),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        status,
+                        semanticsLabel: 'Status: $status',
+                        style: text.labelLarge?.copyWith(
+                          color: resultColor,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                for (final child in children) ...[
+                  const SizedBox(height: 4),
+                  child,
+                ],
+              ],
+            ),
+          ),
+          if (showChevron)
+            ExcludeSemantics(
+              child: Icon(Icons.chevron_right_rounded, color: palette.link),
+            ),
+        ],
+      ),
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: palette.line)),
+      ),
+      child: onTap == null
+          ? content
+          : Material(
+              type: MaterialType.transparency,
+              child: InkWell(onTap: onTap, child: content),
+            ),
     );
   }
 }
@@ -2916,44 +3203,48 @@ class _TaskSummaryBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final status =
-        Theme.of(context).extension<VirtHelmStatusColors>() ??
-        const VirtHelmStatusColors(
-          positive: Color(0xFF087A64),
-          warning: Color(0xFF9A5A12),
-          error: Color(0xFFB3261E),
-          neutral: Color(0xFF5F6368),
-        );
+    final palette = WatchBriefPalette.of(context);
     final kinds = [
+      (ServerTaskStateFilter.running, 'Running', palette.link),
+      (ServerTaskStateFilter.succeeded, 'Succeeded', palette.link),
       (
-        ServerTaskStateFilter.running,
-        'Running',
-        Theme.of(context).colorScheme.primary,
+        ServerTaskStateFilter.failed,
+        'Failed',
+        Theme.of(context).colorScheme.error,
       ),
-      (ServerTaskStateFilter.succeeded, 'Succeeded', status.positive),
-      (ServerTaskStateFilter.failed, 'Failed', status.error),
-      (ServerTaskStateFilter.unknown, 'Unknown', status.neutral),
+      (ServerTaskStateFilter.unknown, 'Unknown', palette.muted),
     ];
-    return Card(
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: palette.line)),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 4,
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final (state, label, color) in kinds)
-              FilterChip(
-                key: ValueKey('task-summary-${state.name}'),
-                label: Text('$label ${counts[state.name] ?? 0}'),
-                materialTapTargetSize: MaterialTapTargetSize.padded,
-                selected: selected == state,
-                backgroundColor: color.withValues(alpha: 0.09),
-                onSelected: selected == state || (counts[state.name] ?? 0) > 0
-                    ? (checked) => onSelected(
-                        checked ? state : ServerTaskStateFilter.all,
-                      )
-                    : null,
-              ),
+            const _HomeBriefLabel('FILTER BY WORKER RESULT'),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final (state, label, color) in kinds)
+                  FilterChip(
+                    key: ValueKey('task-summary-${state.name}'),
+                    label: Text('$label ${counts[state.name] ?? 0}'),
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                    selected: selected == state,
+                    backgroundColor: color.withValues(alpha: 0.09),
+                    onSelected:
+                        selected == state || (counts[state.name] ?? 0) > 0
+                        ? (checked) => onSelected(
+                            checked ? state : ServerTaskStateFilter.all,
+                          )
+                        : null,
+                  ),
+              ],
+            ),
           ],
         ),
       ),
@@ -2973,63 +3264,53 @@ class _SessionTaskCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final finished =
-        task.outcome != OperationOutcome.running &&
-        task.outcome != OperationOutcome.verifyingPlacement;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  finished
-                      ? Icons.task_alt_rounded
-                      : Icons.pending_actions_rounded,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    task.title,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            StatusChip(status: task.outcomeLabel),
-            const SizedBox(height: 10),
-            Text(
-              '${task.node} • ${formatAge(task.startedAt)}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            if (task.detail != null) ...[
-              const SizedBox(height: 6),
-              Text(task.detail!, style: Theme.of(context).textTheme.bodySmall),
-            ],
-            const SizedBox(height: 8),
-            TextButton.icon(
-              onPressed: inspectionSession == null
-                  ? null
-                  : () => _openTaskDetails(
-                      context,
-                      controller,
-                      session: inspectionSession,
-                      containsRow: () =>
-                          controller.tasks.any((row) => identical(row, task)),
-                      node: task.node,
-                      upid: task.upid,
-                      title: task.title,
-                    ),
-              icon: const Icon(Icons.list_alt_outlined),
-              label: const Text('View details'),
-            ),
-          ],
-        ),
+    final (icon, tone) = switch (task.outcome) {
+      OperationOutcome.running || OperationOutcome.verifyingPlacement => (
+        Icons.pending_actions_rounded,
+        _TaskResultTone.regular,
       ),
+      OperationOutcome.succeeded => (
+        Icons.task_alt_rounded,
+        _TaskResultTone.regular,
+      ),
+      OperationOutcome.failed => (
+        Icons.error_outline_rounded,
+        _TaskResultTone.failed,
+      ),
+      OperationOutcome.unknown => (
+        Icons.help_outline_rounded,
+        _TaskResultTone.attention,
+      ),
+    };
+    return _TaskLedgerRow(
+      title: task.title,
+      location: '${task.node} • ${formatAge(task.startedAt)}',
+      status: task.outcomeLabel,
+      statusIcon: icon,
+      tone: tone,
+      children: [
+        if (task.detail != null)
+          Text(task.detail!, style: Theme.of(context).textTheme.bodySmall),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            onPressed: inspectionSession == null
+                ? null
+                : () => _openTaskDetails(
+                    context,
+                    controller,
+                    session: inspectionSession,
+                    containsRow: () =>
+                        controller.tasks.any((row) => identical(row, task)),
+                    node: task.node,
+                    upid: task.upid,
+                    title: task.title,
+                  ),
+            icon: const Icon(Icons.list_alt_outlined),
+            label: const Text('View details'),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -3046,12 +3327,20 @@ class _ServerTaskCard extends StatelessWidget {
   final bool matchesSession;
   final ForegroundReadSession? inspectionSession;
 
-  IconData get _stateIcon => switch (task.stateLabel) {
-    'running' => Icons.sync_rounded,
-    'succeeded' => Icons.task_alt_rounded,
-    'failed' => Icons.error_outline_rounded,
-    _ => Icons.help_outline_rounded,
-  };
+  (IconData, _TaskResultTone) get _result {
+    // An unconfirmed HA request does not establish placement failure.
+    if (task.operation == 'hamigrate' &&
+        task.isDone &&
+        task.exitStatus != 'OK') {
+      return (Icons.help_outline_rounded, _TaskResultTone.attention);
+    }
+    return switch (task.stateLabel) {
+      'running' => (Icons.sync_rounded, _TaskResultTone.regular),
+      'succeeded' => (Icons.task_alt_rounded, _TaskResultTone.regular),
+      'failed' => (Icons.error_outline_rounded, _TaskResultTone.failed),
+      _ => (Icons.help_outline_rounded, _TaskResultTone.attention),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -3059,7 +3348,6 @@ class _ServerTaskCard extends StatelessWidget {
     final resource = task.resourceId == null || task.resourceId!.isEmpty
         ? ''
         : ' • ${task.resourceId!}';
-    final scheme = Theme.of(context).colorScheme;
     void openDetails() => _openTaskDetails(
       context,
       controller,
@@ -3070,54 +3358,30 @@ class _ServerTaskCard extends StatelessWidget {
       upid: task.upid,
       title: task.operationLabel,
     );
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: inspectionSession == null ? null : openDetails,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 10, 12),
-          child: Row(
-            children: [
-              Icon(_stateIcon, color: scheme.onSurfaceVariant),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${task.operationLabel}$resource',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 6),
-                    StatusChip(status: task.workerStateLabel),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${task.node} • '
-                      '${started == null ? 'time unavailable' : formatAge(started)}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    if (matchesSession) ...[
-                      const SizedBox(height: 3),
-                      const Text('Tracked in this session'),
-                    ],
-                    if (task.exitStatus != null) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        'Exit: ${task.exitStatus!}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
-            ],
+    final (icon, tone) = _result;
+    return _TaskLedgerRow(
+      title: '${task.operationLabel}$resource',
+      location:
+          '${task.node} • '
+          '${started == null ? 'time unavailable' : formatAge(started)}',
+      status: task.workerStateLabel,
+      statusIcon: icon,
+      tone: tone,
+      onTap: inspectionSession == null ? null : openDetails,
+      children: [
+        if (matchesSession)
+          Text(
+            'Tracked in this session',
+            style: Theme.of(context).textTheme.labelMedium,
           ),
-        ),
-      ),
+        if (task.exitStatus != null)
+          Text(
+            'Exit: ${task.exitStatus!}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+      ],
     );
   }
 }

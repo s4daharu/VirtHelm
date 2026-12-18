@@ -4,6 +4,7 @@ import '../core/app_lock.dart';
 import '../core/app_preferences.dart';
 import '../core/profile_portability.dart';
 import 'app_lock_screen.dart';
+import 'settings_ledger.dart';
 
 /// Tracks every covering route, including dialogs with no secondary
 /// animation. Returning to this route never restores the previous epoch.
@@ -306,6 +307,7 @@ class _SettingsPortabilityPageState extends State<SettingsPortabilityPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const SettingsCaption('Display preferences'),
               const Text(
                 'Copy your appearance settings or compare an export. Previewing does not change this device.',
               ),
@@ -371,9 +373,12 @@ class _SettingsPortabilityPageState extends State<SettingsPortabilityPage>
                         : 'Apply one setting at a time. Previewing makes no changes.',
                   ),
                   for (final field in result.changedFields)
-                    Card(
+                    SettingsRule(
                       child: Padding(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 14,
+                          horizontal: 2,
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

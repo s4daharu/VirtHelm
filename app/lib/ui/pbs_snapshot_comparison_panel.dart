@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart' show formatBytes;
 import '../core/pbs_browser.dart' show PbsSnapshot, PbsVerification;
 import '../core/pbs_snapshot_comparison.dart';
+import 'backup_ledger_row.dart';
 
 class PbsSnapshotComparisonPanel extends StatelessWidget {
   const PbsSnapshotComparisonPanel({
@@ -27,7 +28,7 @@ class PbsSnapshotComparisonPanel extends StatelessWidget {
       if (count > 0) '$count $unit${count == 1 ? '' : 's'}',
   ].join(', ');
 
-  Widget _point(String heading, PbsSnapshot snapshot) => Card(
+  Widget _point(String heading, PbsSnapshot snapshot) => BackupLedgerRow(
     child: Padding(
       padding: const EdgeInsets.all(14),
       child: Column(

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/storage_node_comparison.dart';
+import 'backup_ledger_row.dart';
+import 'components.dart';
 
 void openStorageNodeComparison(
   BuildContext context,
@@ -111,16 +113,14 @@ class _Rows extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  'Storage ID: ${report.id}',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
+              WorkspaceIntro(
+                icon: Icons.compare_arrows_rounded,
+                eyebrow: 'STORAGE / NODE REPORTS',
+                title: 'Storage ID: ${report.id}',
+                description:
+                    'Opened from ${report.anchorNode}. Comparing reports for this exact ID on visible nodes.',
               ),
-              Text(
-                'Opened from ${report.anchorNode}. Comparing reports for this exact ID on visible nodes.',
-              ),
+              const SizedBox(height: 8),
               const Text(
                 'Matching IDs do not prove shared backing or migration compatibility. Capacities are separate per-node observations.',
               ),
@@ -156,9 +156,9 @@ class _NodeRow extends StatelessWidget {
   };
   String _bytes(int? bytes) => bytes == null ? 'unknown' : formatBytes(bytes);
   @override
-  Widget build(BuildContext context) => Card(
+  Widget build(BuildContext context) => BackupLedgerRow(
     child: Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 16),
       child: Column(
         key: ValueKey('node-report-${row.node}'),
         crossAxisAlignment: CrossAxisAlignment.start,

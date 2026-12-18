@@ -7,6 +7,7 @@ import '../core/pbs_browser.dart';
 import '../core/pbs_endpoint_presets.dart';
 import '../core/pbs_snapshot_comparison.dart';
 import '../core/pbs_snapshot_contents.dart';
+import 'backup_ledger_row.dart';
 import 'pbs_snapshot_contents_panel.dart';
 import 'components.dart';
 import 'pbs_snapshot_comparison_panel.dart';
@@ -868,7 +869,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         const SizedBox(height: 12),
         const SectionHeading(title: 'Saved addresses'),
         for (final (index, preset) in snapshot.presets.indexed)
-          Card(
+          BackupLedgerRow(
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -1007,8 +1008,11 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         children: [
-          const SectionHeading(title: 'Connect to PBS 4.2'),
-          const SizedBox(height: 8),
+          const SectionHeading(
+            title: 'Connect to PBS 4.2',
+            trailing: 'PBS / CONNECTION',
+          ),
+          const Divider(height: 12),
           const Text(
             'Read-only. Tokens and sessions are not saved. '
             'PBS always checks the server certificate.',
@@ -1286,7 +1290,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           text: 'Some garbage collection details were absent or unusable.',
           tone: MessageTone.warning,
         ),
-      Card(
+      BackupLedgerRow(
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -1317,6 +1321,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     final comparisonEpoch = _comparisonEpoch;
     final pair = comparison?.window.compare(_selectedSnapshots);
     final query = _filter.text.trim().toLowerCase();
+    // Pending and denied reads never expose an older result.
+    final showResults = !_busy && _error == null;
+    final compact = MediaQuery.textScalerOf(context).scale(16) >= 24;
     final jobView =
         _level == _PbsLevel.verificationJobs ||
         _level == _PbsLevel.pruneJobs ||
@@ -1337,7 +1344,17 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
       children: [
-        Text('PBS $_version · $_server'),
+        // In large type keep the original compact location/toolbar order.
+        // Don't make operators cross a display-sized title to reload or go up.
+        if (compact)
+          Text('PBS $_version · $_server')
+        else
+          WorkspaceIntro(
+            icon: _level.icon,
+            eyebrow: 'PBS / READ ONLY',
+            title: _level.label,
+            description: 'PBS $_version · $_server',
+          ),
         if (_store case final store?) Text('Datastore: $store'),
         if (_namespace case final namespace?)
           Text('Namespace: ${_nsLabel(namespace)}'),
@@ -1371,6 +1388,10 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           ],
         ),
         const SizedBox(height: 10),
+        if (_busy)
+          const LinearProgressIndicator(semanticsLabel: 'Reading from PBS')
+        else if (_error case final message?)
+          MessageCard(text: message, tone: MessageTone.warning),
         if (_level == _PbsLevel.namespaces)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
@@ -1419,19 +1440,18 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               ],
             ),
           ),
-        SectionHeading(title: _level.label),
+        if (compact)
+          SectionHeading(title: _level.label, trailing: 'PBS / READ ONLY')
+        else
+          const Divider(height: 16),
         const SizedBox(height: 8),
-        if (_busy)
-          const LinearProgressIndicator(semanticsLabel: 'Reading from PBS')
-        else if (_error case final message?)
-          MessageCard(text: message, tone: MessageTone.warning)
-        else if (_history case final history?)
+        if (_history case final history? when showResults)
           ..._usageEvidence(history)
-        else if (_metrics case final metrics?)
+        else if (_metrics case final metrics? when showResults)
           ..._storageEvidence(metrics)
-        else if (_gc case final status?)
+        else if (_gc case final status? when showResults)
           ..._gcEvidence(status)
-        else ...[
+        else if (showResults) ...[
           if (_partial)
             const MessageCard(
               text:
@@ -1560,7 +1580,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               ),
           ],
           for (final row in matches.take(_visible))
-            _resultCard(row, scope, comparisonEpoch),
+            _resultRow(row, scope, comparisonEpoch),
           if (matches.length > _visible)
             OutlinedButton(
               onPressed: () => setState(() => _visible += _pageSize),
@@ -1571,11 +1591,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     );
   }
 
-  Widget _resultCard(
-    _Row row,
-    _SnapshotComparisonScope? comparison,
-    int epoch,
-  ) {
+  Widget _resultRow(_Row row, _SnapshotComparisonScope? comparison, int epoch) {
     final time = row.snapshotEpochMicros;
     final canInspect =
         comparison != null && time != null && comparison.window.canSelect(time);
@@ -1597,6 +1613,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     final hint = expanded ? 'Hide reported contents' : 'Show reported contents';
     final tile = ListTile(
       key: canInspect ? ValueKey('pbs-inspect-snapshot-$time') : null,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
       leading: canInspect
           ? Tooltip(
               message: hint,
@@ -1612,7 +1629,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     );
     if (row.pruneRules case final rules?) {
       final generation = _sequence;
-      return Card(
+      return BackupLedgerRow(
         key: ValueKey((generation, row.title)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1631,10 +1648,10 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       );
     }
     if (!canInspect) {
-      return Card(child: tile);
+      return BackupLedgerRow(child: tile);
     }
     final selected = _selectedSnapshots.contains(time);
-    return Card(
+    return BackupLedgerRow(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -9,6 +9,7 @@ import '../core/maintenance_plan.dart';
 import '../core/models.dart';
 import '../core/node_replication_review.dart';
 import 'components.dart';
+import 'node_brief.dart';
 import 'replication_configuration_page.dart';
 
 typedef _Read<T> = ({T? value, String? issue, bool denied});
@@ -158,16 +159,13 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   String _utcStamp(DateTime time) =>
       '${time.toUtc().toIso8601String().substring(0, 19).replaceFirst('T', ' ')} UTC';
 
-  Widget _card(String title, List<String> lines) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SectionHeading(title: title),
-          for (final line in lines) ...[const SizedBox(height: 6), Text(line)],
-        ],
-      ),
+  Widget _card(String title, List<String> lines) => NodeBriefRow(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHeading(title: title),
+        for (final line in lines) ...[const SizedBox(height: 6), Text(line)],
+      ],
     ),
   );
 
@@ -538,7 +536,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) back();
       },
-      child: Scaffold(
+      child: NodeBriefScaffold(
         appBar: AppBar(
           leading: BackButton(onPressed: back),
           title: const Text('Worksheet'),
@@ -617,7 +615,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
       await _load();
     }
 
-    return Scaffold(
+    return NodeBriefScaffold(
       appBar: AppBar(
         title: Text(
           MediaQuery.textScalerOf(context).scale(20) >= 30
@@ -657,7 +655,10 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
                       'and reopen Maintenance review after inventory is ready.',
                 )
               else ...[
-                SectionHeading(title: widget.scope.node, trailing: 'READ ONLY'),
+                NodeBriefLeafMasthead(
+                  name: widget.scope.node,
+                  label: 'READ ONLY',
+                ),
                 const SizedBox(height: 8),
                 const Text(
                   'This review does not establish maintenance readiness. '

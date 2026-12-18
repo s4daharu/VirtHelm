@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/node_services.dart';
 import 'components.dart';
+import 'node_brief.dart';
 
 class NodeServicesPage extends StatefulWidget {
   const NodeServicesPage({
@@ -86,7 +87,7 @@ class _NodeServicesPageState extends State<NodeServicesPage> {
   Widget build(BuildContext context) {
     final current = _current;
     final result = current ? _result : null;
-    return Scaffold(
+    return NodeBriefScaffold(
       appBar: AppBar(
         title: const Text(
           'Node services',
@@ -116,10 +117,7 @@ class _NodeServicesPageState extends State<NodeServicesPage> {
                             'This node is no longer current. Reopen Node services from its overview.',
                       )
                     else ...[
-                      Text(
-                        widget.scope.node,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                      NodeBriefLeafMasthead(name: widget.scope.node),
                       const SizedBox(height: 8),
                       if (_loading)
                         const LinearProgressIndicator(
@@ -157,26 +155,23 @@ class _NodeServicesPageState extends State<NodeServicesPage> {
                     final theme = Theme.of(context);
                     final row = result.rows[index];
                     final failed = row.activity == NodeServiceActivity.failed;
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(row.id, style: theme.textTheme.titleMedium),
-                            Text(
-                              [row.activity.label, ?row.execution].join(' · '),
-                              style: failed
-                                  ? TextStyle(
-                                      color: theme.colorScheme.error,
-                                      fontWeight: FontWeight.w700,
-                                    )
-                                  : null,
-                            ),
-                            if (row.unitState case final state?)
-                              Text('Unit: $state'),
-                          ],
-                        ),
+                    return NodeBriefRow(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(row.id, style: theme.textTheme.titleMedium),
+                          Text(
+                            [row.activity.label, ?row.execution].join(' · '),
+                            style: failed
+                                ? TextStyle(
+                                    color: theme.colorScheme.error,
+                                    fontWeight: FontWeight.w700,
+                                  )
+                                : null,
+                          ),
+                          if (row.unitState case final state?)
+                            Text('Unit: $state'),
+                        ],
                       ),
                     );
                   },

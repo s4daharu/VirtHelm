@@ -6,6 +6,7 @@ import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/ui/incident_center_tab.dart';
+import 'package:virthelm/ui/theme.dart';
 
 class _Vault implements CredentialVault {
   @override
@@ -52,7 +53,7 @@ Future<void> _mount(
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
-      theme: ThemeData(brightness: brightness),
+      theme: virthelmTheme(brightness),
       home: MediaQuery(
         data: MediaQueryData(textScaler: TextScaler.linear(scale)),
         child: Scaffold(
@@ -69,7 +70,7 @@ Future<void> _mount(
 void main() {
   for (final brightness in Brightness.values) {
     testWidgets(
-      'review brief is scoped, unfiltered, and never health: ${brightness.name}',
+      'review brief follows the app theme, is unfiltered, and never health: ${brightness.name}',
       (tester) async {
         final controller = await _controller()
           ..active = _profile

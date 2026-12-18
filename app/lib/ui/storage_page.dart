@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import '../core/models.dart';
+import 'backup_ledger_row.dart';
 import 'components.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
@@ -192,12 +193,21 @@ class _StoragePageState extends State<StoragePage> {
     return _tabList(
       key: const Key('storage-overview-list'),
       children: [
-        Card(
+        BackupLedgerRow(
           child: Padding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(
+                  'STORAGE / OBSERVATION',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.secondary,
+                    letterSpacing: 1,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
                 ResourceIdentity(
                   icon: Icons.storage_rounded,
                   title: storage?.id ?? widget.storage.id,
@@ -214,7 +224,7 @@ class _StoragePageState extends State<StoragePage> {
                   _capacitySnapshot(storage, overview: true),
                   const SizedBox(height: 12),
                   if (storage.shared == true)
-                    const _InfoPill(
+                    const _InfoLabel(
                       icon: Icons.share_outlined,
                       label: 'Shared',
                     ),
@@ -406,12 +416,13 @@ class _StoragePageState extends State<StoragePage> {
     return _tabList(
       key: const Key('storage-capacity-list'),
       children: [
-        const SectionHeading(title: 'Capacity history'),
-        const SizedBox(height: 6),
-        Text(
-          '${storage.id} on ${storage.node}\n'
-          'Load history to read Proxmox averages. Results are not cached.',
-          style: Theme.of(context).textTheme.bodySmall,
+        WorkspaceIntro(
+          icon: Icons.show_chart_rounded,
+          eyebrow: 'STORAGE / READ ONLY',
+          title: 'Capacity history',
+          description:
+              '${storage.id} on ${storage.node}\n'
+              'Load history to read Proxmox averages. Results are not cached.',
         ),
         const SizedBox(height: 10),
         Wrap(
@@ -557,42 +568,19 @@ class _StoragePageState extends State<StoragePage> {
   );
 }
 
-class _InfoPill extends StatelessWidget {
-  const _InfoPill({required this.icon, required this.label});
+class _InfoLabel extends StatelessWidget {
+  const _InfoLabel({required this.icon, required this.label});
 
   final IconData icon;
   final String label;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(50),
-      border: Border.all(
-        color: Theme.of(
-          context,
-        ).colorScheme.outlineVariant.withValues(alpha: 0.45),
-      ),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          icon,
-          size: 14,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12),
-          ),
-        ),
-      ],
-    ),
+  Widget build(BuildContext context) => Wrap(
+    spacing: 6,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Icon(icon, size: 16, color: Theme.of(context).colorScheme.secondary),
+      Text(label, style: Theme.of(context).textTheme.labelMedium),
+    ],
   );
 }

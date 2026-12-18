@@ -16,6 +16,7 @@ import '../core/snapshot_ancestry.dart';
 import 'backup_recovery_point_history.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
+import 'guest_detail_section.dart';
 import 'guest_migration_dialog.dart';
 import 'guest_filesystems_page.dart';
 import 'guest_os_page.dart';
@@ -604,7 +605,7 @@ class _GuestPageState extends State<GuestPage> {
             now: now,
           )
         : null;
-    return Card(
+    return GuestDetailSection(
       key: const Key('guest-history-comparison'),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -2639,34 +2640,45 @@ class _GuestPageState extends State<GuestPage> {
         ),
       );
 
-  Widget _identityCard(Guest? guest, {required bool lastObserved}) => Card(
-    key: const Key('guest-overview-identity'),
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final nameScale = MediaQuery.textScalerOf(context).scale(24) / 24;
-          final compact = constraints.maxWidth < 160 * nameScale;
-          return ResourceIdentity(
-            icon: compact
-                ? null
-                : widget.guest.kind == 'qemu'
-                ? Icons.computer_rounded
-                : Icons.view_in_ar_rounded,
-            title: guest?.name ?? widget.guest.name,
-            subtitle:
-                '${widget.guest.kind.toUpperCase()} • VMID ${widget.guest.vmid}'
-                '${guest?.isTemplate == true ? ' • Template' : ''}'
-                '\nNode: ${widget.guest.node}',
-            status: StatusChip(
-              status: guest?.status ?? 'unavailable',
-              lastObserved: guest != null && lastObserved,
+  Widget _identityHeader(Guest? guest, {required bool lastObserved}) {
+    final theme = Theme.of(context);
+    return GuestDetailSection(
+      key: const Key('guest-overview-identity'),
+      child: Padding(
+        padding: const EdgeInsets.only(top: 2, bottom: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                guest?.name ?? widget.guest.name,
+                style: theme.textTheme.headlineSmall,
+              ),
             ),
-          );
-        },
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 16,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '${widget.guest.kind.toUpperCase()} • VMID ${widget.guest.vmid}'
+                  '${guest?.isTemplate == true ? ' • Template' : ''}'
+                  '\nNode: ${widget.guest.node}',
+                  style: theme.textTheme.bodySmall,
+                ),
+                StatusChip(
+                  status: guest?.status ?? 'unavailable',
+                  lastObserved: guest != null && lastObserved,
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _overviewTab(Guest? guest, {required String? guardReason}) {
     final controller = widget.controller;
@@ -2705,7 +2717,7 @@ class _GuestPageState extends State<GuestPage> {
     return _tabList(
       key: const Key('guest-overview-list'),
       children: [
-        _identityCard(guest, lastObserved: !current),
+        _identityHeader(guest, lastObserved: !current),
         if (showPowerFollowup) ...[
           const SizedBox(height: 8),
           GuestPowerFollowupPanel(
@@ -2762,7 +2774,7 @@ class _GuestPageState extends State<GuestPage> {
             icon: Icons.storage_rounded,
           ),
           const SizedBox(height: 8),
-          Card(
+          GuestDetailSection(
             child: Column(
               children: [
                 ListTile(
@@ -2785,7 +2797,7 @@ class _GuestPageState extends State<GuestPage> {
             const SizedBox(height: 20),
             const SectionHeading(title: 'Organization'),
             const SizedBox(height: 10),
-            Card(
+            GuestDetailSection(
               child: Column(
                 children: [
                   if (guest.pool != null)
@@ -2828,7 +2840,7 @@ class _GuestPageState extends State<GuestPage> {
     );
     final isLxc = guest.kind == 'lxc';
     final ready = current() != null;
-    return Card(
+    return GuestDetailSection(
       child: ListTile(
         key: const Key('open-guest-network'),
         leading: const Icon(Icons.hub_outlined),
@@ -2873,7 +2885,7 @@ class _GuestPageState extends State<GuestPage> {
       generation: widget.generation,
       guest: guest,
     );
-    return Card(
+    return GuestDetailSection(
       child: ListTile(
         key: const Key('open-guest-filesystems'),
         leading: const Icon(Icons.folder_outlined),
@@ -2912,7 +2924,7 @@ class _GuestPageState extends State<GuestPage> {
       generation: widget.generation,
       guest: guest,
     );
-    return Card(
+    return GuestDetailSection(
       child: ListTile(
         key: const Key('open-guest-os'),
         leading: const Icon(Icons.computer_outlined),
@@ -3089,7 +3101,7 @@ class _GuestPageState extends State<GuestPage> {
     String title,
     IconData icon,
     List<GuestConfigurationField> fields,
-  ) => Card(
+  ) => GuestDetailSection(
     child: Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
       child: Column(
@@ -3176,7 +3188,7 @@ class _GuestPageState extends State<GuestPage> {
     final color = reported
         ? theme.colorScheme.primary
         : theme.colorScheme.onSurfaceVariant;
-    return Card(
+    return GuestDetailSection(
       key: ValueKey('guest-permission-$privilege'),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -3359,7 +3371,7 @@ class _GuestPageState extends State<GuestPage> {
       guest: guest,
     );
     final ready = current() != null;
-    return Card(
+    return GuestDetailSection(
       child: ListTile(
         key: const Key('open-guest-notes'),
         leading: const Icon(Icons.notes_outlined),
@@ -3396,7 +3408,7 @@ class _GuestPageState extends State<GuestPage> {
       guest: guest,
     );
     if (current() == null) return null;
-    return Card(
+    return GuestDetailSection(
       child: ListTile(
         key: const Key('open-guest-firewall'),
         leading: const Icon(Icons.shield_outlined),
@@ -3598,7 +3610,7 @@ class _GuestPageState extends State<GuestPage> {
       String title,
       IconData icon,
       List<(String, int?)> reads,
-    ) => Card(
+    ) => GuestDetailSection(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -3973,7 +3985,7 @@ class _GuestPageState extends State<GuestPage> {
         'Datastore.AllocateSpace not confirmed',
       ),
     ];
-    return Card(
+    return GuestDetailSection(
       key: const Key('guest-restore-plan-preflight'),
       color: colors.surfaceContainerHigh,
       child: Padding(
@@ -4118,8 +4130,8 @@ class _GuestPageState extends State<GuestPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
           child: Material(
-            color: theme.colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(16),
+            color: Colors.transparent,
+            shape: Border(bottom: BorderSide(color: theme.dividerColor)),
             child: PopupMenuButton<_RecoverySection>(
               key: const Key('guest-recovery-sections'),
               tooltip: 'Choose recovery section',
@@ -4241,7 +4253,7 @@ class _GuestPageState extends State<GuestPage> {
         !_snapshots.loading &&
         !submitting;
     return [
-      Text('Guest snapshots', style: Theme.of(context).textTheme.titleLarge),
+      const SectionHeading(title: 'Guest snapshots'),
       const SizedBox(height: 6),
       Text(
         'Snapshots are guest recovery points, not backups. Load them to '
@@ -4322,7 +4334,7 @@ class _GuestPageState extends State<GuestPage> {
             'Refresh snapshots before reviewing rollback or deletion.',
           ),
         if (snapshots.isEmpty)
-          Card(
+          GuestDetailSection(
             child: ListTile(
               leading: const Icon(Icons.restore_page_outlined),
               title: Text(
@@ -4333,7 +4345,7 @@ class _GuestPageState extends State<GuestPage> {
             ),
           ),
         for (final snapshot in snapshots)
-          Card(
+          GuestDetailSection(
             child: ListTile(
               key: Key('guest-snapshot-${snapshot.name}'),
               onTap: snapshot.isCurrent || !canReviewSnapshots
@@ -4581,7 +4593,7 @@ class _GuestPageState extends State<GuestPage> {
       ),
     ),
     for (final archive in coverage.withoutReports)
-      Card(
+      GuestDetailSection(
         child: ListTile(
           title: Text(archive.displayName),
           subtitle: Text(
@@ -4675,7 +4687,7 @@ class _GuestPageState extends State<GuestPage> {
         ),
       ),
       const SizedBox(height: 22),
-      Text('Backup archives', style: Theme.of(context).textTheme.titleLarge),
+      const SectionHeading(title: 'Backup archives'),
       const SizedBox(height: 6),
       Text(
         'Read-only storage content for this exact VMID and QEMU/LXC type. '
@@ -4685,7 +4697,7 @@ class _GuestPageState extends State<GuestPage> {
       ),
       const SizedBox(height: 10),
       if (backupStorages.isEmpty)
-        const Card(
+        const GuestDetailSection(
           child: ListTile(
             leading: Icon(Icons.inventory_2_outlined),
             title: Text('No backup storage available'),
@@ -4786,7 +4798,7 @@ class _GuestPageState extends State<GuestPage> {
             'restored after the failed token edit are visible only in this session.',
           ),
         if (backupArchives.isEmpty)
-          Card(
+          GuestDetailSection(
             child: ListTile(
               leading: const Icon(Icons.inventory_2_outlined),
               title: Text(
@@ -4802,7 +4814,7 @@ class _GuestPageState extends State<GuestPage> {
             ),
           ),
         for (final (index, archive) in backupArchives.indexed) ...[
-          Card(
+          GuestDetailSection(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Column(
@@ -4925,7 +4937,7 @@ class _GuestPageState extends State<GuestPage> {
             guest: guest,
           );
     return [
-      Card(
+      GuestDetailSection(
         key: const Key('guest-backup-validation-confidence'),
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -4941,9 +4953,12 @@ class _GuestPageState extends State<GuestPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Backup validation confidence',
-                          style: Theme.of(context).textTheme.titleMedium,
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            'Backup validation confidence',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
                         ),
                         const SizedBox(height: 2),
                         Semantics(
@@ -5107,10 +5122,7 @@ class _GuestPageState extends State<GuestPage> {
           style: Theme.of(context).textTheme.bodySmall,
         ),
       const SizedBox(height: 22),
-      Text(
-        'Recent backup tasks',
-        style: Theme.of(context).textTheme.titleLarge,
-      ),
+      const SectionHeading(title: 'Recent backup tasks'),
       const SizedBox(height: 6),
       Text(
         'Recent Proxmox vzdump tasks for this node and VMID. A successful '
@@ -5128,7 +5140,7 @@ class _GuestPageState extends State<GuestPage> {
       ],
       const SizedBox(height: 8),
       if (backupTasks.isEmpty)
-        const Card(
+        const GuestDetailSection(
           child: ListTile(
             leading: Icon(Icons.backup_outlined),
             title: Text('No recent backup task visible'),
@@ -5138,7 +5150,7 @@ class _GuestPageState extends State<GuestPage> {
           ),
         ),
       for (final task in backupTasks)
-        Card(
+        GuestDetailSection(
           child: ListTile(
             leading: const Icon(Icons.backup_outlined),
             title: Text('Backup task • ${task.stateLabel}'),
@@ -5157,10 +5169,8 @@ class _GuestPageState extends State<GuestPage> {
     top: false,
     child: Container(
       decoration: BoxDecoration(
-        color: Theme.of(context).cardTheme.color ?? scheme.surface,
-        border: Border(
-          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.45)),
-        ),
+        color: scheme.surface,
+        border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),
       ),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       child: Column(
@@ -5387,6 +5397,7 @@ class _GuestPageState extends State<GuestPage> {
             bottom: TabBar(
               isScrollable: true,
               tabAlignment: TabAlignment.start,
+              indicatorSize: TabBarIndicatorSize.label,
               tabs: [
                 for (final (key, label) in _GuestSectionMenu.sections)
                   Tab(key: key, text: label),

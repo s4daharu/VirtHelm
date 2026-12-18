@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/backup_destination.dart';
 import '../core/backup_schedule.dart';
+import 'backup_ledger_row.dart';
 import 'components.dart';
 
 class BackupDestinationPage extends StatelessWidget {
@@ -52,9 +53,13 @@ class BackupDestinationPage extends StatelessWidget {
             key: const Key('backup-destination-list'),
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             children: [
-              const SectionHeading(
+              WorkspaceIntro(
+                icon: Icons.storage_outlined,
+                eyebrow: 'DESTINATION / READ ONLY',
                 title: 'Backup destination',
-                trailing: 'READ ONLY',
+                description: report == null
+                    ? 'Read-only storage report.'
+                    : job.id,
               ),
               const SizedBox(height: 8),
               if (report == null)
@@ -63,8 +68,6 @@ class BackupDestinationPage extends StatelessWidget {
                       'Reopen this job from Backup schedules to see current details.',
                 )
               else ...[
-                Text(job.id, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 6),
                 if (job.storage case final storage?)
                   Text('Configured storage: $storage'),
                 if (job.node case final node?)
@@ -112,7 +115,7 @@ class BackupDestinationPage extends StatelessWidget {
                       text:
                           'This destination was not observed in the selected node scope. That does not mean it is unavailable.',
                     ),
-                  for (final row in report.rows) _DestinationCard(row: row),
+                  for (final row in report.rows) _DestinationRow(row: row),
                 ],
               ],
             ],
@@ -123,15 +126,15 @@ class BackupDestinationPage extends StatelessWidget {
   );
 }
 
-class _DestinationCard extends StatelessWidget {
-  const _DestinationCard({required this.row});
+class _DestinationRow extends StatelessWidget {
+  const _DestinationRow({required this.row});
 
   final BackupDestinationRow row;
 
   @override
-  Widget build(BuildContext context) => Card(
+  Widget build(BuildContext context) => BackupLedgerRow(
     child: Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -154,7 +154,7 @@ void main() {
   });
 
   testWidgets(
-    'pilot shell switches its palette without rebuilding tab states',
+    'Watch Brief shell keeps its palette and tab states on navigation',
     (tester) async {
       final controller = await _fixture();
       await _mount(tester, controller, brightness: Brightness.dark);
@@ -169,7 +169,7 @@ void main() {
       expect(tester.state(guestTab), same(guestState));
       await tester.tap(find.text('Tasks'));
       await tester.pumpAndSettle();
-      expect(canvas(), virthelmTheme(Brightness.dark).scaffoldBackgroundColor);
+      expect(canvas(), const Color(0xff151619));
       expect(tester.state(guestTab), same(guestState));
       await tester.tap(find.text('Incidents'));
       await tester.pumpAndSettle();

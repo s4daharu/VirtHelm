@@ -880,14 +880,19 @@ void main() {
     await tester.tap(find.text('Load history'));
     await tester.pumpAndSettle();
     expect(controller.requestedTimeframes, [StorageMetricTimeframe.hour]);
-    await tester.ensureVisible(find.textContaining('Latest 75.0%'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Latest 75.0%'), findsOneWidget);
-    expect(find.textContaining('Usage range 50.0%–75.0%'), findsOneWidget);
     final capacityScrollable = find.descendant(
       of: find.byKey(const Key('storage-capacity-list')),
       matching: find.byType(Scrollable),
     );
+    final latest = find.textContaining('Latest 75.0%');
+    await tester.scrollUntilVisible(
+      latest.hitTestable(),
+      140,
+      scrollable: capacityScrollable,
+    );
+    await tester.pumpAndSettle();
+    expect(latest.hitTestable(), findsOneWidget);
+    expect(find.textContaining('Usage range 50.0%–75.0%'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.textContaining('Comparison unavailable'),
       150,
@@ -2863,7 +2868,24 @@ void main() {
     );
     await tester.tap(find.text('Tasks'));
     await tester.pumpAndSettle();
-    expect(find.text('2 OF 2 VISIBLE'), findsOneWidget);
+    final scroll = find
+        .descendant(
+          of: find.byKey(const Key('task-history-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    Future<void> show(Finder target, double step) => tester.scrollUntilVisible(
+      target.hitTestable(),
+      step,
+      scrollable: scroll,
+    );
+    final all = find.text('2 OF 2 VISIBLE');
+    expect(all.hitTestable(), findsOneWidget);
+    final refine = find.descendant(
+      of: find.byKey(const Key('task-refine-filters')),
+      matching: find.text('Refine recent tasks'),
+    );
+    final state = find.byKey(const Key('task-state-filter'));
 
     await tester.enterText(
       find.byKey(const Key('task-history-search')),
@@ -2871,28 +2893,28 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('1 OF 2 VISIBLE'), findsOneWidget);
+    final matched = find.text('Shut down container • 202');
+    await show(matched, 120);
+    expect(matched.hitTestable(), findsOneWidget);
     expect(find.text('Start VM • 101'), findsNothing);
-    expect(find.text('Shut down container • 202'), findsOneWidget);
-    await _tapAndSettle(tester, find.byKey(const Key('task-refine-filters')));
-    await _tapAndSettle(tester, find.byKey(const Key('task-state-filter')));
+    await show(refine, -120);
+    await _tapAndSettle(tester, refine);
+    await show(state, 120);
+    await _tapAndSettle(tester, state);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Succeeded').last);
     await tester.pumpAndSettle();
-    expect(find.text('Shut down container • 202'), findsNothing);
-    expect(find.text('0 OF 2 VISIBLE'), findsOneWidget);
-    await _tapAndSettle(tester, find.text('Refine recent tasks'));
+    expect(matched, findsNothing);
+    final filteredOut = find.text('0 OF 2 VISIBLE');
+    await show(filteredOut, -120);
+    expect(filteredOut.hitTestable(), findsOneWidget);
+    await show(refine, 120);
+    await _tapAndSettle(tester, refine);
+    expect(find.byKey(const Key('task-history-scroll')), findsOneWidget);
+    expect(state, findsNothing);
     final noMatches = find.textContaining('No recent tasks match');
-    await tester.scrollUntilVisible(
-      noMatches,
-      120,
-      scrollable: find
-          .descendant(
-            of: find.byKey(const Key('task-history-scroll')),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    expect(noMatches, findsOneWidget);
+    await show(noMatches, 120);
+    expect(noMatches.hitTestable(), findsOneWidget);
 
     // A different profile must never inherit another profile's task query.
     controller.active = const ConnectionProfile(
@@ -2904,8 +2926,10 @@ void main() {
       MaterialApp(home: ShellPage(controller: controller)),
     );
     await tester.pumpAndSettle();
-    expect(find.text('2 OF 2 VISIBLE'), findsOneWidget);
-    expect(find.textContaining('No recent tasks match'), findsNothing);
+    await show(all, 120);
+    expect(all.hitTestable(), findsOneWidget);
+    expect(noMatches, findsNothing);
+    expect(controller.requestedStarts, isEmpty);
   });
 
   testWidgets('task summary filters by state without dropping the search', (
@@ -3283,7 +3307,9 @@ void main() {
     controller.active = second;
     controller.notifyListeners();
     await tester.pumpAndSettle();
-    expect(all, findsOneWidget);
+    await tester.scrollUntilVisible(all.hitTestable(), 130, scrollable: scroll);
+    expect(all.hitTestable(), findsOneWidget);
+    expect(clear, findsNothing);
     expect(controller.requestedStarts, isEmpty);
     expect(tester.takeException(), isNull);
   });
@@ -3385,12 +3411,19 @@ void main() {
     await tester.scrollUntilVisible(filteredTotal, 150, scrollable: scroll);
     expect(filteredTotal, findsOneWidget);
     expect(find.text('demo@pve!backup (not visible)'), findsOneWidget);
-    expect(find.text('Some recent tasks could not be loaded.'), findsOneWidget);
+    final warning = find.text('Some recent tasks could not be loaded.');
+    await tester.scrollUntilVisible(
+      warning.hitTestable(),
+      120,
+      scrollable: scroll,
+    );
+    expect(warning.hitTestable(), findsOneWidget);
     await tester.scrollUntilVisible(clear, 120, scrollable: scroll);
     await _tapAndSettle(tester, clear);
     final unfilteredTotal = find.text('150 OF 150 VISIBLE');
     await tester.scrollUntilVisible(unfilteredTotal, -150, scrollable: scroll);
     expect(unfilteredTotal, findsOneWidget);
+    expect(warning, findsOneWidget);
     expect(controller.requestedStarts, isEmpty);
     expect(tester.takeException(), isNull);
   });

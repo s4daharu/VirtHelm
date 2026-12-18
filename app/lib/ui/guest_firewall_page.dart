@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/guest_firewall.dart';
 import 'components.dart';
+import 'guest_detail_section.dart';
 import 'firewall_rules_section.dart';
 
 class GuestFirewallPage extends StatefulWidget {
@@ -141,7 +142,7 @@ class _GuestFirewallPageState extends State<GuestFirewallPage> {
               else if (_error case final error?)
                 MessageCard(text: error)
               else if (result != null)
-                Card(
+                GuestDetailSection(
                   child: Column(
                     children: [
                       for (final option in GuestFirewallOption.values)

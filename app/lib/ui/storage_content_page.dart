@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/storage_content.dart';
+import 'backup_ledger_row.dart';
 import 'components.dart';
 
 class StorageContentPage extends StatefulWidget {
@@ -128,6 +129,7 @@ class _StorageContentPageState extends State<StorageContentPage> {
       ),
       body: SafeArea(
         child: CustomScrollView(
+          key: const Key('storage-content-list'),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
             SliverPadding(
@@ -142,9 +144,14 @@ class _StorageContentPageState extends State<StorageContentPage> {
                             'This storage is no longer current. Reopen $_title from its overview.',
                       )
                     else ...[
-                      Text(
-                        '${widget.scope.storage.id} · ${widget.scope.storage.node}',
-                        style: Theme.of(context).textTheme.titleMedium,
+                      BackupBriefLead(
+                        icon: widget.installer
+                            ? Icons.folder_open_outlined
+                            : Icons.storage_outlined,
+                        eyebrow: 'STORAGE / CATALOG',
+                        title: _title,
+                        description:
+                            '${widget.scope.storage.id} · ${widget.scope.storage.node}',
                       ),
                       const SizedBox(height: 8),
                       Wrap(
@@ -238,9 +245,12 @@ class _StorageContentPageState extends State<StorageContentPage> {
                   itemCount: matches.length,
                   itemBuilder: (context, index) {
                     final file = matches[index];
-                    return Card(
+                    return BackupLedgerRow(
                       child: Padding(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 16,
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

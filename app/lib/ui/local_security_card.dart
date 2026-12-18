@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/app_lock.dart';
 import '../core/local_security.dart';
 import 'app_lock_screen.dart';
+import 'settings_ledger.dart';
 
 class LocalSecurityCard extends StatefulWidget {
   const LocalSecurityCard({
@@ -131,13 +132,14 @@ class _LocalSecurityCardState extends State<LocalSecurityCard> {
   Widget build(BuildContext context) {
     final lock = AppLockScope.maybeOf(context);
     final locked = lock?.enabled == true;
-    return Card(
+    return SettingsRule(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (lock != null && (lock.allowEnrollment || locked))
             SwitchListTile(
               key: const Key('app-lock'),
+              contentPadding: EdgeInsets.zero,
               title: const Text('App lock'),
               subtitle: Text(
                 _loading
@@ -153,6 +155,7 @@ class _LocalSecurityCardState extends State<LocalSecurityCard> {
             ),
           SwitchListTile(
             key: const Key('local-screen-protection'),
+            contentPadding: EdgeInsets.zero,
             title: const Text('Screen capture protection'),
             subtitle: Text(
               locked

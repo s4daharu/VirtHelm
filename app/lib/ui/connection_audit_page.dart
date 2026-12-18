@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/connection_audit.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'settings_ledger.dart';
 
 class ConnectionAuditPage extends StatefulWidget {
   const ConnectionAuditPage({
@@ -199,7 +200,12 @@ class _ConnectionAuditPageState extends State<ConnectionAuditPage> {
               ),
               const SizedBox(height: 12),
               Text(_scopeName(_target), style: theme.textTheme.titleMedium),
-              Text(_target.path),
+              Text(
+                _target.path,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.secondary,
+                ),
+              ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -227,7 +233,7 @@ class _ConnectionAuditPageState extends State<ConnectionAuditPage> {
               else if (_error != null)
                 MessageCard(text: _error!)
               else if (snapshot != null)
-                _GrantCard(target: _target, snapshot: snapshot),
+                _GrantEntry(target: _target, snapshot: snapshot),
             ],
           ],
         ),
@@ -242,8 +248,8 @@ String _scopeName(ConnectionAuditTarget target) => switch (target.kind) {
   ConnectionAuditKind.storage => 'Storage: ${target.id}',
 };
 
-class _GrantCard extends StatelessWidget {
-  const _GrantCard({required this.target, required this.snapshot});
+class _GrantEntry extends StatelessWidget {
+  const _GrantEntry({required this.target, required this.snapshot});
   final ConnectionAuditTarget target;
   final GuestPermissionSnapshot snapshot;
 
@@ -251,9 +257,9 @@ class _GrantCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = readAuditGrant(target, snapshot);
     final incomplete = snapshot.truncated || snapshot.malformedPrivileges > 0;
-    return Card(
+    return SettingsRule(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 2),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

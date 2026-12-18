@@ -8,6 +8,7 @@ import '../core/background_checks.dart';
 import '../core/foreground_notifications.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'settings_ledger.dart';
 
 class BackgroundChecksPage extends StatefulWidget {
   const BackgroundChecksPage({
@@ -357,13 +358,13 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
   }
 
   Widget _section({required String title, required List<Widget> children}) =>
-      Card(
+      SettingsRule(
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SectionHeading(title: title),
+              SettingsCaption(title),
               const SizedBox(height: 8),
               ...children,
             ],
@@ -400,6 +401,7 @@ class _BackgroundChecksPageState extends State<BackgroundChecksPage> {
             key: const Key('scheduled-checks-list'),
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 26),
             children: [
+              const SettingsCaption('Connection'),
               Text(profile.name, style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 4),
               const Text(

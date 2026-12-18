@@ -12,6 +12,7 @@ import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
 import 'package:virthelm/ui/shell.dart';
+import 'package:virthelm/ui/theme.dart';
 
 const _profile = ConnectionProfile(
   id: 'backup-lab',
@@ -688,11 +689,16 @@ void main() {
     },
   );
 
-  Widget shell(AppController controller) => MaterialApp(
+  Widget shell(
+    AppController controller, {
+    ThemeData? theme,
+    double textScale = 2,
+  }) => MaterialApp(
+    theme: theme,
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(
         context,
-      ).copyWith(textScaler: const TextScaler.linear(2)),
+      ).copyWith(textScaler: TextScaler.linear(textScale)),
       child: child!,
     ),
     home: AnimatedBuilder(
@@ -732,6 +738,64 @@ void main() {
         ),
       ),
     );
+  }
+
+  testWidgets(
+    'Schedule actions are reachable in the first ordinary phone viewport',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var reads = 0;
+      final controller = await openController(() {
+        reads++;
+        return (200, [_job]);
+      });
+      await tester.pumpWidget(
+        shell(controller, textScale: 1, theme: virthelmTheme(Brightness.light)),
+      );
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      for (final key in ['open-backup-job-gaps', 'open-backup-task-followup']) {
+        expect(find.byKey(Key(key)).hitTestable(), findsOneWidget);
+      }
+      expect(
+        find.byTooltip('Reload backup schedules').hitTestable(),
+        findsOneWidget,
+      );
+      expect(reads, 1);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets('Watch Brief schedules in ${brightness.name} at 320dp/200%', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var reads = 0;
+      final controller = await openController(() {
+        reads++;
+        return (200, [_job]);
+      });
+      await tester.pumpWidget(
+        shell(controller, theme: virthelmTheme(brightness)),
+      );
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('SCHEDULES / READ ONLY'), findsOneWidget);
+      final job = find.text('nightly-job');
+      await scrollReport(tester, 'backup-schedule-list', job);
+      expect(find.ancestor(of: job, matching: find.byType(Card)), findsNothing);
+      expect(find.text('Enabled'), findsOneWidget);
+      expect(reads, 1);
+      expect(tester.takeException(), isNull);
+      controller.setForeground(false);
+    });
   }
 
   testWidgets('compare destination policies locally at 320dp and large text', (
@@ -1037,7 +1101,9 @@ void main() {
       );
       await tester.tap(inspect);
       await tester.pumpAndSettle();
+      expect(find.text('INCLUSION / READ ONLY'), findsOneWidget);
       expect(requestedIds, ['nightly-job']);
+      await scrollReport(tester, 'backup-coverage-list', find.text('VM 101'));
       expect(find.text('VM 101'), findsOneWidget);
       expect(find.text('Volumes: 1 included, 1 excluded'), findsOneWidget);
       expect(find.text('synthetic-guest-not-shown'), findsNothing);
@@ -1169,7 +1235,9 @@ void main() {
       await tapLauncher(tester);
       await tester.pumpAndSettle();
       expect(reads, 0);
-      await tester.tap(find.byKey(const Key('open-backup-job-gaps')));
+      final gaps = find.byKey(const Key('open-backup-job-gaps'));
+      await scrollReport(tester, 'backup-schedule-list', gaps);
+      await tester.tap(gaps);
       await tester.pumpAndSettle();
       expect(reads, 1);
       expect(
@@ -1183,6 +1251,7 @@ void main() {
       await tester.tap(find.byTooltip('Reload job gaps'));
       await tester.pumpAndSettle();
       expect(reads, 2);
+      expect(find.text('MEMBERSHIP / READ ONLY'), findsOneWidget);
       expect(find.textContaining('Disabled jobs count'), findsOneWidget);
       await scrollReport(
         tester,
@@ -1190,7 +1259,8 @@ void main() {
         find.text('Container 120'),
       );
       expect(find.text('Container 120'), findsOneWidget);
-      expect(find.text('VM 301'), findsOneWidget);
+      await scrollReport(tester, 'backup-job-gap-list', find.text('VM 301'));
+      expect(find.text('VM 301').hitTestable(), findsOneWidget);
       expect(find.text('must not be displayed'), findsNothing);
       final filter = find.byKey(const Key('filter-backup-gap-vmid'));
       await scrollReport(tester, 'backup-job-gap-list', filter, delta: -120);
@@ -1253,7 +1323,9 @@ void main() {
       await tester.pumpWidget(shell(controller));
       await tapLauncher(tester);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('open-backup-job-gaps')));
+      final gaps = find.byKey(const Key('open-backup-job-gaps'));
+      await scrollReport(tester, 'backup-schedule-list', gaps);
+      await tester.tap(gaps);
       await tester.pumpAndSettle();
       final button = find.text('Check visible backups');
       await scrollReport(tester, 'backup-job-gap-list', button);
@@ -1318,6 +1390,7 @@ void main() {
       await tester.tap(destination);
       await tester.pumpAndSettle();
       expect(reads, 1);
+      expect(find.text('DESTINATION / READ ONLY'), findsOneWidget);
       expect(controller.hasCurrentCapacityStorage, isTrue);
       await scrollReport(
         tester,

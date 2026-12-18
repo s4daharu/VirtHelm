@@ -4,6 +4,7 @@ import '../core/app_lock.dart';
 import '../core/models.dart';
 import '../core/rejected_connection_recovery.dart';
 import 'app_lock_screen.dart';
+import 'settings_ledger.dart';
 
 /// ModalRoute.isCurrent alone cannot detect a cover/uncover between frames.
 class RejectedConnectionRecoveryRoute
@@ -239,17 +240,28 @@ class _RecoveryPageState extends State<_RecoveryPage>
                   child: const Text('Reopen connection recovery to try again.'),
                 )
               else ...[
+                const SettingsCaption('Saved connection'),
                 Text(
                   widget.profileName,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 4),
-                Text(scope.endpoint),
+                Text(
+                  scope.endpoint,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.secondary,
+                  ),
+                ),
                 const SizedBox(height: 12),
                 Text(
                   scope.allowInvalidCertificates
                       ? 'Certificate verification is disabled for this saved connection.'
                       : 'Certificate verification stays on.',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: scope.allowInvalidCertificates
+                        ? Theme.of(context).colorScheme.error
+                        : null,
+                  ),
                 ),
                 if (!_complete) ...[
                   const SizedBox(height: 12),
@@ -260,6 +272,8 @@ class _RecoveryPageState extends State<_RecoveryPage>
                     'Scheduled checks keep their separately configured token.',
                   ),
                   const SizedBox(height: 16),
+                  const Divider(height: 1),
+                  const SizedBox(height: 12),
                   _field(
                     const Key('replacement-token-id'),
                     'Replacement token ID',

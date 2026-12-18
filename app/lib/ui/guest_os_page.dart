@@ -7,6 +7,7 @@ import '../core/guest_network.dart' show GuestNetworkAgentUnavailable;
 import '../core/guest_os.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'guest_detail_section.dart';
 
 class GuestOsPage extends StatefulWidget {
   const GuestOsPage({
@@ -153,7 +154,7 @@ class _GuestOsPageState extends State<GuestOsPage> {
                 if (report.isEmpty)
                   const MessageCard(text: 'No usable OS details were reported.')
                 else
-                  Card(
+                  GuestDetailSection(
                     child: Column(
                       children: [
                         if (report.name case final value?)

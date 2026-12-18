@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/guest_backup_overview.dart';
 import 'components.dart';
+import 'guest_detail_section.dart';
 
 class GuestBackupOverviewPage extends StatefulWidget {
   const GuestBackupOverviewPage({
@@ -163,7 +164,7 @@ class _BackupSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final newest = overview.newestVisible;
     final theme = Theme.of(context);
-    return Card(
+    return GuestDetailSection(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -229,7 +230,7 @@ class _BackupStorageRow extends StatelessWidget {
       BackupStorageCheckStatus.checked =>
         timestamp != null ? 'Checked' : 'No matching archives returned',
     };
-    return Card(
+    return GuestDetailSection(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(

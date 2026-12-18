@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/guest_notes.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'guest_detail_section.dart';
 
 class GuestNotesPage extends StatefulWidget {
   const GuestNotesPage({
@@ -153,7 +154,7 @@ class _GuestNotesPageState extends State<GuestNotesPage> {
                       : 'Proxmox did not return a description for this guest.',
                 )
               else ...[
-                Card(
+                GuestDetailSection(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(notes.text, key: const Key('guest-notes-text')),

@@ -4,6 +4,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import 'components.dart';
 import 'pbs_browser_page.dart';
+import 'settings_ledger.dart';
 
 class ConnectPage extends StatefulWidget {
   const ConnectPage({super.key, required this.controller, this.profile});
@@ -269,12 +270,9 @@ class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
               for (var index = 0; index < labels.length; index++) ...[
                 if (index != 0) const SizedBox(width: 6),
                 Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: index <= step ? 1 : 0,
-                      minHeight: 5,
-                    ),
+                  child: LinearProgressIndicator(
+                    value: index <= step ? 1 : 0,
+                    minHeight: 3,
                   ),
                 ),
               ],
@@ -285,17 +283,17 @@ class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _stepHeading(BuildContext context, String title) => Semantics(
+    header: true,
+    child: Text(title, style: Theme.of(context).textTheme.headlineSmall),
+  );
+
   Widget _serverStep(BuildContext context) => Form(
     key: serverForm,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Server',
-          style: Theme.of(
-            context,
-          ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-        ),
+        _stepHeading(context, 'Server'),
         const SizedBox(height: 8),
         Text(
           'Name the connection and enter the exact HTTPS origin you trust.',
@@ -359,12 +357,7 @@ class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'API token',
-          style: Theme.of(
-            context,
-          ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-        ),
+        _stepHeading(context, 'API token'),
         const SizedBox(height: 8),
         Text(
           editing
@@ -484,12 +477,7 @@ class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          'Verify connection',
-          style: Theme.of(
-            context,
-          ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-        ),
+        _stepHeading(context, 'Verify connection'),
         const SizedBox(height: 8),
         Text(
           checkResult?.inventoryAccessible == true
@@ -527,9 +515,9 @@ class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
                 checkResult?.inventoryAccessible == false))
           const _ConnectionHelpButton(),
         const SizedBox(height: 18),
-        Card(
+        SettingsRule(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 2),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -674,7 +662,7 @@ class _ConnectPageState extends State<ConnectPage> with WidgetsBindingObserver {
                       key: ValueKey('connection-step-$step'),
                       keyboardDismissBehavior:
                           ScrollViewKeyboardDismissBehavior.onDrag,
-                      padding: const EdgeInsets.fromLTRB(24, 24, 24, 36),
+                      padding: const EdgeInsets.fromLTRB(18, 18, 18, 32),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [

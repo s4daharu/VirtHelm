@@ -41,7 +41,7 @@ class InventoryBrowserPage<T> extends StatefulWidget {
   final bool Function(T row, String normalizedQuery) matches;
   final Widget Function(BuildContext context, T row, bool Function() isCurrent)
   rowBuilder;
-  final String? intro;
+  final Widget? intro;
   final Widget? filterControl;
   final bool Function(T row)? includes;
 
@@ -127,7 +127,7 @@ class _InventoryBrowserPageState<T> extends State<InventoryBrowserPage<T>> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (widget.intro case final intro?) ...[
-                            Text(intro),
+                            intro,
                             const SizedBox(height: 12),
                           ],
                           if (evidence != null) ...[

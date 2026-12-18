@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/backup_task_followup.dart';
+import 'backup_ledger_row.dart';
 import 'components.dart';
 
 /// An obsolete detail tap must stay obsolete even if a route covered and
@@ -143,9 +144,9 @@ class _BackupTaskFollowupPageState extends State<BackupTaskFollowupPage>
     final worker = group.latestNonOk;
     final timestamp = group.mostRecentKnownNonOkAt;
     final later = group.laterOk?.endedAt;
-    return Card(
+    return BackupLedgerRow(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -199,10 +200,13 @@ class _BackupTaskFollowupPageState extends State<BackupTaskFollowupPage>
                     'Reopen from Backup schedules after checking the current connection.',
               )
             else ...[
-              const SectionHeading(title: 'Observed backup workers'),
-              const Text(
-                'This does not identify scheduled jobs, verify an archive, or '
-                'show that a guest recovered.',
+              const WorkspaceIntro(
+                icon: Icons.receipt_long_outlined,
+                eyebrow: 'SCHEDULES / TASK HISTORY',
+                title: 'Observed backup workers',
+                description:
+                    'This does not identify scheduled jobs, verify an archive, or '
+                    'show that a guest recovered.',
               ),
               const SizedBox(height: 8),
               Text(

@@ -21,7 +21,13 @@ class RestoreTestCoveragePanel extends StatelessWidget {
     final newest = result?.newestAt;
     return ExpansionTile(
       tilePadding: EdgeInsets.zero,
-      title: const Text('Restore-test coverage'),
+      title: Semantics(
+        header: true,
+        child: Text(
+          'Restore-test coverage',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
+      ),
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (result == null)

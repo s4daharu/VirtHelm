@@ -110,6 +110,92 @@ Future<AppController> _controller(
 }
 
 void main() {
+  testWidgets(
+    'Storage filters are reachable in the first ordinary phone viewport',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final controller = await _controller(DateTime.now);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: virthelmTheme(Brightness.light),
+          home: StorageBrowserPage(
+            controller: controller,
+            profileId: 'lab',
+            generation: controller.connectionGeneration,
+          ),
+        ),
+      );
+      for (final key in [
+        'storage-browser-search',
+        'storage-content-filter',
+        'storage-refine-filters',
+      ]) {
+        expect(find.byKey(Key(key)).hitTestable(), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'Watch Brief storage ledger in ${brightness.name} at 320dp/200%',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 740);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final controller = await _controller(DateTime.now);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: virthelmTheme(brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: StorageBrowserPage(
+              controller: controller,
+              profileId: 'lab',
+              generation: controller.connectionGeneration,
+            ),
+          ),
+        );
+        expect(find.text('STORAGE / READ ONLY'), findsOneWidget);
+        expect(find.text('Storage by node'), findsOneWidget);
+        final list = find
+            .descendant(
+              of: find.byKey(const Key('storage-browser-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        final row = find.widgetWithText(StorageInventoryTile, _storage.id);
+        await tester.scrollUntilVisible(row, 160, scrollable: list);
+        expect(
+          find.descendant(of: row, matching: find.byType(Card)),
+          findsNothing,
+        );
+        final identity = find.text(_storage.id);
+        await tester.scrollUntilVisible(
+          identity.hitTestable(),
+          120,
+          scrollable: list,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(identity);
+        await tester.pumpAndSettle();
+        expect(find.text('STORAGE / OBSERVATION'), findsOneWidget);
+        expect(find.text('Capacity snapshot'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.byType(StorageBrowserPage), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final kind in ['node', 'storage']) {
     testWidgets('$kind section menu works at 320dp and 200% text', (
       tester,
@@ -835,7 +921,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1 OF 2 VISIBLE'), findsOneWidget);
       final row = find.widgetWithText(StorageInventoryTile, 'shared');
-      await tester.ensureVisible(row);
+      final list = find
+          .descendant(
+            of: find.byKey(const Key('storage-browser-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(row.hitTestable(), 120, scrollable: list);
+      await tester.pumpAndSettle();
       await tester.tap(row);
       await tester.pumpAndSettle();
       expect(

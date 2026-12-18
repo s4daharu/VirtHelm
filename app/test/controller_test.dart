@@ -6725,28 +6725,52 @@ void main() {
       await tester.tap(entry);
       await tester.pumpAndSettle();
       expect(find.text('2 visible workloads'), findsOneWidget);
-      expect(find.text('Primary VM'), findsOneWidget);
-      expect(find.text('Primary Container'), findsOneWidget);
+
+      final workloadScroll = find
+          .descendant(
+            of: find.byKey(const Key('node-workloads-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      Future<void> reveal(Finder target, double delta) async {
+        await tester.scrollUntilVisible(
+          target,
+          delta,
+          scrollable: workloadScroll,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      final primaryVm = find.text('Primary VM');
+      final primaryContainer = find.text('Primary Container');
+      // Rows are built lazily after the wrapping masthead and filters.
+      await reveal(primaryContainer, 120);
+      expect(primaryContainer.hitTestable(), findsOneWidget);
+      await reveal(primaryVm, 120);
+      expect(primaryVm.hitTestable(), findsOneWidget);
       expect(find.text('Template Only'), findsNothing);
       expect(find.text('Other Node VM'), findsNothing);
       expect(gateway.inventoryCalls, before);
 
-      await tester.tap(find.text('Containers'));
+      final containers = find.text('Containers');
+      await reveal(containers, -120);
+      await tester.tap(containers);
       await tester.pumpAndSettle();
-      expect(find.text('Primary VM'), findsNothing);
-      expect(find.text('Primary Container'), findsOneWidget);
-      await tester.tap(find.text('All'));
+      await reveal(primaryContainer, 120);
+      expect(primaryVm, findsNothing);
+      expect(primaryContainer.hitTestable(), findsOneWidget);
+      final all = find.text('All');
+      await reveal(all, -120);
+      await tester.tap(all);
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const Key('node-workloads-search')),
-        '101',
-      );
+      final search = find.byKey(const Key('node-workloads-search'));
+      await reveal(search, -120);
+      await tester.enterText(search, '101');
       await tester.pumpAndSettle();
+      await reveal(primaryVm, 120);
       expect(find.text('Primary Container'), findsNothing);
-      final row = find.ancestor(
-        of: find.text('Primary VM'),
-        matching: find.byType(ListTile),
-      );
+      final row = find.ancestor(of: primaryVm, matching: find.byType(ListTile));
+      expect(row.hitTestable(), findsOneWidget);
       final staleTap = tester.widget<ListTile>(row).onTap!;
 
       gateway.inventoryResources = [
@@ -6961,11 +6985,34 @@ void main() {
       await tester.tap(find.byKey(const Key('open-storage-media')));
       await tester.pumpAndSettle();
       expect(gateway.reads, isEmpty);
+      final catalogScroll = find.descendant(
+        of: find.byKey(const Key('storage-content-list')),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable &&
+              widget.axisDirection == AxisDirection.down,
+        ),
+      );
+      Future<void> reveal(Finder target, {double step = 120}) async {
+        await tester.scrollUntilVisible(
+          target.hitTestable(),
+          step,
+          scrollable: catalogScroll,
+        );
+        await tester.pumpAndSettle();
+      }
+
       await tester.tap(find.text('ISO images'));
       await tester.pump();
       await tester.tap(find.text('Container templates'));
       await tester.pumpAndSettle();
-      expect(find.text('container.tar.zst'), findsOneWidget);
+      expect(gateway.reads, [
+        ('pve1', 'library', StorageContentKind.iso),
+        ('pve1', 'library', StorageContentKind.template),
+      ]);
+      final first = find.text('container.tar.zst');
+      await reveal(first);
+      expect(first.hitTestable(), findsOneWidget);
       gateway.lateIso.complete(
         StorageContent.fromRows(
           List.generate(
@@ -6984,23 +7031,38 @@ void main() {
         ('pve1', 'library', StorageContentKind.template),
       ]);
       final filter = find.byKey(const Key('storage-content-filter'));
+      final partial = find.textContaining('Partial list:');
+      await reveal(filter, step: -120);
       await tester.enterText(filter, '  OTHER-TEMPLATE  ');
       await tester.pumpAndSettle();
-      expect(find.text('other-template.tar.zst'), findsOneWidget);
-      expect(find.text('container.tar.zst'), findsNothing);
-      expect(find.textContaining('Partial list:'), findsOneWidget);
+      final other = find.text('other-template.tar.zst');
+      await reveal(other);
+      expect(other.hitTestable(), findsOneWidget);
+      expect(first, findsNothing);
+      await reveal(partial, step: -120);
+      expect(partial.hitTestable(), findsOneWidget);
+      await reveal(filter, step: -120);
       await tester.enterText(filter, 'not-loaded');
       await tester.pumpAndSettle();
-      expect(find.text('No matches in loaded results.'), findsOneWidget);
+      final noMatch = find.text('No matches in loaded results.');
+      await reveal(noMatch);
+      expect(noMatch.hitTestable(), findsOneWidget);
       expect(find.text('No media of this type returned.'), findsNothing);
-      expect(find.textContaining('Partial list:'), findsOneWidget);
-      await tester.tap(find.byTooltip('Clear filter'));
+      await reveal(partial);
+      expect(partial.hitTestable(), findsOneWidget);
+      final clear = find.byTooltip('Clear filter');
+      await reveal(clear, step: -120);
+      await tester.tap(clear);
       await tester.pumpAndSettle();
-      expect(find.text('container.tar.zst'), findsOneWidget);
+      await reveal(first);
+      expect(first.hitTestable(), findsOneWidget);
       expect(gateway.reads.length, 2);
+      await reveal(filter, step: -120);
       await tester.enterText(filter, 'not-loaded');
       await tester.pumpAndSettle();
-      await tester.tap(find.text('ISO images'));
+      final iso = find.text('ISO images');
+      await reveal(iso, step: -120);
+      await tester.tap(iso);
       await tester.pumpAndSettle();
       expect(
         find.text(

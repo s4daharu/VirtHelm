@@ -125,14 +125,13 @@ Future<void> _select(WidgetTester tester, String label) async {
 void main() {
   for (final brightness in Brightness.values) {
     testWidgets(
-      'Guests palette is scoped to the selected tab: ${brightness.name}',
+      'Watch Brief is consistent as Guests switches tabs: ${brightness.name}',
       (tester) async {
         final controller = await _fixture();
         await _mount(tester, controller, brightness: brightness, compact: true);
         final palette = brightness == Brightness.dark
             ? const Color(0xff151619)
             : const Color(0xfffbf9f6);
-        final base = virthelmTheme(brightness).scaffoldBackgroundColor;
         Color canvas(Finder finder) =>
             Theme.of(tester.element(finder)).scaffoldBackgroundColor;
         final bar = find.byType(NavigationBar);
@@ -142,9 +141,9 @@ void main() {
         expect(canvas(bar), palette);
 
         await _select(tester, 'Tasks');
-        expect(canvas(bar), base);
+        expect(canvas(bar), palette);
         await _select(tester, 'Settings');
-        expect(canvas(bar), base);
+        expect(canvas(bar), palette);
         await _select(tester, 'Guests');
         expect(canvas(bar), palette);
         expect(controller.manualRefreshes, 0);
@@ -237,7 +236,7 @@ void main() {
       final savedView = find.text('South stop list');
       expect(
         Theme.of(tester.element(savedView)).scaffoldBackgroundColor,
-        virthelmTheme(Brightness.light).scaffoldBackgroundColor,
+        const Color(0xfffbf9f6),
       );
       await tester.tap(savedView);
       await tester.pumpAndSettle();
@@ -274,36 +273,36 @@ void main() {
       );
       expect(
         Theme.of(tester.element(details)).scaffoldBackgroundColor,
-        virthelmTheme(Brightness.light).scaffoldBackgroundColor,
+        const Color(0xfffbf9f6),
       );
       expect(controller.manualRefreshes, 0);
       expect(tester.takeException(), isNull);
     },
   );
 
-  testWidgets('filters and provisioning keep their existing palette', (
+  testWidgets('filters and provisioning share the dark Watch Brief palette', (
     tester,
   ) async {
     final controller = await _fixture();
     await _mount(tester, controller, brightness: Brightness.dark);
     await _select(tester, 'Guests');
-    final base = virthelmTheme(Brightness.dark).scaffoldBackgroundColor;
+    const palette = Color(0xff151619);
 
     await tester.tap(_guestKey('guest-filter-button'));
     await tester.pumpAndSettle();
     final apply = find.byKey(const Key('guest-filter-apply'));
-    expect(Theme.of(tester.element(apply)).scaffoldBackgroundColor, base);
+    expect(Theme.of(tester.element(apply)).scaffoldBackgroundColor, palette);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     await tester.tap(_guestKey('guest-provision-button'));
     await tester.pumpAndSettle();
     final chooser = find.byKey(const Key('guest-create-qemu'));
-    expect(Theme.of(tester.element(chooser)).scaffoldBackgroundColor, base);
+    expect(Theme.of(tester.element(chooser)).scaffoldBackgroundColor, palette);
     await tester.tap(chooser);
     await tester.pumpAndSettle();
     final editor = find.byKey(const Key('qemu-create-node'));
-    expect(Theme.of(tester.element(editor)).scaffoldBackgroundColor, base);
+    expect(Theme.of(tester.element(editor)).scaffoldBackgroundColor, palette);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 

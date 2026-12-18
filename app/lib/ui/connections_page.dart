@@ -13,6 +13,7 @@ import 'connection_audit_page.dart';
 import 'operation_review_dialog.dart';
 import 'offline_cache_clear_dialog.dart';
 import 'saved_offline_counts_dialog.dart';
+import 'settings_ledger.dart';
 
 enum _ConnectionAction {
   scheduledChecks,
@@ -267,73 +268,67 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     }
   }
 
-  Widget _stateChip(ConnectionProfile profile) {
+  Widget _stateLabel(ConnectionProfile profile) {
     final controller = widget.controller;
     if (controller.active?.id != profile.id) {
-      return const Chip(
-        avatar: Icon(Icons.bookmark_outline_rounded, size: 17),
-        label: Text('Saved'),
+      return const _ConnectionStatus(
+        icon: Icons.bookmark_outline_rounded,
+        label: 'Saved',
       );
     }
     if (controller.deviceNetworkState == DeviceNetworkState.unavailable) {
-      return const Chip(
-        avatar: Icon(Icons.wifi_off_rounded, size: 17),
-        label: Text('Offline'),
+      return const _ConnectionStatus(
+        icon: Icons.wifi_off_rounded,
+        label: 'Offline',
       );
     }
     if (controller.message != null) {
-      return const Chip(
-        avatar: Icon(Icons.warning_amber_rounded, size: 17),
-        label: Text('Needs attention'),
+      return const _ConnectionStatus(
+        icon: Icons.warning_amber_rounded,
+        label: 'Needs attention',
       );
     }
     if (controller.inventory == null) {
-      return Chip(
-        avatar: const Icon(Icons.sync_rounded, size: 17),
-        label: Text(
-          controller.connecting ? 'Connecting' : 'Waiting for inventory',
-        ),
+      return _ConnectionStatus(
+        icon: Icons.sync_rounded,
+        label: controller.connecting ? 'Connecting' : 'Waiting for inventory',
       );
     }
     if (controller.inventoryWarning != null) {
-      return const Chip(
-        avatar: Icon(Icons.warning_amber_rounded, size: 17),
-        label: Text('Partial inventory'),
+      return const _ConnectionStatus(
+        icon: Icons.warning_amber_rounded,
+        label: 'Partial inventory',
       );
     }
     if (controller.isInventoryFresh) {
-      return const Chip(
-        avatar: Icon(Icons.check_circle_outline_rounded, size: 17),
-        label: Text('Live'),
+      return const _ConnectionStatus(
+        icon: Icons.check_circle_outline_rounded,
+        label: 'Live',
       );
     }
-    return const Chip(
-      avatar: Icon(Icons.history_rounded, size: 17),
-      label: Text('Last observed'),
+    return const _ConnectionStatus(
+      icon: Icons.history_rounded,
+      label: 'Last observed',
     );
   }
 
-  Widget _profileCard(ConnectionProfile profile) {
+  Widget _profileEntry(ConnectionProfile profile) {
     final controller = widget.controller;
     final active = controller.active?.id == profile.id;
     final testing = testingProfileId == profile.id;
     final disabled = _operationBusy;
     final notice = controller.message ?? controller.inventoryWarning;
     final audit = active ? controller.connectionAuditSession : null;
-    return Card(
+    return SettingsRule(
       key: ValueKey('connection-card-${profile.id}'),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+        padding: const EdgeInsets.fromLTRB(2, 12, 2, 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                CircleAvatar(
-                  child: Icon(active ? Icons.dns_rounded : Icons.dns_outlined),
-                ),
-                const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     profile.name,
@@ -420,9 +415,9 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
             const SizedBox(height: 4),
             Text(
               profile.endpoint,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.secondary,
+              ),
             ),
             const SizedBox(height: 8),
             Wrap(
@@ -430,29 +425,15 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                _stateChip(profile),
-                Chip(
-                  backgroundColor: profile.allowInvalidCertificates
-                      ? Theme.of(context).colorScheme.errorContainer
-                      : null,
-                  avatar: Icon(
-                    profile.allowInvalidCertificates
-                        ? Icons.warning_amber_rounded
-                        : Icons.verified_user_outlined,
-                    size: 17,
-                  ),
-                  label: Text(
-                    profile.allowInvalidCertificates
-                        ? 'TLS UNVERIFIED'
-                        : 'TLS verification on',
-                    style: profile.allowInvalidCertificates
-                        ? TextStyle(
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onErrorContainer,
-                          )
-                        : null,
-                  ),
+                _stateLabel(profile),
+                _ConnectionStatus(
+                  icon: profile.allowInvalidCertificates
+                      ? Icons.warning_amber_rounded
+                      : Icons.verified_user_outlined,
+                  label: profile.allowInvalidCertificates
+                      ? 'TLS UNVERIFIED'
+                      : 'TLS verification on',
+                  warning: profile.allowInvalidCertificates,
                 ),
               ],
             ),
@@ -578,17 +559,17 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                 )
               else ...[
                 if (active.isNotEmpty) ...[
-                  const SectionHeading(title: 'Active connection'),
+                  const SettingsCaption('Active connection'),
                   const SizedBox(height: 6),
-                  for (final profile in active) _profileCard(profile),
+                  for (final profile in active) _profileEntry(profile),
                   const SizedBox(height: 14),
                 ],
                 if (others.isNotEmpty) ...[
                   if (active.isNotEmpty)
-                    const SectionHeading(title: 'Other saved connections'),
+                    const SettingsCaption('Other saved connections'),
                   const SizedBox(height: 6),
                   for (final profile in others) ...[
-                    _profileCard(profile),
+                    _profileEntry(profile),
                     const SizedBox(height: 10),
                   ],
                 ],
@@ -611,4 +592,48 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
       );
     },
   );
+}
+
+class _ConnectionStatus extends StatelessWidget {
+  const _ConnectionStatus({
+    required this.icon,
+    required this.label,
+    this.warning = false,
+  });
+  final IconData icon;
+  final String label;
+  final bool warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = warning
+        ? theme.colorScheme.onErrorContainer
+        : theme.colorScheme.secondary;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Icon(icon, size: 17, color: color),
+        ),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            label,
+            style: theme.textTheme.labelLarge?.copyWith(color: color),
+          ),
+        ),
+      ],
+    );
+    if (!warning) return content;
+    return ColoredBox(
+      color: theme.colorScheme.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        child: content,
+      ),
+    );
+  }
 }

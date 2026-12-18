@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import '../core/models.dart';
+import 'backup_ledger_row.dart';
 import 'components.dart';
 import 'inventory_browser_page.dart';
 import 'storage_page.dart';
@@ -196,8 +197,13 @@ class _StorageBrowserPageState extends State<StorageBrowserPage> {
         ],
       ),
       icon: Icons.storage_outlined,
-      intro:
-          'Entries are listed by node. A shared pool can appear on more than one node.',
+      intro: const BackupBriefLead(
+        eyebrow: 'STORAGE / READ ONLY',
+        icon: Icons.storage_outlined,
+        title: 'Storage by node',
+        description:
+            'Entries are listed by node. A shared pool can appear on more than one node.',
+      ),
       snapshot: () {
         final warning = controller.storageMessage;
         return (
@@ -224,6 +230,7 @@ class _StorageBrowserPageState extends State<StorageBrowserPage> {
       ].any((value) => value.toLowerCase().contains(query)),
       rowBuilder: (context, storage, isCurrent) => StorageInventoryTile(
         storage: storage,
+        browserRow: true,
         lastObserved: storageInventoryLastObserved(controller),
         onTap: () {
           if (!context.mounted ||
@@ -297,7 +304,10 @@ class StorageInventoryTile extends StatelessWidget {
     required this.storage,
     required this.lastObserved,
     this.onTap,
+    this.browserRow = false,
   });
+  // Keep the compact Home preview unchanged.
+  final bool browserRow;
   final StoragePool storage;
   final bool lastObserved;
   final VoidCallback? onTap;
@@ -308,70 +318,81 @@ class StorageInventoryTile extends StatelessWidget {
     final capacity = storage.used == null && storage.total == null
         ? 'Capacity unavailable'
         : '${formatBytes(storage.used)} / ${formatBytes(storage.total)} used';
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.storage_outlined, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      storage.id,
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ),
-                  if (onTap != null) const Icon(Icons.chevron_right_rounded),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${storage.node} • ${storage.type}'
-                '${storage.shared == true ? ' • Shared' : ''}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 10,
-                runSpacing: 4,
-                children: [
-                  StatusChip(
-                    status: storage.stateLabel,
-                    lastObserved: lastObserved,
-                  ),
-                  if (usage != null)
-                    Text(
-                      formatPercent(usage),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(capacity, key: const Key('storage-row-capacity')),
-              if (usage != null) ...[
-                const SizedBox(height: 8),
-                ExcludeSemantics(
-                  child: LinearProgressIndicator(
-                    value: usage,
-                    minHeight: 5,
-                    borderRadius: BorderRadius.circular(8),
-                    color: lastObserved
-                        ? Theme.of(context).colorScheme.outline
-                        : null,
+    final row = InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: browserRow ? 4 : 14,
+          vertical: browserRow ? 12 : 10,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.storage_outlined,
+                  size: 20,
+                  color: browserRow
+                      ? Theme.of(context).colorScheme.secondary
+                      : null,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    storage.id,
+                    style: browserRow
+                        ? Theme.of(context).textTheme.titleMedium
+                        : Theme.of(context).textTheme.titleSmall,
                   ),
                 ),
+                if (onTap != null) const Icon(Icons.chevron_right_rounded),
               ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${storage.node} • ${storage.type}'
+              '${storage.shared == true ? ' • Shared' : ''}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 4,
+              children: [
+                StatusChip(
+                  status: storage.stateLabel,
+                  lastObserved: lastObserved,
+                ),
+                if (usage != null)
+                  Text(
+                    formatPercent(usage),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(capacity, key: const Key('storage-row-capacity')),
+            if (usage != null) ...[
+              const SizedBox(height: 8),
+              ExcludeSemantics(
+                child: LinearProgressIndicator(
+                  value: usage,
+                  minHeight: 5,
+                  borderRadius: BorderRadius.circular(browserRow ? 2 : 8),
+                  color: lastObserved
+                      ? Theme.of(context).colorScheme.outline
+                      : null,
+                ),
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
+    return browserRow
+        ? BackupLedgerRow(child: row)
+        : Card(clipBehavior: Clip.antiAlias, child: row);
   }
 }

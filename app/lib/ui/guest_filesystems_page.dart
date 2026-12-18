@@ -7,6 +7,7 @@ import '../core/guest_filesystems.dart';
 import '../core/models.dart';
 import '../core/guest_network.dart' show GuestNetworkAgentUnavailable;
 import 'components.dart';
+import 'guest_detail_section.dart';
 
 class GuestFilesystemsPage extends StatefulWidget {
   const GuestFilesystemsPage({
@@ -168,7 +169,7 @@ class _GuestFilesystemsPageState extends State<GuestFilesystemsPage> {
                         : 'The guest agent reported no filesystems.',
                   ),
                 for (final fs in result.inventory.filesystems)
-                  Card(
+                  GuestDetailSection(
                     child: Padding(
                       padding: const EdgeInsets.all(12),
                       child: Column(

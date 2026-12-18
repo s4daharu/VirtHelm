@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/app_controller.dart';
 import '../core/backup_schedule.dart';
 import '../core/models.dart';
+import 'backup_ledger_row.dart';
 import 'backup_report_archive_links.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
@@ -165,14 +166,13 @@ class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const SectionHeading(
+                      const BackupBriefLead(
+                        icon: Icons.rule_outlined,
+                        eyebrow: 'MEMBERSHIP / READ ONLY',
                         title: 'Guests outside jobs',
-                        trailing: 'READ ONLY',
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Disabled jobs count. Only guests your token can audit are shown. '
-                        'Archive status and job success are not checked.',
+                        description:
+                            'Disabled jobs count. Only guests your token can audit are shown. '
+                            'Archive status and job success are not checked.',
                       ),
                       const SizedBox(height: 12),
                       if (!current)
@@ -248,7 +248,7 @@ class _BackupJobGapsPageState extends State<BackupJobGapsPage> {
                       final guest = visible[index];
                       final links = _archiveLinks;
                       final scope = links?.scopeFor(guest.kind, guest.vmid);
-                      return Card(
+                      return BackupLedgerRow(
                         child: ListTile(
                           title: Text(
                             '${guest.kind == 'qemu' ? 'VM' : 'Container'} ${guest.vmid}',

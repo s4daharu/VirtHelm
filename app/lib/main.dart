@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/app_controller.dart';
@@ -14,6 +15,24 @@ import 'ui/connect_page.dart';
 import 'ui/connections_page.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
+
+// Cover routes with and without an AppBar, including the privacy gate. Use an
+// inherited annotation rather than changing the device's system UI settings.
+Widget _systemBars(BuildContext context, Widget? child) {
+  final theme = Theme.of(context);
+  final dark = theme.brightness == Brightness.dark;
+  return AnnotatedRegion<SystemUiOverlayStyle>(
+    value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+        .copyWith(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: theme.scaffoldBackgroundColor,
+          systemNavigationBarIconBrightness: dark
+              ? Brightness.light
+              : Brightness.dark,
+        ),
+    child: child!,
+  );
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -213,17 +232,13 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
         // Replace the root navigator entirely. No offstage private routes,
         // dialogs, keyboard focus or accessibility nodes remain behind the gate.
         if (!_lock.accessible) {
-          return MaterialApp(
+          // Until access is granted, use only already-known visual choices.
+          // Never initialize the profile repository merely to theme the gate.
+          return _materialApp(
             key: const ValueKey('lock-gate'),
-            debugShowCheckedModeBanner: false,
-            theme: virthelmTheme(
-              Brightness.light,
-              highContrast: _highContrast.value,
-            ),
-            darkTheme: virthelmTheme(
-              Brightness.dark,
-              highContrast: _highContrast.value,
-            ),
+            themePreference: _themePreference.value,
+            highContrast: _highContrast.value,
+            reduceMotion: _reduceMotion.value,
             home: AppLockScreen(lock: _lock),
           );
         }
@@ -238,52 +253,66 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
       valueListenable: _highContrast,
       builder: (context, highContrast, _) => ValueListenableBuilder<bool>(
         valueListenable: _reduceMotion,
-        builder: (context, reduceMotion, _) {
-          final amoled = themePreference == AppThemePreference.amoled;
-          return MaterialApp(
-            title: 'VirtHelm',
-            scaffoldMessengerKey: _messenger,
-            debugShowCheckedModeBanner: false,
-            theme: virthelmTheme(Brightness.light, highContrast: highContrast),
-            darkTheme: virthelmTheme(
-              Brightness.dark,
-              amoled: amoled,
-              highContrast: highContrast,
-            ),
-            highContrastTheme: virthelmTheme(
-              Brightness.light,
-              highContrast: true,
-            ),
-            highContrastDarkTheme: virthelmTheme(
-              Brightness.dark,
-              amoled: amoled,
-              highContrast: true,
-            ),
-            themeAnimationDuration: reduceMotion
-                ? Duration.zero
-                : const Duration(milliseconds: 200),
-            themeMode: switch (themePreference) {
-              AppThemePreference.system => ThemeMode.system,
-              AppThemePreference.light => ThemeMode.light,
-              AppThemePreference.dark => ThemeMode.dark,
-              AppThemePreference.amoled => ThemeMode.dark,
-            },
-            builder: (context, child) {
-              final media = MediaQuery.of(context);
-              return MediaQuery(
-                data: media.copyWith(
-                  disableAnimations: media.disableAnimations || reduceMotion,
-                ),
-                child: child!,
-              );
-            },
-            home: AnimatedBuilder(
-              animation: controller,
-              builder: (context, _) => _home(),
-            ),
-          );
-        },
+        builder: (context, reduceMotion, _) => _materialApp(
+          messengerKey: _messenger,
+          themePreference: themePreference,
+          highContrast: highContrast,
+          reduceMotion: reduceMotion,
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (context, _) => _home(),
+          ),
+        ),
       ),
     ),
   );
+
+  // Both navigator roots use the same design; their keys, home trees and
+  // access to the private scaffold messenger remain separate.
+  MaterialApp _materialApp({
+    Key? key,
+    GlobalKey<ScaffoldMessengerState>? messengerKey,
+    required AppThemePreference themePreference,
+    required bool highContrast,
+    required bool reduceMotion,
+    required Widget home,
+  }) {
+    final amoled = themePreference == AppThemePreference.amoled;
+    return MaterialApp(
+      key: key,
+      title: 'VirtHelm',
+      scaffoldMessengerKey: messengerKey,
+      debugShowCheckedModeBanner: false,
+      theme: virthelmTheme(Brightness.light, highContrast: highContrast),
+      darkTheme: virthelmTheme(
+        Brightness.dark,
+        amoled: amoled,
+        highContrast: highContrast,
+      ),
+      highContrastTheme: virthelmTheme(Brightness.light, highContrast: true),
+      highContrastDarkTheme: virthelmTheme(
+        Brightness.dark,
+        amoled: amoled,
+        highContrast: true,
+      ),
+      themeAnimationDuration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
+      themeMode: switch (themePreference) {
+        AppThemePreference.system => ThemeMode.system,
+        AppThemePreference.light => ThemeMode.light,
+        AppThemePreference.dark || AppThemePreference.amoled => ThemeMode.dark,
+      },
+      builder: (context, child) {
+        final media = MediaQuery.of(context);
+        return MediaQuery(
+          data: media.copyWith(
+            disableAnimations: media.disableAnimations || reduceMotion,
+          ),
+          child: _systemBars(context, child),
+        );
+      },
+      home: home,
+    );
+  }
 }

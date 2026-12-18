@@ -11,7 +11,7 @@ double contrast(Color a, Color b) {
 
 void main() {
   for (final brightness in Brightness.values) {
-    testWidgets('Watch Brief is scoped and readable in ${brightness.name}', (
+    testWidgets('Watch Brief is global and readable in ${brightness.name}', (
       tester,
     ) async {
       final theme = virthelmTheme(brightness);
@@ -98,15 +98,12 @@ void main() {
       expect(status.positive, p.link);
       expect(status.warning, p.attention);
       expect(status.error, theme.colorScheme.error);
-      expect(
-        original.extension<VirtHelmStatusColors>()!.positive,
-        isNot(p.link),
-      );
+      expect(original.extension<VirtHelmStatusColors>()!.positive, p.link);
     });
   }
 
   testWidgets(
-    'switching the pilot off preserves the shell child and original theme',
+    'nested wrappers preserve inherited overrides and shell identity',
     (tester) async {
       final enabled = ValueNotifier(true);
       addTearDown(enabled.dispose);
@@ -114,7 +111,10 @@ void main() {
       const outside = Key('ordinary');
       await tester.pumpWidget(
         MaterialApp(
-          theme: virthelmTheme(Brightness.dark),
+          theme: virthelmTheme(Brightness.dark).copyWith(
+            focusColor: const Color(0xff8090aa),
+            cardTheme: const CardThemeData(margin: EdgeInsets.all(3)),
+          ),
           home: Column(
             children: [
               const SizedBox(key: outside),
@@ -130,10 +130,8 @@ void main() {
       );
       final shell = tester.element(find.byKey(inside));
       final original = Theme.of(tester.element(find.byKey(outside)));
-      expect(
-        Theme.of(shell).scaffoldBackgroundColor,
-        isNot(original.scaffoldBackgroundColor),
-      );
+      expect(Theme.of(shell), original);
+      expect(Theme.of(shell).focusColor, const Color(0xff8090aa));
       enabled.value = false;
       await tester.pump();
       expect(tester.element(find.byKey(inside)), same(shell));
@@ -141,7 +139,7 @@ void main() {
       enabled.value = true;
       await tester.pump();
       expect(tester.element(find.byKey(inside)), same(shell));
-      expect(Theme.of(shell).scaffoldBackgroundColor, const Color(0xff151619));
+      expect(Theme.of(shell), original);
     },
   );
 

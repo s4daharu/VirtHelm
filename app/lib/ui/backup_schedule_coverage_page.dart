@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/backup_schedule.dart';
 import '../core/models.dart';
+import 'backup_ledger_row.dart';
 import 'backup_report_archive_links.dart';
 import 'components.dart';
 import 'guest_backup_overview_page.dart';
@@ -162,9 +163,13 @@ class _BackupScheduleCoveragePageState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const SectionHeading(
+                      BackupBriefLead(
+                        icon: Icons.dns_outlined,
+                        eyebrow: 'INCLUSION / READ ONLY',
                         title: 'Included guests',
-                        trailing: 'READ ONLY',
+                        description: current
+                            ? widget.job.id
+                            : 'Read-only inclusion report.',
                       ),
                       const SizedBox(height: 8),
                       if (!current)
@@ -173,11 +178,6 @@ class _BackupScheduleCoveragePageState
                               'This connection is no longer available here. Reopen the job from backup schedules.',
                         )
                       else ...[
-                        Text(
-                          widget.job.id,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 8),
                         const Text(
                           'Proxmox reports only guests this token can audit. Inclusion is not proof of a backup.',
                         ),
@@ -224,7 +224,7 @@ class _BackupScheduleCoveragePageState
                       final guest = coverage.guests[index];
                       final links = _archiveLinks;
                       final scope = links?.scopeFor(guest.kind, guest.vmid);
-                      return _CoverageGuestCard(
+                      return _CoverageGuestRow(
                         guest: guest,
                         onCheckArchives: scope == null
                             ? null
@@ -241,8 +241,8 @@ class _BackupScheduleCoveragePageState
   }
 }
 
-class _CoverageGuestCard extends StatelessWidget {
-  const _CoverageGuestCard({required this.guest, this.onCheckArchives});
+class _CoverageGuestRow extends StatelessWidget {
+  const _CoverageGuestRow({required this.guest, this.onCheckArchives});
 
   final BackupCoverageGuest guest;
   final VoidCallback? onCheckArchives;
@@ -255,10 +255,9 @@ class _CoverageGuestCard extends StatelessWidget {
       'lxc' => 'Container',
       _ => 'Guest',
     };
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
+    return BackupLedgerRow(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

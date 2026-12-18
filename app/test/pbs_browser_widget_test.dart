@@ -187,17 +187,22 @@ Future<void> _mount(
   WidgetTester tester,
   _Browser browser, {
   PbsPresetRepository? presets,
+  Brightness brightness = Brightness.dark,
+  Size size = const Size(320, 680),
+  double textScale = 2,
   void Function(PbsConnection)? onConnect,
 }) async {
-  tester.view.physicalSize = const Size(320, 680);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
-      theme: virthelmTheme(Brightness.dark, highContrast: true),
+      theme: virthelmTheme(brightness, highContrast: true),
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(2)),
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(textScale)),
         child: child!,
       ),
       onGenerateRoute: (_) => PbsBrowserRoute(
@@ -656,7 +661,8 @@ void _pairedRecoveryPointTests() {
       await _near(tester, up, snapshots, -180);
       await tester.tap(up);
       await tester.pumpAndSettle();
-      await _near(tester, up, 'pbs-groups', -180);
+      expect(find.byKey(const ValueKey('pbs-groups')), findsOneWidget);
+      await _bring(tester, up, 'pbs-groups');
       await tester.tap(up);
       await tester.pumpAndSettle();
       await _tapPbsRow(tester, 'tenant/other', 'pbs-namespaces');
@@ -719,6 +725,48 @@ void _pairedRecoveryPointTests() {
 }
 
 void main() {
+  testWidgets('PBS inputs are reachable in the first ordinary phone viewport', (
+    tester,
+  ) async {
+    final browser = _Browser();
+    await _mount(tester, browser, size: const Size(412, 860), textScale: 1);
+    for (final key in [
+      'pbs-address',
+      'pbs-token',
+      'pbs-secret',
+      'pbs-connect',
+    ]) {
+      expect(find.byKey(Key(key)).hitTestable(), findsOneWidget);
+    }
+    expect(browser.calls, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('Watch Brief PBS in ${brightness.name} at 320dp/200%', (
+      tester,
+    ) async {
+      final browser = _Browser();
+      await _mount(tester, browser, brightness: brightness);
+      expect(find.text('PBS / CONNECTION'), findsOneWidget);
+      expect(browser.calls, isEmpty);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('PBS / READ ONLY'), findsOneWidget);
+      final row = find.widgetWithText(ListTile, 'lab-vault');
+      await _bring(tester, row, 'pbs-stores');
+      expect(find.ancestor(of: row, matching: find.byType(Card)), findsNothing);
+      expect(browser.calls, ['open']);
+      expect(find.textContaining('example-secret'), findsNothing);
+      await tester.tap(find.byKey(const Key('pbs-disconnect')));
+      await tester.pumpAndSettle();
+      expect(find.text('PBS / CONNECTION'), findsOneWidget);
+      expect(find.text('lab-vault'), findsNothing);
+      expect(browser.closed, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
     'expand the only selected-scope snapshot locally; stale reload gesture cannot reopen it',
     (tester) async {
@@ -2453,7 +2501,9 @@ void main() {
         late.completeError(const PbsFailure(PbsFailureKind.unavailable));
       }
       await tester.pumpAndSettle();
-      expect(find.text('ct/101'), findsOneWidget);
+      expect(find.byKey(const ValueKey('pbs-groups')), findsOneWidget);
+      await _bring(tester, find.text('ct/101'), 'pbs-groups');
+      expect(find.text('ct/101').hitTestable(), findsOneWidget);
       expect(find.text('2026-12-05 00:00:00 UTC'), findsNothing);
       expect(find.textContaining('Verification: failed'), findsNothing);
       expect(find.textContaining('Reported size:'), findsNothing);
@@ -2480,10 +2530,17 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.text('late-private-store'), findsNothing);
-      expect(find.byKey(const Key('pbs-address')), findsOneWidget);
+      expect(find.byKey(const Key('pbs-connect-list')), findsOneWidget);
       expect(find.text('pbs.invalid'), findsNothing);
-      expect(tester.takeException(), isNull);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      await _startOfPbsForm(tester);
+      for (final key in ['pbs-address', 'pbs-token', 'pbs-secret']) {
+        await _bring(tester, find.byKey(Key(key)), 'pbs-connect-list');
+        expect(_value(tester, key), isEmpty);
+      }
+      expect(browser.calls, ['open']);
+      expect(tester.takeException(), isNull);
     },
   );
 }

@@ -7,6 +7,7 @@ import '../core/backup_schedule.dart';
 import '../core/models.dart';
 import 'backup_destination_page.dart';
 import 'backup_job_gaps_page.dart';
+import 'backup_ledger_row.dart';
 import 'backup_policy_panel.dart';
 import 'backup_schedule_coverage_page.dart';
 import 'backup_task_followup_page.dart';
@@ -223,13 +224,12 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const SectionHeading(
+                      const BackupBriefLead(
+                        icon: Icons.event_note_outlined,
+                        eyebrow: 'SCHEDULES / READ ONLY',
                         title: 'Cluster jobs',
-                        trailing: 'READ ONLY',
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Schedules don’t prove guest coverage, backup success, or a tested restore.',
+                        description:
+                            'Schedules don’t prove guest coverage, backup success, or a tested restore.',
                       ),
                       if (current) ...[
                         const SizedBox(height: 8),
@@ -314,6 +314,13 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                             text:
                                 '${inventory.skipped} duplicate or unreadable job entries were omitted.',
                           ),
+                        if (inventory.rows.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          SectionHeading(
+                            title: 'Reported jobs',
+                            trailing: '${inventory.rows.length} SHOWN',
+                          ),
+                        ],
                         if (!inventory.scanLimited && inventory.rows.isEmpty)
                           MessageCard(
                             text: inventory.truncated || inventory.skipped > 0
@@ -332,7 +339,7 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                     itemCount: inventory.rows.length,
                     itemBuilder: (context, index) {
                       final job = inventory.rows[index];
-                      return _ScheduleCard(
+                      return _ScheduleRow(
                         job: job,
                         onDestination: () {
                           if (!_current || !identical(_inventory, inventory)) {
@@ -385,8 +392,8 @@ String _timestamp(BuildContext context, DateTime timestamp) {
       '${locale.formatTimeOfDay(TimeOfDay.fromDateTime(local), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))} (local)';
 }
 
-class _ScheduleCard extends StatelessWidget {
-  const _ScheduleCard({
+class _ScheduleRow extends StatelessWidget {
+  const _ScheduleRow({
     required this.job,
     required this.onInspect,
     required this.onDestination,
@@ -431,14 +438,19 @@ class _ScheduleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = job.enabled;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
+    return BackupLedgerRow(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(job.id, style: Theme.of(context).textTheme.titleMedium),
+            Semantics(
+              header: true,
+              child: Text(
+                job.id,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
             const SizedBox(height: 8),
             Text(switch (enabled) {
               true => 'Enabled',

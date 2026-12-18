@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/node_disks.dart';
 import 'components.dart';
+import 'node_brief.dart';
 
 class NodeDisksPage extends StatefulWidget {
   const NodeDisksPage({
@@ -112,7 +113,7 @@ class _NodeDisksPageState extends State<NodeDisksPage> {
       setState(() => _media = next);
     }
 
-    return Scaffold(
+    return NodeBriefScaffold(
       appBar: AppBar(
         title: const Text(
           'Node disks',
@@ -142,10 +143,7 @@ class _NodeDisksPageState extends State<NodeDisksPage> {
                             'This node is no longer current. Reopen Node disks from its overview.',
                       )
                     else ...[
-                      Text(
-                        widget.scope.node,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                      NodeBriefLeafMasthead(name: widget.scope.node),
                       const Text(
                         'Disk inventory only. SMART health isn’t checked.',
                       ),
@@ -212,26 +210,23 @@ class _NodeDisksPageState extends State<NodeDisksPage> {
                     final theme = Theme.of(context);
                     final row = rows[index];
 
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(row.name, style: theme.textTheme.titleMedium),
-                            Text(
-                              'Size: ${row.sizeBytes == null ? 'Not reported' : formatBytes(row.sizeBytes)}',
-                            ),
-                            Text(
-                              'Reported use: ${row.reportedUse ?? 'Not reported'}',
-                            ),
-                            Text('Reported type: ${row.media.label}'),
-                            if (row.nominalRpm case final rpm?)
-                              Text('Nominal rotation: $rpm RPM'),
-                            if (row.gpt == true)
-                              const Text('GPT partition table'),
-                          ],
-                        ),
+                    return NodeBriefRow(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(row.name, style: theme.textTheme.titleMedium),
+                          Text(
+                            'Size: ${row.sizeBytes == null ? 'Not reported' : formatBytes(row.sizeBytes)}',
+                          ),
+                          Text(
+                            'Reported use: ${row.reportedUse ?? 'Not reported'}',
+                          ),
+                          Text('Reported type: ${row.media.label}'),
+                          if (row.nominalRpm case final rpm?)
+                            Text('Nominal rotation: $rpm RPM'),
+                          if (row.gpt == true)
+                            const Text('GPT partition table'),
+                        ],
                       ),
                     );
                   },

@@ -4,6 +4,7 @@ import '../core/app_controller.dart';
 import '../core/guest_list_filter.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'node_brief.dart';
 import 'guest_page.dart';
 
 class NodeWorkloadsPage extends StatefulWidget {
@@ -52,7 +53,7 @@ class _NodeWorkloadsPageState extends State<NodeWorkloadsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => NodeBriefScaffold(
     appBar: AppBar(title: const Text('Node workloads')),
     body: AnimatedBuilder(
       animation: widget.controller,
@@ -99,7 +100,7 @@ class _NodeWorkloadsPageState extends State<NodeWorkloadsPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SectionHeading(title: widget.node),
+                      NodeBriefLeafMasthead(name: widget.node),
                       Text('$_total visible workloads'),
                       const SizedBox(height: 12),
                       TextFormField(
@@ -147,7 +148,8 @@ class _NodeWorkloadsPageState extends State<NodeWorkloadsPage> {
                   itemCount: rows.length,
                   itemBuilder: (context, index) {
                     final guest = rows[index];
-                    return Card(
+                    return NodeBriefRow(
+                      padding: EdgeInsets.zero,
                       child: ListTile(
                         title: Text(guest.name),
                         subtitle: Text(

@@ -9,6 +9,7 @@ import '../core/foreground_notifications.dart';
 import 'connections_page.dart';
 import 'local_security_card.dart';
 import 'settings_portability_page.dart';
+import 'settings_ledger.dart';
 
 enum _SettingsSection {
   appearance('Appearance & accessibility', Icons.palette_outlined),
@@ -307,8 +308,8 @@ class _SettingsTabState extends State<SettingsTab> {
     controller: _overviewScroll,
     padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
     children: [
-      const _GroupLabel('Workspace'),
-      Card(
+      const SettingsCaption('Workspace', folio: '01'),
+      SettingsRule(
         child: _SettingsDestination(
           key: const Key('manage-connections'),
           icon: Icons.dns_outlined,
@@ -326,8 +327,8 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
       ),
       const SizedBox(height: 16),
-      const _GroupLabel('Preferences'),
-      Card(
+      const SettingsCaption('Preferences', folio: '02'),
+      SettingsRule(
         child: Column(
           children: [
             _destination(
@@ -367,8 +368,8 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
       ),
       const SizedBox(height: 16),
-      const _GroupLabel('App information'),
-      Card(
+      const SettingsCaption('App information', folio: '03'),
+      SettingsRule(
         child: Column(
           children: [
             _destination(
@@ -479,7 +480,7 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
-  Widget _appearance(BuildContext context) => _SettingsCard(
+  Widget _appearance(BuildContext context) => _RuledSettingsGroup(
     children: [
       const Text('Theme'),
       DropdownButton<AppThemePreference>(
@@ -543,7 +544,7 @@ class _SettingsTabState extends State<SettingsTab> {
     ],
   );
 
-  Widget _home(BuildContext context) => _SettingsCard(
+  Widget _home(BuildContext context) => _RuledSettingsGroup(
     children: [
       const Text('Automatic read refresh'),
       DropdownButton<AutoRefreshPreference>(
@@ -631,7 +632,7 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
-  Widget _offline(BuildContext context) => _SettingsCard(
+  Widget _offline(BuildContext context) => _RuledSettingsGroup(
     children: [
       SwitchListTile(
         key: const Key('offline-overview-preference'),
@@ -668,9 +669,9 @@ class _SettingsTabState extends State<SettingsTab> {
 
   List<Widget> _notifications(BuildContext context) => [
     _scopeNote('Alert delivery and maintenance apply only to this connection.'),
-    _SettingsCard(
+    _RuledSettingsGroup(
       children: [
-        const _GroupLabel('While VirtHelm is open'),
+        const SettingsCaption('While VirtHelm is open'),
         SwitchListTile(
           key: const Key('foreground-incident-notifications'),
           contentPadding: EdgeInsets.zero,
@@ -778,9 +779,9 @@ class _SettingsTabState extends State<SettingsTab> {
       ],
     ),
     const SizedBox(height: 10),
-    _SettingsCard(
+    _RuledSettingsGroup(
       children: [
-        const _GroupLabel('Maintenance silence'),
+        const SettingsCaption('Maintenance silence'),
         Text(
           controller.incidentNotificationMaintenanceActive
               ? 'Active until ${_formatMaintenanceUntil(context, controller.incidentNotificationMaintenanceUntil!)}.'
@@ -855,9 +856,9 @@ class _SettingsTabState extends State<SettingsTab> {
       ],
     ),
     const SizedBox(height: 10),
-    _SettingsCard(
+    _RuledSettingsGroup(
       children: [
-        const _GroupLabel('Lock-screen privacy'),
+        const SettingsCaption('Lock-screen privacy'),
         DropdownButton<IncidentNotificationLockScreenPrivacy>(
           key: const Key('incident-notification-lock-screen-privacy'),
           value: controller.notificationLockScreenPrivacy,
@@ -891,9 +892,9 @@ class _SettingsTabState extends State<SettingsTab> {
       ],
     ),
     const SizedBox(height: 10),
-    _SettingsCard(
+    _RuledSettingsGroup(
       children: [
-        const _GroupLabel('How incident alerts work'),
+        const SettingsCaption('How incident alerts work'),
         const Text(
           'Notification text is generic and excludes profile names, '
           'infrastructure names, VMIDs, task IDs and task logs. '
@@ -911,9 +912,9 @@ class _SettingsTabState extends State<SettingsTab> {
     ),
   ];
 
-  Widget get _privacy => const Card(
+  Widget get _privacy => const SettingsRule(
     child: Padding(
-      padding: EdgeInsets.all(18),
+      padding: EdgeInsets.symmetric(vertical: 16, horizontal: 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -934,7 +935,7 @@ class _SettingsTabState extends State<SettingsTab> {
     ),
   );
 
-  Widget _about(BuildContext context) => Card(
+  Widget _about(BuildContext context) => SettingsRule(
     child: Column(
       children: [
         ListTile(
@@ -961,28 +962,14 @@ class _SettingsTabState extends State<SettingsTab> {
   );
 }
 
-class _GroupLabel extends StatelessWidget {
-  const _GroupLabel(this.label);
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-    child: Semantics(
-      header: true,
-      child: Text(label, style: Theme.of(context).textTheme.titleSmall),
-    ),
-  );
-}
-
-class _SettingsCard extends StatelessWidget {
-  const _SettingsCard({required this.children});
+class _RuledSettingsGroup extends StatelessWidget {
+  const _RuledSettingsGroup({required this.children});
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Card(
+  Widget build(BuildContext context) => SettingsRule(
     child: Padding(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
@@ -1010,22 +997,22 @@ class _SettingsDestination extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return ListTile(
-      contentPadding: const EdgeInsetsDirectional.fromSTEB(12, 4, 10, 4),
+      contentPadding: const EdgeInsetsDirectional.fromSTEB(2, 5, 0, 5),
       leading: ExcludeSemantics(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.secondaryContainer,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Icon(icon, size: 20, color: colors.onSecondaryContainer),
-          ),
+        child: Icon(icon, size: 21, color: colors.secondary),
+      ),
+      title: Text(title, style: theme.textTheme.titleMedium),
+      subtitle: Text(
+        summary,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: colors.onSurfaceVariant,
         ),
       ),
-      title: Text(title, style: theme.textTheme.titleSmall),
-      subtitle: Text(summary),
-      trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+      trailing: Icon(
+        Icons.chevron_right_rounded,
+        size: 20,
+        color: colors.secondary,
+      ),
       onTap: onTap,
     );
   }

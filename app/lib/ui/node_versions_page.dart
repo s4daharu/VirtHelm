@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/node_versions.dart';
 import 'components.dart';
+import 'node_brief.dart';
 
 class NodeVersionsPage extends StatefulWidget {
   const NodeVersionsPage({
@@ -86,7 +87,7 @@ class _NodeVersionsPageState extends State<NodeVersionsPage> {
   Widget build(BuildContext context) {
     final current = _current;
     final result = current ? _result : null;
-    return Scaffold(
+    return NodeBriefScaffold(
       appBar: AppBar(
         title: const Text(
           'Package versions',
@@ -116,10 +117,7 @@ class _NodeVersionsPageState extends State<NodeVersionsPage> {
                             'This node is no longer current. Reopen Package versions from its overview.',
                       )
                     else ...[
-                      Text(
-                        widget.scope.node,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                      NodeBriefLeafMasthead(name: widget.scope.node),
                       const Text(
                         'Selected installed Proxmox packages. Not an update check.',
                       ),
@@ -168,18 +166,15 @@ class _NodeVersionsPageState extends State<NodeVersionsPage> {
                     final theme = Theme.of(context);
                     final row = result.packages[index];
 
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(row.name, style: theme.textTheme.titleMedium),
-                            Text(
-                              'Installed: ${row.installedVersion ?? 'Not reported'}',
-                            ),
-                          ],
-                        ),
+                    return NodeBriefRow(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(row.name, style: theme.textTheme.titleMedium),
+                          Text(
+                            'Installed: ${row.installedVersion ?? 'Not reported'}',
+                          ),
+                        ],
                       ),
                     );
                   },

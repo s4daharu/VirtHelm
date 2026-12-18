@@ -7,6 +7,7 @@ import '../core/datacenter_firewall.dart';
 import '../core/models.dart';
 import '../core/node_firewall.dart';
 import 'components.dart';
+import 'node_brief.dart';
 import 'firewall_rules_section.dart';
 
 class NodeFirewallPage extends StatefulWidget {
@@ -150,7 +151,7 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
     final controller = widget.controller;
     final scope = widget.scope;
     final result = current ? _result : null;
-    return Scaffold(
+    return NodeBriefScaffold(
       appBar: AppBar(
         title: const Text(
           'Firewall settings',
@@ -175,7 +176,7 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
                     'This node is no longer current. Reopen Firewall settings from Inspect.',
               )
             else ...[
-              SectionHeading(title: widget.scope.node),
+              NodeBriefLeafMasthead(name: widget.scope.node),
               const Text(
                 'Reported settings only. Live enforcement not checked.',
               ),
@@ -187,7 +188,8 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
               else if (_error case final error?)
                 MessageCard(text: error)
               else if (result != null)
-                Card(
+                NodeBriefRow(
+                  padding: EdgeInsets.zero,
                   child: Column(
                     children: [
                       for (final flag in NodeFirewallFlag.values)
@@ -245,7 +247,8 @@ class _NodeFirewallPageState extends State<NodeFirewallPage> {
                   if (_datacenterError case final error?)
                     MessageCard(text: error),
                   if (_datacenter case final data?)
-                    Card(
+                    NodeBriefRow(
+                      padding: EdgeInsets.zero,
                       child: Column(
                         children: [
                           ListTile(

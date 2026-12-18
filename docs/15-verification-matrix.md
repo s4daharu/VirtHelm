@@ -390,3 +390,9 @@ reported, omitted and invalid settings for a scoped visible prune job.
 [Worker results and restore-test coverage](407-implementation-worker-results-and-restore-test-coverage.md)
 exercise bounded current observations, privacy and stale view retirement in
 synthetic fixtures, without executing operations or verifying archive contents.
+
+[Watch Brief rollout](408-implementation-watch-brief-rollout.md) applies
+one visual system to production routes and inherited controls. Synthetic
+checks cover theme modes, narrow screens, large text, workflow controls,
+confirmation boundaries and route scope. They do not establish physical
+Android accessibility or live server acceptance.

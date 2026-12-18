@@ -220,10 +220,10 @@ void main() {
         Color canvas() => Theme.of(
           tester.element(find.byType(Scaffold)),
         ).scaffoldBackgroundColor;
-        final pilotCanvas = canvas();
-        expect(pilotCanvas, isNot(parentCanvas));
+        final reviewCanvas = canvas();
+        expect(reviewCanvas, parentCanvas);
         expect(
-          pilotCanvas,
+          reviewCanvas,
           brightness == Brightness.dark
               ? const Color(0xff151619)
               : const Color(0xfffbf9f6),
@@ -243,7 +243,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(canvas(), pilotCanvas);
+        expect(canvas(), reviewCanvas);
         expect(find.text('Worker status'), findsOneWidget);
         expect(find.text('Backup task'), findsOneWidget);
         expect(find.text('Failed'), findsOneWidget);
@@ -259,7 +259,7 @@ void main() {
         expect(controller.reads, [(upid: upid, start: 0)]);
         controller.changeForeground(false);
         await tester.pumpAndSettle();
-        expect(canvas(), pilotCanvas);
+        expect(canvas(), reviewCanvas);
         expect(find.text('Task details expired.'), findsOneWidget);
         expect(find.text('Synthetic task evidence'), findsNothing);
         expect(tester.takeException(), isNull);

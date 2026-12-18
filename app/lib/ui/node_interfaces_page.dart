@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/models.dart';
 import '../core/node_interfaces.dart';
 import 'components.dart';
+import 'node_brief.dart';
 
 class NodeInterfacesPage extends StatefulWidget {
   const NodeInterfacesPage({
@@ -86,7 +87,7 @@ class _NodeInterfacesPageState extends State<NodeInterfacesPage> {
   Widget build(BuildContext context) {
     final current = _current;
     final result = current ? _result : null;
-    return Scaffold(
+    return NodeBriefScaffold(
       appBar: AppBar(
         title: const Text(
           'Node interfaces',
@@ -116,10 +117,7 @@ class _NodeInterfacesPageState extends State<NodeInterfacesPage> {
                             'This node is no longer current. Reopen Node interfaces from its overview.',
                       )
                     else ...[
-                      Text(
-                        widget.scope.node,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                      NodeBriefLeafMasthead(name: widget.scope.node),
                       const Text('Not a connectivity test.'),
                       const SizedBox(height: 8),
                       if (_loading)
@@ -168,28 +166,23 @@ class _NodeInterfacesPageState extends State<NodeInterfacesPage> {
                     final theme = Theme.of(context);
                     final row = result.rows[index];
 
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(row.name, style: theme.textTheme.titleMedium),
-                            if (row.typeLabel case final type?) Text(type),
-                            if (row.active case final active?)
-                              Text(
-                                active
-                                    ? 'Reported active'
-                                    : 'Reported inactive',
-                              ),
-                            if (row.autoStart case final autoStart?)
-                              Text(
-                                autoStart
-                                    ? 'Configured auto-start: Yes'
-                                    : 'Configured auto-start: No',
-                              ),
-                          ],
-                        ),
+                    return NodeBriefRow(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(row.name, style: theme.textTheme.titleMedium),
+                          if (row.typeLabel case final type?) Text(type),
+                          if (row.active case final active?)
+                            Text(
+                              active ? 'Reported active' : 'Reported inactive',
+                            ),
+                          if (row.autoStart case final autoStart?)
+                            Text(
+                              autoStart
+                                  ? 'Configured auto-start: Yes'
+                                  : 'Configured auto-start: No',
+                            ),
+                        ],
                       ),
                     );
                   },

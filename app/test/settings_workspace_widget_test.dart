@@ -60,6 +60,13 @@ class _SettingsController extends AppController {
 
   int generation = 0;
   int policyWrites = 0;
+  int savedConnectionChecks = 0;
+
+  @override
+  Future<ConnectionCheckResult> testSavedConnection(String profileId) async {
+    savedConnectionChecks++;
+    throw StateError('No connection test was approved.');
+  }
 
   @override
   int get connectionGeneration => generation;
@@ -154,6 +161,64 @@ Future<void> _tapCentered(WidgetTester tester, Finder finder) async {
 }
 
 void main() {
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'settings directory and TLS review stay legible at 320dp and 200% ($brightness)',
+      (tester) async {
+        _viewport(tester, 320);
+        final controller = await _mount(
+          tester,
+          brightness: brightness,
+          scale: 2,
+        );
+        const profile = ConnectionProfile(
+          id: 'isolated',
+          name: 'Isolated fixture',
+          endpoint:
+              'https://long-connection-name.identity-confirmation.example.invalid:8443',
+          allowInvalidCertificates: true,
+        );
+        controller.profiles = const [_lab, profile];
+        final directory = find.byKey(const Key('settings-list'));
+        expect(
+          find.descendant(of: directory, matching: find.byType(Card)),
+          findsNothing,
+        );
+        await _tapCentered(tester, find.byKey(const Key('manage-connections')));
+        await tester.pumpAndSettle();
+        final record = find.byKey(const ValueKey('connection-card-isolated'));
+        final scroll = find.byType(Scrollable).first;
+        await tester.scrollUntilVisible(record, 160, scrollable: scroll);
+        final address = find.descendant(
+          of: record,
+          matching: find.text(profile.endpoint),
+        );
+        expect(tester.widget<Text>(address).maxLines, isNull);
+        expect(
+          tester.widget<Text>(address).overflow,
+          isNot(TextOverflow.ellipsis),
+        );
+        expect(
+          find.descendant(of: record, matching: find.text('TLS UNVERIFIED')),
+          findsOneWidget,
+        );
+        final test = find.byKey(const ValueKey('connection-test-isolated'));
+        await _tapCentered(tester, test);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Test without certificate verification?'),
+          findsOneWidget,
+        );
+        await _tapCentered(tester, find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(controller.active, _lab);
+        expect(controller.savedConnectionChecks, 0);
+        expect(controller.policyWrites, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'covering and uncovering a queued review permanently retires Apply',
     (tester) async {

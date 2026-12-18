@@ -11,63 +11,60 @@ class WorkspaceIntro extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
-    required this.description,
+    this.description,
     this.eyebrow,
   });
 
   final IconData icon;
   final String title;
-  final String description;
+  final String? description;
   final String? eyebrow;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              spacing: 10,
-              runSpacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Icon(
-                      icon,
-                      size: 21,
-                      color: colors.onPrimaryContainer,
-                    ),
+    // A folio masthead, not a status tile. Decorative marks never imply a
+    // device is connected, healthy or safe to operate.
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Icon(icon, size: 19, color: colors.secondary),
+              if (eyebrow case final label?)
+                Text(
+                  label,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colors.secondary,
+                    letterSpacing: 1,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                if (eyebrow != null)
-                  Text(
-                    eyebrow!,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-              ],
+            ],
+          ),
+          const SizedBox(height: 8),
+          Semantics(
+            header: true,
+            child: Text(title, style: theme.textTheme.headlineSmall),
+          ),
+          if (description case final body?) ...[
+            const SizedBox(height: 5),
+            Text(
+              body,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
             ),
-            const SizedBox(height: 10),
-            Semantics(
-              header: true,
-              child: Text(title, style: theme.textTheme.headlineSmall),
-            ),
-            const SizedBox(height: 4),
-            Text(description, style: theme.textTheme.bodyMedium),
           ],
-        ),
+          const SizedBox(height: 12),
+          const Divider(height: 1),
+        ],
       ),
     );
   }
@@ -97,14 +94,15 @@ class ResourceIdentity extends StatelessWidget {
         if (icon case final identityIcon?) ...[
           DecoratedBox(
             decoration: BoxDecoration(
-              color: colors.primaryContainer,
-              borderRadius: BorderRadius.circular(16),
+              color: colors.secondaryContainer,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: colors.outlineVariant),
             ),
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Icon(
                 identityIcon,
-                color: colors.onPrimaryContainer,
+                color: colors.onSecondaryContainer,
                 size: 24,
               ),
             ),
@@ -197,14 +195,7 @@ class MessageCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final status =
-        Theme.of(context).extension<VirtHelmStatusColors>() ??
-        const VirtHelmStatusColors(
-          positive: Color(0xFF087A64),
-          warning: Color(0xFF9A5A12),
-          error: Color(0xFFB3261E),
-          neutral: Color(0xFF5F6368),
-        );
+    final status = VirtHelmStatusColors.of(context);
     final color = switch (tone) {
       MessageTone.neutral => scheme.onSurfaceVariant,
       MessageTone.warning => status.warning,

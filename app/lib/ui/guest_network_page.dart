@@ -7,6 +7,7 @@ import '../core/app_controller.dart';
 import '../core/guest_network.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'guest_detail_section.dart';
 
 class GuestNetworkPage extends StatefulWidget {
   const GuestNetworkPage({
@@ -249,7 +250,7 @@ class _GuestNetworkPageState extends State<GuestNetworkPage> {
                   text: 'No usable addresses were reported in this read.',
                 ),
               for (final address in addresses)
-                Card(
+                GuestDetailSection(
                   child: ListTile(
                     title: Text('${address.address}/${address.prefix}'),
                     trailing: IconButton(

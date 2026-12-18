@@ -8,6 +8,7 @@ import 'components.dart';
 import 'history_comparison_ui.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
+import 'node_brief.dart';
 import 'node_certificates_page.dart';
 import 'node_clock_page.dart';
 import 'node_disks_page.dart';
@@ -18,6 +19,7 @@ import 'node_services_page.dart';
 import 'node_versions_page.dart';
 import 'node_workloads_page.dart';
 import 'theme.dart';
+import 'watch_brief_theme.dart';
 import 'zfs_pool_page.dart';
 
 class NodePage extends StatefulWidget {
@@ -293,7 +295,10 @@ class _NodePageState extends State<NodePage> {
     }
   }
 
-  Future<void> _chooseComparisonPeer(NodeMetricSeries primary) async {
+  Future<void> _chooseComparisonPeer(
+    BuildContext pickerContext,
+    NodeMetricSeries primary,
+  ) async {
     final inventory = widget.controller.inventory;
     final timeframe = metricTimeframe;
     bool canChoose() =>
@@ -309,12 +314,12 @@ class _NodePageState extends State<NodePage> {
           timeframe: timeframe,
           now: DateTime.now(),
         );
-    if (!canChoose()) return;
+    if (!pickerContext.mounted || !canChoose()) return;
     final peers = _comparisonPeers();
     if (peers.isEmpty) return;
     peers.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     final picked = await showHistoryPeerPicker<Node>(
-      context: context,
+      context: pickerContext,
       title: 'Choose peer node',
       searchLabel: 'Node name',
       emptyLabel: 'No matching peer nodes',
@@ -363,87 +368,83 @@ class _NodePageState extends State<NodePage> {
             now: now,
           )
         : null;
-    return Card(
+    return NodeBriefRow(
       key: const Key('node-history-comparison'),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Compare node history',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Compare node history',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const Text(
+            'Compare CPU and memory percentages on matching RRD timestamps. '
+            'Peer history is requested only when you choose to compare.',
+          ),
+          if (peers.isEmpty || !ready)
             const Text(
-              'Compare CPU and memory percentages on matching RRD timestamps. '
-              'Peer history is requested only when you choose to compare.',
-            ),
-            if (peers.isEmpty || !ready)
-              const Text(
-                'Comparison requires fresh inventory, another uniquely '
-                'visible online node and complete recent history.',
-              )
-            else ...[
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
+              'Comparison requires fresh inventory, another uniquely '
+              'visible online node and complete recent history.',
+            )
+          else ...[
+            const SizedBox(height: 8),
+            Builder(
+              builder: (pickerContext) => OutlinedButton.icon(
                 key: const Key('node-comparison-peer'),
                 onPressed: loadingMetrics || comparisonLoading
                     ? null
-                    : () => _chooseComparisonPeer(primary),
+                    : () => _chooseComparisonPeer(pickerContext, primary),
                 icon: const Icon(Icons.manage_search_rounded),
                 label: Text(selected ?? 'Choose peer node'),
               ),
-              const SizedBox(height: 6),
-              FilledButton.tonal(
-                key: const Key('load-node-comparison'),
-                onPressed:
-                    selected == null || loadingMetrics || comparisonLoading
-                    ? null
-                    : _loadComparison,
-                child: Text(
-                  comparisonLoading ? 'Loading peer…' : 'Compare history',
-                ),
+            ),
+            const SizedBox(height: 6),
+            FilledButton.tonal(
+              key: const Key('load-node-comparison'),
+              onPressed: selected == null || loadingMetrics || comparisonLoading
+                  ? null
+                  : _loadComparison,
+              child: Text(
+                comparisonLoading ? 'Loading peer…' : 'Compare history',
               ),
-            ],
-            if (comparisonError != null) Text(comparisonError!),
-            if (other != null && result == null)
-              const Text(
-                'Comparison unavailable: no sufficiently matched history.',
-              ),
-            if (comparisonSeries != null && other == null)
-              const Text(
-                'Inventory changed. Compare again for current evidence.',
-              ),
-            if (result != null && selected != null) ...[
-              const Divider(),
-              SectionHeading(
-                title: '${result.sampleCount} matched RRD samples',
-              ),
-              Text(
-                'From ${matchedHistoryTime(result.first)} UTC\n'
-                'To ${matchedHistoryTime(result.last)} UTC',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 6),
-              HistoryComparisonReading(
-                name: widget.node.name,
-                role: 'This node',
-                cpu: result.primaryCpu,
-                memory: result.primaryMemory,
-              ),
-              HistoryComparisonReading(
-                name: selected,
-                role: 'Peer',
-                cpu: result.peerCpu,
-                memory: result.peerMemory,
-              ),
-              const Text(
-                'Paired sample means only, not time-weighted utilization, '
-                'absolute capacity, a forecast or a placement recommendation.',
-              ),
-            ],
+            ),
           ],
-        ),
+          if (comparisonError != null) Text(comparisonError!),
+          if (other != null && result == null)
+            const Text(
+              'Comparison unavailable: no sufficiently matched history.',
+            ),
+          if (comparisonSeries != null && other == null)
+            const Text(
+              'Inventory changed. Compare again for current evidence.',
+            ),
+          if (result != null && selected != null) ...[
+            const Divider(),
+            SectionHeading(title: '${result.sampleCount} matched RRD samples'),
+            Text(
+              'From ${matchedHistoryTime(result.first)} UTC\n'
+              'To ${matchedHistoryTime(result.last)} UTC',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            HistoryComparisonReading(
+              name: widget.node.name,
+              role: 'This node',
+              cpu: result.primaryCpu,
+              memory: result.primaryMemory,
+            ),
+            HistoryComparisonReading(
+              name: selected,
+              role: 'Peer',
+              cpu: result.peerCpu,
+              memory: result.peerMemory,
+            ),
+            const Text(
+              'Paired sample means only, not time-weighted utilization, '
+              'absolute capacity, a forecast or a placement recommendation.',
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -462,64 +463,45 @@ class _NodePageState extends State<NodePage> {
   Widget _overviewTab(Node? node, ColorScheme scheme) => _tabList(
     key: const Key('node-overview-list'),
     children: [
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ResourceIdentity(
-                icon: Icons.dns_rounded,
-                title: node?.name ?? widget.node.name,
-                subtitle: 'Proxmox node',
-                status: StatusChip(
-                  status: node?.status ?? 'unavailable',
-                  lastObserved:
-                      node != null && !widget.controller.isInventoryFresh,
-                ),
-              ),
-              if (widget.controller.inventory != null) ...[
-                const SizedBox(height: 14),
-                Text(
-                  '${widget.controller.isInventoryFresh ? 'Last refreshed' : 'Last observed'} '
-                  '${formatAge(widget.controller.inventory!.fetchedAt)}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-              if (widget.controller.inventoryNotice case final notice?) ...[
-                const SizedBox(height: 10),
-                Text(
-                  notice,
-                  style: TextStyle(
-                    color: scheme.error,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-              if (node == null) ...[
-                const SizedBox(height: 8),
-                const Text(
-                  'This node is no longer present in the current inventory.',
-                ),
-              ],
-            ],
-          ),
+      NodeBriefMasthead(
+        key: const Key('watch-node-masthead'),
+        name: node?.name ?? widget.node.name,
+        status: StatusChip(
+          status: node?.status ?? 'unavailable',
+          lastObserved: node != null && !widget.controller.isInventoryFresh,
         ),
+        details: [
+          if (widget.controller.inventory != null)
+            Text(
+              '${widget.controller.isInventoryFresh ? 'Last refreshed' : 'Last observed'} '
+              '${formatAge(widget.controller.inventory!.fetchedAt)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          if (widget.controller.inventoryNotice case final notice?)
+            Text(
+              notice,
+              style: TextStyle(
+                color: scheme.error,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          if (node == null)
+            const Text(
+              'This node is no longer present in the current inventory.',
+            ),
+        ],
       ),
-      const SizedBox(height: 22),
-      Text(
-        widget.controller.utilizationLabel(hasTarget: node != null),
-        style: Theme.of(context).textTheme.titleLarge,
+      const SizedBox(height: 16),
+      SectionHeading(
+        title: widget.controller.utilizationLabel(hasTarget: node != null),
       ),
-      const SizedBox(height: 12),
-      MetricBar(
+      const SizedBox(height: 8),
+      NodeBriefMetric(
         label: 'CPU',
         value: formatPercent(node?.cpu),
         fraction: node?.cpu,
-        icon: Icons.memory_rounded,
       ),
-      const SizedBox(height: 8),
-      MetricBar(
+      NodeBriefMetric(
         label: 'Memory',
         value: '${formatBytes(node?.mem)} / ${formatBytes(node?.maxMem)}',
         fraction:
@@ -529,15 +511,11 @@ class _NodePageState extends State<NodePage> {
                 node.mem != null
             ? node.mem! / node.maxMem!
             : null,
-        icon: Icons.storage_rounded,
       ),
-      const SizedBox(height: 8),
-      Card(
-        child: ListTile(
-          leading: const Icon(Icons.schedule_rounded),
-          title: const Text('Uptime'),
-          subtitle: Text(formatUptime(node?.uptime)),
-        ),
+      NodeBriefMetric(
+        label: 'Uptime',
+        value: formatUptime(node?.uptime),
+        showTrack: false,
       ),
       if (_workloadEntry(node) case final Widget entry) ...[
         const SizedBox(height: 12),
@@ -625,17 +603,8 @@ class _NodePageState extends State<NodePage> {
     return [
       SectionHeading(title: title),
       const SizedBox(height: 4),
-      Card(
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            for (final (index, tool) in visible.indexed) ...[
-              if (index > 0) const Divider(height: 1),
-              tool,
-            ],
-          ],
-        ),
-      ),
+      for (final tool in visible)
+        NodeBriefRow(padding: EdgeInsets.zero, child: tool),
       const SizedBox(height: 14),
     ];
   }
@@ -790,15 +759,14 @@ class _NodePageState extends State<NodePage> {
     return _tabList(
       key: const Key('node-metrics-list'),
       children: [
-        Text(
-          'Performance history',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Node: ${node.name}\n'
-          'Load history to read Proxmox averages. Results are not cached.',
-          style: Theme.of(context).textTheme.bodySmall,
+        NodeBriefMasthead(
+          label: 'Performance history',
+          name: 'Node: ${node.name}',
+          details: const [
+            Text(
+              'Load history to read Proxmox averages. Results are not cached.',
+            ),
+          ],
         ),
         const SizedBox(height: 10),
         Wrap(
@@ -880,42 +848,44 @@ class _NodePageState extends State<NodePage> {
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: widget.controller,
-    builder: (context, _) {
-      if (!_currentSession) {
-        return Scaffold(
-          appBar: AppBar(title: const Text('Node unavailable')),
-          body: const Center(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
-                'Connection changed. Reopen node details from the active '
-                'connection.',
-                textAlign: TextAlign.center,
+  Widget build(BuildContext context) => WatchBriefTheme(
+    child: AnimatedBuilder(
+      animation: widget.controller,
+      builder: (context, _) {
+        if (!_currentSession) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Node unavailable')),
+            body: const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Connection changed. Reopen node details from the active '
+                  'connection.',
+                  textAlign: TextAlign.center,
+                ),
               ),
             ),
-          ),
-        );
-      }
+          );
+        }
 
-      final node = currentNode();
-      final scheme = Theme.of(context).colorScheme;
-      return InfrastructureDetailFrame(
-        title: node?.name ?? widget.node.name,
-        kind: 'node',
-        sections: const [
-          (Key('node-overview-tab'), 'Overview'),
-          (Key('node-metrics-tab'), 'Metrics'),
-          (Key('node-inspect-tab'), 'Inspect'),
-        ],
-        refresh: widget.controller.refresh,
-        pages: [
-          _overviewTab(node, scheme),
-          _metricsTab(node),
-          _inspectTab(node),
-        ],
-      );
-    },
+        final node = currentNode();
+        final scheme = Theme.of(context).colorScheme;
+        return InfrastructureDetailFrame(
+          title: node?.name ?? widget.node.name,
+          kind: 'node',
+          sections: const [
+            (Key('node-overview-tab'), 'Overview'),
+            (Key('node-metrics-tab'), 'Metrics'),
+            (Key('node-inspect-tab'), 'Inspect'),
+          ],
+          refresh: widget.controller.refresh,
+          pages: [
+            _overviewTab(node, scheme),
+            _metricsTab(node),
+            _inspectTab(node),
+          ],
+        );
+      },
+    ),
   );
 }

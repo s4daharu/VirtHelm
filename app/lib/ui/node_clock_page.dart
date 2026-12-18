@@ -6,6 +6,7 @@ import '../core/app_controller.dart';
 import '../core/node_clock.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'node_brief.dart';
 
 class NodeClockPage extends StatefulWidget {
   const NodeClockPage({
@@ -101,7 +102,7 @@ class _NodeClockPageState extends State<NodeClockPage> {
     final current = _current;
     final result = current ? _result : null;
     final offset = result?.offsetMinutes;
-    return Scaffold(
+    return NodeBriefScaffold(
       appBar: AppBar(
         title: const Text(
           'Clock and time zone',
@@ -125,10 +126,7 @@ class _NodeClockPageState extends State<NodeClockPage> {
                 text: 'This node is no longer current. Reopen from Inspect.',
               )
             else ...[
-              Text(
-                widget.scope.node,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
+              NodeBriefLeafMasthead(name: widget.scope.node),
               if (widget.controller.active?.allowInvalidCertificates == true)
                 const MessageCard(
                   text:
@@ -143,10 +141,9 @@ class _NodeClockPageState extends State<NodeClockPage> {
               else if (_error case final error?)
                 MessageCard(text: error, tone: MessageTone.warning)
               else if (result != null) ...[
-                _reading(context, 'Reported time', _field(result.utc, _utc)),
-                _reading(context, 'Time zone', _field(result.zone, (v) => v)),
+                _reading('Reported time', _field(result.utc, _utc)),
+                _reading('Time zone', _field(result.zone, (v) => v)),
                 _reading(
-                  context,
                   'Offset at reading',
                   offset == null ? 'Unavailable' : _offset(offset),
                 ),
@@ -160,14 +157,15 @@ class _NodeClockPageState extends State<NodeClockPage> {
     );
   }
 
-  Widget _reading(BuildContext context, String label, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.labelLarge),
-        Text(value, style: Theme.of(context).textTheme.titleMedium),
-      ],
+  Widget _reading(String label, String value) => NodeBriefRow(
+    child: Builder(
+      builder: (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: Theme.of(context).textTheme.labelLarge),
+          Text(value, style: Theme.of(context).textTheme.titleMedium),
+        ],
+      ),
     ),
   );
 }

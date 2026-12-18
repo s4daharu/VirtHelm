@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'settings_ledger.dart';
 
 enum ConnectionShortcut { manage, add }
 
@@ -62,9 +63,9 @@ class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (active != null) ...[
-                          const SectionHeading(title: 'Active connection'),
+                          const SettingsCaption('Active connection'),
                           const SizedBox(height: 8),
-                          _ConnectionChoiceCard(
+                          _ConnectionChoiceEntry(
                             key: const Key('switcher-active-profile'),
                             profile: active,
                           ),
@@ -145,7 +146,7 @@ class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
                         final profile = matches[index];
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 8),
-                          child: _ConnectionChoiceCard(
+                          child: _ConnectionChoiceEntry(
                             key: ValueKey('switcher-profile-${profile.id}'),
                             profile: profile,
                             onSelect: () =>
@@ -167,8 +168,8 @@ class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
   }
 }
 
-class _ConnectionChoiceCard extends StatelessWidget {
-  const _ConnectionChoiceCard({
+class _ConnectionChoiceEntry extends StatelessWidget {
+  const _ConnectionChoiceEntry({
     super.key,
     required this.profile,
     this.onSelect,
@@ -180,15 +181,23 @@ class _ConnectionChoiceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
+    return SettingsRule(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(profile.name, style: theme.textTheme.titleMedium),
+            Semantics(
+              header: true,
+              child: Text(profile.name, style: theme.textTheme.titleMedium),
+            ),
             const SizedBox(height: 4),
-            Text(profile.endpoint),
+            Text(
+              profile.endpoint,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.secondary,
+              ),
+            ),
             const SizedBox(height: 6),
             Text(
               profile.allowInvalidCertificates
