@@ -8,6 +8,7 @@ import 'package:dio/dio.dart';
 import 'pbs_origin.dart';
 import 'pbs_snapshot_contents.dart';
 
+part 'pbs_prune_rules.dart';
 part 'pbs_usage_history.dart';
 
 final _credentialId = RegExp(
@@ -261,6 +262,7 @@ typedef PbsPruneJob = ({
   String id,
   String namespace,
   PbsPruneScheduling scheduling,
+  PbsPruneRules rules,
   PbsJobReport report,
 });
 
@@ -496,6 +498,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
           id: id,
           namespace: namespace,
           scheduling: scheduling,
+          rules: PbsPruneRules.fromRow(row, namespace: namespace),
           report: _jobReport(
             row,
             allowNext: scheduling == PbsPruneScheduling.enabled,

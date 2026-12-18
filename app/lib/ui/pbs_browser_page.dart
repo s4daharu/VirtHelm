@@ -11,6 +11,7 @@ import 'pbs_snapshot_contents_panel.dart';
 import 'components.dart';
 import 'pbs_snapshot_comparison_panel.dart';
 import 'pbs_incident_time_panel.dart';
+import 'pbs_prune_rules_panel.dart';
 
 class OpenPbsBrowserButton extends StatelessWidget {
   const OpenPbsBrowserButton({super.key, this.presetRepository});
@@ -109,6 +110,7 @@ typedef _Row = ({
   PbsVerification? verification,
   PbsJobOutcome? jobOutcome,
   int? snapshotEpochMicros,
+  PbsPruneRules? pruneRules,
 });
 typedef _BrowsePosition = ({String query, int visible});
 
@@ -411,6 +413,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             verification: row.verification,
             jobOutcome: row.jobOutcome,
             snapshotEpochMicros: row.snapshotEpochMicros,
+            pruneRules: row.pruneRules,
             subtitle: row.subtitle,
             searchNamespace: row.searchNamespace,
             // A queued tap must not reuse a row with a different parent, a
@@ -464,6 +467,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 searchNamespace: null,
                 subtitle: null,
                 jobOutcome: null,
+                pruneRules: null,
                 snapshotEpochMicros: null,
                 verification: null,
                 open: () => _open(_PbsLevel.namespaces, store: value),
@@ -482,6 +486,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 searchNamespace: null,
                 subtitle: null,
                 jobOutcome: null,
+                pruneRules: null,
                 snapshotEpochMicros: null,
                 verification: null,
                 open: () => _open(_PbsLevel.groups, namespace: value),
@@ -502,6 +507,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     ? null
                     : '${value.count} reported snapshots',
                 jobOutcome: null,
+                pruneRules: null,
                 snapshotEpochMicros: null,
                 verification: null,
                 open: () => _open(_PbsLevel.snapshots, group: value),
@@ -525,6 +531,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     'Some details could not be confirmed.',
                 ].join('\n'),
                 jobOutcome: value.report.outcome,
+                pruneRules: null,
                 snapshotEpochMicros: null,
                 verification: null,
                 open: null,
@@ -553,6 +560,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     'Some details could not be confirmed.',
                 ].join('\n'),
                 jobOutcome: value.report.outcome,
+                pruneRules: null,
                 snapshotEpochMicros: null,
                 verification: null,
                 open: null,
@@ -571,6 +579,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 searchNamespace: _nsLabel(value.namespace),
                 subtitle: _pruneJobSubtitle(value),
                 jobOutcome: value.report.outcome,
+                pruneRules: value.rules,
                 snapshotEpochMicros: null,
                 verification: null,
                 open: null,
@@ -624,6 +633,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 subtitle: _snapshotSubtitle(value),
                 verification: value.verification,
                 jobOutcome: null,
+                pruneRules: null,
                 snapshotEpochMicros: value.time.microsecondsSinceEpoch,
                 open: null,
               ),
@@ -1600,6 +1610,26 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           : const Icon(Icons.chevron_right_rounded),
       onTap: canInspect ? toggleContents : row.open,
     );
+    if (row.pruneRules case final rules?) {
+      final generation = _sequence;
+      return Card(
+        key: ValueKey((generation, row.title)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            tile,
+            PbsPruneRulesPanel(
+              jobId: row.title,
+              rules: rules,
+              isCurrent: () =>
+                  _routeLive &&
+                  _level == _PbsLevel.pruneJobs &&
+                  _sequence == generation,
+            ),
+          ],
+        ),
+      );
+    }
     if (!canInspect) {
       return Card(child: tile);
     }

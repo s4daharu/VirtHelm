@@ -230,6 +230,87 @@ void main() {
     expect(history.first.occurrenceId, isNot(firstId));
   });
 
+  test('retained Earlier records cannot consume a second history slot', () {
+    final t0 = DateTime.utc(2026, 12, 18);
+    final t1 = t0.add(const Duration(minutes: 1));
+    final ledger = IncidentTriageLedger();
+    final recurring = _nodeIncident('returning', t1);
+    final unrelated = [
+      for (var i = 0; i < maxPersistedIncidentHistory - 1; i++)
+        _nodeIncident('older-$i', t0),
+    ];
+    var history = <IncidentHistoryEntry>[];
+    void capture(DateTime now, {required bool complete}) {
+      history = reconcileIncidentHistory(
+        history,
+        [...ledger.current, ...ledger.earlier],
+        complete: complete,
+        now: now,
+      );
+    }
+
+    ledger.observe(unrelated, complete: true, now: t0);
+    capture(t0, complete: true);
+    ledger.observe([recurring], complete: true, now: t1);
+    capture(t1, complete: true);
+    final originalIds = {for (final entry in history) entry.occurrenceId};
+    ledger.observe([], complete: true, now: t1);
+    capture(t1, complete: true);
+    Map<String, Object?> saved() => {
+      for (final item in history) item.occurrenceId: item.toJson(),
+    };
+    final expected = saved();
+    expect(expected.keys, unorderedEquals(originalIds));
+    expect(expected, hasLength(maxPersistedIncidentHistory));
+    expect(history.where((e) => e.node == 'returning'), hasLength(1));
+    final closed = history.singleWhere((e) => e.node == 'returning');
+    expect(closed.noLongerObservedAt, t1);
+    for (final complete in [false, true]) {
+      capture(t1.add(const Duration(hours: 1)), complete: complete);
+      final replayed = saved();
+      expect(replayed.keys, unorderedEquals(originalIds));
+      for (final id in originalIds) {
+        expect(replayed[id], expected[id]);
+      }
+    }
+  });
+
+  test(
+    'same-time recurrence stays separate after retained Earlier capture',
+    () {
+      final t = DateTime.utc(2026, 12, 18);
+      final ledger = IncidentTriageLedger();
+      final signal = _nodeIncident('pve1', t);
+      var history = <IncidentHistoryEntry>[];
+      void capture() {
+        history = reconcileIncidentHistory(
+          history,
+          [...ledger.current, ...ledger.earlier],
+          complete: true,
+          now: t,
+        );
+      }
+
+      ledger.observe([signal], complete: true, now: t);
+      ledger.setAcknowledged(signal.key, true, now: t);
+      capture();
+      final firstId = history.single.occurrenceId;
+      ledger.observe([], complete: true, now: t);
+      capture();
+      capture();
+      ledger.observe([signal], complete: true, now: t);
+      capture();
+      expect(history, hasLength(2));
+      expect(
+        history.singleWhere((entry) => !entry.isOpen).occurrenceId,
+        firstId,
+      );
+      final current = history.singleWhere((entry) => entry.isOpen);
+      expect(current.occurrenceId, isNot(firstId));
+      expect(current.wasReviewed, isFalse);
+    },
+  );
+
   test('durable history remains bounded newest first', () {
     final t0 = DateTime.utc(2026, 11, 12);
     final records = <IncidentTriageRecord>[

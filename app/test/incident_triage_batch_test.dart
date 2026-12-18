@@ -99,6 +99,61 @@ Future<(AppController, _Gateway)> _open({
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test(
+    'refresh and review do not replay departed history occurrences',
+    () async {
+      final (controller, gateway) = await _open();
+      gateway.firstOffline = false;
+      await controller.refresh();
+      final first = controller.incidentHistory.singleWhere(
+        (e) => e.node == 'pve1',
+      );
+      expect(first.isOpen, isFalse);
+      expect(
+        first.noLongerObservedAt,
+        controller.earlierIncidentTriage.single.noLongerObservedAt,
+      );
+      final saved = first.toJson();
+      final current = controller.currentIncidentTriage.single;
+      expect(
+        controller.setIncidentAcknowledged(
+          current,
+          true,
+          expectedSession: controller.incidentReviewSession!,
+        ),
+        isTrue,
+      );
+      await controller.refresh();
+      expect(
+        controller.incidentHistory
+            .where((e) => e.node == 'pve1')
+            .map((e) => e.toJson()),
+        [saved],
+      );
+
+      gateway.firstOffline = true;
+      await controller.refresh();
+      final observed = controller.incidentHistory.where(
+        (e) => e.node == 'pve1',
+      );
+      expect(observed, hasLength(2));
+      expect(observed.singleWhere((e) => !e.isOpen).toJson(), saved);
+      expect(
+        observed.singleWhere((e) => e.isOpen).occurrenceId,
+        isNot(first.occurrenceId),
+      );
+      // Drain the fixture repository's serialized writes before reading back.
+      await controller.repository.setActive(_profile.id);
+      expect(
+        controller.repository
+            .readIncidentHistory(_profile.id)
+            .where((e) => e.node == 'pve1')
+            .map((e) => e.toJson()),
+        observed.map((e) => e.toJson()),
+      );
+    },
+  );
+
   test('batch review accepts only continuous selected occurrences', () async {
     final (controller, gateway) = await _open();
     final review = controller.incidentReviewSession!;

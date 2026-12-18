@@ -137,6 +137,7 @@ class _Browser implements PbsBrowserGateway {
             id: job.id,
             namespace: job.namespace,
             scheduling: PbsPruneScheduling.disabled,
+            rules: PbsPruneRules.notReported,
             report: job.report,
           ),
       ],
@@ -1578,6 +1579,12 @@ void main() {
               id: 'weekly-prune',
               namespace: 'team/archive',
               scheduling: PbsPruneScheduling.disabled,
+              rules: PbsPruneRules.fromRow({
+                'keep-daily': 9,
+                'keep-weekly': 0,
+                'keep-monthly': 'raw-secret',
+                'max-depth': 0,
+              }, namespace: 'team/archive'),
               report: (
                 outcome: PbsJobOutcome.completed,
                 endedAt: DateTime.utc(2026, 12, 1, 12),
@@ -1611,6 +1618,29 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('Scheduling: Disabled'), findsOneWidget);
+      final rules = find.text('Inspect retention rules');
+      await _bring(tester, rules, list);
+      final stale = tester
+          .widget<TextButton>(
+            find.ancestor(of: rules, matching: find.byType(TextButton)),
+          )
+          .onPressed!;
+      await tester.tap(rules);
+      await tester.pumpAndSettle();
+      expect(find.text('Last: Not reported'), findsOneWidget);
+      expect(find.text('Daily: 9'), findsOneWidget);
+      expect(
+        find.text('Weekly: Reported 0 (outside valid range)'),
+        findsOneWidget,
+      );
+      expect(find.text('Monthly: Could not confirm'), findsOneWidget);
+      expect(
+        find.text('Additional namespace levels: 0 (starting namespace only)'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('raw-secret'), findsNothing);
+      expect(tester.takeException(), isNull);
+
       expect(find.textContaining('2026-12-01 12:00:00 UTC'), findsOneWidget);
       expect(find.textContaining('Next time reported by PBS'), findsNothing);
       expect(browser.calls, ['open', 'namespace/lab-vault', 'prune/lab-vault']);
@@ -1629,7 +1659,38 @@ void main() {
         find.text('This PBS token cannot read the selected item.'),
         findsOneWidget,
       );
+      stale();
+      await tester.pumpAndSettle();
+      expect(find.text('Daily: 9'), findsNothing);
       expect(browser.closed, isFalse);
+
+      browser.pruneFailure = null;
+      final original = browser.pruneRows.items.single;
+      browser.pruneRows = PbsRows(
+        items: [
+          (
+            id: original.id,
+            namespace: original.namespace,
+            report: original.report,
+            scheduling: original.scheduling,
+            rules: PbsPruneRules.fromRow({
+              'keep-daily': 12,
+            }, namespace: original.namespace),
+          ),
+        ],
+      );
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      await _bring(tester, rules, list);
+      stale();
+      await tester.pumpAndSettle();
+      expect(find.text('Daily: 9'), findsNothing);
+      expect(find.text('Daily: 12'), findsNothing);
+      await tester.tap(rules);
+      await tester.pumpAndSettle();
+      expect(find.text('Daily: 12'), findsOneWidget);
+      expect(browser.calls.where((c) => c == 'prune/lab-vault').length, 3);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -1643,6 +1704,7 @@ void main() {
             id: 'schedule-without-next',
             namespace: '',
             scheduling: PbsPruneScheduling.enabled,
+            rules: PbsPruneRules.notReported,
             report: (
               outcome: PbsJobOutcome.notReported,
               endedAt: null,
@@ -1698,6 +1760,7 @@ void main() {
             id: 'late-prune',
             namespace: '',
             scheduling: PbsPruneScheduling.enabled,
+            rules: PbsPruneRules.notReported,
             report: (
               outcome: PbsJobOutcome.notReported,
               endedAt: null,

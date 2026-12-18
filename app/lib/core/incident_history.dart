@@ -331,12 +331,15 @@ List<IncidentHistoryEntry> reconcileIncidentHistory(
   final result = previous
       .map((entry) => IncidentHistoryEntry.fromJson(entry.toJson()))
       .toList();
-  final records = sessionRecords.toList(growable: false);
   final currentFingerprints = <String>{};
 
-  for (final record in records) {
+  for (final record in sessionRecords) {
+    // Earlier rows are retained session context, not fresh observations.
+    // Replaying one must neither mint an occurrence nor close a recurrence
+    // with the same (deliberately redacted) fingerprint.
+    if (!record.isCurrent) continue;
     final fingerprint = incidentHistoryFingerprint(record.incident);
-    if (record.isCurrent) currentFingerprints.add(fingerprint);
+    currentFingerprints.add(fingerprint);
     var match = -1;
     for (var i = result.length - 1; i >= 0; i--) {
       if (result[i].fingerprint == fingerprint && result[i].isOpen) {
@@ -344,9 +347,7 @@ List<IncidentHistoryEntry> reconcileIncidentHistory(
         break;
       }
     }
-    final scheduledObservedAt = record.isCurrent
-        ? scheduledObservations[record.incident.key]
-        : null;
+    final scheduledObservedAt = scheduledObservations[record.incident.key];
     if (match >= 0) {
       result[match] = result[match].updatedFrom(
         record,

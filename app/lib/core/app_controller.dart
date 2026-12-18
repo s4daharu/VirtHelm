@@ -620,6 +620,7 @@ class AppController extends ChangeNotifier {
 
   List<IncidentHistoryEntry> _captureIncidentHistory({
     required bool complete,
+    DateTime? observedAt,
     Map<String, DateTime> scheduledObservations = const <String, DateTime>{},
   }) {
     final profile = active;
@@ -629,11 +630,9 @@ class AppController extends ChangeNotifier {
         .toSet();
     incidentHistory = reconcileIncidentHistory(
       incidentHistory,
-      <IncidentTriageRecord>[
-        ..._incidentTriage.current,
-        ..._incidentTriage.earlier,
-      ],
+      _incidentTriage.current,
       complete: complete,
+      now: observedAt,
       scheduledObservations: scheduledObservations,
     );
     unawaited(_persistIncidentHistory(profile.id, incidentHistory));
@@ -5525,9 +5524,15 @@ class AppController extends ChangeNotifier {
           return;
         }
         final currentObserved = incidents;
-        _incidentTriage.observe(currentObserved, complete: triageComplete);
+        final observedAt = DateTime.now().toUtc();
+        _incidentTriage.observe(
+          currentObserved,
+          complete: triageComplete,
+          now: observedAt,
+        );
         final newOccurrences = _captureIncidentHistory(
           complete: triageComplete,
+          observedAt: observedAt,
           scheduledObservations: scheduledObservations,
         );
         if (profileId != null && newOccurrences.isNotEmpty) {

@@ -621,6 +621,10 @@ void main() {
               'last-run-upid': 'raw-excluded',
               'comment': 'raw-excluded',
               'keep-last': 87654,
+              'keep-hourly': 0,
+              'keep-daily': 'raw-excluded',
+              'keep-weekly': null,
+              'keep-private': 'raw-excluded',
             },
             {
               'store': 'vault',
@@ -683,6 +687,13 @@ void main() {
           ('offline-job', '', PbsPruneScheduling.disabled),
         ],
       );
+      expect(report.items.first.rules.fields, {
+        PbsPruneField.last: 87654,
+        PbsPruneField.hourly: 0,
+        PbsPruneField.daily: null,
+        PbsPruneField.weekly: null,
+      });
+      expect(report.items[1].rules.fields, isEmpty);
       expect(report.items.first.report, (
         outcome: PbsJobOutcome.completed,
         endedAt: DateTime.utc(2026, 12, 1, 12),
@@ -702,12 +713,7 @@ void main() {
         [(null, true), (null, true), (null, false)],
       );
       expect(report.malformed, 1);
-      for (final privateValue in [
-        'raw-excluded',
-        'sun 02:13',
-        '87654',
-        'secret-',
-      ]) {
+      for (final privateValue in ['raw-excluded', 'sun 02:13', 'secret-']) {
         expect(report.items.toString(), isNot(contains(privateValue)));
       }
       expect(adapter.requests.map((item) => item.uri.path), [

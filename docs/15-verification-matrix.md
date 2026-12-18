@@ -381,3 +381,8 @@ retention, capacity, or migration validation.
 extend the list styling without changing inventory, guest actions, or network
 requests. Synthetic checks cover light/dark scope, narrow and large-text
 navigation, controls, and separation of cached evidence and live inventory.
+
+[Incident history and reported PBS prune rules](406-implementation-incident-history-and-pbs-prune-rules.md)
+use existing evidence without new requests. Synthetic checks cover repeated
+Earlier observations, a true recurrence, history caps and persistence, and
+reported, omitted and invalid settings for a scoped visible prune job.
