@@ -142,7 +142,7 @@ class _ShellPageState extends State<ShellPage> {
 
   @override
   Widget build(BuildContext context) => WatchBriefTheme(
-    enabled: selectedIndex == 0 || selectedIndex == 3,
+    enabled: selectedIndex == 0 || selectedIndex == 1 || selectedIndex == 3,
     child: Builder(builder: _buildScaffold),
   );
 
@@ -283,7 +283,10 @@ class _ShellPageState extends State<ShellPage> {
                   onOpenGuests: () => setState(() => selectedIndex = 1),
                   onOpenIncidents: () => setState(() => selectedIndex = 3),
                 ),
-                GuestInventoryTab(controller: controller),
+                GuestInventoryTab(
+                  controller: controller,
+                  modalContext: this.context,
+                ),
                 _TasksTab(
                   key: ValueKey(
                     'tasks:${profile?.id}:${controller.connectionGeneration}',
@@ -1364,66 +1367,68 @@ class _GuestTile extends StatelessWidget {
       maxLines: stacked ? null : 3,
       overflow: stacked ? null : TextOverflow.ellipsis,
     );
-    return Card(
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        leading: stacked
+    final tile = ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      title: Text(
+        guest.name,
+        style: homePreview
             ? null
-            : CircleAvatar(
-                backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                foregroundColor: Theme.of(
-                  context,
-                ).colorScheme.onPrimaryContainer,
-                child: Icon(
-                  guest.kind == 'qemu'
-                      ? Icons.computer_rounded
-                      : Icons.view_in_ar_rounded,
-                ),
-              ),
-        title: Text(
-          guest.name,
-          maxLines: stacked ? null : 1,
-          overflow: stacked ? null : TextOverflow.ellipsis,
-        ),
-        subtitle: stacked
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  identity,
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    children: [status, favorite],
-                  ),
-                ],
-              )
-            : identity,
-        trailing: stacked
-            ? null
-            : Row(mainAxisSize: MainAxisSize.min, children: [favorite, status]),
-        onTap: profileId == null
-            ? null
-            : () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => GuestPage(
-                      controller: controller,
-                      guest: guest,
-                      profileId: profileId,
-                      generation: generation,
-                    ),
-                  ),
-                );
-              },
+            : const TextStyle(fontWeight: FontWeight.w600),
+        maxLines: stacked ? null : 1,
+        overflow: stacked ? null : TextOverflow.ellipsis,
       ),
+      subtitle: stacked
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                identity,
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [status, favorite],
+                ),
+              ],
+            )
+          : identity,
+      trailing: stacked
+          ? null
+          : Row(mainAxisSize: MainAxisSize.min, children: [favorite, status]),
+      onTap: profileId == null
+          ? null
+          : () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => GuestPage(
+                    controller: controller,
+                    guest: guest,
+                    profileId: profileId,
+                    generation: generation,
+                  ),
+                ),
+              );
+            },
+    );
+    if (homePreview) return Card(child: tile);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [tile, const Divider(height: 1, thickness: 1)],
     );
   }
 }
 
 class GuestInventoryTab extends StatefulWidget {
-  const GuestInventoryTab({super.key, required this.controller});
+  const GuestInventoryTab({
+    super.key,
+    required this.controller,
+    this.modalContext,
+  });
+
   final AppController controller;
+
+  /// The shell's context before the list's visual override. Filters, saved
+  /// views and provisioning keep their existing route styling.
+  final BuildContext? modalContext;
   @override
   State<GuestInventoryTab> createState() => _GuestInventoryTabState();
 }
@@ -1541,7 +1546,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
     final generation = widget.controller.connectionGeneration;
     FocusScope.of(context).unfocus();
     final selection = await showModalBottomSheet<_GuestFilterSelection>(
-      context: context,
+      context: widget.modalContext ?? context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
@@ -1585,7 +1590,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
     final generation = controller.connectionGeneration;
     FocusScope.of(context).unfocus();
     final choice = await showModalBottomSheet<_GuestProvisioning>(
-      context: context,
+      context: widget.modalContext ?? context,
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
@@ -1666,7 +1671,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
 
     FocusScope.of(context).unfocus();
     final choice = await showModalBottomSheet<_GuestViewAction>(
-      context: context,
+      context: widget.modalContext ?? context,
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
@@ -1731,7 +1736,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
     );
     var viewName = '';
     final name = await showDialog<String>(
-      context: context,
+      context: widget.modalContext ?? context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Save guest view'),
         scrollable: true,
@@ -1791,7 +1796,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
         }
         final reviewed = sameName.single;
         final confirmed = await showDialog<bool>(
-          context: context,
+          context: widget.modalContext ?? context,
           builder: (dialogContext) => AlertDialog(
             scrollable: true,
             title: const Text('Replace saved view?'),
@@ -1859,7 +1864,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
       return;
     }
     final confirmed = await showDialog<bool>(
-      context: context,
+      context: widget.modalContext ?? context,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
         title: const Text('Remove saved view?'),
@@ -2107,39 +2112,50 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    spacing: 16,
-                    runSpacing: 8,
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        '${guests.length} $noun',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      Text(
-                        inv == null
-                            ? 'No live data'
-                            : controller.refreshing
-                            ? 'Refreshing'
-                            : !controller.isInventoryFresh
-                            ? 'Last observed'
-                            : controller.inventoryWarning != null
-                            ? 'Partial snapshot'
-                            : 'Live',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      const Divider(height: 1, thickness: 1),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 16,
+                          runSpacing: 4,
+                          children: [
+                            Semantics(
+                              header: true,
+                              child: Text(
+                                '${guests.length} $noun',
+                                style: Theme.of(context).textTheme.titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            Text(
+                              inv == null
+                                  ? 'No live data'
+                                  : controller.refreshing
+                                  ? 'Refreshing'
+                                  : !controller.isInventoryFresh
+                                  ? 'Last observed'
+                                  : controller.inventoryWarning != null
+                                  ? 'Partial snapshot'
+                                  : 'Live',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                            if (selectedView != null)
+                              Text('View: ${selectedView.name}'),
+                            if (_hasActiveFilters)
+                              TextButton(
+                                key: const Key('guest-clear-filters'),
+                                onPressed: _clearFilters,
+                                child: const Text('Clear filters'),
+                              ),
+                          ],
                         ),
                       ),
-                      if (selectedView != null)
-                        Text('View: ${selectedView.name}'),
-                      if (_hasActiveFilters)
-                        TextButton(
-                          key: const Key('guest-clear-filters'),
-                          onPressed: _clearFilters,
-                          child: const Text('Clear filters'),
-                        ),
                     ],
                   ),
                 ),
@@ -2225,12 +2241,9 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
               padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
-                  (context, index) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _GuestTile(
-                      guest: guests[index],
-                      controller: widget.controller,
-                    ),
+                  (context, index) => _GuestTile(
+                    guest: guests[index],
+                    controller: widget.controller,
                   ),
                   childCount: guests.length,
                 ),

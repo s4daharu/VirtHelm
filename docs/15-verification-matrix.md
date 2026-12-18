@@ -376,3 +376,8 @@ Neither feature proves backup integrity or identifies an incident's cause.
 reuse accepted reports without new requests. Synthetic checks cover identity,
 coverage, stale scope, and mobile navigation; these comparisons are not
 retention, capacity, or migration validation.
+
+[Watch Brief inventory lists](405-implementation-watch-brief-inventory-lists.md)
+extend the list styling without changing inventory, guest actions, or network
+requests. Synthetic checks cover light/dark scope, narrow and large-text
+navigation, controls, and separation of cached evidence and live inventory.

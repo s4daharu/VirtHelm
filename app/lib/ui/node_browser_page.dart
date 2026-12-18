@@ -8,6 +8,7 @@ import 'components.dart';
 import 'inventory_browser_page.dart';
 import 'node_page.dart';
 import 'theme.dart';
+import 'watch_brief_theme.dart';
 
 bool nodeInventoryLastObserved(AppController controller) =>
     !controller.isInventoryFresh || controller.refreshing;
@@ -62,7 +63,9 @@ class NodeBrowserPage extends StatelessWidget {
   final int generation;
 
   @override
-  Widget build(BuildContext context) => InventoryBrowserPage<_NodeRow>(
+  Widget build(BuildContext context) => WatchBriefTheme(child: _buildBrowser());
+
+  Widget _buildBrowser() => InventoryBrowserPage<_NodeRow>(
     key: ValueKey((controller, profileId, generation)),
     controller: controller,
     profileId: profileId,
@@ -121,6 +124,7 @@ class NodeBrowserPage extends StatelessWidget {
         final cached = row.cached!;
         return NodeInventoryTile.cached(
           node: cached,
+          watchBrief: true,
           onTap: !scope.isCurrent
               ? null
               : () {
@@ -133,6 +137,7 @@ class NodeBrowserPage extends StatelessWidget {
         row: live,
         profileId: profileId,
         generation: generation,
+        watchBrief: true,
       );
     },
   );
@@ -145,12 +150,14 @@ class LiveNodeTile extends StatelessWidget {
     required this.row,
     required this.profileId,
     required this.generation,
+    this.watchBrief = false,
   });
 
   final AppController controller;
   final VisibleNode row;
   final String? profileId;
   final int generation;
+  final bool watchBrief;
 
   bool get _current =>
       controller.active?.id == profileId &&
@@ -185,6 +192,7 @@ class LiveNodeTile extends StatelessWidget {
       node: node,
       lastObserved: nodeInventoryLastObserved(controller),
       showMetrics: controller.showNodeMetrics,
+      watchBrief: watchBrief,
       favoriteButton: id == null || favorite == null
           ? null
           : IconButton(
@@ -225,6 +233,7 @@ class NodeInventoryTile extends StatelessWidget {
     required Node node,
     required this.lastObserved,
     required bool showMetrics,
+    this.watchBrief = false,
     this.favoriteButton,
     this.onTap,
   }) : name = node.name,
@@ -235,6 +244,7 @@ class NodeInventoryTile extends StatelessWidget {
   NodeInventoryTile.cached({
     super.key,
     required OfflineInventoryNode node,
+    this.watchBrief = false,
     this.onTap,
   }) : name = node.name,
        status = node.status,
@@ -248,58 +258,76 @@ class NodeInventoryTile extends StatelessWidget {
   final bool lastObserved;
   final bool cached;
   final Node? metrics;
+  // Home uses the same controls but keeps its existing preview layout.
+  final bool watchBrief;
   final Widget? favoriteButton;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+    final row = InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: watchBrief ? 4 : 14,
+          vertical: 12,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  cached ? Icons.history_rounded : Icons.dns_outlined,
+                  color: watchBrief ? theme.colorScheme.secondary : null,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    name,
+                    style: watchBrief
+                        ? theme.textTheme.titleMedium
+                        : theme.textTheme.titleSmall,
+                  ),
+                ),
+                ?favoriteButton,
+                if (onTap != null) const Icon(Icons.chevron_right_rounded),
+              ],
+            ),
+            const SizedBox(height: 6),
+            StatusChip(status: status, lastObserved: lastObserved),
+            if (cached) ...[
+              const SizedBox(height: 6),
+              Text(
+                'CACHED / NOT LIVE • metrics unavailable',
+                style: theme.textTheme.bodySmall,
+              ),
+            ] else if (metrics case final node?) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
                 children: [
-                  Icon(
-                    cached ? Icons.history_rounded : Icons.dns_outlined,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(name, style: theme.textTheme.titleSmall),
-                  ),
-                  ?favoriteButton,
-                  if (onTap != null) const Icon(Icons.chevron_right_rounded),
+                  Text('CPU ${formatPercent(node.cpu)}'),
+                  Text('RAM ${formatBytes(node.mem)}'),
+                  Text('Uptime ${formatUptime(node.uptime)}'),
                 ],
               ),
-              const SizedBox(height: 6),
-              StatusChip(status: status, lastObserved: lastObserved),
-              if (cached) ...[
-                const SizedBox(height: 6),
-                Text(
-                  'CACHED / NOT LIVE • metrics unavailable',
-                  style: theme.textTheme.bodySmall,
-                ),
-              ] else if (metrics case final node?) ...[
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 4,
-                  children: [
-                    Text('CPU ${formatPercent(node.cpu)}'),
-                    Text('RAM ${formatBytes(node.mem)}'),
-                    Text('Uptime ${formatUptime(node.uptime)}'),
-                  ],
-                ),
-              ],
             ],
-          ),
+          ],
         ),
+      ),
+    );
+    if (!watchBrief) return Card(clipBehavior: Clip.antiAlias, child: row);
+    return Material(
+      color: Colors.transparent,
+      child: Ink(
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: theme.dividerColor)),
+        ),
+        child: row,
       ),
     );
   }

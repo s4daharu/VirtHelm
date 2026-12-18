@@ -1024,15 +1024,18 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final prefs = await SharedPreferences.getInstance();
+    // Keep the observation and its expiry on the same clock as tester.pump.
+    final now = tester.binding.clock.now;
     final controller = AppController(
       repository: ProfileRepository(prefs, _Vault()),
+      inventoryClock: now,
     );
     addTearDown(controller.dispose);
     controller.active = profile;
     controller.offlineInventoryEnabled = true;
     controller.cachedInventory = OfflineInventorySnapshot.fromInventory(
       liveInventory(
-        DateTime.now().toUtc().subtract(
+        now().toUtc().subtract(
           const Duration(hours: 23, minutes: 59, seconds: 55),
         ),
       ),

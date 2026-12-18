@@ -17,3 +17,6 @@ operations, data persistence, or recovery readiness. The shell preserves the
 five destinations and mounted tab state. Guest inventory, task list, Nodes,
 Settings and other independent routes retain the existing design. The
 physical Android accessibility matrix and live server acceptance are separate.
+
+The subsequent [inventory-list extension](405-implementation-watch-brief-inventory-lists.md)
+applies Watch Brief to Browse nodes and Guests without changing the detail routes.

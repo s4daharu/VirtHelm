@@ -165,6 +165,10 @@ void main() {
       expect(canvas(), const Color(0xff151619));
       await tester.tap(find.text('Guests'));
       await tester.pumpAndSettle();
+      expect(canvas(), const Color(0xff151619));
+      expect(tester.state(guestTab), same(guestState));
+      await tester.tap(find.text('Tasks'));
+      await tester.pumpAndSettle();
       expect(canvas(), virthelmTheme(Brightness.dark).scaffoldBackgroundColor);
       expect(tester.state(guestTab), same(guestState));
       await tester.tap(find.text('Incidents'));
