@@ -75,6 +75,7 @@ enum _PbsLevel {
   namespaces('Namespaces', Icons.account_tree_outlined),
   groups('Backup groups', Icons.folder_outlined),
   snapshots('Snapshots', Icons.restore_page_outlined),
+  usageHistory('Local filesystem usage history', Icons.show_chart_rounded),
   storageMetrics('Storage metrics', Icons.pie_chart_outline_rounded),
   garbageCollection('Garbage collection status', Icons.storage_outlined),
   verificationJobs('Verification jobs', Icons.fact_check_outlined),
@@ -88,6 +89,7 @@ enum _PbsLevel {
   _PbsLevel? get parent => switch (this) {
     _PbsLevel.stores => null,
     _PbsLevel.namespaces => _PbsLevel.stores,
+    _PbsLevel.usageHistory ||
     _PbsLevel.storageMetrics ||
     _PbsLevel.garbageCollection ||
     _PbsLevel.verificationJobs ||
@@ -156,6 +158,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   PbsJobOutcome? _jobOutcome;
   PbsGarbageCollectionStatus? _gc;
   PbsStorageMetrics? _metrics;
+  PbsUsageHistory? _history;
   _SnapshotComparisonScope? _snapshotComparison;
   final _selectedSnapshots = <int>{};
   int? _inspectedSnapshot;
@@ -293,6 +296,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _rows = const [];
     _gc = null;
     _metrics = null;
+    _history = null;
     _visible = _pageSize;
     if (mounted && repaint) setState(() {});
   }
@@ -441,6 +445,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _rows = const [];
       _gc = null;
       _metrics = null;
+      _history = null;
       _partial = false;
       _visible = visible;
     });
@@ -572,6 +577,11 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               current,
             ),
           );
+        case _PbsLevel.usageHistory:
+          final store = _store!;
+          final result = await gateway.usageHistory(store);
+          if (!current() || _level != level || _store != store) return;
+          setState(() => _history = result);
         case _PbsLevel.storageMetrics:
           final store = _store!;
           final result = await gateway.storageMetrics(store);
@@ -1178,6 +1188,42 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     if (job.report.incomplete) 'Some details could not be confirmed.',
   ].join('\n');
 
+  List<Widget> _usageEvidence(PbsUsageHistory history) => [
+    const Text(
+      'Past week requested. PBS reports average used space on the local filesystem, which may be shared. For S3-backed storage this measures the local cache filesystem, not the bucket.',
+    ),
+    const SizedBox(height: 8),
+    if (history.omitted > 0)
+      Text(
+        'Returned rows without usable unique measurements: ${history.omitted}',
+      ),
+    if (history.first case final first?) ...[
+      Text('Usable observations: ${history.usable}'),
+      Text(
+        'First observed: ${formatBytes(first.used.round())} · ${_utcTimestamp(first.time)}',
+      ),
+      if (history.last case final last? when history.usable > 1)
+        Text(
+          'Last observed: ${formatBytes(last.used.round())} · ${_utcTimestamp(last.time)}',
+        ),
+      const SizedBox(height: 12),
+      const SectionHeading(title: 'Daily observed ranges'),
+      const Text(
+        'Lowest and highest reported bucket averages, grouped by UTC date. Only returned observations are counted. Missing intervals may be absent altogether; no values are filled in.',
+      ),
+      for (final day in history.days.reversed)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            '${day.date.toIso8601String().split("T").first}: ${formatBytes(day.low.round())} to ${formatBytes(day.high.round())} · ${day.count} ${day.count == 1 ? "observation" : "observations"}',
+          ),
+        ),
+    ] else
+      const MessageCard(
+        text: 'No usable filesystem usage observations were reported.',
+      ),
+  ];
+
   List<Widget> _storageEvidence(PbsStorageMetrics metrics) => [
     SectionHeading(
       title: switch (metrics.backend) {
@@ -1293,13 +1339,21 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             if (_level != _PbsLevel.stores)
               OutlinedButton.icon(
                 key: const Key('pbs-up'),
-                onPressed: _up,
+                onPressed: () {
+                  if (_routeLive && sequence == _sequence) _up();
+                },
                 icon: const Icon(Icons.arrow_upward_rounded),
                 label: const Text('Up one level'),
               ),
             TextButton.icon(
               key: const Key('pbs-reload'),
-              onPressed: _busy ? null : _load,
+              onPressed: _busy
+                  ? null
+                  : () {
+                      if (_routeLive && sequence == _sequence) {
+                        unawaited(_load());
+                      }
+                    },
               icon: const Icon(Icons.refresh_rounded),
               label: const Text('Reload'),
             ),
@@ -1331,6 +1385,11 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     'pbs-storage-metrics',
                     'Read storage metrics',
                   ),
+                  (
+                    _PbsLevel.usageHistory,
+                    'pbs-usage-history',
+                    'Read usage history',
+                  ),
                 ])
                   OutlinedButton.icon(
                     key: Key(key),
@@ -1355,6 +1414,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           const LinearProgressIndicator(semanticsLabel: 'Reading from PBS')
         else if (_error case final message?)
           MessageCard(text: message, tone: MessageTone.warning)
+        else if (_history case final history?)
+          ..._usageEvidence(history)
         else if (_metrics case final metrics?)
           ..._storageEvidence(metrics)
         else if (_gc case final status?)

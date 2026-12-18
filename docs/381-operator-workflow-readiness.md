@@ -51,6 +51,12 @@ summarize the selected snapshot's already-loaded archive list locally.
 shows visible configured PVE jobs, not runtime replication status. These
 are scoped observations; neither changes the readiness counts or gates.
 
+[PBS filesystem usage history](400-implementation-pbs-filesystem-usage-history.md)
+reports historical local filesystem observations, not exclusive datastore or
+bucket usage. [Node maintenance replication dependencies](401-implementation-node-replication-dependencies.md)
+relate visible replication configuration to the current inventory without
+running jobs or verifying replicas. Neither changes readiness or acceptance.
+
 ## Implementation handoff
 
 Nine domains have bounded reachable paths, three are partial, and one is

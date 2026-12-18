@@ -8,6 +8,8 @@ import 'package:dio/dio.dart';
 import 'pbs_origin.dart';
 import 'pbs_snapshot_contents.dart';
 
+part 'pbs_usage_history.dart';
+
 final _credentialId = RegExp(
   r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+![A-Za-z0-9_.-]+$',
 );
@@ -329,6 +331,7 @@ abstract interface class PbsBrowserGateway {
   Future<({String version, PbsRows<String> stores})> open();
   Future<PbsRows<String>> namespaces(String datastore);
   Future<PbsStorageMetrics> storageMetrics(String datastore);
+  Future<PbsUsageHistory> usageHistory(String datastore);
   Future<PbsGarbageCollectionStatus> garbageCollectionStatus(String datastore);
   Future<PbsRows<PbsVerificationJob>> verificationJobs(String datastore);
   Future<PbsRows<PbsPruneJob>> pruneJobs(String datastore);
@@ -408,6 +411,18 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
       throw const PbsFailure(PbsFailureKind.invalid);
     }
     return selected;
+  }
+
+  @override
+  Future<PbsUsageHistory> usageHistory(String datastore) async {
+    final selected = _validatedVisibleStore(datastore);
+    return PbsUsageHistory.fromRows(
+      await _get(
+        ['admin', 'datastore', selected, 'rrd'],
+        query: {'timeframe': 'week', 'cf': 'AVERAGE'},
+      ),
+      store: selected,
+    );
   }
 
   @override

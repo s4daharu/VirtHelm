@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +7,7 @@ import 'package:virthelm/core/cluster_status.dart';
 import 'package:virthelm/core/ha_status.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
+import 'package:virthelm/core/replication_configuration.dart';
 import 'package:virthelm/ui/node_maintenance_page.dart';
 import 'package:virthelm/ui/theme.dart';
 
@@ -61,7 +63,239 @@ class _MaintenanceController extends AppController {
   }
 }
 
+class _ReplicationMaintenanceController extends _MaintenanceController {
+  _ReplicationMaintenanceController(super.repository);
+  int replicationReads = 0;
+  late FutureOr<ReplicationConfiguration> Function() read;
+  @override
+  ClusterObservationSession? get replicationConfigurationSession =>
+      rendered?.session;
+  @override
+  Future<ReplicationConfiguration?> inspectReplicationConfiguration(
+    ClusterObservationSession session,
+  ) async {
+    replicationReads++;
+    return read();
+  }
+}
+
 void main() {
+  testWidgets(
+    'same-frame cover and uncover retires an in-flight node dependency read',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final c = _ReplicationMaintenanceController(
+        ProfileRepository(prefs, _Vault()),
+      );
+      addTearDown(c.dispose);
+      final scope = (
+        session: (
+          connection: (
+            profileId: 'scope',
+            generation: 1,
+            networkEpoch: 0,
+            authEpoch: 0,
+            configuration: Object(),
+          ),
+          foregroundEpoch: 0,
+        ),
+        inventory: Inventory(
+          nodes: const [Node(name: 'alpha', status: 'online')],
+          guests: const [],
+          fetchedAt: DateTime.utc(2026),
+        ),
+        node: 'alpha',
+      );
+      c.rendered = scope;
+      final gate = Completer<ReplicationConfiguration>();
+      c.read = () => gate.future;
+      final nav = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: nav,
+          home: NodeMaintenancePage(controller: c, scope: scope),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final entry = find.byKey(const Key('open-node-replication'));
+      await tester.scrollUntilVisible(
+        entry.hitTestable(),
+        130,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('maintenance-review-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(entry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(c.replicationReads, 1);
+      final refresh = tester
+          .widget<RefreshIndicator>(
+            find.ancestor(
+              of: find.byKey(const Key('replication-configuration-list')),
+              matching: find.byType(RefreshIndicator),
+            ),
+          )
+          .onRefresh;
+      unawaited(
+        nav.currentState!.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('Cover')),
+          ),
+        ),
+      );
+      nav.currentState!.pop();
+      gate.complete(
+        ReplicationConfiguration.fromRows([
+          {
+            'type': 'local',
+            'guest': 108,
+            'jobnum': 0,
+            'id': '108-0',
+            'target': 'alpha',
+          },
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Return to the node'), findsOneWidget);
+      expect(find.text('Job 108-0'), findsNothing);
+      await refresh();
+      expect(c.replicationReads, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'node replication dependencies open only by request, clear old evidence and never retarget',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 840);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final c = _ReplicationMaintenanceController(
+        ProfileRepository(prefs, _Vault()),
+      );
+      addTearDown(c.dispose);
+      final scope = (
+        session: (
+          connection: (
+            profileId: 'scope',
+            generation: 1,
+            networkEpoch: 0,
+            authEpoch: 0,
+            configuration: Object(),
+          ),
+          foregroundEpoch: 0,
+        ),
+        inventory: Inventory(
+          nodes: const [Node(name: 'alpha', status: 'online')],
+          guests: const [
+            Guest(
+              node: 'alpha',
+              vmid: 100,
+              kind: 'qemu',
+              name: 'private',
+              status: 'running',
+            ),
+          ],
+          fetchedAt: DateTime.utc(2026),
+        ),
+        node: 'alpha',
+      );
+      c.rendered = scope;
+      final gate = Completer<ReplicationConfiguration>();
+      final value = ReplicationConfiguration.fromRows([
+        {
+          'id': '100-0',
+          'guest': 100,
+          'jobnum': 0,
+          'type': 'local',
+          'target': 'beta',
+          'disable': 1,
+          'source': 'raw-marker',
+        },
+      ]);
+      c.read = () => switch (c.replicationReads) {
+        1 => throw const PveFailure('private failure', status: 403),
+        2 => value,
+        _ => gate.future,
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: NodeMaintenancePage(controller: c, scope: scope),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(c.replicationReads, 0);
+      final entry = find.byKey(const Key('open-node-replication'));
+      await tester.scrollUntilVisible(
+        entry.hitTestable(),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('maintenance-review-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      final launch = tester.widget<OutlinedButton>(entry).onPressed!;
+      launch();
+      launch();
+      await tester.pumpAndSettle();
+      expect(c.replicationReads, 1);
+      expect(find.textContaining('Access denied'), findsOneWidget);
+      expect(find.textContaining('private failure'), findsNothing);
+      final reload = find.byTooltip('Reload replication configuration');
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      final list = find.descendant(
+        of: find.byKey(const Key('replication-configuration-list')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.text('Job 100-0').hitTestable(),
+        110,
+        scrollable: list,
+      );
+      expect(find.text('Disable flag: set'), findsOneWidget);
+      expect(find.textContaining('raw-marker'), findsNothing);
+      expect(tester.takeException(), isNull);
+      launch();
+      await tester.tap(reload);
+      await tester.pump();
+      expect(find.text('Job 100-0'), findsNothing);
+      c.rendered = (
+        session: scope.session,
+        inventory: Inventory(
+          nodes: scope.inventory.nodes,
+          guests: scope.inventory.guests,
+          fetchedAt: DateTime.utc(2026),
+        ),
+        node: 'alpha',
+      );
+      c.notifyListeners();
+      c.rendered = scope;
+      c.notifyListeners();
+      gate.complete(value);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Return to the node'), findsOneWidget);
+      expect(find.text('Job 100-0'), findsNothing);
+      expect(c.replicationReads, 3);
+      expect(c.clusterReads, 1);
+      expect(c.haReads, 1);
+      expect(prefs.getKeys(), isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'worksheet drops expired data and ignores callbacks from covered and old views',
     (tester) async {

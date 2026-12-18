@@ -60,6 +60,23 @@ class _Browser implements PbsBrowserGateway {
         );
   }
 
+  PbsUsageHistory? history;
+  Completer<PbsUsageHistory>? pendingHistory;
+  PbsFailure? historyFailure;
+  @override
+  Future<PbsUsageHistory> usageHistory(String store) async {
+    calls.add('history/$store');
+    if (historyFailure case final failure?) throw failure;
+    return pendingHistory?.future ??
+        history ??
+        PbsUsageHistory.fromRows([
+          {'time': 0, 'used': 0, 'total': 10240},
+          {'time': 1800, 'used': 2048, 'total': 10240},
+          {'time': 3600},
+          {'time': 86400, 'used': 3072, 'total': 10240},
+        ], store: store);
+  }
+
   Completer<PbsStorageMetrics>? pendingMetrics;
   PbsFailure? metricsFailure;
   PbsStorageMetrics metrics = (
@@ -599,6 +616,123 @@ void main() {
         findsOneWidget,
       );
       expect(browser.calls.length, calls.length + 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  Future<void> openWeek(WidgetTester tester, _Browser browser) async {
+    await _mount(tester, browser);
+    await _fill(tester);
+    await tester.pumpAndSettle();
+    await _tapPbsRow(tester, 'lab-vault', 'pbs-stores');
+    expect(browser.calls, ['open', 'namespace/lab-vault']);
+    final action = find.byKey(const Key('pbs-usage-history'));
+    await _bring(tester, action, 'pbs-namespaces');
+    await tester.tap(action);
+  }
+
+  testWidgets('week usage history is an explicit selected-store action', (
+    tester,
+  ) async {
+    final browser = _Browser();
+    await openWeek(tester, browser);
+    await tester.pumpAndSettle();
+    expect(browser.calls, ['open', 'namespace/lab-vault', 'history/lab-vault']);
+    const list = 'pbs-usageHistory';
+    for (final text in [
+      'Returned rows without usable unique measurements: 1',
+      'Usable observations: 3',
+      'First observed: 0 B · 1970-01-01 00:00:00 UTC',
+      'Last observed: 3.0 KiB · 1970-01-02 00:00:00 UTC',
+      '1970-01-02: 3.0 KiB to 3.0 KiB · 1 observation',
+      '1970-01-01: 0 B to 2.0 KiB · 2 observations',
+    ]) {
+      await _bring(tester, find.text(text), list);
+      expect(find.text(text).hitTestable(), findsOneWidget);
+    }
+    browser.historyFailure = const PbsFailure(PbsFailureKind.denied);
+    final reload = find.byKey(const Key('pbs-reload'));
+    await _near(tester, reload, list, -180);
+    await tester.tap(reload);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('This PBS token cannot read the selected item.'),
+      findsOneWidget,
+    );
+    expect(find.text('Daily observed ranges'), findsNothing);
+    expect(browser.calls.where((v) => v.startsWith('history/')), hasLength(2));
+    expect(tester.takeException(), isNull);
+  });
+  for (final background in [false, true]) {
+    testWidgets(
+      'late week history is discarded on ${background ? "background" : "Back"}',
+      (tester) async {
+        final pending = Completer<PbsUsageHistory>();
+        final browser = _Browser()..pendingHistory = pending;
+        await openWeek(tester, browser);
+        await tester.pump();
+        if (background) {
+          for (final state in [
+            AppLifecycleState.inactive,
+            AppLifecycleState.hidden,
+            AppLifecycleState.paused,
+            AppLifecycleState.hidden,
+            AppLifecycleState.inactive,
+            AppLifecycleState.resumed,
+          ]) {
+            tester.binding.handleAppLifecycleStateChanged(state);
+            await tester.pump();
+          }
+        } else {
+          await tester.binding.handlePopRoute();
+        }
+        pending.complete(
+          PbsUsageHistory.fromRows([
+            {'time': 0, 'used': 2, 'total': 3},
+          ], store: 'lab-vault'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Daily observed ranges'), findsNothing);
+        expect(browser.closed, background);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+  testWidgets(
+    'week history distinguishes empty response and one zero measurement; old navigation controls cannot cross levels',
+    (tester) async {
+      final browser = _Browser()
+        ..history = PbsUsageHistory.fromRows([], store: 'lab-vault');
+      await openWeek(tester, browser);
+      await tester.pumpAndSettle();
+      const list = 'pbs-usageHistory';
+      final absent = find.text(
+        'No usable filesystem usage observations were reported.',
+      );
+      await _bring(tester, absent, list);
+      expect(absent.hitTestable(), findsOneWidget);
+      final reload = find.byKey(const Key('pbs-reload'));
+      await _near(tester, reload, list, -180);
+      browser.history = PbsUsageHistory.fromRows([
+        {'time': 0, 'used': 0.0, 'total': 100},
+      ], store: 'lab-vault');
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      final zero = find.text('First observed: 0 B · 1970-01-01 00:00:00 UTC');
+      await _bring(tester, zero, list);
+      expect(zero.hitTestable(), findsOneWidget);
+      expect(find.textContaining('Last observed:'), findsNothing);
+      await _near(tester, reload, list, -180);
+      final stale = tester.widget<TextButton>(reload).onPressed!;
+      final staleUp = tester
+          .widget<OutlinedButton>(find.byKey(const Key('pbs-up')))
+          .onPressed!;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      final calls = [...browser.calls];
+      stale();
+      staleUp();
+      await tester.pumpAndSettle();
+      expect(browser.calls, calls);
       expect(tester.takeException(), isNull);
     },
   );

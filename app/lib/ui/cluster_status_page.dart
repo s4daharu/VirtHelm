@@ -102,7 +102,7 @@ class _ClusterStatusPageState extends State<ClusterStatusPage> {
     _replicationOpen = true;
     try {
       await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
+        ReplicationConfigurationRoute(
           builder: (_) => ReplicationConfigurationPage(
             controller: controller,
             session: session,

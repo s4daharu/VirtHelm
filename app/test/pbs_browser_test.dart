@@ -59,6 +59,131 @@ Object? _auth(RequestOptions request) => request.headers.entries
 
 void main() {
   test(
+    'week history reads only the selected datastore and releases only typed local observations',
+    () async {
+      var code = 200;
+      Object? payload;
+      final adapter = _Adapter(
+        (r) => switch (r.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.8'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/rrd' => _response(
+            payload,
+            status: code,
+          ),
+          _ => throw StateError('Unexpected network request'),
+        },
+      );
+      final gateway = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(gateway.close);
+      await expectLater(
+        gateway.usageHistory('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      await gateway.open();
+      await expectLater(
+        gateway.usageHistory('hidden'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      expect(adapter.requests, hasLength(2));
+      Map<String, Object?> row(int time, num used) => {
+        'time': time,
+        'used': used,
+        'total': 4096,
+        's3/total/uploaded': 65536,
+        'comment': 'PRIVATE-DO-NOT-RETAIN',
+      };
+      payload = [
+        row(90000, 3072.5),
+        row(0, 0),
+        row(1800, 78),
+        row(1800, 3),
+        {'time': 3600},
+        row(5400, -1),
+        row(7200, 2048.25),
+        row(10800, 50000),
+        'PRIVATE',
+      ];
+      final result = await gateway.usageHistory('vault');
+      final req = adapter.requests.last;
+      expect(req.uri.path, '/api2/json/admin/datastore/vault/rrd');
+      expect(req.uri.queryParameters, {'timeframe': 'week', 'cf': 'AVERAGE'});
+      expect(req.method, 'GET');
+      expect(req.data, isNull);
+      expect(_auth(req), 'PBSAPIToken audit@pbs!virt:fixture-secret');
+      expect(result.usable, 3);
+      expect(result.omitted, 6);
+      expect(result.first!.used, 0.0);
+      expect(result.last!.used, 3072.5);
+      expect(result.days.map((d) => d.count), [2, 1]);
+      expect(result.days.first.high, 2048.25);
+      expect(result.days.last.low, 3072.5);
+      expect(() => result.days.clear(), throwsUnsupportedError);
+      expect(result.toString(), isNot(contains('PRIVATE')));
+      expect(adapter.requests, hasLength(3));
+      for (final invalid in [
+        null,
+        {},
+        [
+          row(0, 12),
+          {...row(1800, 25), 'store': 'other'},
+        ],
+        [row(0, 12), row(1000000, 25)],
+      ]) {
+        payload = invalid;
+        await expectLater(
+          gateway.usageHistory('vault'),
+          throwsA(_kind(PbsFailureKind.invalid)),
+        );
+      }
+      payload = [
+        for (var i = 0; i < 8193; i++) {'time': 1800 * i},
+      ];
+      await expectLater(
+        gateway.usageHistory('vault'),
+        throwsA(_kind(PbsFailureKind.oversized)),
+      );
+      payload = [
+        {'time': 0, 'total': 0, 'used': 0},
+        {'time': 1800, 'used': '0', 'total': 10},
+        {'time': 3600, 'total': 9007199254740992, 'used': 1},
+        {'time': 253402300800, 'total': 10, 'used': 1},
+      ];
+      final absent = await gateway.usageHistory('vault');
+      expect(absent.usable, 0);
+      expect(absent.first, isNull);
+      expect(absent.days, isEmpty);
+      // PBS asks the clock separately for each field. A one-second offset
+      // can give two distinct timestamp sequences with no same-row total.
+      payload = [
+        for (var i = 0; i < 337; i++) {'time': i * 1800, 'total': 10000},
+        for (var i = 0; i < 337; i++)
+          {'time': i * 1800 + 1, 'used': i == 0 ? 0 : 12.25},
+      ];
+      final shifted = await gateway.usageHistory('vault');
+      expect(shifted.usable, 337);
+      expect(shifted.omitted, 337);
+      expect(shifted.first!.used, 0);
+      expect(shifted.last!.used, 12.25);
+      expect(shifted.last!.time.millisecondsSinceEpoch, 604801000);
+      payload = [
+        {'time': 0, 'used': 9007199254740992},
+        {'time': 1800, 'used': 0, 'total': null},
+      ];
+      expect((await gateway.usageHistory('vault')).usable, 0);
+      final before = adapter.requests.length;
+      code = 403;
+      await expectLater(
+        gateway.usageHistory('vault'),
+        throwsA(_kind(PbsFailureKind.denied)),
+      );
+      expect(adapter.requests.length, before + 1);
+    },
+  );
+
+  test(
     'only unique visible selected-scope snapshot rows produce local file evidence',
     () async {
       Map<String, Object?> row(int time) => {

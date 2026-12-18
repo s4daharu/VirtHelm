@@ -7,7 +7,9 @@ import '../core/cluster_status.dart';
 import '../core/ha_status.dart';
 import '../core/maintenance_plan.dart';
 import '../core/models.dart';
+import '../core/node_replication_review.dart';
 import 'components.dart';
+import 'replication_configuration_page.dart';
 
 typedef _Read<T> = ({T? value, String? issue, bool denied});
 
@@ -35,6 +37,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   int _draftRevision = 0;
   final _drafts = <int, MaintenanceWorkloadDraft>{};
   bool _worksheetOpen = false;
+  bool _replicationOpen = false;
   MaintenanceWorkloadDraft? _worksheetGroup;
   final _scroll = ScrollController();
 
@@ -484,6 +487,40 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     });
   }
 
+  Future<void> _openReplication(
+    AppController owner,
+    MaintenanceReviewScope scope,
+    int revision,
+  ) async {
+    if (!mounted ||
+        _replicationOpen ||
+        _worksheetOpen ||
+        revision != _draftRevision ||
+        !identical(owner, widget.controller) ||
+        widget.scope != scope ||
+        !_current ||
+        owner.replicationConfigurationSession != scope.session ||
+        !NodeReplicationReview.hasExactNode(scope.inventory, scope.node) ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _replicationOpen = true;
+    try {
+      await Navigator.of(context).push<void>(
+        ReplicationConfigurationRoute(
+          builder: (_) => ReplicationConfigurationPage(
+            controller: owner,
+            session: scope.session,
+            maintenanceScope: scope,
+          ),
+        ),
+      );
+    } finally {
+      _replicationOpen = false;
+      if (mounted) setState(() => _draftRevision++);
+    }
+  }
+
   Widget _worksheet(BuildContext context, int revision) {
     final plan = MaintenancePlan.fromObservations(
       widget.scope.inventory,
@@ -564,6 +601,8 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
         ? widget.controller.maintenanceWorkloads(widget.scope)
         : null;
     final revision = _draftRevision;
+    final owner = widget.controller;
+    final scope = widget.scope;
     if (_worksheetOpen && workload != null) {
       return _worksheet(context, revision);
     }
@@ -649,6 +688,18 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
                       ? ['Reading HA evidence…']
                       : _maintenance(),
                 ),
+                if (owner.replicationConfigurationSession == scope.session &&
+                    NodeReplicationReview.hasExactNode(
+                      scope.inventory,
+                      scope.node,
+                    ))
+                  OutlinedButton.icon(
+                    key: const Key('open-node-replication'),
+                    onPressed: () =>
+                        unawaited(_openReplication(owner, scope, revision)),
+                    icon: const Icon(Icons.account_tree_outlined),
+                    label: const Text('Review replication dependencies'),
+                  ),
                 ..._checklist(context),
               ],
             ],
