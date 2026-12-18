@@ -39,6 +39,12 @@ adds permission-filtered push/pull observations for one selected datastore;
 it does not establish replication completeness, integrity, or restore readiness.
 Neither changes the 9 reachable / 3 partial / 1 blocked audit.
 
+The [maintenance destination worksheet](397-implementation-maintenance-destination-worksheet.md)
+groups current visible workload follow-ups without scheduling or assessing
+placement. [PBS datastore storage metrics](pbs-datastore-storage-metrics.md)
+add a scoped filesystem observation and, when reported, separate S3 activity
+counters. Neither changes the readiness counts or acceptance gates.
+
 ## Implementation handoff
 
 Nine domains have bounded reachable paths, three are partial, and one is

@@ -59,6 +59,28 @@ class _Browser implements PbsBrowserGateway {
         );
   }
 
+  Completer<PbsStorageMetrics>? pendingMetrics;
+  PbsFailure? metricsFailure;
+  PbsStorageMetrics metrics = (
+    backend: PbsStorageBackend.s3,
+    capacity: (total: 4096, used: 1024, available: 2048),
+    traffic: (
+      downloaded: 1024,
+      uploaded: 2048,
+      gets: 10,
+      puts: 0,
+      posts: 3,
+      heads: 5,
+      deletes: 1,
+    ),
+  );
+  @override
+  Future<PbsStorageMetrics> storageMetrics(String store) async {
+    calls.add('metrics/$store');
+    if (metricsFailure case final failure?) throw failure;
+    return pendingMetrics?.future ?? metrics;
+  }
+
   Completer<PbsGarbageCollectionStatus>? gcStatus;
   PbsFailure? gcFailure;
 
@@ -516,6 +538,106 @@ void _pairedRecoveryPointTests() {
 
 void main() {
   _pairedRecoveryPointTests();
+  Future<void> openMetrics(WidgetTester tester, _Browser browser) async {
+    await _mount(tester, browser);
+    await _fill(tester);
+    await tester.pumpAndSettle();
+    await _bring(tester, find.text('lab-vault'), 'pbs-stores');
+    await tester.tap(find.text('lab-vault'));
+    await tester.pumpAndSettle();
+    expect(browser.calls, ['open', 'namespace/lab-vault']);
+    final read = find.byKey(const Key('pbs-storage-metrics'));
+    await _bring(tester, read, 'pbs-namespaces');
+    await tester.tap(read);
+  }
+
+  testWidgets(
+    'explicit storage metrics separate cache capacity from S3 activity at large text',
+    (tester) async {
+      final browser = _Browser();
+      await openMetrics(tester, browser);
+      await tester.pumpAndSettle();
+      const list = 'pbs-storageMetrics';
+      for (final label in [
+        'Local cache filesystem',
+        'Available: 2.0 KiB',
+        'S3 activity counters',
+        'Downloaded: 1.0 KiB',
+        'DELETE requests: 1',
+      ]) {
+        final target = find.text(label);
+        await _bring(tester, target, list);
+        expect(target.hitTestable(), findsOneWidget);
+      }
+      expect(browser.calls, [
+        'open',
+        'namespace/lab-vault',
+        'metrics/lab-vault',
+      ]);
+      Future<void> reload() async {
+        final button = find.byKey(const Key('pbs-reload'));
+        await tester.scrollUntilVisible(
+          button.hitTestable(),
+          -180,
+          scrollable: _scroll(list),
+        );
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      browser.metrics = (
+        backend: PbsStorageBackend.filesystem,
+        capacity: null,
+        traffic: null,
+      );
+      await reload();
+      await _bring(tester, find.text('Filesystem capacity unavailable.'), list);
+      expect(find.textContaining('Available: 0 B'), findsNothing);
+      expect(find.text('S3 activity counters'), findsNothing);
+      browser.metricsFailure = const PbsFailure(PbsFailureKind.denied);
+      await reload();
+      expect(
+        find.text('This PBS token cannot read the selected item.'),
+        findsOneWidget,
+      );
+      expect(browser.closed, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final background in [false, true]) {
+    testWidgets(
+      'late storage metrics cannot survive ${background ? "background" : "Back"}',
+      (tester) async {
+        final pending = Completer<PbsStorageMetrics>();
+        final browser = _Browser()..pendingMetrics = pending;
+        await openMetrics(tester, browser);
+        await tester.pump();
+        expect(browser.calls.last, 'metrics/lab-vault');
+        if (background) {
+          for (final state in [
+            AppLifecycleState.inactive,
+            AppLifecycleState.hidden,
+            AppLifecycleState.paused,
+            AppLifecycleState.hidden,
+            AppLifecycleState.inactive,
+            AppLifecycleState.resumed,
+          ]) {
+            tester.binding.handleAppLifecycleStateChanged(state);
+            await tester.pump();
+          }
+        } else {
+          await tester.binding.handlePopRoute();
+        }
+        pending.complete(browser.metrics);
+        await tester.pumpAndSettle();
+        expect(find.text('Local cache filesystem'), findsNothing);
+        expect(browser.closed, background);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'PBS preset save, use and forget are local at 320dp and 200% text',
     (tester) async {

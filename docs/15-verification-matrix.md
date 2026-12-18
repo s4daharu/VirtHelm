@@ -345,3 +345,13 @@ permissions and physical Android acceptance remain open.
 exposes the current inspection's typed observations in a reviewable summary.
 Synthetic tests check exact preview/copy, no extra reads, privacy, stale
 scope and clipboard acknowledgements. Raw task logs are not exported.
+
+[PBS datastore storage metrics](pbs-datastore-storage-metrics.md) exercise one
+selected datastore status read, typed local/S3 evidence, redacted and invalid
+capacity, permission denial, stale/lifecycle handling and 320dp/200% text.
+No datastore quota, bucket capacity, or live readiness claim.
+
+[Maintenance destination worksheet](397-implementation-maintenance-destination-worksheet.md)
+groups the current visible plan's exact nominations and follow-ups. Synthetic
+tests exercise ambiguous identities, stale scope and callbacks, no new reads,
+Back, and 320dp/200% text. It does not schedule or move workloads.

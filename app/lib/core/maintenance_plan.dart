@@ -12,6 +12,26 @@ enum MaintenanceNextStep {
   final String label;
 }
 
+typedef MaintenanceWorkloadDraft = ({
+  MaintenanceNextStep nextStep,
+  String? destination,
+});
+
+final class MaintenanceWorkloadGroup {
+  const MaintenanceWorkloadGroup._(this.key, this.guests);
+
+  final MaintenanceWorkloadDraft key;
+  final List<Guest> guests;
+
+  String get label => switch (key) {
+    (nextStep: MaintenanceNextStep.verifyMigration, destination: final name?) =>
+      'Nominated: $name',
+    (nextStep: MaintenanceNextStep.verifyMigration, destination: null) =>
+      'Migration without a current destination',
+    _ => key.nextStep.label,
+  };
+}
+
 /// These findings never authorize a move or claim that a node has capacity.
 enum MaintenanceMembership {
   bothOnline,
@@ -141,6 +161,49 @@ class MaintenancePlan {
       unresolvedWorkloads: unresolvedWorkloads,
       unresolvedNodes: unresolvedNodes,
     );
+  }
+
+  /// Project the notes onto this exact observed roster. Orphaned drafts are
+  /// not evidence, and a withdrawn destination is never treated as nominated.
+  List<MaintenanceWorkloadGroup> worksheet(
+    Map<int, MaintenanceWorkloadDraft> drafts,
+  ) {
+    final available = {
+      for (final entry in destinations)
+        if (entry.canNominate) entry.node.name: entry,
+    };
+    final buckets = <MaintenanceWorkloadDraft, List<Guest>>{};
+    for (final guest in workloads) {
+      final note = drafts[guest.vmid];
+      final step = note?.nextStep ?? MaintenanceNextStep.notRecorded;
+      final target = step == MaintenanceNextStep.verifyMigration
+          ? available[note?.destination]
+          : null;
+      final key = (nextStep: step, destination: target?.node.name);
+      (buckets[key] ??= []).add(guest);
+    }
+    final result = <MaintenanceWorkloadGroup>[];
+    void collect(MaintenanceNextStep step, MaintenanceDestination? target) {
+      final key = (nextStep: step, destination: target?.node.name);
+      final guests = buckets[key];
+      if (guests != null) {
+        result.add(MaintenanceWorkloadGroup._(key, List.unmodifiable(guests)));
+      }
+    }
+
+    // Both input lists are already sorted and exclude disputed identities.
+    for (final target in available.values) {
+      collect(MaintenanceNextStep.verifyMigration, target);
+    }
+    for (final step in const [
+      MaintenanceNextStep.verifyMigration,
+      MaintenanceNextStep.coordinateDowntime,
+      MaintenanceNextStep.investigate,
+      MaintenanceNextStep.notRecorded,
+    ]) {
+      collect(step, null);
+    }
+    return List.unmodifiable(result);
   }
 
   /// An absent or relocated service is not evidence that a workload is unmanaged.

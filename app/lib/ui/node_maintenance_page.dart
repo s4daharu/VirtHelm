@@ -10,7 +10,6 @@ import '../core/models.dart';
 import 'components.dart';
 
 typedef _Read<T> = ({T? value, String? issue, bool denied});
-typedef _WorkloadDraft = ({MaintenanceNextStep nextStep, String? destination});
 
 class NodeMaintenancePage extends StatefulWidget {
   const NodeMaintenancePage({
@@ -34,7 +33,9 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   bool _expired = false;
   int _evidenceRevision = 0;
   int _draftRevision = 0;
-  final _drafts = <int, _WorkloadDraft>{};
+  final _drafts = <int, MaintenanceWorkloadDraft>{};
+  bool _worksheetOpen = false;
+  MaintenanceWorkloadDraft? _worksheetGroup;
   final _scroll = ScrollController();
 
   bool get _current =>
@@ -82,6 +83,8 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     _reviewedAt = null;
     _loading = false;
     _drafts.clear();
+    _worksheetOpen = false;
+    _worksheetGroup = null;
   }
 
   void _inventoryChanged() {
@@ -127,6 +130,8 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     bool isCurrent() => mounted && _current && request == _evidenceRevision;
     setState(() {
       _loading = true;
+      _worksheetOpen = false;
+      _worksheetGroup = null;
       _cluster = null;
       _ha = null;
       _reviewedAt = requestedAt;
@@ -460,11 +465,119 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     ];
   }
 
+  void _showWorksheet(
+    int revision,
+    bool open, [
+    MaintenanceWorkloadDraft? group,
+  ]) {
+    if (!mounted ||
+        revision != _draftRevision ||
+        !_current ||
+        _loading ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    setState(() {
+      _draftRevision++; // Old menu, group, and workload callbacks cannot revive.
+      _worksheetOpen = open;
+      _worksheetGroup = group;
+    });
+  }
+
+  Widget _worksheet(BuildContext context, int revision) {
+    final plan = MaintenancePlan.fromObservations(
+      widget.scope.inventory,
+      widget.scope.node,
+      cluster: _cluster?.value,
+    );
+    final groups = plan.worksheet(_drafts);
+    final selected = groups
+        .where((group) => group.key == _worksheetGroup)
+        .firstOrNull;
+    void back() => _showWorksheet(revision, selected != null);
+
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) back();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: BackButton(onPressed: back),
+          title: const Text('Worksheet'),
+        ),
+        body: SafeArea(
+          child: ListView.builder(
+            key: ValueKey(('maintenance-worksheet', selected?.key)),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            itemCount: 1 + (selected?.guests.length ?? groups.length),
+            itemBuilder: (context, index) {
+              if (index == 0 && selected == null) {
+                return _card('Destination worksheet', [
+                  'Source: ${widget.scope.node}. ${plan.workloads.length} visible workloads with exact identities.',
+                  if (plan.unresolvedWorkloads > 0)
+                    '${plan.unresolvedWorkloads} source workload rows excluded because their identities are unresolved.',
+                  'Manual follow-ups only. Access may hide workloads; this is not an evacuation, placement, or capacity check.',
+                  if (groups.isEmpty) 'No exact visible workloads to group.',
+                ]);
+              }
+              if (index == 0 && selected != null) {
+                return _card(selected.label, [
+                  '${selected.guests.length} visible workloads in this group.',
+                ]);
+              }
+              if (selected != null) {
+                final guest = selected.guests[index - 1];
+                return ListTile(
+                  title: Text(guest.name),
+                  subtitle: Text(
+                    '${guest.kind == 'qemu' ? 'VM' : 'Container'} ${guest.vmid} · ${guest.isRunning
+                        ? 'Running'
+                        : guest.isStopped
+                        ? 'Stopped'
+                        : 'State unknown'}',
+                  ),
+                );
+              }
+              final group = groups[index - 1];
+              return ListTile(
+                key: ValueKey(
+                  group.key.destination == null
+                      ? 'worksheet-step-${group.key.nextStep.name}'
+                      : 'worksheet-nominated-${group.key.destination}',
+                ),
+                title: Text(group.label),
+                subtitle: Text('${group.guests.length} visible workloads'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _showWorksheet(revision, true, group.key),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final workload = _current
         ? widget.controller.maintenanceWorkloads(widget.scope)
         : null;
+    final revision = _draftRevision;
+    if (_worksheetOpen && workload != null) {
+      return _worksheet(context, revision);
+    }
+    Future<void> reloadCurrent() async {
+      if (!mounted ||
+          _worksheetOpen ||
+          revision != _draftRevision ||
+          !_current ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      await _load();
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -474,15 +587,24 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Open destination worksheet',
+            onPressed: workload == null || _loading
+                ? null
+                : () => _showWorksheet(revision, true),
+            icon: const Icon(Icons.view_list_outlined),
+          ),
+          IconButton(
             tooltip: 'Reload maintenance evidence',
-            onPressed: _current && !_loading ? () => unawaited(_load()) : null,
+            onPressed: _current && !_loading
+                ? () => unawaited(reloadCurrent())
+                : null,
             icon: const Icon(Icons.refresh_rounded),
           ),
         ],
       ),
       body: SafeArea(
         child: RefreshIndicator(
-          onRefresh: _load,
+          onRefresh: reloadCurrent,
           child: ListView(
             key: const Key('maintenance-review-list'),
             controller: _scroll,

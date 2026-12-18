@@ -58,6 +58,143 @@ Object? _auth(RequestOptions request) => request.headers.entries
 
 void main() {
   test(
+    'storage metrics read one visible store without a verbose scan',
+    () async {
+      var code = 200;
+      Object? response = {};
+      final adapter = _Adapter(
+        (r) => switch (r.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.8'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/status' => _response(
+            response,
+            status: code,
+          ),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final gw = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(gw.close);
+      await expectLater(
+        gw.storageMetrics('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      await gw.open();
+      await expectLater(
+        gw.storageMetrics('other'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      expect(adapter.requests, hasLength(2));
+      final counters = {
+        'get': 10,
+        'put': 0,
+        'post': 3,
+        'delete': 1,
+        'head': 5,
+        'downloaded': 1024,
+        'uploaded': 2048,
+      };
+      final good = {
+        'backend-type': 's3',
+        'total': 100,
+        'used': 75,
+        'avail': 20,
+        's3-statistics': counters,
+        'comment': 'private-host',
+      };
+      response = good;
+      final data = await gw.storageMetrics('vault');
+      final req = adapter.requests.last;
+      expect(req.method, 'GET');
+      expect(
+        req.uri.toString(),
+        'https://backup.invalid:8007/api2/json/admin/datastore/vault/status',
+      );
+      expect(req.data, isNull);
+      expect(_auth(req), 'PBSAPIToken audit@pbs!virt:fixture-secret');
+      expect(data.backend, PbsStorageBackend.s3);
+      expect(data.capacity, (total: 100, used: 75, available: 20));
+      expect(data.traffic, (
+        downloaded: 1024,
+        uploaded: 2048,
+        gets: 10,
+        puts: 0,
+        posts: 3,
+        heads: 5,
+        deletes: 1,
+      ));
+      expect(data.toString(), isNot(contains('private-host')));
+      for (final triplet in [
+        [0, 0, 0],
+        [10, 6, 5],
+        [-1, 0, 0],
+        [10, 2.2, 0],
+        [10, 0, '0'],
+        [9007199254740992, 3, 4],
+      ]) {
+        response = {
+          ...good,
+          'total': triplet[0],
+          'used': triplet[1],
+          'avail': triplet[2],
+        };
+        final metric = await gw.storageMetrics('vault');
+        expect(metric.capacity, isNull);
+        expect(metric.traffic, isNull);
+      }
+      response = {...good, 'backend-type': 'filesystem', 'avail': 0};
+      final local = await gw.storageMetrics('vault');
+      expect(local.backend, PbsStorageBackend.filesystem);
+      expect(local.capacity?.available, 0);
+      expect(local.traffic, isNull);
+      for (final value in [null, 'S3', 'unexpected']) {
+        response = {...good, 'backend-type': value};
+        final metric = await gw.storageMetrics('vault');
+        expect(metric.backend, PbsStorageBackend.unconfirmed);
+        expect(metric.capacity, isNull);
+        expect(metric.traffic, isNull);
+      }
+      response = {...good}..remove('backend-type');
+      expect(
+        (await gw.storageMetrics('vault')).backend,
+        PbsStorageBackend.unconfirmed,
+      );
+      for (final obj in [
+        null,
+        1,
+        {'get': 0},
+        {...counters, 'get': '1'},
+        {...counters, 'post': -1},
+        {...counters, 'uploaded': 9007199254740992},
+      ]) {
+        response = {...good, 's3-statistics': obj};
+        final metric = await gw.storageMetrics('vault');
+        expect(metric.capacity?.used, 75);
+        expect(metric.traffic, isNull);
+      }
+      for (final value in [
+        [],
+        {'store': 'other', ...good},
+      ]) {
+        response = value;
+        await expectLater(
+          gw.storageMetrics('vault'),
+          throwsA(_kind(PbsFailureKind.invalid)),
+        );
+      }
+      final before = adapter.requests.length;
+      code = 403;
+      await expectLater(
+        gw.storageMetrics('vault'),
+        throwsA(_kind(PbsFailureKind.denied)),
+      );
+      expect(adapter.requests.length, before + 1);
+    },
+  );
+
+  test(
     'sync status requests both directions for exactly one visible store',
     () async {
       var status = 200;

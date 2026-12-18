@@ -115,10 +115,10 @@ final class PbsSnapshotRows extends PbsRows<PbsSnapshot> {
   final Set<int> disputedEpochMicros;
 }
 
-const _maxExactSnapshotBytes = 9007199254740991;
+const _maxExactPbsInteger = 9007199254740991;
 
-int? _snapshotSizeBytes(Object? raw) =>
-    raw is int && raw >= 0 && raw <= _maxExactSnapshotBytes ? raw : null;
+int? _boundedPbsInteger(Object? raw) =>
+    raw is int && raw >= 0 && raw <= _maxExactPbsInteger ? raw : null;
 
 final _invalidTaskText = RegExp(r'[\s\x00-\x1f\x7f]');
 
@@ -139,6 +139,89 @@ PbsVerification _snapshotVerification(Object? raw) {
     'failed' => PbsVerification.failed,
     _ => PbsVerification.unrecognized,
   };
+}
+
+enum PbsStorageBackend { filesystem, s3, unconfirmed }
+
+typedef PbsLocalCapacity = ({int total, int used, int available});
+typedef PbsS3Traffic = ({
+  int downloaded,
+  int uploaded,
+  int gets,
+  int posts,
+  int puts,
+  int heads,
+  int deletes,
+});
+typedef PbsStorageMetrics = ({
+  PbsStorageBackend backend,
+  PbsLocalCapacity? capacity,
+  PbsS3Traffic? traffic,
+});
+
+PbsStorageMetrics _storageMetrics(Object? data, String selected) {
+  // The actual status response has no store field. Bind it to the exact
+  // request; never accept a contradictory identity if an extra is present.
+  if (data is! Map ||
+      (data.containsKey('store') && data['store'] != selected)) {
+    throw const PbsFailure(PbsFailureKind.invalid);
+  }
+  final backend = switch (data['backend-type']) {
+    'filesystem' => PbsStorageBackend.filesystem,
+    's3' => PbsStorageBackend.s3,
+    _ => PbsStorageBackend.unconfirmed,
+  };
+  final total = _boundedPbsInteger(data['total']);
+  final used = _boundedPbsInteger(data['used']);
+  final avail = _boundedPbsInteger(data['avail']);
+  // PBS deliberately returns 0/0/0 for some restricted reads. Available
+  // may legitimately be zero on an observable filesystem. Reserved blocks
+  // mean available need not equal total minus used.
+  final PbsLocalCapacity? capacity =
+      backend != PbsStorageBackend.unconfirmed &&
+          total != null &&
+          total > 0 &&
+          used != null &&
+          avail != null &&
+          used <= total &&
+          avail <= total - used
+      ? (total: total, used: used, available: avail)
+      : null;
+  // The server can attach store-wide S3 counters even when it withholds
+  // local filesystem statistics. Do not expose that broader activity.
+  final traffic = backend == PbsStorageBackend.s3 && capacity != null
+      ? _s3Traffic(data['s3-statistics'])
+      : null;
+  return (backend: backend, capacity: capacity, traffic: traffic);
+}
+
+PbsS3Traffic? _s3Traffic(Object? value) {
+  if (value is! Map) return null;
+  final downloaded = _boundedPbsInteger(value['downloaded']);
+  final uploaded = _boundedPbsInteger(value['uploaded']);
+  final gets = _boundedPbsInteger(value['get']);
+  final posts = _boundedPbsInteger(value['post']);
+  final puts = _boundedPbsInteger(value['put']);
+  final heads = _boundedPbsInteger(value['head']);
+  final deletes = _boundedPbsInteger(value['delete']);
+  if (downloaded == null ||
+      uploaded == null ||
+      gets == null ||
+      posts == null ||
+      puts == null ||
+      heads == null ||
+      deletes == null) {
+    return null;
+  }
+  return (
+    downloaded: downloaded,
+    uploaded: uploaded,
+    gets: gets,
+    posts: posts,
+    puts: puts,
+    heads: heads,
+    deletes: deletes,
+  );
 }
 
 enum PbsJobOutcome { completed, warnings, other, notReported, unrecognized }
@@ -242,6 +325,7 @@ final _jobControlText = RegExp(r'[\x00-\x1f\x7f]');
 abstract interface class PbsBrowserGateway {
   Future<({String version, PbsRows<String> stores})> open();
   Future<PbsRows<String>> namespaces(String datastore);
+  Future<PbsStorageMetrics> storageMetrics(String datastore);
   Future<PbsGarbageCollectionStatus> garbageCollectionStatus(String datastore);
   Future<PbsRows<PbsVerificationJob>> verificationJobs(String datastore);
   Future<PbsRows<PbsPruneJob>> pruneJobs(String datastore);
@@ -321,6 +405,16 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
       throw const PbsFailure(PbsFailureKind.invalid);
     }
     return selected;
+  }
+
+  @override
+  Future<PbsStorageMetrics> storageMetrics(String datastore) async {
+    final selected = _validatedVisibleStore(datastore);
+    // Leave verbose off: no snapshot enumeration, GC lookup or extra calls.
+    return _storageMetrics(
+      await _get(['admin', 'datastore', selected, 'status']),
+      selected,
+    );
   }
 
   @override
@@ -446,7 +540,7 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
           time: timestamp,
           protected: protected is bool ? protected : null,
           verification: _snapshotVerification(row['verification']),
-          reportedSizeBytes: _snapshotSizeBytes(row['size']),
+          reportedSizeBytes: _boundedPbsInteger(row['size']),
         );
       },
       (snapshot) => snapshot.time,

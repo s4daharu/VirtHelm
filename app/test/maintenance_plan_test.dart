@@ -35,6 +35,69 @@ Map<String, String> _ha(String kind, {String node = 'source'}) => {
 
 void main() {
   test(
+    'worksheet groups exact current workloads, never stale destinations',
+    () {
+      Guest guest(int id) => Guest(
+        node: 'source',
+        vmid: id,
+        kind: 'lxc',
+        name: 'fixture',
+        status: 'stopped',
+      );
+      final inventory = Inventory(
+        nodes: const [
+          Node(name: 'source', status: 'online'),
+          Node(name: 'target', status: 'online', mem: 10, maxMem: 100),
+        ],
+        guests: [
+          for (final id in [120, 101, 100, 103, 104, 105, 106, 120]) guest(id),
+        ],
+        fetchedAt: DateTime.utc(2026),
+      );
+      final members = [_member('source'), _member('target')];
+      final plan = MaintenancePlan.fromObservations(
+        inventory,
+        'source',
+        cluster: _membership(members, count: 2),
+      );
+      final notes = <int, MaintenanceWorkloadDraft>{
+        for (final id in [100, 101, 120, 999])
+          id: (
+            nextStep: MaintenanceNextStep.verifyMigration,
+            destination: 'target',
+          ),
+        103: (
+          nextStep: MaintenanceNextStep.verifyMigration,
+          destination: 'TARGET',
+        ),
+        104: (nextStep: MaintenanceNextStep.investigate, destination: 'target'),
+        105: (
+          nextStep: MaintenanceNextStep.coordinateDowntime,
+          destination: null,
+        ),
+      };
+      Map<String, List<int>> summarize(MaintenancePlan p) => {
+        for (final g in p.worksheet(notes))
+          g.label: [for (final guest in g.guests) guest.vmid],
+      };
+      expect(summarize(plan), {
+        'Nominated: target': [100, 101],
+        'Migration without a current destination': [103],
+        'Coordinate downtime': [105],
+        'Investigate first': [104],
+        'No next step noted': [106],
+      });
+      expect(plan.unresolvedWorkloads, 2);
+      expect(summarize(MaintenancePlan.fromObservations(inventory, 'source')), {
+        'Migration without a current destination': [100, 101, 103],
+        'Coordinate downtime': [105],
+        'Investigate first': [104],
+        'No next step noted': [106],
+      });
+    },
+  );
+
+  test(
     'ambiguous source/workload identities cannot receive checklist rows',
     () {
       const duplicates = [

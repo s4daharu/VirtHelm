@@ -63,6 +63,92 @@ class _MaintenanceController extends AppController {
 
 void main() {
   testWidgets(
+    'worksheet drops expired data and ignores callbacks from covered and old views',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final controller = _MaintenanceController(
+        ProfileRepository(prefs, _Vault()),
+      );
+      addTearDown(controller.dispose);
+      final scope = (
+        session: (
+          connection: (
+            profileId: 'scope',
+            generation: 1,
+            networkEpoch: 0,
+            authEpoch: 0,
+            configuration: Object(),
+          ),
+          foregroundEpoch: 0,
+        ),
+        inventory: Inventory(
+          nodes: const [Node(name: 'alpha', status: 'online')],
+          guests: const [
+            Guest(
+              node: 'alpha',
+              vmid: 100,
+              kind: 'qemu',
+              name: 'Only source VM',
+              status: 'unknown',
+            ),
+          ],
+          fetchedAt: DateTime.utc(2026),
+        ),
+        node: 'alpha',
+      );
+      controller.rendered = scope;
+      final nav = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: nav,
+          home: NodeMaintenancePage(controller: controller, scope: scope),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final launcher = tester
+          .widget<IconButton>(
+            find.widgetWithIcon(IconButton, Icons.view_list_outlined),
+          )
+          .onPressed!;
+      launcher();
+      await tester.pumpAndSettle();
+      final group = tester
+          .widget<ListTile>(find.byKey(const Key('worksheet-step-notRecorded')))
+          .onTap!;
+      nav.currentState!.push<void>(
+        MaterialPageRoute(
+          builder: (_) => const Scaffold(body: Text('Other view')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      group();
+      nav.currentState!.pop();
+      await tester.pumpAndSettle();
+      expect(find.text('Only source VM'), findsNothing);
+      group();
+      await tester.pumpAndSettle();
+      expect(find.text('Only source VM'), findsOneWidget);
+      controller.rendered = null;
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      controller.rendered = scope;
+      controller.notifyListeners();
+      launcher();
+      group();
+      await tester.pumpAndSettle();
+      expect(find.text('Only source VM'), findsNothing);
+      expect(
+        find.textContaining('This review is no longer current'),
+        findsOneWidget,
+      );
+      expect(controller.clusterReads, 1);
+      expect(controller.haReads, 1);
+      expect(prefs.getKeys(), isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
     'maintenance checklist drafts next steps with scoped, independently unknown evidence',
     (tester) async {
       tester.view.physicalSize = const Size(320, 840);
@@ -149,7 +235,17 @@ void main() {
           .first;
       Future<void> show(Finder finder, {double delta = 135}) async {
         if (finder.evaluate().isEmpty) {
-          await tester.scrollUntilVisible(finder, delta, scrollable: scroll);
+          await tester.scrollUntilVisible(
+            finder,
+            delta,
+            scrollable:
+                find
+                    .byKey(const Key('maintenance-review-list'))
+                    .evaluate()
+                    .isEmpty
+                ? find.byType(Scrollable).first
+                : scroll,
+          );
         }
         await tester.ensureVisible(finder);
         await tester.pumpAndSettle();
@@ -187,11 +283,59 @@ void main() {
       expect(controller.haReads, 1);
       expect(prefs.getKeys(), isEmpty);
 
+      final worksheet = find.byTooltip('Open destination worksheet');
+      final staleReload = tester
+          .widget<IconButton>(
+            find.widgetWithIcon(IconButton, Icons.refresh_rounded),
+          )
+          .onPressed!;
+      final stalePull = tester
+          .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+          .onRefresh;
+      await tap(worksheet);
+      staleReload();
+      await stalePull();
+      await tester.pumpAndSettle();
+      expect(controller.clusterReads, 1);
+      expect(controller.haReads, 1);
+      expect(find.text('Destination worksheet'), findsOneWidget);
+      final group = find.text('Nominated: beta');
+      await tap(group);
+      expect(find.text('Database fixture'), findsOneWidget);
+      expect(find.text('Container fixture'), findsNothing);
+      expect(find.textContaining('Destination memory:'), findsNothing);
+      // Navigation within the worksheet does not reload server evidence.
+      expect(controller.clusterReads, 1);
+      expect(controller.haReads, 1);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await show(group);
+      await tap(find.text('No next step noted'));
+      expect(find.text('Container fixture'), findsOneWidget);
+      expect(find.text('Database fixture'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await show(group);
+      final oldOpenGroup = tester
+          .widget<ListTile>(find.byKey(const Key('worksheet-nominated-beta')))
+          .onTap!;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      oldOpenGroup();
+      await tester.pumpAndSettle();
+      expect(find.text('Destination worksheet'), findsNothing);
+
       await tester.tap(find.byTooltip('Reload maintenance evidence'));
       await tester.pumpAndSettle();
       await show(find.text('1 of 2 workloads have a next step.'));
       await show(candidate);
       expect(find.text('No destination noted'), findsOneWidget);
+      await tap(worksheet);
+      expect(find.text('Nominated: beta'), findsNothing);
+      await show(find.text('Migration without a current destination'));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await show(candidate);
       expect(controller.clusterReads, 2);
       expect(controller.haReads, 2);
 
