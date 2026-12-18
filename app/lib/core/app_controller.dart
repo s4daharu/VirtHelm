@@ -49,6 +49,7 @@ import 'restore_archive_config.dart';
 import 'sdn_inventory.dart';
 import 'storage_content.dart';
 import 'task_audit.dart';
+import 'task_temporal_context.dart';
 import 'zfs_pools.dart';
 
 typedef ReadConnectionSession = ({
@@ -164,6 +165,16 @@ final class BackupTaskFollowupScope {
 
   final ForegroundReadSession session;
   final BackupTaskFollowupReport report;
+  final _AcceptedServerTaskWindow _window;
+}
+
+/// Identity of an already accepted recent-task observation. Replacing the
+/// inventory or task window does not rebind an open comparison to new rows.
+final class TaskTemporalContextScope {
+  const TaskTemporalContextScope._(this.session, this.report, this._window);
+
+  final ForegroundReadSession session;
+  final TaskTemporalContext report;
   final _AcceptedServerTaskWindow _window;
 }
 
@@ -1450,7 +1461,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  _AcceptedServerTaskWindow? get _currentBackupTaskWindow {
+  _AcceptedServerTaskWindow? get _currentServerTaskWindow {
     final window = _acceptedServerTaskWindow;
     if (window == null) return null;
     final now = _inventoryClock();
@@ -1497,13 +1508,13 @@ class AppController extends ChangeNotifier {
   }
 
   bool canOpenBackupTaskFollowup(BackupScheduleSession session) =>
-      backupScheduleSession == session && _currentBackupTaskWindow != null;
+      backupScheduleSession == session && _currentServerTaskWindow != null;
 
   BackupTaskFollowupScope? backupTaskFollowupScope(
     BackupScheduleSession session,
   ) {
     if (backupScheduleSession != session) return null;
-    final window = _currentBackupTaskWindow;
+    final window = _currentServerTaskWindow;
     if (window == null) return null;
     return BackupTaskFollowupScope._(
       session,
@@ -1518,7 +1529,7 @@ class AppController extends ChangeNotifier {
 
   bool isBackupTaskFollowupCurrent(BackupTaskFollowupScope scope) =>
       backupScheduleSession == scope.session &&
-      identical(_currentBackupTaskWindow, scope._window);
+      identical(_currentServerTaskWindow, scope._window);
 
   TaskIdentity? currentBackupFollowupTask(
     BackupTaskFollowupScope scope,
@@ -1540,6 +1551,37 @@ class AppController extends ChangeNotifier {
         ? task
         : null;
   }
+
+  /// Derives a local comparison only from the current accepted observation.
+  /// The generic Tasks cache can retain stale rows and is not sufficient.
+  TaskTemporalContextScope? taskTemporalContextScope(
+    ForegroundReadSession session, {
+    required String node,
+    required String upid,
+  }) {
+    if (taskInspectionSession != session || !Node.isExactTargetName(node)) {
+      return null;
+    }
+    final window = _currentServerTaskWindow;
+    if (window == null) return null;
+    final matches = window.inventory.nodes
+        .where((candidate) => candidate.name.trim() == node)
+        .take(2);
+    if (matches.length != 1 || matches.single.name != node) return null;
+    final report = TaskTemporalContext.fromHistory(
+      node: node,
+      upid: upid,
+      history: window.history,
+      observedAt: window.readAt,
+    );
+    return report == null
+        ? null
+        : TaskTemporalContextScope._(session, report, window);
+  }
+
+  bool isTaskTemporalContextCurrent(TaskTemporalContextScope scope) =>
+      taskInspectionSession == scope.session &&
+      identical(_currentServerTaskWindow, scope._window);
 
   ForegroundReadSession? get taskInspectionSession => _foregroundReadSession;
 

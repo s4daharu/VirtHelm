@@ -352,6 +352,163 @@ Future<void> _selectPoint(WidgetTester tester, DateTime time) async {
   await tester.pumpAndSettle();
 }
 
+void _incidentTimeTests() {
+  const list = 'pbs-snapshots';
+  final open = find.byKey(const Key('pbs-incident-open'));
+  final field = find.byKey(const Key('pbs-incident-time'));
+  final submit = find.byKey(const Key('pbs-incident-submit'));
+  final result = find.byKey(const Key('pbs-incident-result'));
+  Future<void> edit(WidgetTester t, String value) async {
+    await _bring(t, field, list);
+    await t.enterText(field, value);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.pumpAndSettle();
+  }
+
+  testWidgets(
+    'incident-time finder searches hidden loaded rows at 320dp/200% without I/O',
+    (tester) async {
+      final browser = _Browser()..snapshotRows = _samplePair();
+      await _openRecoveryPoints(tester, browser);
+      final calls = List.of(browser.calls);
+      final filter = find.byKey(const Key('pbs-filter'));
+      await _bring(tester, filter, list);
+      await tester.enterText(filter, 'no-such-date');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await edit(tester, '2026-12-05 12:00');
+      await _bring(tester, submit, list);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      await _bring(tester, result, list);
+      expect(
+        find.descendant(
+          of: result,
+          matching: find.textContaining('At the incident time'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: result,
+          matching: find.textContaining('2026-12-07 14:00:00 UTC'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: result, matching: find.textContaining('partially')),
+        findsOneWidget,
+      );
+      await _near(tester, field, list, -150);
+      await edit(tester, '2026-02-30 00:00');
+      expect(result, findsNothing);
+      await _bring(tester, submit, list);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Enter a valid UTC'), findsOneWidget);
+      expect(result, findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(browser.calls, calls);
+    },
+  );
+
+  testWidgets(
+    'a sole disputed incident-time result stays withheld and a same-frame cover retires it',
+    (tester) async {
+      final snapshot = _samplePair().items.first;
+      final browser = _Browser()
+        ..snapshotRows = PbsSnapshotRows(
+          items: [snapshot],
+          malformed: 1,
+          disputedEpochMicros: {snapshot.time.microsecondsSinceEpoch},
+        );
+      await _openRecoveryPoints(tester, browser);
+      final original = List.of(browser.calls);
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await edit(tester, '2026-12-07 14:00:00');
+      await _bring(tester, submit, list);
+      final stale = tester.widget<OutlinedButton>(submit).onPressed!;
+      stale();
+      await tester.pumpAndSettle();
+      await _bring(
+        tester,
+        find.text('Disputed timestamp. Snapshot details withheld.'),
+        list,
+      );
+      expect(
+        find.descendant(
+          of: result,
+          matching: find.textContaining('Reported protection'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: result,
+          matching: find.textContaining('No timestamp on this side'),
+        ),
+        findsOneWidget,
+      );
+      final context = tester.element(result);
+      final navigator = Navigator.of(context);
+      unawaited(
+        showGeneralDialog<void>(
+          context: context,
+          transitionDuration: Duration.zero,
+          pageBuilder: (_, _, _) => const SizedBox(),
+        ),
+      );
+      navigator.pop();
+      stale();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pbs-connect-list')), findsOneWidget);
+      expect(result, findsNothing);
+      expect(browser.closed, isTrue);
+      expect(browser.calls, original);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a PBS response change retires the incident time and old callback',
+    (tester) async {
+      final browser = _Browser()..snapshotRows = _samplePair();
+      await _openRecoveryPoints(tester, browser);
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await edit(tester, '2026-12-07 14:00:00');
+      await _bring(tester, submit, list);
+      final stale = tester.widget<OutlinedButton>(submit).onPressed!;
+      stale();
+      await tester.pumpAndSettle();
+      final pending = Completer<PbsSnapshotRows>();
+      browser.pendingSnapshots = pending;
+      final reload = find.byKey(const Key('pbs-reload'));
+      await _near(tester, reload, list, -180);
+      await tester.tap(reload);
+      stale();
+      await tester.pump();
+      expect(result, findsNothing);
+      pending.complete(_samplePair());
+      await tester.pumpAndSettle();
+      stale();
+      expect(result, findsNothing);
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await _bring(tester, field, list);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
 void _pairedRecoveryPointTests() {
   const snapshots = 'pbs-snapshots';
   final pair = find.byKey(const Key('pbs-snapshot-comparison'));
@@ -737,6 +894,7 @@ void main() {
     },
   );
   _pairedRecoveryPointTests();
+  _incidentTimeTests();
   Future<void> openMetrics(WidgetTester tester, _Browser browser) async {
     await _mount(tester, browser);
     await _fill(tester);
@@ -1885,7 +2043,9 @@ void main() {
       await _bring(tester, states, 'pbs-snapshots');
       expect(find.text('No matches in the loaded results.'), findsOneWidget);
       await choose('all');
-      expect(find.text('2026-04-10 00:00:00 UTC'), findsOneWidget);
+      final restored = find.text('2026-04-10 00:00:00 UTC');
+      await _bring(tester, restored, 'pbs-snapshots');
+      expect(restored.hitTestable(), findsOneWidget);
       expect(browser.calls.length, initial.length + 1);
       await choose('failed');
       await tester.binding.handlePopRoute();
@@ -1929,7 +2089,9 @@ void main() {
       find.text('Verification: passed\nProtected\nReported size: 2.0 GiB'),
       findsOneWidget,
     );
-    expect(find.textContaining('not a restore test'), findsOneWidget);
+    final caveat = find.textContaining('not a restore test');
+    await _near(tester, caveat, 'pbs-snapshots', -150);
+    expect(caveat.hitTestable(), findsOneWidget);
     expect(browser.calls, [
       'open',
       'namespace/lab-vault',

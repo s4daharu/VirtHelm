@@ -365,3 +365,9 @@ use the existing scoped snapshot response with no additional read. Synthetic
 checks cover conflicting identities, truncated-tail duplicates, bounded and
 sanitized archive evidence, collapsed layout, 320dp/200% text and expired
 callbacks. No manifest, archive verification or restore claim.
+
+[Local incident evidence](403-implementation-local-incident-evidence.md)
+compares already-loaded scoped data without adding a request. Synthetic tests
+cover UTC recovery-point lookup, disputed timestamps, and same-node worker
+interval overlap, with incomplete evidence and stale scope handled separately.
+Neither feature proves backup integrity or identifies an incident's cause.

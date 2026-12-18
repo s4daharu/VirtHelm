@@ -8,6 +8,7 @@ import '../core/task_audit.dart';
 import '../core/task_insight_text.dart';
 import '../core/task_insights.dart';
 import 'components.dart';
+import 'task_temporal_context_page.dart';
 import 'theme.dart';
 import 'watch_brief_theme.dart';
 
@@ -262,6 +263,13 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     final worker = observeTaskWorker(detail, haRequest: haRequest);
     final revision = _inspectionRevision;
     final route = ModalRoute.of(context);
+    final temporalScope = evidence.history == null
+        ? null
+        : controller.taskTemporalContextScope(
+            widget.entrySession,
+            node: widget.node,
+            upid: widget.upid,
+          );
     TaskInsights getInsights() => TaskInsights.fromInspection(
       detail,
       pageStart: pageStart,
@@ -368,6 +376,23 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                     session: evidence.session,
                     history: evidence.history,
                     historyWarning: controller.serverTaskMessage,
+                    onCompareTimes: temporalScope == null
+                        ? null
+                        : () {
+                            if (mounted &&
+                                _inspectionRevision == revision &&
+                                _current &&
+                                route?.isCurrent == true &&
+                                controller.isTaskTemporalContextCurrent(
+                                  temporalScope,
+                                )) {
+                              openTaskTemporalContext(
+                                context,
+                                controller,
+                                temporalScope,
+                              );
+                            }
+                          },
                   ),
                 _TaskInsightsSection(
                   key: ValueKey(revision),
@@ -832,11 +857,13 @@ class _TaskAuditCard extends StatelessWidget {
     required this.session,
     required this.history,
     required this.historyWarning,
+    required this.onCompareTimes,
   });
 
   final TrackedTask? session;
   final RecentServerTask? history;
   final String? historyWarning;
+  final VoidCallback? onCompareTimes;
 
   String _utc(DateTime value) {
     final utc = value.toUtc();
@@ -871,6 +898,17 @@ class _TaskAuditCard extends StatelessWidget {
           if (historyWarning case final warning?) ...[
             const SizedBox(height: 6),
             Text(warning, style: Theme.of(context).textTheme.bodySmall),
+          ],
+          if (onCompareTimes case final compare?) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const Key('open-task-worker-overlap'),
+              onPressed: compare,
+              child: const Text(
+                'Compare worker times',
+                textAlign: TextAlign.center,
+              ),
+            ),
           ],
         ],
       ],

@@ -10,6 +10,7 @@ import '../core/pbs_snapshot_contents.dart';
 import 'pbs_snapshot_contents_panel.dart';
 import 'components.dart';
 import 'pbs_snapshot_comparison_panel.dart';
+import 'pbs_incident_time_panel.dart';
 
 class OpenPbsBrowserButton extends StatelessWidget {
   const OpenPbsBrowserButton({super.key, this.presetRepository});
@@ -1516,6 +1517,13 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             )
           else if (matches.isEmpty)
             const MessageCard(text: 'No matches in the loaded results.'),
+          if (scope != null)
+            PbsIncidentTimePanel(
+              key: ObjectKey(scope),
+              window: scope.window,
+              partial: _partial,
+              isCurrent: () => _comparisonCurrent(scope),
+            ),
           if (comparison != null) ...[
             const SizedBox(height: 8),
             const SectionHeading(title: 'Compare recovery points'),

@@ -57,6 +57,11 @@ bucket usage. [Node maintenance replication dependencies](401-implementation-nod
 relate visible replication configuration to the current inventory without
 running jobs or verifying replicas. Neither changes readiness or acceptance.
 
+[Local incident evidence](403-implementation-local-incident-evidence.md)
+helps find reported backup snapshots around an incident and compare completed
+workers on one node. These bounded observations do not complete Backup or
+Insights and do not change any production acceptance gate.
+
 ## Implementation handoff
 
 Nine domains have bounded reachable paths, three are partial, and one is
