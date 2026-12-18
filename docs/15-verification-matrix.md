@@ -371,3 +371,8 @@ compares already-loaded scoped data without adding a request. Synthetic tests
 cover UTC recovery-point lookup, disputed timestamps, and same-node worker
 interval overlap, with incomplete evidence and stale scope handled separately.
 Neither feature proves backup integrity or identifies an incident's cause.
+
+[Backup and storage comparisons](404-implementation-backup-storage-comparisons.md)
+reuse accepted reports without new requests. Synthetic checks cover identity,
+coverage, stale scope, and mobile navigation; these comparisons are not
+retention, capacity, or migration validation.

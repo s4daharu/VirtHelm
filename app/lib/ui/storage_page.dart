@@ -6,6 +6,7 @@ import 'components.dart';
 import 'infrastructure_detail_frame.dart';
 import 'inventory_presentation.dart';
 import 'storage_history_review_card.dart';
+import 'storage_node_comparison_page.dart';
 import 'storage_content_page.dart';
 import 'theme.dart';
 
@@ -252,6 +253,32 @@ class _StoragePageState extends State<StoragePage> {
             ),
           ),
         ),
+        if (storage != null)
+          if (widget.controller.storageNodeComparisonScope(
+                profileId: widget.profileId,
+                generation: widget.generation,
+                anchor: storage,
+              )
+              case final comparison?) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('compare-storage-node-reports'),
+              icon: const Icon(Icons.compare_arrows_rounded),
+              label: const Text('Compare node reports'),
+              onPressed: () {
+                if (!mounted ||
+                    ModalRoute.of(context)?.isCurrent != true ||
+                    !_currentSession) {
+                  return;
+                }
+                openStorageNodeComparison(
+                  context,
+                  widget.controller,
+                  comparison,
+                );
+              },
+            ),
+          ],
         if (storage != null)
           for (final installer in [true, false])
             if (widget.controller.storageContentScope(

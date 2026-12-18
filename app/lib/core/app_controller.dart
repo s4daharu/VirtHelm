@@ -48,6 +48,7 @@ import 'pve_api.dart';
 import 'restore_archive_config.dart';
 import 'sdn_inventory.dart';
 import 'storage_content.dart';
+import 'storage_node_comparison.dart';
 import 'task_audit.dart';
 import 'task_temporal_context.dart';
 import 'zfs_pools.dart';
@@ -124,8 +125,8 @@ typedef _InventoryObservation = ({
   int authEpoch,
 });
 
-final class _BackupTaskWindowLifetime {
-  _BackupTaskWindowLifetime(this.inventory, this.adoptedAt);
+final class _InventoryWindowLifetime {
+  _InventoryWindowLifetime(this.inventory, this.adoptedAt);
 
   final Inventory inventory;
   final DateTime adoptedAt;
@@ -150,7 +151,7 @@ final class _AcceptedServerTaskWindow {
     required this.history,
   });
 
-  final _BackupTaskWindowLifetime lifetime;
+  final _InventoryWindowLifetime lifetime;
   Inventory get inventory => lifetime.inventory;
   final _InventoryObservation observation;
   final int foregroundEpoch;
@@ -176,6 +177,23 @@ final class TaskTemporalContextScope {
   final ForegroundReadSession session;
   final TaskTemporalContext report;
   final _AcceptedServerTaskWindow _window;
+}
+
+/// A local comparison bound to the exact adopted inventory and accepted
+/// storage read. It cannot be rebound to a replacement that looks the same.
+final class StorageNodeComparisonScope {
+  const StorageNodeComparisonScope._(
+    this.report,
+    this.storageCoverage,
+    this.inventoryLimited,
+    this._lifetime,
+    this._session,
+  );
+  final StorageNodeComparison report;
+  final String? storageCoverage;
+  final bool inventoryLimited;
+  final _InventoryWindowLifetime _lifetime;
+  final ForegroundReadSession _session;
 }
 
 typedef NodeObservationScope = ({
@@ -429,7 +447,7 @@ class AppController extends ChangeNotifier {
   final List<TrackedTask> tasks = [];
   List<StoragePool> storages = [];
   List<RecentServerTask> serverTasks = [];
-  _BackupTaskWindowLifetime? _backupTaskWindowLifetime;
+  _InventoryWindowLifetime? _backupTaskWindowLifetime;
   _AcceptedServerTaskWindow? _acceptedServerTaskWindow;
   List<ForegroundThresholdAlertRule> thresholdAlertRules = [];
   final ForegroundThresholdAlertEngine _thresholdAlertEngine =
@@ -811,6 +829,10 @@ class AppController extends ChangeNotifier {
   /// Identifies the active connection session, even across reconnects.
   int get connectionGeneration => _generation;
 
+  // Only a storage read started and completed in the same foreground
+  // observation can supply node comparison evidence.
+  _InventoryWindowLifetime? _storageComparisonLifetime;
+  String? _storageComparisonCoverage;
   _InventoryObservation? _storageObservation;
   List<StoragePool>? _observedStorageRows;
 
@@ -833,6 +855,56 @@ class AppController extends ChangeNotifier {
       !refreshing &&
       storageMessage == null &&
       _hasCurrentStorageRows;
+
+  StorageNodeComparisonScope? storageNodeComparisonScope({
+    required String profileId,
+    required int generation,
+    required StoragePool anchor,
+  }) {
+    final session = _foregroundReadSession;
+    final lifetime = _storageComparisonLifetime;
+    if (session == null ||
+        session.connection.profileId != profileId ||
+        session.connection.generation != generation ||
+        lifetime == null ||
+        _comparisonRemaining(lifetime) == null) {
+      return null;
+    }
+    final report = StorageNodeComparison.evaluate(
+      anchor: anchor,
+      nodes: lifetime.inventory.nodes,
+      pools: storages,
+      partial:
+          _storageComparisonCoverage != null ||
+          storageMessage != null ||
+          inventoryWarning != null,
+    );
+    return report == null
+        ? null
+        : StorageNodeComparisonScope._(
+            report,
+            _storageComparisonCoverage,
+            inventoryWarning != null,
+            lifetime,
+            session,
+          );
+  }
+
+  Duration? _comparisonRemaining(_InventoryWindowLifetime lifetime) {
+    if (refreshing ||
+        !isInventoryFresh ||
+        !_hasCurrentStorageRows ||
+        !identical(_storageComparisonLifetime, lifetime) ||
+        !identical(inventory, lifetime.inventory)) {
+      return null;
+    }
+    return lifetime.remaining(_inventoryClock(), _inventoryFreshFor);
+  }
+
+  Duration? storageComparisonRemaining(StorageNodeComparisonScope scope) =>
+      scope._session == _foregroundReadSession
+      ? _comparisonRemaining(scope._lifetime)
+      : null;
 
   // Navigation shortcuts are memory-only references into one foreground
   // inventory, never identifiers that can be rebound to a later snapshot.
@@ -1493,7 +1565,7 @@ class AppController extends ChangeNotifier {
 
   void _startBackupTaskWindowLifetime(Inventory inventory) {
     final adoptedAt = _inventoryClock();
-    final lifetime = _BackupTaskWindowLifetime(inventory, adoptedAt);
+    final lifetime = _InventoryWindowLifetime(inventory, adoptedAt);
     final remaining = lifetime.remaining(adoptedAt, _inventoryFreshFor);
     if (remaining == null) return;
     _backupTaskWindowLifetime = lifetime;
@@ -4521,6 +4593,7 @@ class AppController extends ChangeNotifier {
     inventory = null;
     cachedOverview = null;
     cachedInventory = null;
+    _storageComparisonLifetime = null;
     storages = [];
     serverTasks = [];
     _retireBackupTaskWindow();
@@ -5142,6 +5215,7 @@ class AppController extends ChangeNotifier {
     _incidentTriage.clear();
     inventory = null;
     tasks.clear();
+    _storageComparisonLifetime = null;
     storages = [];
     serverTasks = [];
     _retireBackupTaskWindow();
@@ -5314,6 +5388,7 @@ class AppController extends ChangeNotifier {
         ? null
         : repository.offlineCacheRevision(profileId);
     _retireBackupTaskWindow();
+    _storageComparisonLifetime = null;
     refreshing = true;
     _notify();
     try {
@@ -5349,7 +5424,13 @@ class AppController extends ChangeNotifier {
       final nodes = next.nodes.map((node) => node.name).toList(growable: false);
       final supplementalObservation = _currentInventoryObservation;
       await Future.wait<void>([
-        _loadStorage(gateway, nodes, supplementalObservation),
+        _loadStorage(
+          gateway,
+          nodes,
+          supplementalObservation,
+          foregroundEpoch: foregroundEpoch,
+          lifetime: _InventoryWindowLifetime(next, _inventoryClock()),
+        ),
         _loadServerTasks(
           gateway,
           nodes,
@@ -5492,8 +5573,10 @@ class AppController extends ChangeNotifier {
   Future<void> _loadStorage(
     PveGateway gateway,
     List<String> nodes,
-    _InventoryObservation observation,
-  ) async {
+    _InventoryObservation observation, {
+    required int foregroundEpoch,
+    required _InventoryWindowLifetime lifetime,
+  }) async {
     bool current() => _isCurrentInventoryObservation(observation);
     if (!current()) return;
     try {
@@ -5502,7 +5585,10 @@ class AppController extends ChangeNotifier {
       storages = result.values;
       _storageObservation = observation;
       _observedStorageRows = result.values;
+      _storageComparisonLifetime =
+          _foreground && _foregroundEpoch == foregroundEpoch ? lifetime : null;
       storageMessage = _sectionWarning(result, 'storage data');
+      _storageComparisonCoverage = storageMessage;
     } on PveFailure catch (error) {
       if (!current()) return;
       storageMessage =
@@ -7948,6 +8034,7 @@ class AppController extends ChangeNotifier {
       _foregroundEpoch++;
       if (!visible) {
         _retireBackupTaskWindow();
+        _storageComparisonLifetime = null;
         _thresholdAlertEngine.interruptSamples();
       }
     }
@@ -8542,6 +8629,7 @@ class AppController extends ChangeNotifier {
       offlineOverviewEnabled = false;
       cachedInventory = null;
       offlineInventoryEnabled = false;
+      _storageComparisonLifetime = null;
       storages = [];
       serverTasks = [];
       _retireBackupTaskWindow();
@@ -8609,6 +8697,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _clearHealthWidget();
     _disposed = true;
+    _storageComparisonLifetime = null;
     _retireBackupTaskWindow();
     _recentResources.clear();
     _recentScope = null;

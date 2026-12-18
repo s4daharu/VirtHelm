@@ -109,6 +109,7 @@ class _UiGateway implements PveGateway, BackupScheduleGateway {
     if (status != 200) {
       throw PveFailure('Schedule read failed.', status: status);
     }
+    if (payload is BackupScheduleInventory) return payload;
     return BackupScheduleInventory.fromRows(
       payload as List,
       fetchedAt: DateTime.utc(2026, 12, 5),
@@ -732,6 +733,128 @@ void main() {
       ),
     );
   }
+
+  testWidgets('compare destination policies locally at 320dp and large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var calls = 0;
+    // A cached adapter may return the same immutable object on two reads.
+    final identicalResponse = BackupScheduleInventory.fromRows([
+      {
+        ..._job,
+        'id': 'second',
+        'prune-backups': {'keep-daily': 4},
+      },
+      _job,
+      {..._job, 'id': 'paused', 'enabled': false},
+      {..._job, 'id': 'opaque', 'enabled': 'unknown'},
+      null,
+    ], fetchedAt: DateTime.utc(2026, 12, 5));
+    final controller = await openController(() {
+      calls++;
+      return (200, identicalResponse);
+    });
+    await tester.pumpWidget(shell(controller));
+    await tapLauncher(tester);
+    await tester.pumpAndSettle();
+    final open = find.text('Compare destination policies');
+    expect(open, findsOneWidget);
+    await scrollReport(tester, 'backup-schedule-list', open);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    final selected = find.byKey(
+      const ValueKey('policy-storage-cluster-backup'),
+    );
+    await scrollReport(tester, 'backup-schedule-list', selected);
+    final previous = tester.widget<OutlinedButton>(selected).onPressed!;
+    await tester.tap(selected);
+    await tester.pumpAndSettle();
+    final summary = find.text(
+      '2 different explicit overrides among enabled jobs',
+    );
+    await scrollReport(tester, 'backup-schedule-list', summary);
+    expect(summary.hitTestable(), findsOneWidget);
+    expect(
+      find.textContaining('Only accepted rows are compared'),
+      findsOneWidget,
+    );
+    expect(find.text('2 last · 7 daily: nightly-job'), findsOneWidget);
+    expect(find.textContaining('nightly-job, second'), findsOneWidget);
+    expect(find.textContaining('do not surface'), findsNothing);
+    expect(calls, 1);
+    await tester.tap(find.byTooltip('Reload backup schedules'));
+    previous();
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+    expect(summary, findsNothing);
+    await scrollReport(tester, 'backup-schedule-list', open, delta: -140);
+    expect(open.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    controller.setForeground(false);
+  });
+
+  testWidgets('a same-frame cover retires policy details and old callbacks', (
+    tester,
+  ) async {
+    var calls = 0;
+    final controller = await openController(() {
+      calls++;
+      return (200, [_job]);
+    });
+    await tester.pumpWidget(shell(controller));
+    await tapLauncher(tester);
+    await tester.pumpAndSettle();
+    final openText = find.text('Compare destination policies');
+    await scrollReport(tester, 'backup-schedule-list', openText);
+    final openButton = find.ancestor(
+      of: openText,
+      matching: find.byType(OutlinedButton),
+    );
+    final oldOpen = tester.widget<OutlinedButton>(openButton).onPressed!;
+    await tester.tap(openButton);
+    await tester.pumpAndSettle();
+    final select = find.byKey(const ValueKey('policy-storage-cluster-backup'));
+    await scrollReport(tester, 'backup-schedule-list', select);
+    final oldSelect = tester.widget<OutlinedButton>(select).onPressed!;
+    await tester.tap(select);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('1 explicit override pattern among enabled jobs'),
+      findsOneWidget,
+    );
+    final nav = Navigator.of(tester.element(select));
+    unawaited(
+      nav.push<void>(
+        MaterialPageRoute(
+          builder: (_) => const Scaffold(body: Text('Temporary page')),
+        ),
+      ),
+    );
+    nav.pop();
+    oldSelect();
+    oldOpen();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('1 explicit override pattern among enabled jobs'),
+      findsNothing,
+    );
+    expect(find.text('Close policy comparison'), findsNothing);
+    await scrollReport(tester, 'backup-schedule-list', openText, delta: -140);
+    expect(openText.hitTestable(), findsOneWidget);
+    oldSelect();
+    oldOpen();
+    await tester.pump();
+    expect(select, findsNothing);
+    expect(calls, 1);
+    controller.setForeground(false);
+    await tester.pumpAndSettle();
+    expect(openText, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('oversized backup jobs do not look empty at large text', (
     tester,

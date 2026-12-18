@@ -740,7 +740,7 @@ class _OverviewTab extends StatelessWidget {
                 if (controller.backupScheduleSession != session) return;
                 unawaited(
                   Navigator.of(context).push<void>(
-                    MaterialPageRoute<void>(
+                    BackupSchedulesRoute(
                       builder: (_) => BackupSchedulesPage(
                         controller: controller,
                         session: session,

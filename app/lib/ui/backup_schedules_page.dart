@@ -7,10 +7,38 @@ import '../core/backup_schedule.dart';
 import '../core/models.dart';
 import 'backup_destination_page.dart';
 import 'backup_job_gaps_page.dart';
+import 'backup_policy_panel.dart';
 import 'backup_schedule_coverage_page.dart';
 import 'backup_task_followup_page.dart';
 import 'components.dart';
 import 'task_details_page.dart';
+
+/// Records even a push and pop between rendered frames, so controls from the
+/// previous exposure cannot reopen a comparison or select an obsolete result.
+class BackupSchedulesRoute extends MaterialPageRoute<void> {
+  BackupSchedulesRoute({required super.builder});
+
+  int _coverEpoch = 0;
+  final _covers = ValueNotifier(0);
+
+  @override
+  void didChangeNext(Route<dynamic>? nextRoute) {
+    if (nextRoute != null) {
+      _coverEpoch++;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (isActive) _covers.value = _coverEpoch;
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+    super.didChangeNext(nextRoute);
+  }
+
+  @override
+  void dispose() {
+    _covers.dispose();
+    super.dispose();
+  }
+}
 
 class BackupSchedulesPage extends StatefulWidget {
   const BackupSchedulesPage({
@@ -30,6 +58,7 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
   BackupScheduleInventory? _inventory;
   String? _error;
   bool _loading = false;
+  int _loadEpoch = 0;
   bool _invalidated = false;
   late bool _followupAvailable;
 
@@ -75,6 +104,7 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
   Future<void> _load() async {
     if (!_current || _loading) return;
     setState(() {
+      _loadEpoch++;
       _loading = true;
       _inventory = null;
       _error = null;
@@ -166,6 +196,8 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
     final followupAvailable =
         current && widget.controller.canOpenBackupTaskFollowup(widget.session);
     final inventory = current ? _inventory : null;
+    final owner = ModalRoute.of(context);
+    final loadEpoch = _loadEpoch;
     final compactTitle = MediaQuery.textScalerOf(context).scale(20) >= 30;
     return Scaffold(
       appBar: AppBar(
@@ -248,6 +280,25 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                         Text(
                           'Read ${_timestamp(context, inventory.fetchedAt)}',
                         ),
+                        if (owner is BackupSchedulesRoute)
+                          ValueListenableBuilder<int>(
+                            valueListenable: owner._covers,
+                            builder: (context, _, _) {
+                              final epoch = owner._coverEpoch;
+                              return BackupPolicyPanel(
+                                key: ValueKey((inventory, loadEpoch, epoch)),
+                                inventory: inventory,
+                                isCurrent: () =>
+                                    mounted &&
+                                    _current &&
+                                    !_loading &&
+                                    _loadEpoch == loadEpoch &&
+                                    identical(_inventory, inventory) &&
+                                    owner.isCurrent &&
+                                    owner._coverEpoch == epoch,
+                              );
+                            },
+                          ),
                         if (inventory.scanLimited)
                           const MessageCard(
                             text:
