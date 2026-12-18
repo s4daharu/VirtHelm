@@ -15,6 +15,8 @@ import 'node_page.dart';
 import 'storage_page.dart';
 import 'task_details_page.dart';
 import 'theme.dart';
+import 'watch_brief_theme.dart';
+import 'watch_brief_review.dart';
 
 enum _IncidentFilter { all, critical, warning }
 
@@ -210,6 +212,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
       .toList(growable: false);
 
   Future<void> _acknowledgeVisible(
+    BuildContext themedContext,
     List<IncidentTriageRecord> records,
     IncidentReviewSession session,
   ) async {
@@ -217,7 +220,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
       return;
     }
     final approved = await showDialog<bool>(
-      context: context,
+      context: themedContext,
       builder: (dialogContext) => AlertDialog(
         title: Text('Acknowledge ${records.length} shown signals?'),
         content: const Text(
@@ -381,7 +384,18 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => WatchBriefTheme(
+    child: Builder(
+      builder: (context) => Material(
+        key: const Key('incident-brief-canvas'),
+        color: WatchBriefPalette.of(context).canvas,
+        child: _buildInbox(context),
+      ),
+    ),
+  );
+
+  Widget _buildInbox(BuildContext context) {
+    final colors = WatchBriefPalette.of(context);
     final controller = widget.controller;
     final detailSession = controller.incidentDetailSession;
     final renderingReviewSession = controller.incidentReviewSession;
@@ -434,6 +448,12 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
         (!controller.isInventoryFresh ||
             controller.deviceNetworkState == DeviceNetworkState.unavailable);
     final taskCoverageIncomplete = controller.serverTaskMessage != null;
+    final reviewCount = watchBriefReviewCount(controller, needsReview.length);
+    final otherCoverageIncomplete =
+        controller.refreshing ||
+        controller.inventoryWarning != null ||
+        controller.storageMessage != null ||
+        (controller.inventory?.malformedGuestRecords ?? 0) > 0;
     final filterSummary = [
       switch (filter) {
         _IncidentFilter.all => 'All severities',
@@ -475,8 +495,19 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
         key: const Key('incident-inbox-list'),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(18, 18, 18, 30),
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 30),
         children: [
+          Text(
+            controller.active == null
+                ? 'LOCAL REVIEW'
+                : '${controller.active!.name} / LOCAL REVIEW',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: colors.muted,
+              letterSpacing: 1,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
           Row(
             children: [
               Expanded(
@@ -484,7 +515,10 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                   header: true,
                   child: Text(
                     'Incident inbox',
-                    style: Theme.of(context).textTheme.headlineSmall,
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      color: colors.ink,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
@@ -567,10 +601,12 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
               ),
             ),
           ],
-          if (incidents.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            _IncidentSeveritySummary(incidents: incidents),
-          ],
+          const SizedBox(height: 14),
+          _ReviewBrief(
+            key: const Key('incident-review-brief'),
+            count: reviewCount,
+            incidents: incidents,
+          ),
           if (stale) ...[
             const SizedBox(height: 14),
             const MessageCard(
@@ -580,6 +616,16 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                   'INCIDENT DATA MAY BE STALE • Retained incidents are not '
                   'resolved while live inventory is unavailable. Refresh a '
                   'clean authenticated connection to confirm recovery.',
+            ),
+          ],
+          if (otherCoverageIncomplete) ...[
+            const SizedBox(height: 10),
+            MessageCard(
+              key: const Key('incident-incomplete-review-evidence'),
+              tone: MessageTone.warning,
+              text: controller.refreshing
+                  ? 'Refresh in progress. Visible signals may be from the previous observation.'
+                  : 'Incident coverage is partial. Some inventory or storage evidence is unavailable.',
             ),
           ],
           if (taskCoverageIncomplete) ...[
@@ -599,7 +645,11 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             runSpacing: 8,
             children: [
               ChoiceChip(
-                label: Text('Needs review (${needsReview.length})'),
+                label: Text(
+                  reviewCount == null
+                      ? 'Needs review'
+                      : 'Needs review ($reviewCount)',
+                ),
                 selected: view == _IncidentTriageView.needsReview,
                 onSelected: (_) => _selectView(_IncidentTriageView.needsReview),
               ),
@@ -751,12 +801,12 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
           ),
           if (hasSelected) ...[
             const SizedBox(height: 8),
-            SectionHeading(
+            _ResultHeading(
               title: switch (view) {
-                _IncidentTriageView.needsReview => 'Needs review',
-                _IncidentTriageView.acknowledged => 'Acknowledged',
-                _IncidentTriageView.earlier => 'Earlier this session',
-                _IncidentTriageView.history => 'Saved history',
+                _IncidentTriageView.needsReview => '01 / CURRENT SIGNALS',
+                _IncidentTriageView.acknowledged => '01 / ACKNOWLEDGED',
+                _IncidentTriageView.earlier => '01 / EARLIER THIS SESSION',
+                _IncidentTriageView.history => '01 / SAVED HISTORY',
               },
               trailing:
                   '${view == _IncidentTriageView.history ? selectedHistory.length : selected.length} SHOWN',
@@ -780,8 +830,11 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
               alignment: Alignment.centerLeft,
               child: FilledButton.tonalIcon(
                 key: const Key('incident-bulk-acknowledge'),
-                onPressed: () =>
-                    _acknowledgeVisible(selected, renderingReviewSession),
+                onPressed: () => _acknowledgeVisible(
+                  context,
+                  selected,
+                  renderingReviewSession,
+                ),
                 icon: const Icon(Icons.done_all_rounded),
                 label: Text('Acknowledge shown (${selected.length})'),
               ),
@@ -857,7 +910,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
               _IncidentHistoryCard(entry: entry),
               const SizedBox(height: 10),
             ]
-          else if (incidents.isEmpty && (stale || taskCoverageIncomplete))
+          else if (incidents.isEmpty && reviewCount == null)
             EmptyState(
               icon: Icons.help_outline_rounded,
               title: 'Health cannot be confirmed',
@@ -874,7 +927,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             )
           else if (incidents.isEmpty)
             const EmptyState(
-              icon: Icons.check_circle_outline_rounded,
+              icon: Icons.inbox_outlined,
               title: 'No current incidents',
               body:
                   'The current foreground inventory and visible recent task '
@@ -961,22 +1014,20 @@ class _IncidentHistoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = entry.severity == CockpitIncidentSeverity.critical
-        ? scheme.error
-        : scheme.tertiary;
+    final colors = WatchBriefPalette.of(context);
+    final color = colors.attention;
     return Card(
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: colors.line),
+      ),
       child: ListTile(
         contentPadding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-        leading: CircleAvatar(
-          backgroundColor: color.withValues(alpha: 0.12),
-          foregroundColor: color,
-          child: const Icon(Icons.history_rounded),
-        ),
         title: Text(
           entry.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontWeight: FontWeight.w700),
         ),
         subtitle: Padding(
@@ -992,7 +1043,7 @@ class _IncidentHistoryCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              Text(entry.detail, maxLines: 4, overflow: TextOverflow.ellipsis),
+              Text(entry.detail),
               const SizedBox(height: 6),
               Text(
                 entry.lifecycleLabel,
@@ -1020,117 +1071,137 @@ class _IncidentHistoryCard extends StatelessWidget {
   }
 }
 
-class _IncidentSeveritySummary extends StatelessWidget {
-  const _IncidentSeveritySummary({required this.incidents});
+class _ReviewBrief extends StatelessWidget {
+  const _ReviewBrief({super.key, required this.count, required this.incidents});
 
+  final int? count;
   final List<CockpitIncident> incidents;
 
   @override
   Widget build(BuildContext context) {
-    final status =
-        Theme.of(context).extension<VirtHelmStatusColors>() ??
-        const VirtHelmStatusColors(
-          positive: Color(0xFF087A64),
-          warning: Color(0xFF9A5A12),
-          error: Color(0xFFB3261E),
-          neutral: Color(0xFF5F6368),
-        );
+    final colors = WatchBriefPalette.of(context);
+    final text = Theme.of(context).textTheme;
     final critical = incidents
         .where(
           (incident) => incident.severity == CockpitIncidentSeverity.critical,
         )
         .length;
-    final warning = incidents
-        .where(
-          (incident) => incident.severity == CockpitIncidentSeverity.warning,
-        )
-        .length;
-    final tiles = [
-      _IncidentSummaryTile(
-        label: 'Critical',
-        count: critical,
-        color: status.error,
-        icon: Icons.error_rounded,
-      ),
-      _IncidentSummaryTile(
-        label: 'Warnings',
-        count: warning,
-        color: status.warning,
-        icon: Icons.warning_amber_rounded,
-      ),
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final scale = MediaQuery.textScalerOf(context).scale(12);
-        final stack = scale >= 20 && constraints.maxWidth < 360;
-        if (stack) {
-          return Column(
-            children: [tiles.first, const SizedBox(height: 8), tiles.last],
+    final n = count;
+    final warnings = incidents.length - critical;
+    final hasSignals = incidents.isNotEmpty;
+    final copy = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            n == null ? 'Review count unavailable' : 'Needs review',
+            style: text.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Local queue, not cluster health.',
+          style: text.bodyMedium?.copyWith(color: colors.muted),
+        ),
+        if (hasSignals) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Unfiltered observations: $critical critical · $warnings ${warnings == 1 ? 'warning' : 'warnings'}',
+            style: text.bodySmall?.copyWith(color: colors.muted),
+          ),
+        ],
+      ],
+    );
+    final number = n == null
+        ? null
+        : Text(
+            '$n',
+            style: text.displaySmall?.copyWith(
+              color: colors.ink,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           );
-        }
-        return Row(
-          children: [
-            Expanded(child: tiles.first),
-            const SizedBox(width: 8),
-            Expanded(child: tiles.last),
-          ],
-        );
-      },
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: n != null && n > 0 ? colors.attentionSurface : colors.surface,
+        border: Border.all(color: colors.line),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(0, 12, 14, 12),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: BorderDirectional(
+              start: BorderSide(
+                width: 4,
+                color: n != null && n > 0 ? colors.attention : colors.muted,
+              ),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(
+              start: 14,
+              top: 2,
+              bottom: 2,
+            ),
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                if (number == null) return copy;
+                if (bounds.maxWidth < 220 ||
+                    MediaQuery.textScalerOf(context).scale(14) > 21) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [number, copy],
+                  );
+                }
+                return Row(
+                  children: [
+                    number,
+                    const SizedBox(width: 14),
+                    Expanded(child: copy),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
 
-class _IncidentSummaryTile extends StatelessWidget {
-  const _IncidentSummaryTile({
-    required this.label,
-    required this.count,
-    required this.color,
-    required this.icon,
-  });
+class _ResultHeading extends StatelessWidget {
+  const _ResultHeading({required this.title, required this.trailing});
 
-  final String label;
-  final int count;
-  final Color color;
-  final IconData icon;
+  final String title;
+  final String trailing;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.09),
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: color.withValues(alpha: 0.18)),
-    ),
-    child: Row(
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: WatchBriefPalette.of(context).muted,
+      fontWeight: FontWeight.w700,
+      letterSpacing: .8,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Icon(icon, size: 20, color: color),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '$count',
-                style: TextStyle(
-                  color: color,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              Text(
-                label,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: 10,
+          children: [
+            Semantics(header: true, child: Text(title, style: style)),
+            Text(trailing, style: style),
+          ],
         ),
+        const SizedBox(height: 6),
+        const Divider(height: 1),
       ],
-    ),
-  );
+    );
+  }
 }
 
 class _IncidentCard extends StatelessWidget {
@@ -1150,87 +1221,116 @@ class _IncidentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final critical = incident.severity == CockpitIncidentSeverity.critical;
-    final scheme = Theme.of(context).colorScheme;
-    final color = critical ? scheme.error : scheme.tertiary;
-    return Card(
-      child: Column(
-        children: [
-          ListTile(
-            contentPadding: const EdgeInsets.fromLTRB(16, 10, 12, 6),
-            leading: CircleAvatar(
-              backgroundColor: color.withValues(alpha: 0.14),
-              foregroundColor: color,
-              child: Icon(switch (incident.source) {
-                CockpitIncidentSource.node => Icons.dns_outlined,
-                CockpitIncidentSource.task => Icons.error_outline_rounded,
-                CockpitIncidentSource.rule => Icons.speed_outlined,
-              }),
-            ),
-            title: Text(
-              incident.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    final colors = WatchBriefPalette.of(context);
+    final text = Theme.of(context).textTheme;
+    final observed = incident.observedAt;
+    final age =
+        observed.millisecondsSinceEpoch <= 0 || observed.isAfter(DateTime.now())
+        ? 'Observation time unavailable'
+        : formatAge(observed);
+    final detailLabel = switch (incident.source) {
+      CockpitIncidentSource.task => 'View task details',
+      CockpitIncidentSource.node => 'View node details',
+      CockpitIncidentSource.rule =>
+        incident.guestVmid != null
+            ? 'View guest details'
+            : incident.storageId != null
+            ? 'View storage details'
+            : 'View node details',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                     incident.severityLabel.toUpperCase(),
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: color,
+                    style: text.labelMedium?.copyWith(
+                      color: colors.attention,
                       fontWeight: FontWeight.w800,
+                      letterSpacing: .6,
                     ),
                   ),
-                  const SizedBox(height: 4),
                   Text(
-                    '${incident.detail}\n'
-                    '${incident.sourceLabel} • ${formatAge(incident.observedAt)}',
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
+                    age,
+                    style: text.bodySmall?.copyWith(color: colors.muted),
                   ),
-                  if (nodeContext != null) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      '${nodeContext!.relatedCount} related current '
-                      '${nodeContext!.relatedCount == 1 ? "signal" : "signals"} '
-                      'on ${nodeContext!.node} • ${nodeContext!.sourceSummary}. '
-                      'Shared node is context only; it does not prove causality.',
-                      key: Key('incident-related-${incident.key}'),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
                 ],
               ),
-            ),
-            trailing: onTap == null
-                ? null
-                : Icon(Icons.chevron_right_rounded, color: color),
-            onTap: onTap,
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12, bottom: 8),
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                key: Key('incident-triage-action-${incident.key}'),
-                onPressed: onAcknowledge,
-                icon: Icon(
-                  acknowledged ? Icons.undo_rounded : Icons.done_all_rounded,
-                ),
-                label: Text(
-                  acknowledged ? 'Mark as unreviewed' : 'Acknowledge',
+              const SizedBox(height: 6),
+              Text(
+                incident.title,
+                style: text.titleLarge?.copyWith(
+                  color: colors.ink,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
+            ],
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${incident.sourceLabel} · ${incident.detail}',
+                  style: text.bodyMedium?.copyWith(color: colors.muted),
+                ),
+                if (nodeContext != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    '${nodeContext!.relatedCount} related current '
+                    '${nodeContext!.relatedCount == 1 ? "signal" : "signals"} '
+                    'on ${nodeContext!.node} • ${nodeContext!.sourceSummary}. '
+                    'Shared node is context only; it does not prove causality.',
+                    key: Key('incident-related-${incident.key}'),
+                    style: text.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                if (onTap != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    detailLabel,
+                    style: text.labelLarge?.copyWith(
+                      color: colors.accent,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
-        ],
-      ),
+          onTap: onTap,
+        ),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text('Acknowledgement is local.', style: text.bodySmall),
+            TextButton.icon(
+              key: Key('incident-triage-action-${incident.key}'),
+              onPressed: onAcknowledge,
+              style: TextButton.styleFrom(foregroundColor: colors.link),
+              icon: Icon(
+                acknowledged ? Icons.undo_rounded : Icons.done_all_rounded,
+              ),
+              label: Text(acknowledged ? 'Mark as unreviewed' : 'Acknowledge'),
+            ),
+          ],
+        ),
+        const Divider(height: 1),
+      ],
     );
   }
 }

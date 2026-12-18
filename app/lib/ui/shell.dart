@@ -36,6 +36,8 @@ import 'storage_browser_page.dart';
 import 'storage_page.dart';
 import 'theme.dart';
 import 'task_details_page.dart';
+import 'watch_brief_review.dart';
+import 'watch_brief_theme.dart';
 
 class ShellPage extends StatefulWidget {
   const ShellPage({super.key, required this.controller});
@@ -139,7 +141,12 @@ class _ShellPageState extends State<ShellPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => WatchBriefTheme(
+    enabled: selectedIndex == 0 || selectedIndex == 3,
+    child: Builder(builder: _buildScaffold),
+  );
+
+  Widget _buildScaffold(BuildContext context) {
     final controller = widget.controller;
     final profile = controller.active;
     final searchSession = controller.recentResourceScope?.session;
@@ -535,16 +542,6 @@ class _OverviewTab extends StatelessWidget {
         key: const Key('home-overview-list'),
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          _HomeObservationCard(
-            profile: controller.active,
-            inventory: inv,
-            cachedInventory: cachedInventory,
-            cachedOverview: cached,
-            live: live,
-            partial: partial,
-            inventoryWarning: controller.inventoryWarning,
-            refreshing: controller.refreshing,
-          ),
           if (controller.message != null) ...[
             const SizedBox(height: 14),
             Card(
@@ -603,7 +600,28 @@ class _OverviewTab extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: 24),
+          if (controller.active != null &&
+              (controller.inventory != null ||
+                  controller.incidents.isNotEmpty)) ...[
+            _OverviewIncidentSummary(
+              controller: controller,
+              onTap: onOpenIncidents,
+            ),
+            const SizedBox(height: 18),
+          ],
+          const _HomeBriefLabel('02 / CLUSTER SNAPSHOT'),
+          const SizedBox(height: 6),
+          _HomeObservationCard(
+            profile: controller.active,
+            inventory: inv,
+            cachedInventory: cachedInventory,
+            cachedOverview: cached,
+            live: live,
+            partial: partial,
+            inventoryWarning: controller.inventoryWarning,
+            refreshing: controller.refreshing,
+          ),
+          const SizedBox(height: 8),
           SectionHeading(
             title: 'Infrastructure',
             trailing: partial
@@ -648,15 +666,6 @@ class _OverviewTab extends StatelessWidget {
                   ? '1 workload has another or unknown state.'
                   : '$otherWorkloads workloads have other or unknown states.',
               style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-          if (controller.active != null &&
-              (controller.inventory != null ||
-                  controller.incidents.isNotEmpty)) ...[
-            const SizedBox(height: 18),
-            _OverviewIncidentSummary(
-              controller: controller,
-              onTap: onOpenIncidents,
             ),
           ],
           if (profileId != null && inv != null && recent.isNotEmpty) ...[
@@ -820,6 +829,63 @@ class _OverviewTab extends StatelessWidget {
             ],
 
           const SizedBox(height: 22),
+          _HomeBriefLabel(
+            workloads?.rows.any(controller.isGuestFavorite) == true
+                ? '03 / FAVORITE WORKLOADS FIRST'
+                : '03 / WORKLOAD PREVIEW',
+          ),
+          SectionHeading(
+            title: 'Workloads',
+            action: TextButton.icon(
+              key: const Key('browse-home-workloads'),
+              icon: const Icon(Icons.arrow_forward_rounded),
+              iconAlignment: IconAlignment.end,
+              onPressed: onOpenGuests,
+              label: const Text('Browse guests'),
+            ),
+          ),
+          if (previewCount > 0 &&
+              (inv == null || !live || controller.refreshing || previewClipped))
+            Text(
+              [
+                if (inv == null)
+                  'Cached / not live'
+                else if (!live || controller.refreshing)
+                  'Last observed',
+                if (previewClipped)
+                  'Showing $previewCount of $totalPreviewCandidates visible workloads',
+              ].join(' • '),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          const SizedBox(height: 8),
+          if (workloads != null)
+            for (final guest in workloads.rows) ...[
+              _GuestTile(
+                guest: guest,
+                controller: controller,
+                homePreview: true,
+              ),
+              const SizedBox(height: 8),
+            ]
+          else if (cachedWorkloads != null)
+            for (final guest in cachedWorkloads.rows) ...[
+              CachedGuestTile(
+                guest: guest,
+                onTap: cachedScope?.isCurrent == true
+                    ? () => cachedScope!.openGuest(context, guest)
+                    : null,
+              ),
+              const SizedBox(height: 8),
+            ],
+          if (totalPreviewCandidates == 0)
+            MessageCard(
+              text: inv == null
+                  ? 'No cached workloads. Templates are listed in Guests.'
+                  : 'No workloads in this snapshot. Browse guests to see templates.',
+            )
+          else if (totalPreviewCandidates == null)
+            const MessageCard(text: 'Connect to load the workload list.'),
+          const SizedBox(height: 22),
           SectionHeading(
             title: 'Storage',
             action: profileId != null && storageRows.isNotEmpty
@@ -907,58 +973,6 @@ class _OverviewTab extends StatelessWidget {
                   !controller.refreshing,
             ),
           ],
-          const SizedBox(height: 22),
-          SectionHeading(
-            title: 'Workloads',
-            action: TextButton.icon(
-              key: const Key('browse-home-workloads'),
-              icon: const Icon(Icons.arrow_forward_rounded),
-              iconAlignment: IconAlignment.end,
-              onPressed: onOpenGuests,
-              label: const Text('Browse guests'),
-            ),
-          ),
-          if (previewCount > 0 &&
-              (inv == null || !live || controller.refreshing || previewClipped))
-            Text(
-              [
-                if (inv == null)
-                  'Cached / not live'
-                else if (!live || controller.refreshing)
-                  'Last observed',
-                if (previewClipped)
-                  'Showing $previewCount of $totalPreviewCandidates visible workloads',
-              ].join(' • '),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          const SizedBox(height: 8),
-          if (workloads != null)
-            for (final guest in workloads.rows) ...[
-              _GuestTile(
-                guest: guest,
-                controller: controller,
-                homePreview: true,
-              ),
-              const SizedBox(height: 8),
-            ]
-          else if (cachedWorkloads != null)
-            for (final guest in cachedWorkloads.rows) ...[
-              CachedGuestTile(
-                guest: guest,
-                onTap: cachedScope?.isCurrent == true
-                    ? () => cachedScope!.openGuest(context, guest)
-                    : null,
-              ),
-              const SizedBox(height: 8),
-            ],
-          if (totalPreviewCandidates == 0)
-            MessageCard(
-              text: inv == null
-                  ? 'No cached workloads. Templates are listed in Guests.'
-                  : 'No workloads in this snapshot. Browse guests to see templates.',
-            )
-          else if (totalPreviewCandidates == null)
-            const MessageCard(text: 'Connect to load the workload list.'),
         ],
       ),
     );
@@ -1030,13 +1044,47 @@ class _HomeObservationCard extends StatelessWidget {
         Icons.dns_outlined,
       ),
     };
-    return MessageCard(
+    final palette = WatchBriefPalette.of(context);
+    final text = Theme.of(context).textTheme;
+    return Row(
       key: const Key('home-observation-summary'),
-      title: title,
-      text: detail,
-      icon: icon,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 20, color: partial ? palette.attention : palette.link),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: text.titleSmall?.copyWith(color: palette.ink)),
+              Text(
+                detail,
+                style: text.bodySmall?.copyWith(color: palette.muted),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
+}
+
+class _HomeBriefLabel extends StatelessWidget {
+  const _HomeBriefLabel(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: Text(
+      label,
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: WatchBriefPalette.of(context).muted,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 1,
+      ),
+    ),
+  );
 }
 
 class _OverviewIncidentSummary extends StatelessWidget {
@@ -1044,160 +1092,146 @@ class _OverviewIncidentSummary extends StatelessWidget {
     required this.controller,
     required this.onTap,
   });
-
   final AppController controller;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final status =
-        Theme.of(context).extension<VirtHelmStatusColors>() ??
-        const VirtHelmStatusColors(
-          positive: Color(0xFF087A64),
-          warning: Color(0xFF9A5A12),
-          error: Color(0xFFB3261E),
-          neutral: Color(0xFF5F6368),
-        );
-    final incidents = controller.incidents;
-    final critical = incidents
+    // Use the same current, visible occurrence ledger as the inbox. A reviewed
+    // occurrence remains evidence. Do not count local history or earlier rows.
+    final current = controller.currentIncidentTriage;
+    final count = watchBriefReviewCount(
+      controller,
+      current.where((record) => !record.isAcknowledged).length,
+    );
+    final critical = current
         .where(
-          (incident) => incident.severity == CockpitIncidentSeverity.critical,
+          (record) =>
+              record.incident.severity == CockpitIncidentSeverity.critical,
         )
         .length;
-    final warning = incidents
-        .where(
-          (incident) => incident.severity == CockpitIncidentSeverity.warning,
-        )
-        .length;
+    final warnings = current.length - critical;
     final stale = !controller.isInventoryFresh || controller.refreshing;
     final incomplete =
         controller.inventoryWarning != null ||
+        (controller.inventory?.malformedGuestRecords ?? 0) > 0 ||
         controller.serverTaskMessage != null ||
         controller.storageMessage != null;
-    return Card(
+    final palette = WatchBriefPalette.of(context);
+    final text = Theme.of(context).textTheme;
+    return Column(
       key: const Key('overview-incident-summary'),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    incidents.isEmpty
-                        ? Icons.info_outline_rounded
-                        : Icons.notifications_active_outlined,
-                    size: 20,
-                    color: incidents.isEmpty
-                        ? scheme.onSurfaceVariant
-                        : status.error,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Foreground incidents',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              if (stale || incomplete) ...[
-                Text(
-                  stale
-                      ? 'MAY BE STALE • Confirm with a clean refresh.'
-                      : 'PARTIAL COVERAGE • Some data could not be read.',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.5,
-                    color: status.warning,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _HomeBriefLabel('01 / LOCAL INCIDENT REVIEW'),
+        const SizedBox(height: 7),
+        Material(
+          color: count != null && count > 0
+              ? palette.attentionSurface
+              : palette.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: palette.line),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Semantics(
+            button: true,
+            child: InkWell(
+              onTap: onTap,
+              child: Container(
+                margin: const EdgeInsets.symmetric(vertical: 12),
+                decoration: BoxDecoration(
+                  border: BorderDirectional(
+                    start: BorderSide(color: palette.accent, width: 4),
                   ),
                 ),
-                const SizedBox(height: 8),
-              ],
-              if (incidents.isEmpty)
-                Text(
-                  stale
-                      ? 'No retained incidents, but live health cannot be confirmed.'
-                      : incomplete
-                      ? 'No incidents in the available data. Other resources are unknown.'
-                      : 'No incidents in the current foreground snapshot.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                )
-              else
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 8,
+                padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 14, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _IncidentCount(
-                      label: 'Critical',
-                      count: critical,
-                      color: status.error,
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (count != null)
+                          Text(
+                            '$count',
+                            key: const Key('home-review-count'),
+                            style: text.displaySmall?.copyWith(
+                              height: 1.1,
+                              color: palette.ink,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        Text(
+                          switch (count) {
+                            null => 'Review count unavailable',
+                            1 => 'Signal needs review',
+                            _ => 'Signals need review',
+                          },
+                          style: text.titleMedium?.copyWith(
+                            color: palette.ink,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
-                    _IncidentCount(
-                      label: 'Warnings',
-                      count: warning,
-                      color: status.warning,
+                    const SizedBox(height: 4),
+                    Text(
+                      'Review status is not cluster health.',
+                      style: text.bodySmall?.copyWith(color: palette.muted),
+                    ),
+                    if (current.isNotEmpty)
+                      Text(
+                        'All current signals: $critical critical · $warnings ${warnings == 1 ? 'warning' : 'warnings'}',
+                        style: text.bodySmall?.copyWith(color: palette.ink),
+                      ),
+                    if (stale)
+                      Text(
+                        'MAY BE STALE • Confirm with a clean refresh.',
+                        style: text.bodySmall?.copyWith(
+                          color: palette.attention,
+                        ),
+                      ),
+                    if (incomplete)
+                      Text(
+                        'PARTIAL COVERAGE • Some data could not be read.',
+                        style: text.bodySmall?.copyWith(
+                          color: palette.attention,
+                        ),
+                      ),
+                    const SizedBox(height: 7),
+                    Wrap(
+                      spacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'Open Incidents',
+                          style: text.labelLarge?.copyWith(
+                            color: palette.accent,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Icon(
+                          Icons.arrow_forward_rounded,
+                          size: 17,
+                          color: palette.accent,
+                        ),
+                      ],
                     ),
                   ],
                 ),
-            ],
+              ),
+            ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _IncidentCount extends StatelessWidget {
-  const _IncidentCount({
-    required this.label,
-    required this.count,
-    required this.color,
-  });
-
-  final String label;
-  final int count;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.09),
-      borderRadius: BorderRadius.circular(12),
-    ),
-    child: Wrap(
-      spacing: 8,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Text(
-          '$count',
-          style: TextStyle(
-            color: color,
-            fontSize: 22,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        Text(
-          label,
-          style: TextStyle(color: color, fontWeight: FontWeight.w600),
         ),
       ],
-    ),
-  );
+    );
+  }
 }
 
 class _MetricGrid extends StatelessWidget {
@@ -1241,17 +1275,20 @@ class _MetricCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = theme.colorScheme.primary;
+    final palette = WatchBriefPalette.of(context);
     return Semantics(
       container: true,
       label: '$title: $value',
       child: ExcludeSemantics(
-        child: Card(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: palette.line)),
+          ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
             child: Row(
               children: [
-                Icon(icon, color: color, size: 19),
+                Icon(icon, color: palette.link, size: 18),
                 const SizedBox(width: 9),
                 Expanded(
                   child: Column(

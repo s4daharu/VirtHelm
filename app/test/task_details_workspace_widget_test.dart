@@ -80,23 +80,25 @@ Future<_LogController> _controller() async {
   return controller;
 }
 
-Widget _workspace(_LogController controller, String upid, {double scale = 1}) =>
-    MaterialApp(
-      theme: virthelmTheme(Brightness.dark, highContrast: true),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(scale)),
-        child: child!,
-      ),
-      home: TaskDetailsPage(
-        controller: controller,
-        entrySession: controller.taskInspectionSession!,
-        node: 'pve-lab',
-        upid: upid,
-        title: 'Backup task',
-      ),
-    );
+Widget _workspace(
+  _LogController controller,
+  String upid, {
+  double scale = 1,
+  Brightness brightness = Brightness.dark,
+}) => MaterialApp(
+  theme: virthelmTheme(brightness, highContrast: true),
+  builder: (context, child) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)),
+    child: child!,
+  ),
+  home: TaskDetailsPage(
+    controller: controller,
+    entrySession: controller.taskInspectionSession!,
+    node: 'pve-lab',
+    upid: upid,
+    title: 'Backup task',
+  ),
+);
 
 TaskInspection _page(int start) => TaskInspection(
   status: const ServerTaskStatus(status: 'stopped', exitStatus: 'OK'),
@@ -162,6 +164,109 @@ Future<void> _showTaskHandoff(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'portrait task review keeps first log line visible with history and paging',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _controller();
+      const upid = 'UPID:pve-lab:A:B:C:vzdump:101:fixture@pve:';
+      controller.serverTasks = const [
+        RecentServerTask(
+          upid: upid,
+          node: 'pve-lab',
+          operation: 'vzdump',
+          status: 'stopped',
+          exitStatus: 'backup failed',
+        ),
+      ];
+      await tester.pumpWidget(_workspace(controller, upid));
+      controller.replies.single.complete(
+        TaskInspection(
+          status: const ServerTaskStatus(
+            status: 'stopped',
+            exitStatus: 'backup failed',
+          ),
+          log: _page(0).log,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Failed').hitTestable(), findsOneWidget);
+      expect(find.text('Task evidence').hitTestable(), findsOneWidget);
+      expect(find.text('Log line 1').hitTestable(), findsOneWidget);
+      expect(find.text('Next 100').hitTestable(), findsOneWidget);
+      expect(controller.reads, [(upid: upid, start: 0)]);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'Watch Brief separates worker result, evidence and log in ${brightness.name}',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 680);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final controller = await _controller();
+        const upid = 'UPID:pve-lab:A:B:C:vzdump:101:fixture@pve:';
+        await tester.pumpWidget(
+          _workspace(controller, upid, scale: 2, brightness: brightness),
+        );
+        final parentCanvas = Theme.of(
+          tester.element(find.byType(TaskDetailsPage)),
+        ).scaffoldBackgroundColor;
+        Color canvas() => Theme.of(
+          tester.element(find.byType(Scaffold)),
+        ).scaffoldBackgroundColor;
+        final pilotCanvas = canvas();
+        expect(pilotCanvas, isNot(parentCanvas));
+        expect(
+          pilotCanvas,
+          brightness == Brightness.dark
+              ? const Color(0xff151619)
+              : const Color(0xfffbf9f6),
+        );
+        controller.replies.single.complete(
+          const TaskInspection(
+            status: ServerTaskStatus(
+              status: 'stopped',
+              exitStatus: 'backup failed',
+            ),
+            log: TaskLogResult(
+              malformedRecords: 0,
+              entries: [
+                TaskLogEntry(number: 31, text: 'Synthetic task evidence'),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(canvas(), pilotCanvas);
+        expect(find.text('Worker status'), findsOneWidget);
+        expect(find.text('Backup task'), findsOneWidget);
+        expect(find.text('Failed'), findsOneWidget);
+        expect(find.text('Exit: backup failed'), findsOneWidget);
+        expect(find.byType(SelectableText), findsNothing);
+        final scroll = _taskContentScroll();
+        await tester.scrollUntilVisible(
+          find.text('Synthetic task evidence').hitTestable(),
+          160,
+          scrollable: scroll,
+        );
+        expect(find.text('31').hitTestable(), findsOneWidget);
+        expect(controller.reads, [(upid: upid, start: 0)]);
+        controller.changeForeground(false);
+        await tester.pumpAndSettle();
+        expect(canvas(), pilotCanvas);
+        expect(find.text('Task details expired.'), findsOneWidget);
+        expect(find.text('Synthetic task evidence'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'Task handoff previews and copies only classifier labels at 320dp and 200% text',
     (tester) async {

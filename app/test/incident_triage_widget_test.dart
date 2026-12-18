@@ -454,7 +454,7 @@ void main() {
       await show(find.text('2 SHOWN'));
       expect(find.text('2 SHOWN'), findsOneWidget);
       await show(find.text('North week-only'));
-      final current = find.widgetWithText(ChoiceChip, 'Needs review (0)');
+      final current = find.widgetWithText(ChoiceChip, 'Needs review');
       await tap(current, delta: -140);
       retiredDay(true);
       await tester.pumpAndSettle();

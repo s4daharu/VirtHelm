@@ -9,6 +9,7 @@ import '../core/task_insight_text.dart';
 import '../core/task_insights.dart';
 import 'components.dart';
 import 'theme.dart';
+import 'watch_brief_theme.dart';
 
 /// Task logs are fetched on demand per page; nothing is persisted.
 class TaskDetailsPage extends StatefulWidget {
@@ -167,7 +168,10 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   );
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
+  Widget build(BuildContext context) =>
+      WatchBriefTheme(child: _inspectionBody());
+
+  Widget _inspectionBody() => AnimatedBuilder(
     animation: widget.controller,
     builder: (context, _) {
       if (!_current) {
@@ -246,11 +250,13 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     bool reachedLimit,
   ) {
     final theme = Theme.of(context);
+    final palette = WatchBriefPalette.of(context);
     final controller = widget.controller;
     final evidence = TaskAuditIndex(
       controller.tasks,
       controller.serverTasks,
     ).evidenceFor(widget.node, widget.upid);
+    final profileName = controller.active?.name.trim();
     final pageStart = _pageStart;
     final haRequest = isHaMigrationWorker(widget.node, widget.upid);
     final worker = observeTaskWorker(detail, haRequest: haRequest);
@@ -284,37 +290,68 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final identity = Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        ResourceIdentity(
-                          icon: Icons.receipt_long_outlined,
-                          title: widget.title,
-                          subtitle: 'Node: ${widget.node}',
-                          status: StatusChip(
-                            status: label,
-                            icon: worker == TaskWorkerObservation.running
-                                ? Icons.timelapse_rounded
-                                : null,
+                        if (profileName != null && profileName.isNotEmpty) ...[
+                          Text(
+                            '$profileName / TASK DETAILS',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: palette.muted,
+                              letterSpacing: .8,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                        ],
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            widget.title,
+                            style: theme.textTheme.headlineMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: palette.ink,
+                            ),
                           ),
                         ),
-                        if (isTerminalHaWorker) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            evidence.session?.detail ??
-                                'The HA worker exit does not confirm placement.',
+                        const SizedBox(height: 2),
+                        Text(
+                          'Node: ${widget.node}',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: palette.muted,
                           ),
-                        ],
-                        if (exit != null) ...[
-                          const SizedBox(height: 8),
-                          Text('Exit: $exit'),
-                        ],
+                        ),
                       ],
-                    ),
-                  ),
+                    );
+                    final result = _TaskWorkerBrief(
+                      label: label,
+                      worker: worker,
+                      exit: exit,
+                      note: isTerminalHaWorker
+                          ? evidence.session?.detail ??
+                                'The HA worker exit does not confirm placement.'
+                          : null,
+                    );
+                    // Give the log vertical room on landscape tablets and windows;
+                    // keep each label full-width at larger accessibility scales.
+                    if (constraints.maxWidth >= 600 &&
+                        MediaQuery.textScalerOf(context).scale(16) <= 21) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: identity),
+                          const SizedBox(width: 18),
+                          Expanded(child: result),
+                        ],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [identity, const SizedBox(height: 12), result],
+                    );
+                  },
                 ),
                 if (detail.statusError case final issue?) ...[
                   const SizedBox(height: 8),
@@ -324,6 +361,8 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                     tone: MessageTone.warning,
                   ),
                 ],
+                const SizedBox(height: 12),
+                const _BriefSection(number: '01', title: 'Inspection'),
                 if (evidence.session != null || evidence.history != null)
                   _TaskAuditCard(
                     session: evidence.session,
@@ -349,7 +388,8 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                   children: [SelectableText(widget.upid)],
                 ),
                 const SizedBox(height: 12),
-                SectionHeading(
+                _BriefSection(
+                  number: '02',
                   title: 'Task log',
                   trailing:
                       'REQUESTED LINES ${pageStart + 1}–${pageStart + _pageSize}',
@@ -391,9 +431,9 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
             padding: const EdgeInsets.symmetric(horizontal: 18),
             sliver: DecoratedSliver(
               decoration: BoxDecoration(
-                color: theme.cardTheme.color ?? theme.colorScheme.surface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: theme.colorScheme.outlineVariant),
+                color: palette.surface,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: palette.line),
               ),
               sliver: SliverList.builder(
                 itemCount: entries.length,
@@ -406,12 +446,33 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                       14,
                       index == entries.length - 1 ? 12 : 3,
                     ),
-                    child: Text(
-                      '${line.number}: ${line.text}',
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        height: 1.45,
+                    child: MergeSemantics(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            line.number.toString().padLeft(2, '0'),
+                            semanticsLabel: 'Line ${line.number}',
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              height: 1.45,
+                              color: palette.muted,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              line.text,
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 13,
+                                height: 1.45,
+                                color: palette.ink,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   );
@@ -430,6 +491,159 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// Server worker observations describe this task, never the health of the guest.
+class _TaskWorkerBrief extends StatelessWidget {
+  const _TaskWorkerBrief({
+    required this.label,
+    required this.worker,
+    this.exit,
+    this.note,
+  });
+
+  final String label;
+  final TaskWorkerObservation worker;
+  final String? exit;
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = WatchBriefPalette.of(context);
+    final text = Theme.of(context).textTheme;
+    final attention = worker == TaskWorkerObservation.stoppedNonOk;
+    final marker = attention ? p.attention : p.link;
+    final icon = switch (worker) {
+      TaskWorkerObservation.stoppedNonOk => Icons.cancel_outlined,
+      TaskWorkerObservation.stoppedOk => Icons.check_circle_outline_rounded,
+      TaskWorkerObservation.running => Icons.timelapse_rounded,
+      TaskWorkerObservation.haAccepted => Icons.mark_email_read_outlined,
+      TaskWorkerObservation.unavailable => Icons.link_off_rounded,
+      TaskWorkerObservation.unknown ||
+      TaskWorkerObservation.stoppedUnknown ||
+      TaskWorkerObservation.haUnconfirmed => Icons.help_outline_rounded,
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        color: attention ? p.attentionSurface : p.surface,
+        border: Border.all(color: p.line),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: BorderDirectional(
+              start: BorderSide(width: 4, color: marker),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(icon, size: 17, color: marker),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Worker status',
+                        style: text.labelMedium?.copyWith(
+                          color: marker,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 3,
+                  children: [
+                    Text(
+                      label,
+                      style: text.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: p.ink,
+                      ),
+                    ),
+                    if (exit case final value?)
+                      Text(
+                        'Exit: $value',
+                        style: text.bodySmall?.copyWith(color: p.muted),
+                      ),
+                  ],
+                ),
+                if (note case final value?) ...[
+                  const SizedBox(height: 4),
+                  Text(value),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BriefSection extends StatelessWidget {
+  const _BriefSection({
+    required this.number,
+    required this.title,
+    this.trailing,
+  });
+  final String number;
+  final String title;
+  final String? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = WatchBriefPalette.of(context);
+    final label = Theme.of(context).textTheme.labelMedium?.copyWith(
+      color: p.muted,
+      fontWeight: FontWeight.w700,
+      letterSpacing: .6,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          spacing: 8,
+          runSpacing: 3,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Semantics(
+              header: true,
+              child: Text.rich(
+                TextSpan(
+                  style: label,
+                  children: [
+                    TextSpan(text: '$number / ', semanticsLabel: ''),
+                    TextSpan(text: title),
+                  ],
+                ),
+              ),
+            ),
+            if (trailing case final value?)
+              Text(
+                value,
+                style: Theme.of(
+                  context,
+                ).textTheme.labelSmall?.copyWith(color: p.muted),
+              ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        Divider(height: 1, color: p.line),
       ],
     );
   }
