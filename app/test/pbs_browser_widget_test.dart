@@ -88,6 +88,42 @@ class _Browser implements PbsBrowserGateway {
     return pendingVerify?.future ?? verifyRows;
   }
 
+  void respondWithJobs(List<PbsVerificationJob> jobs, {bool partial = false}) {
+    verifyRows = PbsRows(items: jobs, truncated: partial);
+    pruneRows = PbsRows(
+      items: [
+        for (final job in jobs)
+          (
+            id: job.id,
+            namespace: job.namespace,
+            scheduling: PbsPruneScheduling.disabled,
+            report: job.report,
+          ),
+      ],
+      truncated: partial,
+    );
+    syncRows = PbsRows(
+      items: [
+        for (final job in jobs)
+          (
+            id: job.id,
+            namespace: job.namespace,
+            direction: PbsSyncDirection.pull,
+            report: job.report,
+          ),
+      ],
+      truncated: partial,
+    );
+  }
+
+  PbsRows<PbsSyncJob> syncRows = const PbsRows(items: []);
+  Completer<PbsRows<PbsSyncJob>>? pendingSync;
+  @override
+  Future<PbsRows<PbsSyncJob>> syncJobs(String store) async {
+    calls.add('sync/$store');
+    return pendingSync?.future ?? syncRows;
+  }
+
   PbsRows<PbsPruneJob> pruneRows = const PbsRows(items: []);
   Completer<PbsRows<PbsPruneJob>>? pendingPrune;
   PbsFailure? pruneFailure;
@@ -723,9 +759,89 @@ void main() {
     });
   }
 
+  testWidgets(
+    'sync jobs show local scope, directions and discard late reload',
+    (tester) async {
+      const report = (
+        outcome: PbsJobOutcome.notReported,
+        endedAt: null,
+        nextAt: null,
+        incomplete: false,
+      );
+      final browser = _Browser()
+        ..syncRows = const PbsRows(
+          items: [
+            (
+              id: 'nightly-copy',
+              namespace: 'tenant/books',
+              direction: PbsSyncDirection.push,
+              report: report,
+            ),
+            (
+              id: 'uncertain',
+              namespace: '',
+              direction: PbsSyncDirection.unconfirmed,
+              report: report,
+            ),
+            (
+              id: 'pulling',
+              namespace: '',
+              direction: PbsSyncDirection.pull,
+              report: report,
+            ),
+          ],
+        );
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      final store = find.text('lab-vault');
+      await _bring(tester, store, 'pbs-stores');
+      await tester.tap(store);
+      await tester.pumpAndSettle();
+      expect(browser.calls, ['open', 'namespace/lab-vault']);
+      final open = find.byKey(const Key('pbs-sync-jobs'));
+      await _bring(tester, open, 'pbs-namespaces');
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      const list = 'pbs-syncJobs';
+      await _bring(
+        tester,
+        find.textContaining('does not confirm which backups were copied'),
+        list,
+      );
+      for (final subtitle in [
+        'Push from this datastore',
+        'Direction not confirmed',
+        'Pull into this datastore',
+      ]) {
+        await _bring(tester, find.textContaining(subtitle), list);
+      }
+      expect(browser.calls, ['open', 'namespace/lab-vault', 'sync/lab-vault']);
+      final pending = Completer<PbsRows<PbsSyncJob>>();
+      browser.pendingSync = pending;
+      final reload = find.byKey(const Key('pbs-reload'));
+      await tester.scrollUntilVisible(
+        reload.hitTestable(),
+        -160,
+        scrollable: _scroll(list),
+      );
+      await tester.tap(reload);
+      await tester.pump();
+      expect(find.text('nightly-copy'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      pending.complete(browser.syncRows);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pbs-namespaces')), findsOneWidget);
+      expect(find.text('nightly-copy'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final (view, list, action) in [
     ('pbs-verification-jobs', 'pbs-verificationJobs', 'verify'),
     ('pbs-prune-jobs', 'pbs-pruneJobs', 'prune'),
+    ('pbs-sync-jobs', 'pbs-syncJobs', 'sync'),
   ]) {
     testWidgets('$action jobs filter by last reported outcome without reads', (
       tester,
@@ -758,21 +874,7 @@ void main() {
         ),
       ];
       final browser = _Browser();
-      void respond(List<PbsVerificationJob> visible, {bool partial = false}) {
-        browser.verifyRows = PbsRows(items: visible, truncated: partial);
-        browser.pruneRows = PbsRows(
-          items: [
-            for (final job in visible)
-              (
-                id: job.id,
-                namespace: job.namespace,
-                scheduling: PbsPruneScheduling.disabled,
-                report: job.report,
-              ),
-          ],
-          truncated: partial,
-        );
-      }
+      final respond = browser.respondWithJobs;
 
       respond(jobs, partial: true);
       await _mount(tester, browser);
@@ -928,20 +1030,7 @@ void main() {
           (id: 'daily-$i', namespace: 'team/books', report: report),
         (id: 'opaque-job', namespace: 'team/archive', report: report),
       ];
-      final browser = _Browser()
-        ..verifyRows = PbsRows(items: jobs, truncated: true)
-        ..pruneRows = PbsRows(
-          items: [
-            for (final job in jobs)
-              (
-                id: job.id,
-                namespace: job.namespace,
-                scheduling: PbsPruneScheduling.disabled,
-                report: job.report,
-              ),
-          ],
-          truncated: true,
-        );
+      final browser = _Browser()..respondWithJobs(jobs, partial: true);
       await _mount(tester, browser);
       await _fill(tester);
       await tester.pumpAndSettle();

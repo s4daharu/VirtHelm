@@ -158,6 +158,15 @@ typedef PbsVerificationJob = ({
   PbsJobReport report,
 });
 
+enum PbsSyncDirection { pull, push, unconfirmed }
+
+typedef PbsSyncJob = ({
+  String id,
+  String namespace,
+  PbsSyncDirection direction,
+  PbsJobReport report,
+});
+
 enum PbsPruneScheduling { enabled, disabled, unconfirmed }
 
 typedef PbsPruneJob = ({
@@ -236,6 +245,7 @@ abstract interface class PbsBrowserGateway {
   Future<PbsGarbageCollectionStatus> garbageCollectionStatus(String datastore);
   Future<PbsRows<PbsVerificationJob>> verificationJobs(String datastore);
   Future<PbsRows<PbsPruneJob>> pruneJobs(String datastore);
+  Future<PbsRows<PbsSyncJob>> syncJobs(String datastore);
   Future<PbsRows<PbsGroup>> groups(String datastore, String namespace);
   Future<PbsSnapshotRows> snapshots(
     String datastore,
@@ -333,6 +343,32 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
       selected,
       (row, id, namespace) =>
           (id: id, namespace: namespace, report: _jobReport(row)),
+    );
+  }
+
+  @override
+  Future<PbsRows<PbsSyncJob>> syncJobs(String datastore) async {
+    final selected = _validatedVisibleStore(datastore);
+    // The PBS list defaults to pull only. Keep both directions scoped to
+    // the currently visible local datastore; never read remote configs.
+    return _scopedJobs(
+      await _get(
+        ['admin', 'sync'],
+        query: {'store': selected, 'sync-direction': 'all'},
+      ),
+      selected,
+      (row, id, namespace) => (
+        id: id,
+        namespace: namespace,
+        // Only an omitted config field has the documented pull default.
+        direction: switch (row['sync-direction']) {
+          'pull' => PbsSyncDirection.pull,
+          'push' => PbsSyncDirection.push,
+          null when !row.containsKey('sync-direction') => PbsSyncDirection.pull,
+          _ => PbsSyncDirection.unconfirmed,
+        },
+        report: _jobReport(row),
+      ),
     );
   }
 

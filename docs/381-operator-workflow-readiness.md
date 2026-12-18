@@ -32,6 +32,13 @@ a bounded current worker review without new requests on entry. It does not
 identify specific scheduled job runs, verify archives, or establish recovery,
 so Backup and Insights remain partial.
 
+The [sanitized task handoff](396-implementation-sanitized-task-handoff.md)
+adds a local preview and explicit copy for the current task and log page,
+not cross-task causal correlation. [PBS sync job status](pbs-sync-job-status.md)
+adds permission-filtered push/pull observations for one selected datastore;
+it does not establish replication completeness, integrity, or restore readiness.
+Neither changes the 9 reachable / 3 partial / 1 blocked audit.
+
 ## Implementation handoff
 
 Nine domains have bounded reachable paths, three are partial, and one is

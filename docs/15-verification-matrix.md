@@ -333,3 +333,15 @@ remains unverified.
 [Offline console interruption and restart](375-validation-qemu-fixture-interruption.md) uses synthetic
 output in the default-off debug preview. This adds no live session,
 transport, or guest input.
+
+[Selected datastore sync-job status](pbs-sync-job-status.md) uses one scoped
+PBS 4.2 read for both directions. Synthetic tests cover exact request and row
+scope, duplicate IDs beyond the display cap, permission denial, qualified
+status, local filters, late replies and 320dp/200% text. A reported result
+does not verify replication, backup integrity, or restore readiness. Live PBS
+permissions and physical Android acceptance remain open.
+
+[Sanitized task handoff](396-implementation-sanitized-task-handoff.md)
+exposes the current inspection's typed observations in a reviewable summary.
+Synthetic tests check exact preview/copy, no extra reads, privacy, stale
+scope and clipboard acknowledgements. Raw task logs are not exported.

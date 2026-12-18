@@ -75,7 +75,8 @@ enum _PbsLevel {
   snapshots('Snapshots', Icons.restore_page_outlined),
   garbageCollection('Garbage collection status', Icons.storage_outlined),
   verificationJobs('Verification jobs', Icons.fact_check_outlined),
-  pruneJobs('Prune jobs', Icons.rule_folder_outlined);
+  pruneJobs('Prune jobs', Icons.rule_folder_outlined),
+  syncJobs('Sync jobs', Icons.sync_outlined);
 
   const _PbsLevel(this.label, this.icon);
   final String label;
@@ -86,6 +87,7 @@ enum _PbsLevel {
     _PbsLevel.namespaces => _PbsLevel.stores,
     _PbsLevel.garbageCollection ||
     _PbsLevel.verificationJobs ||
+    _PbsLevel.syncJobs ||
     _PbsLevel.pruneJobs ||
     _PbsLevel.groups => _PbsLevel.namespaces,
     _PbsLevel.snapshots => _PbsLevel.groups,
@@ -501,6 +503,34 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 searchNamespace: _nsLabel(value.namespace),
                 subtitle: [
                   'Configured namespace: ${_nsLabel(value.namespace)}',
+                  ..._jobReportLines(value.report),
+                  if (value.report.incomplete)
+                    'Some details could not be confirmed.',
+                ].join('\n'),
+                jobOutcome: value.report.outcome,
+                snapshotEpochMicros: null,
+                verification: null,
+                open: null,
+              ),
+              current,
+            ),
+          );
+        case _PbsLevel.syncJobs:
+          final result = await gateway.syncJobs(_store!);
+          if (!current()) return;
+          setState(
+            () => _setRows(
+              result,
+              (value) => (
+                title: value.id,
+                searchNamespace: _nsLabel(value.namespace),
+                subtitle: [
+                  'Local namespace: ${_nsLabel(value.namespace)}',
+                  switch (value.direction) {
+                    PbsSyncDirection.pull => 'Pull into this datastore',
+                    PbsSyncDirection.push => 'Push from this datastore',
+                    PbsSyncDirection.unconfirmed => 'Direction not confirmed',
+                  },
                   ..._jobReportLines(value.report),
                   if (value.report.incomplete)
                     'Some details could not be confirmed.',
@@ -1171,7 +1201,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     final pair = comparison?.window.compare(_selectedSnapshots);
     final query = _filter.text.trim().toLowerCase();
     final jobView =
-        _level == _PbsLevel.verificationJobs || _level == _PbsLevel.pruneJobs;
+        _level == _PbsLevel.verificationJobs ||
+        _level == _PbsLevel.pruneJobs ||
+        _level == _PbsLevel.syncJobs;
     final matches = _rows
         .where(
           (row) =>
@@ -1233,6 +1265,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     'Read verification jobs',
                   ),
                   (_PbsLevel.pruneJobs, 'pbs-prune-jobs', 'Read prune jobs'),
+                  (_PbsLevel.syncJobs, 'pbs-sync-jobs', 'Read sync jobs'),
                 ])
                   OutlinedButton.icon(
                     key: Key(key),
@@ -1269,6 +1302,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           if (_level == _PbsLevel.verificationJobs) ...[
             const Text(
               'A job result does not verify any particular snapshot or test a restore.',
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (_level == _PbsLevel.syncJobs) ...[
+            const Text(
+              'A sync job result does not confirm which backups were copied, their integrity, or whether they can be restored.',
             ),
             const SizedBox(height: 8),
           ],

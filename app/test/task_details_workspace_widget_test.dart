@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
@@ -111,7 +112,339 @@ TaskInspection _page(int start) => TaskInspection(
   ),
 );
 
+const _handoffTile = Key('task-handoff');
+const _handoffText = Key('task-handoff-text');
+const _handoffCopy = Key('copy-task-handoff');
+
+List<String> _observeClipboard({
+  PlatformException? error,
+  Future<void>? acknowledgement,
+}) {
+  final copies = <String>[];
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      copies.add((call.arguments as Map<Object?, Object?>)['text']! as String);
+      if (error != null) throw error;
+      await acknowledgement;
+    }
+    return null;
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  return copies;
+}
+
+Finder _taskContentScroll() => find.descendant(
+  of: find.byKey(const Key('task-detail-scroll')),
+  matching: find.byType(Scrollable),
+);
+
+Future<void> _showTaskHandoff(WidgetTester tester) async {
+  final tile = find.text('Task handoff');
+  final scroll = _taskContentScroll();
+  if (tile.evaluate().isEmpty) {
+    final insights = find.text('Task insights');
+    await tester.scrollUntilVisible(
+      insights.hitTestable(),
+      140,
+      scrollable: scroll,
+    );
+    await tester.tap(insights);
+    await tester.pumpAndSettle();
+  }
+  expect(tile, findsOneWidget);
+  await tester.scrollUntilVisible(tile.hitTestable(), 140, scrollable: scroll);
+  await tester.tap(tile);
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets(
+    'Task handoff previews and copies only classifier labels at 320dp and 200% text',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 680);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final copies = _observeClipboard();
+      final controller = await _controller();
+      const upid = 'UPID:pve-lab:A:B:C:vzdump:101:private-user@pve:';
+      await tester.pumpWidget(_workspace(controller, upid, scale: 2));
+      controller.replies.single.complete(
+        const TaskInspection(
+          status: ServerTaskStatus(
+            status: 'stopped',
+            exitStatus: 'private-exit-text',
+          ),
+          log: TaskLogResult(
+            malformedRecords: 0,
+            entries: [
+              TaskLogEntry(
+                number: 1,
+                text:
+                    'TASK ERROR: https://private-address.invalid/token-secret: No space left on device',
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(_handoffTile), findsNothing);
+      expect(find.byKey(_handoffText), findsNothing);
+      expect(copies, isEmpty);
+      await _showTaskHandoff(tester);
+      expect(copies, isEmpty);
+      final preview = tester.widget<Text>(find.byKey(_handoffText)).data!;
+      expect(
+        preview,
+        'VirtHelm task handoff (v1)\n'
+        'Task status: Worker stopped with a non-OK result.\n'
+        'Log evidence: Current page only.\n'
+        'Log clue: Storage space\n'
+        'Suggested next check: Review available space and storage health for this operation.\n'
+        'A log clue does not establish the cause. Resource state was not independently verified.',
+      );
+      for (final secret in [
+        upid,
+        'Backup task',
+        'pve-lab',
+        'Preview lab',
+        'private-user',
+        'private-exit-text',
+        'private-address.invalid',
+        'token-secret',
+      ]) {
+        expect(preview, isNot(contains(secret)));
+      }
+      final copy = find.byKey(_handoffCopy);
+      await tester.scrollUntilVisible(
+        copy.hitTestable(),
+        130,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('task-detail-scroll')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(copy.hitTestable(), findsOneWidget);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+
+      expect(copies, [preview]);
+      expect(find.text('Copied to clipboard.'), findsOneWidget);
+      expect(controller.reads, [(upid: upid, start: 0)]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'stale Task handoff callbacks cannot copy after refresh, paging, rebind, coverage, or scope expiry',
+    (tester) async {
+      final copies = _observeClipboard();
+      final controller = await _controller();
+      const upid = 'UPID:pve-lab:A:B:C:hamigrate:101:fixture@pve:';
+      await tester.pumpWidget(_workspace(controller, upid));
+      controller.replies.single.complete(_page(0));
+      await tester.pumpAndSettle();
+
+      Future<VoidCallback> preview() async {
+        await _showTaskHandoff(tester);
+        expect(
+          tester.widget<Text>(find.byKey(_handoffText)).data,
+          contains('HA request accepted; placement is not confirmed.'),
+        );
+        return tester.widget<FilledButton>(find.byKey(_handoffCopy)).onPressed!;
+      }
+
+      final oldCopy = await preview();
+      await tester.tap(find.byKey(const Key('task-detail-refresh')));
+      oldCopy(); // Previous frame's callback before the loading frame.
+      await tester.pump();
+      expect(find.byKey(_handoffText), findsNothing);
+      expect(copies, isEmpty);
+      controller.replies.last.complete(_page(0));
+      await tester.pumpAndSettle();
+      expect(find.byKey(_handoffText), findsNothing);
+      final pagedCopy = await preview();
+      await tester.tap(find.text('Next 100'));
+      pagedCopy();
+      await tester.pump();
+      controller.replies.last.complete(_page(100));
+      await tester.pumpAndSettle();
+      final coveredCopy = await preview();
+      final context = tester.element(find.byType(TaskDetailsPage));
+      final navigator = Navigator.of(context);
+      unawaited(
+        navigator.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('Another route')),
+          ),
+        ),
+      );
+      coveredCopy(); // Current route is no longer on top.
+      await tester.pumpAndSettle();
+      expect(copies, isEmpty);
+      navigator.pop();
+      await tester.pumpAndSettle();
+
+      final rebindCopy = tester
+          .widget<FilledButton>(find.byKey(_handoffCopy))
+          .onPressed!;
+      await tester.pumpWidget(_workspace(controller, '${upid}replacement'));
+      rebindCopy();
+      controller.replies.last.complete(_page(0));
+      await tester.pumpAndSettle();
+      await _showTaskHandoff(tester);
+      final expiredCopy = tester
+          .widget<FilledButton>(find.byKey(_handoffCopy))
+          .onPressed!;
+      controller.inspectionEpoch++;
+      controller.notifyListeners();
+      expiredCopy();
+      await tester.pumpAndSettle();
+
+      expect(copies, isEmpty);
+      expect(find.byKey(_handoffText), findsNothing);
+      expect(find.text('Task details expired.'), findsOneWidget);
+      expect(controller.reads.map((r) => r.start), [0, 0, 100, 0]);
+    },
+  );
+
+  testWidgets(
+    'the app-lock foreground gate never replays an in-flight handoff or accepts a stale clipboard action',
+    (tester) async {
+      final acknowledgement = Completer<void>();
+      final copies = _observeClipboard(acknowledgement: acknowledgement.future);
+      final controller = await _controller();
+      await tester.pumpWidget(_workspace(controller, 'preview-1'));
+      controller.replies.single.complete(_page(0));
+      await tester.pumpAndSettle();
+      await _showTaskHandoff(tester);
+      final copy = find.byKey(_handoffCopy);
+      final callback = tester.widget<FilledButton>(copy).onPressed!;
+      await tester.ensureVisible(copy);
+      await tester.tap(copy);
+      callback(); // Duplicate activation before the next frame.
+      await tester.pumpAndSettle();
+      expect(copies, hasLength(1));
+      expect(tester.widget<FilledButton>(copy).onPressed, isNull);
+      expect(find.text('Copied to clipboard.'), findsNothing);
+
+      controller.changeForeground(false);
+      acknowledgement.complete();
+      await tester.pumpAndSettle();
+      controller.changeForeground(true);
+      await tester.pumpAndSettle();
+      callback(); // An older action cannot be reused after unlock.
+      await tester.pumpAndSettle();
+
+      expect(copies, hasLength(1));
+      expect(find.byKey(_handoffText), findsNothing);
+      expect(find.text('Copied to clipboard.'), findsNothing);
+      expect(find.text('Task details expired.'), findsOneWidget);
+      expect(controller.reads, [(upid: 'preview-1', start: 0)]);
+    },
+  );
+
+  testWidgets(
+    'closing Task insights blocks hidden copy actions and drops delayed feedback',
+    (tester) async {
+      final acknowledgement = Completer<void>();
+      final copies = _observeClipboard(acknowledgement: acknowledgement.future);
+      final controller = await _controller();
+      await tester.pumpWidget(_workspace(controller, 'preview-1'));
+      controller.replies.single.complete(_page(0));
+      await tester.pumpAndSettle();
+      await _showTaskHandoff(tester);
+      final copy = find.byKey(_handoffCopy);
+      final oldCopy = tester.widget<FilledButton>(copy).onPressed!;
+      final insights = find.text('Task insights');
+      Future<void> closeInsights() async {
+        await tester.scrollUntilVisible(
+          insights.hitTestable(),
+          -140,
+          scrollable: _taskContentScroll(),
+        );
+        await tester.tap(insights);
+      }
+
+      await closeInsights();
+      oldCopy(); // Clipboard must be blocked before the collapse animates.
+      await tester.pumpAndSettle();
+      expect(copies, isEmpty);
+      expect(find.byKey(_handoffText), findsNothing);
+
+      await _showTaskHandoff(tester);
+      await tester.ensureVisible(copy);
+      await tester.pumpAndSettle();
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(copies, hasLength(1));
+      await closeInsights();
+      await tester.pumpAndSettle();
+      expect(find.byKey(_handoffText), findsNothing);
+
+      await _showTaskHandoff(tester);
+      acknowledgement.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Copied to clipboard.'), findsNothing);
+
+      oldCopy();
+      await tester.pumpAndSettle();
+      expect(copies, hasLength(1));
+      await tester.ensureVisible(copy);
+      await tester.pumpAndSettle();
+      expect(copy.hitTestable(), findsOneWidget);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(copies, hasLength(2));
+      expect(find.text('Copied to clipboard.'), findsOneWidget);
+      expect(controller.reads.length, 1);
+    },
+  );
+
+  testWidgets(
+    'clipboard failure is honest and partial task data is not promoted to evidence',
+    (tester) async {
+      final copies = _observeClipboard(
+        error: PlatformException(code: 'denied', message: 'clipboard-secret'),
+      );
+      final controller = await _controller();
+      await tester.pumpWidget(_workspace(controller, 'preview-1'));
+      controller.replies.single.complete(
+        const TaskInspection(
+          status: ServerTaskStatus(status: 'stopped', exitStatus: 'OK'),
+          statusError: 'status-price-private',
+          log: TaskLogResult(
+            malformedRecords: 1,
+            entries: [
+              TaskLogEntry(number: 1, text: 'ERROR: Permission denied'),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _showTaskHandoff(tester);
+      final preview = tester.widget<Text>(find.byKey(_handoffText)).data!;
+      expect(preview, contains('Task status: Unavailable.'));
+      expect(preview, contains('Log evidence: This page is incomplete.'));
+      expect(preview, isNot(contains('Log clue:')));
+      expect(preview, isNot(contains('status-price-private')));
+      final copy = find.byKey(_handoffCopy);
+      await tester.ensureVisible(copy);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(copies, [preview]);
+      expect(find.text('Clipboard copy failed.'), findsOneWidget);
+      expect(find.text('Copied to clipboard.'), findsNothing);
+      expect(find.textContaining('clipboard-secret'), findsNothing);
+      expect(controller.reads.length, 1);
+    },
+  );
+
   testWidgets(
     'Task Insights reflects only the current evidence, without extra reads, at 320dp and 200 percent',
     (tester) async {

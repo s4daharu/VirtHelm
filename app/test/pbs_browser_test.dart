@@ -58,6 +58,103 @@ Object? _auth(RequestOptions request) => request.headers.entries
 
 void main() {
   test(
+    'sync status requests both directions for exactly one visible store',
+    () async {
+      var status = 200;
+      final data = <Object?>[
+        {
+          'id': 'inbound',
+          'store': 'vault',
+          'remote-store': 'sensitive-ds',
+          'last-run-state': 'OK',
+          'last-run-endtime': 1760000000,
+          'next-run': 1760003600,
+        },
+        {
+          'id': 'outbound',
+          'ns': 'team/cold',
+          'store': 'vault',
+          'sync-direction': 'push',
+          'remote': 'sensitive-host',
+          'remote-ns': 'sensitive-ns',
+          'remote-store': 'sensitive-ds',
+          'last-run-state': 'sensitive-error',
+          'last-run-endtime': 1760000000,
+          'comment': 'sensitive-comment',
+        },
+        for (final value in [null, 'PUSH', 1])
+          {
+            'id': 'unknown-${value ?? "null"}',
+            'store': 'vault',
+            'sync-direction': value,
+          },
+        {'id': 'explicit-pull', 'store': 'vault', 'sync-direction': 'pull'},
+        {'id': 'wrong-store', 'store': 'other'},
+        {'id': 'invalid-ns', 'store': 'vault', 'ns': '../oops'},
+        {'id': 'dupe', 'store': 'vault'},
+        for (var i = 0; i < pbsMaxVisibleRows; i++)
+          {'id': 'next-$i', 'store': 'vault'},
+        {'id': 'dupe', 'store': 'other'},
+      ];
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.8'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/sync' => _response(data, status: status),
+          _ => throw StateError('Unexpected endpoint'),
+        },
+      );
+      final gateway = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(gateway.close);
+      await expectLater(
+        gateway.syncJobs('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      await gateway.open();
+      await expectLater(
+        gateway.syncJobs('outside'),
+        throwsA(_kind(PbsFailureKind.invalid)),
+      );
+      final jobs = await gateway.syncJobs('vault');
+      expect(adapter.requests.length, 3);
+      final request = adapter.requests.last;
+      expect(request.method, 'GET');
+      expect(request.uri.queryParameters, {
+        'store': 'vault',
+        'sync-direction': 'all',
+      });
+      expect(request.uri.scheme, 'https');
+      expect(_auth(request), 'PBSAPIToken audit@pbs!virt:fixture-secret');
+      expect(request.data, isNull);
+      expect(jobs.items.take(6).map((j) => j.direction), [
+        PbsSyncDirection.pull,
+        PbsSyncDirection.push,
+        ...List.filled(3, PbsSyncDirection.unconfirmed),
+        PbsSyncDirection.pull,
+      ]);
+      expect(jobs.items.first.report.outcome, PbsJobOutcome.completed);
+      expect(jobs.items[1].namespace, 'team/cold');
+      expect(jobs.items[1].report.outcome, PbsJobOutcome.other);
+      expect(jobs.items.first.report.nextAt, isNotNull);
+      expect(jobs.items.map((j) => j.id), isNot(contains('dupe')));
+      expect(jobs.items.toString(), isNot(contains('sensitive')));
+      expect(jobs.items.toString(), isNot(contains('wrong-store')));
+      expect(jobs.malformed, 4);
+      expect(jobs.truncated, isTrue);
+      data.clear();
+      expect((await gateway.syncJobs('vault')).items, isEmpty);
+      status = 403;
+      await expectLater(
+        gateway.syncJobs('vault'),
+        throwsA(_kind(PbsFailureKind.denied)),
+      );
+      expect(adapter.requests.length, 5);
+    },
+  );
+
+  test(
     'PBS content never reads a datastore outside the visible list',
     () async {
       final lists = [
@@ -559,21 +656,28 @@ void main() {
     },
   );
 
-  test('unreviewed PBS version cannot request verification jobs', () async {
-    final adapter = _Adapter((request) => _response({'version': '4.3.0'}));
-    final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
-    addTearDown(browser.close);
-    await expectLater(
-      browser.open(),
-      throwsA(_kind(PbsFailureKind.unsupported)),
-    );
-    await expectLater(
-      browser.verificationJobs('vault'),
-      throwsA(_kind(PbsFailureKind.expired)),
-    );
-    expect(adapter.requests.single.uri.path, '/api2/json/version');
-    expect(_auth(adapter.requests.single), isNull);
-  });
+  test(
+    'unreviewed PBS version cannot request verification or sync jobs',
+    () async {
+      final adapter = _Adapter((request) => _response({'version': '4.3.0'}));
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await expectLater(
+        browser.open(),
+        throwsA(_kind(PbsFailureKind.unsupported)),
+      );
+      await expectLater(
+        browser.verificationJobs('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      await expectLater(
+        browser.syncJobs('vault'),
+        throwsA(_kind(PbsFailureKind.expired)),
+      );
+      expect(adapter.requests.single.uri.path, '/api2/json/version');
+      expect(_auth(adapter.requests.single), isNull);
+    },
+  );
 
   test(
     'GC status uses one authenticated GET for the reported datastore',

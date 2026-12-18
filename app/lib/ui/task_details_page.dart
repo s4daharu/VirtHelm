@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_controller.dart';
 import '../core/backup_task_followup.dart';
 import '../core/models.dart';
 import '../core/task_audit.dart';
+import '../core/task_insight_text.dart';
 import '../core/task_insights.dart';
 import 'components.dart';
 import 'theme.dart';
@@ -43,6 +45,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   ForegroundReadSession? _session;
   Future<TaskInspection?>? _inspection;
   int _pageStart = 0;
+  int _inspectionRevision = 0;
 
   bool get _current {
     final sessionCurrent =
@@ -60,6 +63,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   }
 
   void _openInspection() {
+    _inspectionRevision++;
     final entrySession = widget.entrySession;
     _session = widget.controller.taskInspectionSession == entrySession
         ? entrySession
@@ -71,6 +75,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   void _discardExpiredInspection() {
     if (_session == null || _current) return;
     setState(() {
+      _inspectionRevision++;
       _session = null;
       _inspection = null;
       _pageStart = 0;
@@ -135,6 +140,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
       return;
     }
     setState(() {
+      _inspectionRevision++;
       _pageStart = start;
       _inspection = _readPage(start);
     });
@@ -248,6 +254,13 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     final pageStart = _pageStart;
     final haRequest = isHaMigrationWorker(widget.node, widget.upid);
     final worker = observeTaskWorker(detail, haRequest: haRequest);
+    final revision = _inspectionRevision;
+    final route = ModalRoute.of(context);
+    TaskInsights getInsights() => TaskInsights.fromInspection(
+      detail,
+      pageStart: pageStart,
+      haRequest: haRequest,
+    );
     final isTerminalHaWorker =
         worker == TaskWorkerObservation.haAccepted ||
         worker == TaskWorkerObservation.haUnconfirmed;
@@ -317,24 +330,14 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                     history: evidence.history,
                     historyWarning: controller.serverTaskMessage,
                   ),
-                ExpansionTile(
-                  key: const Key('task-insights'),
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: const EdgeInsets.only(bottom: 12),
-                  expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                  leading: const Icon(Icons.manage_search_rounded),
-                  title: const Text('Task insights'),
-                  children: [
-                    Builder(
-                      builder: (_) => _TaskInsightsEvidence(
-                        insight: TaskInsights.fromInspection(
-                          detail,
-                          pageStart: pageStart,
-                          haRequest: haRequest,
-                        ),
-                      ),
-                    ),
-                  ],
+                _TaskInsightsSection(
+                  key: ValueKey(revision),
+                  getInsights: getInsights,
+                  isCurrent: () =>
+                      mounted &&
+                      _inspectionRevision == revision &&
+                      _current &&
+                      route?.isCurrent == true,
                 ),
                 ExpansionTile(
                   key: const Key('task-technical-id'),
@@ -432,6 +435,64 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   }
 }
 
+class _TaskInsightsSection extends StatefulWidget {
+  const _TaskInsightsSection({
+    super.key,
+    required this.getInsights,
+    required this.isCurrent,
+  });
+
+  final TaskInsights Function() getInsights;
+  final bool Function() isCurrent;
+
+  @override
+  State<_TaskInsightsSection> createState() => _TaskInsightsSectionState();
+}
+
+class _TaskInsightsSectionState extends State<_TaskInsightsSection> {
+  bool _expanded = false;
+  int _expansionRevision = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final revision = _expansionRevision;
+    return ExpansionTile(
+      key: const Key('task-insights'),
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(bottom: 12),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      leading: const Icon(Icons.manage_search_rounded),
+      title: const Text('Task insights'),
+      onExpansionChanged: (expanded) => setState(() {
+        _expanded = expanded;
+        if (expanded) _expansionRevision++;
+      }),
+      children: [
+        Builder(
+          builder: (_) {
+            final insight = widget.getInsights();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _TaskInsightsEvidence(insight: insight),
+                _TaskHandoffPreview(
+                  key: ValueKey(revision),
+                  insight: insight,
+                  isCurrent: () =>
+                      mounted &&
+                      _expanded &&
+                      _expansionRevision == revision &&
+                      widget.isCurrent(),
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
 class _TaskInsightsEvidence extends StatelessWidget {
   const _TaskInsightsEvidence({required this.insight});
 
@@ -439,65 +500,17 @@ class _TaskInsightsEvidence extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final worker = switch (insight.worker) {
-      TaskWorkerObservation.unavailable => 'Unavailable.',
-      TaskWorkerObservation.unknown => 'Unrecognized.',
-      TaskWorkerObservation.running => 'Server reported it running.',
-      TaskWorkerObservation.stoppedUnknown =>
-        'Worker stopped; the result is unknown.',
-      TaskWorkerObservation.stoppedOk => 'Worker stopped with an OK result.',
-      TaskWorkerObservation.stoppedNonOk =>
-        'Worker stopped with a non-OK result.',
-      TaskWorkerObservation.haAccepted =>
-        'HA request accepted; placement is not confirmed.',
-      TaskWorkerObservation.haUnconfirmed =>
-        'HA worker stopped; request acceptance is not confirmed.',
-    };
-    final log = switch (insight.logCoverage) {
-      TaskLogCoverage.unavailable => 'Page unavailable.',
-      TaskLogCoverage.emptyPage => 'No lines returned for this page.',
-      TaskLogCoverage.incompletePage => 'This page is incomplete.',
-      TaskLogCoverage.visiblePage => 'Current page only.',
-    };
-    final clue = switch (insight.clue) {
-      TaskLogClue.storageSpace => 'Log clue: Storage space',
-      TaskLogClue.permission => 'Log clue: Access or permissions',
-      TaskLogClue.connection => 'Log clue: Connection failure',
-      TaskLogClue.lock => 'Log clue: Lock contention',
-      TaskLogClue.noneRecognized => 'No supported error clue in this page.',
-      TaskLogClue.multiple => 'Several different error clues in this page.',
-      null => null,
-    };
-    final next = switch (insight.nextCheck) {
-      TaskNextCheck.lookUpStatus =>
-        'Look up this task in Proxmox and confirm its result before repeating the operation.',
-      TaskNextCheck.waitForStatus =>
-        'Check this task again before repeating the operation.',
-      TaskNextCheck.checkResult => 'Check that the expected result is visible.',
-      TaskNextCheck.reviewOperation =>
-        'Review this task’s full history and check the resource state before repeating the operation.',
-      TaskNextCheck.reviewStorage =>
-        'Review available space and storage health for this operation.',
-      TaskNextCheck.reviewAccess =>
-        'Review the task actor’s access to the affected resource.',
-      TaskNextCheck.reviewConnection =>
-        'Review the connection between the systems involved in the operation.',
-      TaskNextCheck.reviewLocks =>
-        'Check for another operation on the resource or a lock shown in Proxmox.',
-      TaskNextCheck.reviewHaPlacement =>
-        'Check HA resource status and the guest’s placement in Proxmox.',
-    };
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Observed', style: theme.textTheme.titleSmall),
-        Text('Task status: $worker'),
-        Text('Log evidence: $log'),
-        if (clue != null) Text(clue),
+        Text('Task status: ${insight.workerLabel}'),
+        Text('Log evidence: ${insight.logCoverageLabel}'),
+        if (insight.clueLabel case final clue?) Text(clue),
         const SizedBox(height: 8),
         Text('Suggested next check', style: theme.textTheme.titleSmall),
-        Text(next),
+        Text(insight.nextCheckLabel),
         const SizedBox(height: 8),
         Text(
           'A log clue does not establish the cause. This view takes no action.',
@@ -506,6 +519,98 @@ class _TaskInsightsEvidence extends StatelessWidget {
       ],
     );
   }
+}
+
+class _TaskHandoffPreview extends StatefulWidget {
+  const _TaskHandoffPreview({
+    super.key,
+    required this.insight,
+    required this.isCurrent,
+  });
+
+  final TaskInsights insight;
+  final bool Function() isCurrent;
+
+  @override
+  State<_TaskHandoffPreview> createState() => _TaskHandoffPreviewState();
+}
+
+class _TaskHandoffPreviewState extends State<_TaskHandoffPreview> {
+  bool _expanded = false;
+  bool _copying = false;
+  int _reviewRevision = 0;
+  String? _feedback;
+
+  Future<void> _copy(String text, int revision) async {
+    if (!mounted ||
+        _copying ||
+        !_expanded ||
+        _reviewRevision != revision ||
+        !widget.isCurrent()) {
+      return;
+    }
+    setState(() {
+      _copying = true;
+      _feedback = null;
+    });
+    var copied = false;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      copied = true;
+    } on PlatformException {
+      // The platform message may contain detail that does not belong here.
+    } on MissingPluginException {
+      // Some platforms do not implement clipboard writes.
+    }
+    if (!mounted) return;
+    setState(() {
+      _copying = false;
+      if (_expanded && _reviewRevision == revision && widget.isCurrent()) {
+        _feedback = copied ? 'Copied to clipboard.' : 'Clipboard copy failed.';
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ExpansionTile(
+    key: const Key('task-handoff'),
+    tilePadding: EdgeInsets.zero,
+    childrenPadding: const EdgeInsets.only(bottom: 12),
+    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+    leading: const Icon(Icons.content_copy_outlined),
+    title: const Text('Task handoff'),
+    onExpansionChanged: (expanded) => setState(() {
+      _expanded = expanded;
+      _reviewRevision++;
+      _feedback = null;
+    }),
+    children: [
+      Builder(
+        builder: (context) {
+          final text = widget.insight.handoffText;
+          final revision = _reviewRevision;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Review the text below before copying. It leaves out raw logs and task identifiers. Your device may show or retain clipboard text.',
+              ),
+              const SizedBox(height: 8),
+              Text(text, key: const Key('task-handoff-text')),
+              const SizedBox(height: 8),
+              FilledButton.tonal(
+                key: const Key('copy-task-handoff'),
+                onPressed: _copying ? null : () => _copy(text, revision),
+                child: const Text('Copy handoff'),
+              ),
+              if (_feedback case final feedback?)
+                Semantics(liveRegion: true, child: Text(feedback)),
+            ],
+          );
+        },
+      ),
+    ],
+  );
 }
 
 class _TaskAuditCard extends StatelessWidget {
