@@ -386,3 +386,7 @@ navigation, controls, and separation of cached evidence and live inventory.
 use existing evidence without new requests. Synthetic checks cover repeated
 Earlier observations, a true recurrence, history caps and persistence, and
 reported, omitted and invalid settings for a scoped visible prune job.
+
+[Worker results and restore-test coverage](407-implementation-worker-results-and-restore-test-coverage.md)
+exercise bounded current observations, privacy and stale view retirement in
+synthetic fixtures, without executing operations or verifying archive contents.

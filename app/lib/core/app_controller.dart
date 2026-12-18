@@ -51,6 +51,7 @@ import 'storage_content.dart';
 import 'storage_node_comparison.dart';
 import 'task_audit.dart';
 import 'task_temporal_context.dart';
+import 'task_worker_repeats.dart';
 import 'zfs_pools.dart';
 
 typedef ReadConnectionSession = ({
@@ -177,6 +178,19 @@ final class TaskTemporalContextScope {
   final ForegroundReadSession session;
   final TaskTemporalContext report;
   final _AcceptedServerTaskWindow _window;
+}
+
+/// Opt-in review bound to the task window that rendered the Tasks entry point.
+final class TaskWorkerRepeatScope {
+  TaskWorkerRepeatScope._(this._session, this._window);
+
+  final ForegroundReadSession _session;
+  final _AcceptedServerTaskWindow _window;
+  late final TaskWorkerRepeatReport report = TaskWorkerRepeatReport.fromHistory(
+    history: _window.history,
+    observedNodes: _window.inventory.nodes,
+    observedAt: _window.readAt,
+  );
 }
 
 /// A local comparison bound to the exact adopted inventory and accepted
@@ -1652,6 +1666,19 @@ class AppController extends ChangeNotifier {
 
   bool isTaskTemporalContextCurrent(TaskTemporalContextScope scope) =>
       taskInspectionSession == scope.session &&
+      identical(_currentServerTaskWindow, scope._window);
+
+  TaskWorkerRepeatScope? get taskWorkerRepeatScope {
+    final session = taskInspectionSession;
+    final window = _currentServerTaskWindow;
+    if (session == null || window == null || window.history.values.isEmpty) {
+      return null;
+    }
+    return TaskWorkerRepeatScope._(session, window);
+  }
+
+  bool isTaskWorkerRepeatCurrent(TaskWorkerRepeatScope scope) =>
+      taskInspectionSession == scope._session &&
       identical(_currentServerTaskWindow, scope._window);
 
   ForegroundReadSession? get taskInspectionSession => _foregroundReadSession;

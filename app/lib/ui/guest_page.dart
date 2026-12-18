@@ -10,6 +10,7 @@ import '../core/guest_network.dart';
 import '../core/models.dart';
 import '../core/recovery_handoff.dart';
 import '../core/restore_archive_config.dart';
+import '../core/restore_test_coverage.dart';
 import '../core/restore_test_record.dart';
 import '../core/snapshot_ancestry.dart';
 import 'backup_recovery_point_history.dart';
@@ -26,6 +27,7 @@ import 'history_comparison_ui.dart';
 import 'inventory_presentation.dart';
 import 'operation_review_dialog.dart';
 import 'restore_handoff_page.dart';
+import 'restore_test_coverage_panel.dart';
 import 'restore_test_dialog.dart';
 import 'snapshot_action_dialog.dart';
 import 'snapshot_ancestry_page.dart';
@@ -162,6 +164,9 @@ class _GuestPageState extends State<GuestPage> {
   ForegroundReadSession? _archiveSession;
   int _archiveSequence = 0;
   GuestBackupArchiveInventory? backupArchiveInventory;
+  GuestBackupArchiveInventory? _restoreCoverageListing;
+  int _restoreCoverageEpoch = 0;
+  int? _restoreCoverageArchiveSequence;
   String? backupArchiveError;
   DateTime? backupArchivesLoadedAt;
   String? selectedBackupArchiveStorage;
@@ -196,6 +201,8 @@ class _GuestPageState extends State<GuestPage> {
     // Covering this page ends its local follow-up, including pending futures.
     if (ModalRoute.isCurrentOf(context) != true) {
       _powerAttempt = null;
+      _restoreCoverageListing = null;
+      _restoreCoverageEpoch++;
       _archiveConfigReview?.close();
     }
   }
@@ -284,6 +291,8 @@ class _GuestPageState extends State<GuestPage> {
   void _clearArchiveRead() {
     _archiveSequence++;
     _archiveSession = null;
+    _restoreCoverageListing = null;
+    _restoreCoverageArchiveSequence = null;
     loadingBackupArchives = false;
     backupArchiveInventory = null;
     backupArchivesLoadedAt = null;
@@ -706,6 +715,13 @@ class _GuestPageState extends State<GuestPage> {
 
   void _expireGuestReads() {
     _observePowerHold();
+    final refreshingCoverage = widget.controller.refreshing;
+    final clearCoverageFilter =
+        refreshingCoverage && _restoreCoverageListing != null;
+    if (refreshingCoverage) {
+      _restoreCoverageEpoch++;
+      _restoreCoverageArchiveSequence = null;
+    }
     final configScope = _configuration.scope;
     final accessScope = _permissions.scope;
     final clearHistory = _historySession != null && !_hasHistorySession;
@@ -718,6 +734,7 @@ class _GuestPageState extends State<GuestPage> {
     if (!clearSnapshots &&
         !clearHistory &&
         !clearArchive &&
+        !clearCoverageFilter &&
         restoreExpiry == null &&
         configScope == null &&
         accessScope == null) {
@@ -731,6 +748,7 @@ class _GuestPageState extends State<GuestPage> {
     if (!clearSnapshots &&
         !clearHistory &&
         !clearArchive &&
+        !clearCoverageFilter &&
         restoreExpiry == null &&
         !clearConfig &&
         !clearPermissions) {
@@ -738,6 +756,7 @@ class _GuestPageState extends State<GuestPage> {
     }
     if (clearConfig) _configurationSearch.clear();
     setState(() {
+      if (clearCoverageFilter) _restoreCoverageListing = null;
       if (clearHistory) _clearHistory();
       if (clearSnapshots) _snapshots.clear();
       if (clearArchive) {
@@ -846,12 +865,15 @@ class _GuestPageState extends State<GuestPage> {
     final session = _backupArchiveSession(storage);
     if (session == null) return;
     final sequence = ++_archiveSequence;
+    final coverageEpoch = _restoreCoverageEpoch;
     bool current() =>
         mounted &&
         _archiveSequence == sequence &&
         _backupArchiveSession(storage) == session;
     setState(() {
       _archiveSession = session;
+      _restoreCoverageListing = null;
+      _restoreCoverageArchiveSequence = null;
       loadingBackupArchives = true;
       selectedBackupArchiveStorage = storage;
       backupArchiveInventory = null;
@@ -869,6 +891,11 @@ class _GuestPageState extends State<GuestPage> {
       if (!current()) return;
       setState(() {
         backupArchiveInventory = result;
+        if (result != null &&
+            coverageEpoch == _restoreCoverageEpoch &&
+            !widget.controller.refreshing) {
+          _restoreCoverageArchiveSequence = sequence;
+        }
         backupArchivesLoadedAt = result == null ? null : DateTime.now();
         if (result == null) {
           backupArchiveError =
@@ -4099,7 +4126,10 @@ class _GuestPageState extends State<GuestPage> {
               initialValue: _recoverySection,
               onSelected: (section) {
                 if (!_currentSession || section == _recoverySection) return;
-                setState(() => _recoverySection = section);
+                setState(() {
+                  _restoreCoverageListing = null;
+                  _recoverySection = section;
+                });
               },
               itemBuilder: (context) => [
                 for (final section in _RecoverySection.values)
@@ -4438,14 +4468,16 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
-  String _reportedTestEvidence(GuestBackupArchiveInventory? listing) {
+  String _reportedTestEvidence(
+    GuestBackupArchiveInventory? listing,
+    Map<GuestBackupArchive, RestoreTestRecord> reports,
+  ) {
     if (listing == null || listing.incomplete) {
       return 'Load a complete archive list in Backups to see local reports.';
     }
     if (!listing.archives.any(canReportRestoreTest)) {
       return 'No dated archive is available for a local report.';
     }
-    final reports = _visibleRestoreTests(listing);
     if (reports.isEmpty) {
       return 'No local report for these archives. Record an external test in Backups.';
     }
@@ -4463,6 +4495,102 @@ class _GuestPageState extends State<GuestPage> {
         'Latest report for the visible archives on this device. Not verified by VirtHelm.';
   }
 
+  RestoreTestCoverage? _restoreTestCoverage(
+    Guest? guest,
+    GuestBackupArchiveInventory? listing,
+    Map<GuestBackupArchive, RestoreTestRecord> reports,
+  ) {
+    final observedAt = backupArchivesLoadedAt;
+    if (guest == null ||
+        listing == null ||
+        observedAt == null ||
+        !_currentSession ||
+        widget.controller.refreshing ||
+        loadingBackupArchives ||
+        _restoreCoverageArchiveSequence != _archiveSequence ||
+        observedAt.isAfter(DateTime.now())) {
+      return null;
+    }
+    return RestoreTestCoverage.fromListing(
+      guest: guest,
+      listing: listing,
+      observedAt: observedAt,
+      reports: reports,
+    );
+  }
+
+  void _openRestoreCoverageFilter(
+    BuildContext panelContext,
+    GuestBackupArchiveInventory listing,
+    int sequence,
+    int coverageEpoch,
+  ) {
+    if (!mounted ||
+        !panelContext.mounted ||
+        ModalRoute.of(panelContext)?.isCurrent != true ||
+        _recoverySection != _RecoverySection.evidence ||
+        _archiveSequence != sequence ||
+        _restoreCoverageEpoch != coverageEpoch) {
+      return;
+    }
+    final tabs = DefaultTabController.of(panelContext);
+    if (tabs.index != _GuestSectionMenu.sections.length - 1 ||
+        tabs.indexIsChanging ||
+        tabs.offset != 0) {
+      return;
+    }
+    final guest = currentGuest();
+    final storage = _effectiveBackupArchiveStorage(_backupStorageIds(guest));
+    final visible = _visibleBackupArchives(guest, storage);
+    if (!identical(visible, listing)) return;
+    final coverage = _restoreTestCoverage(
+      guest,
+      visible,
+      _visibleRestoreTests(visible),
+    );
+    if (coverage == null || coverage.withoutReports.isEmpty) return;
+    setState(() {
+      _restoreCoverageListing = listing;
+      _recoverySection = _RecoverySection.backups;
+    });
+  }
+
+  List<Widget> _archivesWithoutRestoreReports(
+    GuestBackupArchiveInventory listing,
+    RestoreTestCoverage coverage,
+  ) => [
+    const SectionHeading(title: 'Archives without a matching local report'),
+    const SizedBox(height: 8),
+    Text('Selected storage: ${listing.storage}'),
+    const Text(
+      'No matching report on this device does not mean no test was run.',
+    ),
+    const SizedBox(height: 8),
+    Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: OutlinedButton(
+        onPressed: () {
+          if (!mounted ||
+              _recoverySection != _RecoverySection.backups ||
+              !identical(_restoreCoverageListing, listing)) {
+            return;
+          }
+          setState(() => _restoreCoverageListing = null);
+        },
+        child: const Text('Show all archives'),
+      ),
+    ),
+    for (final archive in coverage.withoutReports)
+      Card(
+        child: ListTile(
+          title: Text(archive.displayName),
+          subtitle: Text(
+            'Reported creation: ${archiveTimestamp(archive.createdAt!)}',
+          ),
+        ),
+      ),
+  ];
+
   List<Widget> _recoveryBackups(Guest? guest) {
     final backupStorages = _backupStorageIds(guest);
     final effectiveBackupArchiveStorage = _effectiveBackupArchiveStorage(
@@ -4473,6 +4601,22 @@ class _GuestPageState extends State<GuestPage> {
       effectiveBackupArchiveStorage,
     );
     final reports = _visibleRestoreTests(visibleBackupArchives);
+    if (visibleBackupArchives != null &&
+        identical(_restoreCoverageListing, visibleBackupArchives)) {
+      final coverage = _restoreTestCoverage(
+        guest,
+        visibleBackupArchives,
+        reports,
+      );
+      if (coverage == null) {
+        return [
+          const Text(
+            'This restore-test coverage review is no longer available.',
+          ),
+        ];
+      }
+      return _archivesWithoutRestoreReports(visibleBackupArchives, coverage);
+    }
     final canEditReports = widget.controller.repository.canEditRestoreTests(
       widget.profileId,
     );
@@ -4764,6 +4908,14 @@ class _GuestPageState extends State<GuestPage> {
       archives: visibleBackupArchives,
       backupTasks: incompleteTaskHistory ? const [] : backupTasks,
     );
+    final restoreReports = _visibleRestoreTests(visibleBackupArchives);
+    final coverage = _restoreTestCoverage(
+      guest,
+      visibleBackupArchives,
+      restoreReports,
+    );
+    final archiveSequence = _archiveSequence;
+    final coverageEpoch = _restoreCoverageEpoch;
     final scheme = Theme.of(context).colorScheme;
     final scanScope = guest == null || !_currentSession
         ? null
@@ -4882,7 +5034,34 @@ class _GuestPageState extends State<GuestPage> {
                 dense: true,
                 leading: const Icon(Icons.settings_backup_restore_outlined),
                 title: const Text('Restore test'),
-                subtitle: Text(_reportedTestEvidence(visibleBackupArchives)),
+                subtitle: Text(
+                  _reportedTestEvidence(visibleBackupArchives, restoreReports),
+                ),
+              ),
+              Builder(
+                builder: (panelContext) => RestoreTestCoveragePanel(
+                  key: ValueKey((visibleBackupArchives, coverageEpoch)),
+                  coverage: coverage,
+                  unavailable: visibleBackupArchives == null
+                      ? 'Load current archives in Backups to review coverage.'
+                      : _restoreCoverageArchiveSequence != _archiveSequence
+                      ? 'Refresh archives in Backups to start a new coverage review.'
+                      : visibleBackupArchives.incomplete
+                      ? 'The archive list is incomplete. Coverage is not available.'
+                      : 'Coverage requires current, unambiguous archive identities '
+                            'and usable creation times.',
+                  onReview:
+                      coverage == null ||
+                          coverage.withoutReports.isEmpty ||
+                          visibleBackupArchives == null
+                      ? null
+                      : () => _openRestoreCoverageFilter(
+                          panelContext,
+                          visibleBackupArchives,
+                          archiveSequence,
+                          coverageEpoch,
+                        ),
+                ),
               ),
               const SizedBox(height: 4),
               Text(

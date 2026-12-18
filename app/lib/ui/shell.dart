@@ -36,6 +36,7 @@ import 'storage_browser_page.dart';
 import 'storage_page.dart';
 import 'theme.dart';
 import 'task_details_page.dart';
+import 'task_worker_repeats_page.dart';
 import 'watch_brief_review.dart';
 import 'watch_brief_theme.dart';
 
@@ -292,6 +293,7 @@ class _ShellPageState extends State<ShellPage> {
                     'tasks:${profile?.id}:${controller.connectionGeneration}',
                   ),
                   controller: controller,
+                  isSelected: () => mounted && selectedIndex == 2,
                 ),
                 IncidentCenterTab(
                   key: ValueKey(
@@ -2284,8 +2286,14 @@ void _openTaskDetails(
 }
 
 class _TasksTab extends StatefulWidget {
-  const _TasksTab({super.key, required this.controller});
+  const _TasksTab({
+    super.key,
+    required this.controller,
+    required this.isSelected,
+  });
+
   final AppController controller;
+  final bool Function() isSelected;
 
   @override
   State<_TasksTab> createState() => _TasksTabState();
@@ -2426,6 +2434,9 @@ class _TasksTabState extends State<_TasksTab> {
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final inspectionSession = controller.taskInspectionSession;
+    final repeatScope = widget.isSelected()
+        ? controller.taskWorkerRepeatScope
+        : null;
     final sessionTasks = controller.tasks;
     final serverTasks = controller.serverTasks;
     final audit = TaskAuditIndex(sessionTasks, serverTasks);
@@ -2615,6 +2626,31 @@ class _TasksTabState extends State<_TasksTab> {
                     const SizedBox(height: 10),
                     if (controller.serverTaskMessage != null) ...[
                       MessageCard(text: controller.serverTaskMessage!),
+                      const SizedBox(height: 10),
+                    ],
+                    if (repeatScope != null) ...[
+                      OutlinedButton.icon(
+                        key: const Key('open-task-worker-repeats'),
+                        onPressed: () {
+                          if (!mounted ||
+                              !identical(widget.controller, controller) ||
+                              !widget.isSelected() ||
+                              ModalRoute.of(context)?.isCurrent != true ||
+                              !controller.isTaskWorkerRepeatCurrent(
+                                repeatScope,
+                              )) {
+                            return;
+                          }
+                          FocusScope.of(context).unfocus();
+                          openTaskWorkerRepeats(
+                            context,
+                            controller,
+                            repeatScope,
+                          );
+                        },
+                        icon: const Icon(Icons.fact_check_outlined),
+                        label: const Text('Review repeated worker results'),
+                      ),
                       const SizedBox(height: 10),
                     ],
                     if (serverTasks.isNotEmpty || _hasActiveFilters) ...[

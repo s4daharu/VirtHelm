@@ -700,6 +700,129 @@ void main() {
     },
   );
 
+  testWidgets('restore-test coverage cannot borrow an older archive report', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 690);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = await _openGuest(tester, largeText: true);
+    final profile = controller.active!;
+    await controller.repository.save(
+      profile,
+      const ApiCredentials(tokenId: 'test@pve!test', secret: 'example'),
+    );
+    controller.archiveOverride = _datedArchives;
+    await controller.repository.saveRestoreTest(
+      profile,
+      _datedArchives.archives.last,
+      (day: '2024-03-02', outcome: RestoreTestOutcome.appPassed),
+    );
+    await _openDialog(tester, 'archives');
+    await selectRecoverySection(tester, 'evidence');
+    Future<VoidCallback> openReview() async {
+      final coverage = find.text('Restore-test coverage');
+      await tester.scrollUntilVisible(
+        coverage.hitTestable(),
+        140,
+        scrollable: _recoveryScroll(),
+      );
+      await tester.tap(coverage);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('1 of 2 listed archives have matching local reports.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Newest listed archive: no matching local report.'),
+        findsOneWidget,
+      );
+      final review = find.byKey(
+        const Key('guest-review-archives-without-report'),
+      );
+      await tester.scrollUntilVisible(
+        review.hitTestable(),
+        140,
+        scrollable: _recoveryScroll(),
+      );
+      final action = tester.widget<OutlinedButton>(review).onPressed!;
+      await tester.tap(review);
+      await tester.pumpAndSettle();
+      return action;
+    }
+
+    final stale = await openReview();
+    expect(
+      find.text('Archives without a matching local report'),
+      findsOneWidget,
+    );
+    final unmatched = find.textContaining('newer.vma.zst');
+    await tester.scrollUntilVisible(
+      unmatched,
+      120,
+      scrollable: _recoveryScroll(),
+    );
+    expect(unmatched, findsOneWidget);
+    expect(find.textContaining('older.vma.zst'), findsNothing);
+    expect(find.text('Plan restore'), findsNothing);
+    expect(controller.archiveReads, ['backup']);
+    expect(controller.restoreRequests, isEmpty);
+    expect(tester.takeException(), isNull);
+
+    controller.refreshing = true;
+    controller.notifyListeners();
+    await tester.pump();
+    expect(find.text('Archives without a matching local report'), findsNothing);
+    controller.refreshing = false;
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Archives without a matching local report'), findsNothing);
+    expect(controller.archiveReads, ['backup']);
+    await selectRecoverySection(tester, 'evidence');
+    stale();
+    await tester.pumpAndSettle();
+    expect(find.text('Archives without a matching local report'), findsNothing);
+    final coverage = find.text('Restore-test coverage');
+    await tester.scrollUntilVisible(
+      coverage.hitTestable(),
+      140,
+      scrollable: _recoveryScroll(),
+    );
+    await tester.tap(coverage);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Refresh archives in Backups to start a new coverage review.'),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('guest-review-archives-without-report')),
+      findsNothing,
+    );
+    await _openDialog(tester, 'archives');
+    await selectRecoverySection(tester, 'evidence');
+    stale();
+    await tester.pumpAndSettle();
+    final afterRefresh = await openReview();
+    expect(
+      find.text('Archives without a matching local report'),
+      findsOneWidget,
+    );
+
+    controller.setArchiveAccess(false);
+    await tester.pumpAndSettle();
+    expect(find.text('Archives without a matching local report'), findsNothing);
+    expect(find.textContaining('newer.vma.zst'), findsNothing);
+    controller.setArchiveAccess(true);
+    await tester.pumpAndSettle();
+    await selectRecoverySection(tester, 'evidence');
+    afterRefresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Archives without a matching local report'), findsNothing);
+    expect(controller.archiveReads, ['backup', 'backup']);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('same-day restore reports do not imply a single latest result', (
     tester,
   ) async {

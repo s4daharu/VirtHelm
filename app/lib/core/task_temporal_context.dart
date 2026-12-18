@@ -70,7 +70,7 @@ final class TaskTemporalContext {
     final anchor = history.values.singleWhere(
       (row) => row.node == node && row.upid == upid,
     );
-    final selected = _interval(anchor, observedAt);
+    final selected = observedWorkerTimes(anchor, observedAt);
     if (selected == null) return null;
 
     final overlaps = <(String, ObservedWorkerOverlap)>[];
@@ -79,7 +79,9 @@ final class TaskTemporalContext {
     for (final row in history.values) {
       if (row.node != node || identical(row, anchor)) continue;
       final claim = taskIdentity(row.node, row.upid);
-      final peer = claims[claim] == 1 ? _interval(row, observedAt) : null;
+      final peer = claims[claim] == 1
+          ? observedWorkerTimes(row, observedAt)
+          : null;
       if (peer == null) {
         unusable++;
         continue;
@@ -120,7 +122,13 @@ final class TaskTemporalContext {
   }
 }
 
-ObservedWorkerTimes? _interval(RecentServerTask row, DateTime observedAt) {
+/// A sanitized completed worker interval corroborated by the encoded start.
+/// Repeated-result review accepts zero-duration completions; overlap does not.
+ObservedWorkerTimes? observedWorkerTimes(
+  RecentServerTask row,
+  DateTime observedAt, {
+  bool allowSameSecond = false,
+}) {
   final claim = taskIdentity(row.node, row.upid);
   final start = row.startedAt;
   final end = row.endedAt;
@@ -128,7 +136,8 @@ ObservedWorkerTimes? _interval(RecentServerTask row, DateTime observedAt) {
       !row.isDone ||
       start == null ||
       end == null ||
-      !start.isBefore(end) ||
+      (end.isBefore(start) ||
+          (!allowSameSecond && start.isAtSameMomentAs(end))) ||
       end.isAfter(observedAt) ||
       end.microsecondsSinceEpoch % Duration.microsecondsPerSecond != 0 ||
       !_operationCode.hasMatch(row.operation)) {
