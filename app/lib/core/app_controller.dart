@@ -12,6 +12,7 @@ import 'background_checks.dart';
 import 'ceph_inventory.dart';
 import 'ceph_status.dart';
 import 'cluster_status.dart';
+import 'replication_configuration.dart';
 import 'datacenter_firewall.dart';
 import 'ha_status.dart';
 import 'health_widget.dart';
@@ -944,6 +945,36 @@ class AppController extends ChangeNotifier {
       return clusterStatusSession == session ? result : null;
     } on PveFailure catch (error) {
       if (clusterStatusSession != session) return null;
+      if (error.status == 401) {
+        await _recordAuthenticatedReadLoss(
+          session.connection.generation,
+          error.message,
+        );
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  ClusterObservationSession? get replicationConfigurationSession =>
+      _gateway is ReplicationConfigurationGateway
+      ? _foregroundReadSession
+      : null;
+
+  Future<ReplicationConfiguration?> inspectReplicationConfiguration(
+    ClusterObservationSession session,
+  ) async {
+    final gateway = _gateway;
+    if (gateway is! ReplicationConfigurationGateway ||
+        replicationConfigurationSession != session) {
+      return null;
+    }
+    try {
+      final result = await (gateway as ReplicationConfigurationGateway)
+          .replicationConfiguration();
+      return replicationConfigurationSession == session ? result : null;
+    } on PveFailure catch (error) {
+      if (replicationConfigurationSession != session) return null;
       if (error.status == 401) {
         await _recordAuthenticatedReadLoss(
           session.connection.generation,

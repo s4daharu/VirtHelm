@@ -8,6 +8,7 @@ import '../core/models.dart';
 import 'ceph_status_page.dart';
 import 'components.dart';
 import 'ha_status_page.dart';
+import 'replication_configuration_page.dart';
 import 'sdn_inventory_page.dart';
 
 class ClusterStatusPage extends StatefulWidget {
@@ -29,6 +30,7 @@ class _ClusterStatusPageState extends State<ClusterStatusPage> {
   String? _error;
   bool _loading = false;
   bool _invalidated = false;
+  bool _replicationOpen = false;
 
   bool get _current =>
       !_invalidated && widget.controller.clusterStatusSession == widget.session;
@@ -84,9 +86,39 @@ class _ClusterStatusPageState extends State<ClusterStatusPage> {
     });
   }
 
+  Future<void> _openReplication(
+    AppController controller,
+    ClusterObservationSession session,
+  ) async {
+    if (!mounted ||
+        _replicationOpen ||
+        !_current ||
+        !identical(widget.controller, controller) ||
+        widget.session != session ||
+        controller.replicationConfigurationSession != session ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _replicationOpen = true;
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => ReplicationConfigurationPage(
+            controller: controller,
+            session: session,
+          ),
+        ),
+      );
+    } finally {
+      _replicationOpen = false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = _current;
+    final controller = widget.controller;
+    final session = widget.session;
     final observation = current ? _observation : null;
     final compactTitle = MediaQuery.textScalerOf(context).scale(20) >= 30;
     return Scaffold(
@@ -223,6 +255,23 @@ class _ClusterStatusPageState extends State<ClusterStatusPage> {
                   ),
                 ),
               ),
+              if (current &&
+                  controller.replicationConfigurationSession == session)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  sliver: SliverToBoxAdapter(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        key: const Key('open-replication-configuration'),
+                        onPressed: () =>
+                            unawaited(_openReplication(controller, session)),
+                        icon: const Icon(Icons.copy_all_outlined),
+                        label: const Text('Replication configuration'),
+                      ),
+                    ),
+                  ),
+                ),
               if (observation != null)
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),

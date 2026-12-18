@@ -45,6 +45,12 @@ placement. [PBS datastore storage metrics](pbs-datastore-storage-metrics.md)
 add a scoped filesystem observation and, when reported, separate S3 activity
 counters. Neither changes the readiness counts or acceptance gates.
 
+[Reported PBS snapshot contents](398-implementation-pbs-reported-contents.md)
+summarize the selected snapshot's already-loaded archive list locally.
+[Replication configuration](399-implementation-replication-configuration.md)
+shows visible configured PVE jobs, not runtime replication status. These
+are scoped observations; neither changes the readiness counts or gates.
+
 ## Implementation handoff
 
 Nine domains have bounded reachable paths, three are partial, and one is

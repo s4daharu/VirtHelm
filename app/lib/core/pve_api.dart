@@ -11,6 +11,7 @@ import 'backup_schedule.dart';
 import 'ceph_inventory.dart';
 import 'ceph_status.dart';
 import 'cluster_status.dart';
+import 'replication_configuration.dart';
 import 'datacenter_firewall.dart';
 import 'guest_filesystems.dart';
 import 'guest_firewall.dart';
@@ -35,6 +36,10 @@ import 'zfs_pools.dart';
 
 abstract class ZfsPoolGateway {
   Future<ZfsPoolList> zfsPools(String node);
+}
+
+abstract class ReplicationConfigurationGateway {
+  Future<ReplicationConfiguration> replicationConfiguration();
 }
 
 abstract class SdnInventoryGateway {
@@ -407,6 +412,7 @@ class DioPveGateway
     implements
         PveGateway,
         ClusterStatusGateway,
+        ReplicationConfigurationGateway,
         HaStatusGateway,
         CephStatusGateway,
         CephInventoryGateway,
@@ -839,6 +845,23 @@ class DioPveGateway
       throw const PveFailure('Proxmox returned an invalid ZFS pool list.');
     }
     return ZfsPoolList.fromRows(response);
+  }
+
+  @override
+  Future<ReplicationConfiguration> replicationConfiguration() async {
+    // Node replication status is a different handler and can modify configuration.
+    const invalid = PveFailure(
+      'Proxmox returned an invalid replication configuration.',
+    );
+    final rows = await _request(
+      '/cluster/replication',
+      retryRead: false,
+      malformedResponseFailure: invalid,
+    );
+    if (rows is! List) {
+      throw invalid;
+    }
+    return ReplicationConfiguration.fromRows(rows);
   }
 
   @override

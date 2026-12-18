@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/pbs_browser.dart';
+import 'package:virthelm/core/pbs_snapshot_contents.dart';
 
 PbsConnection _connection([String address = 'backup.invalid']) => PbsConnection(
   address: address,
@@ -57,6 +58,70 @@ Object? _auth(RequestOptions request) => request.headers.entries
     ?.value;
 
 void main() {
+  test(
+    'only unique visible selected-scope snapshot rows produce local file evidence',
+    () async {
+      Map<String, Object?> row(int time) => {
+        'ns': 'tenant/books',
+        'backup-type': 'ct',
+        'backup-id': '101',
+        'backup-time': time,
+        'files': [
+          {'filename': 'private.img.fidx', 'size': 0, 'comment': 'SECRET'},
+        ],
+      };
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': 'vault'},
+          ]),
+          '/api2/json/admin/datastore/vault/snapshots' => _response([
+            row(0)..remove('files'),
+            {...row(1), 'files': null},
+            {...row(2), 'files': []},
+            {...row(3), 'ns': 'tenant/other'},
+            {...row(4), 'backup-type': 'vm'},
+            {...row(5), 'backup-id': '102'},
+            for (var n = 6; n < pbsMaxVisibleRows; n++)
+              switch (n) {
+                7 => {...(row(n)..remove('ns')), 'store': 'vault'},
+                8 => {...row(n), 'store': 'another-vault'},
+                9 => {...row(n), 'store': null},
+                10 => {...row(n), 'ns': null},
+                _ => row(n),
+              },
+            row(6),
+            row(250),
+          ]),
+          _ => throw StateError('unexpected network request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await browser.open();
+      final result = await browser.snapshots('vault', 'tenant/books', (
+        type: 'ct',
+        id: '101',
+        count: null,
+      ));
+      expect(result.truncated, isTrue);
+      int us(int n) => Duration(seconds: n).inMicroseconds;
+      final observed = result.reportedContents;
+      expect(result.disputedEpochMicros, {us(6)});
+      for (final n in [3, 4, 5, 6, 8, 9, 10, 250]) {
+        expect(observed.containsKey(us(n)), isFalse);
+      }
+      expect(observed[us(0)]!.state, PbsContentsState.notReported);
+      expect(observed[us(1)]!.state, PbsContentsState.unrecognized);
+      expect(observed[us(2)]!.recognized, 0);
+      expect(observed[us(7)]!.counts, {PbsContentKind.fixedIndex: 1});
+      expect(observed[us(7)]!.withSize, 1);
+      expect(() => observed.clear(), throwsUnsupportedError);
+      expect(adapter.requests.length, 3);
+      expect(adapter.requests.last.uri.path, endsWith('/snapshots'));
+    },
+  );
   test(
     'storage metrics read one visible store without a verbose scan',
     () async {

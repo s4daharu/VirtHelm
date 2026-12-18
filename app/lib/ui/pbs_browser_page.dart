@@ -6,6 +6,8 @@ import '../core/models.dart' show formatBytes;
 import '../core/pbs_browser.dart';
 import '../core/pbs_endpoint_presets.dart';
 import '../core/pbs_snapshot_comparison.dart';
+import '../core/pbs_snapshot_contents.dart';
+import 'pbs_snapshot_contents_panel.dart';
 import 'components.dart';
 import 'pbs_snapshot_comparison_panel.dart';
 
@@ -115,6 +117,7 @@ final class _SnapshotComparisonScope {
     required this.namespace,
     required this.group,
     required this.window,
+    required this.contents,
   });
 
   final int sequence;
@@ -123,6 +126,7 @@ final class _SnapshotComparisonScope {
   final String namespace;
   final PbsGroup group;
   final PbsSnapshotPairWindow window;
+  final Map<int, PbsSnapshotContents> contents;
 }
 
 const _pageSize = 40;
@@ -154,6 +158,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   PbsStorageMetrics? _metrics;
   _SnapshotComparisonScope? _snapshotComparison;
   final _selectedSnapshots = <int>{};
+  int? _inspectedSnapshot;
   int _comparisonEpoch = 0;
   bool _partial = false;
   bool _busy = false;
@@ -298,6 +303,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   void _retireSnapshotComparison() {
     _comparisonEpoch++;
     _snapshotComparison = null;
+    _inspectedSnapshot = null;
     _selectedSnapshots.clear();
   }
 
@@ -595,6 +601,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               namespace: namespace,
               group: group,
               window: PbsSnapshotPairWindow(result),
+              contents: result.reportedContents.length <= pbsMaxVisibleRows
+                  ? Map.unmodifiable(result.reportedContents)
+                  : const {},
             );
             _setRows(
               result,
@@ -1241,11 +1250,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   Widget _browserPane() {
     final sequence = _sequence;
     final loadedComparison = _snapshotComparison;
-    final comparison =
-        loadedComparison != null &&
-            loadedComparison.window.comparableCount >= 2 &&
-            _comparisonCurrent(loadedComparison)
+    final scope =
+        loadedComparison != null && _comparisonCurrent(loadedComparison)
         ? loadedComparison
+        : null;
+    final comparison = scope != null && scope.window.comparableCount >= 2
+        ? scope
         : null;
     final comparisonEpoch = _comparisonEpoch;
     final pair = comparison?.window.compare(_selectedSnapshots);
@@ -1471,7 +1481,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               ),
           ],
           for (final row in matches.take(_visible))
-            _resultCard(row, comparison, comparisonEpoch),
+            _resultCard(row, scope, comparisonEpoch),
           if (matches.length > _visible)
             OutlinedButton(
               onPressed: () => setState(() => _visible += _pageSize),
@@ -1487,19 +1497,41 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _SnapshotComparisonScope? comparison,
     int epoch,
   ) {
+    final time = row.snapshotEpochMicros;
+    final canInspect =
+        comparison != null && time != null && comparison.window.canSelect(time);
+    final expanded = canInspect && _inspectedSnapshot == time;
+    void toggleContents() {
+      if (!canInspect ||
+          !_comparisonCurrent(comparison) ||
+          _comparisonEpoch != epoch) {
+        return;
+      }
+      setState(() {
+        _comparisonEpoch++;
+        _inspectedSnapshot = expanded ? null : time;
+      });
+    }
+
+    // Use the original leading-icon footprint: a trailing action would squeeze
+    // the timestamp and status on narrow displays at large text sizes.
+    final hint = expanded ? 'Hide reported contents' : 'Show reported contents';
     final tile = ListTile(
-      leading: Icon(_level.icon),
+      key: canInspect ? ValueKey('pbs-inspect-snapshot-$time') : null,
+      leading: canInspect
+          ? Tooltip(
+              message: hint,
+              child: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+            )
+          : Icon(_level.icon),
       title: Text(row.title),
       subtitle: row.subtitle == null ? null : Text(row.subtitle!),
       trailing: row.open == null
           ? null
           : const Icon(Icons.chevron_right_rounded),
-      onTap: row.open,
+      onTap: canInspect ? toggleContents : row.open,
     );
-    final time = row.snapshotEpochMicros;
-    if (comparison == null ||
-        time == null ||
-        !comparison.window.canSelect(time)) {
+    if (!canInspect) {
       return Card(child: tile);
     }
     final selected = _selectedSnapshots.contains(time);
@@ -1508,22 +1540,29 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           tile,
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Semantics(
-              label: 'Recovery point ${row.title}',
-              selected: selected,
-              child: TextButton(
-                key: ValueKey('pbs-compare-snapshot-$time'),
-                onPressed: selected || _selectedSnapshots.length < 2
-                    ? () => _toggleSnapshot(comparison, epoch, time)
-                    : null,
-                child: Text(
-                  selected ? 'Remove from comparison' : 'Select to compare',
+          if (expanded)
+            PbsSnapshotContentsPanel(
+              key: ValueKey('pbs-snapshot-contents-$time'),
+              contents:
+                  comparison.contents[time] ?? PbsSnapshotContents.notReported,
+            ),
+          if (comparison.window.comparableCount >= 2)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: Semantics(
+                label: 'Recovery point ${row.title}',
+                selected: selected,
+                child: TextButton(
+                  key: ValueKey('pbs-compare-snapshot-$time'),
+                  onPressed: selected || _selectedSnapshots.length < 2
+                      ? () => _toggleSnapshot(comparison, epoch, time)
+                      : null,
+                  child: Text(
+                    selected ? 'Remove from comparison' : 'Select to compare',
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );

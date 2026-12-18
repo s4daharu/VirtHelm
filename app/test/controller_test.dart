@@ -10,6 +10,7 @@ import 'package:virthelm/core/app_preferences.dart';
 import 'package:virthelm/core/ceph_inventory.dart';
 import 'package:virthelm/core/ceph_status.dart';
 import 'package:virthelm/core/cluster_status.dart';
+import 'package:virthelm/core/replication_configuration.dart';
 import 'package:virthelm/core/datacenter_firewall.dart';
 import 'package:virthelm/core/ha_status.dart';
 import 'package:virthelm/core/connection_audit.dart';
@@ -164,6 +165,17 @@ class _ClusterObservationGateway extends _BackupScanGateway
   Future<ClusterStatusObservation> clusterStatus() async {
     reads++;
     return statusReader();
+  }
+}
+
+class _ReplicationGateway extends _ClusterObservationGateway
+    implements ReplicationConfigurationGateway {
+  int replicationReads = 0;
+  late FutureOr<ReplicationConfiguration> Function() reader;
+  @override
+  Future<ReplicationConfiguration> replicationConfiguration() async {
+    replicationReads++;
+    return reader();
   }
 }
 
@@ -6007,6 +6019,186 @@ void main() {
     },
   );
 
+  testWidgets(
+    'replication configuration is manual, scoped and not a status report',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gate = Completer<ReplicationConfiguration>();
+      final gateway = _ReplicationGateway()
+        ..statusReader = () => ClusterStatusObservation.fromRows([]);
+      gateway.reader = () => switch (gateway.replicationReads) {
+        1 => throw const PveFailure('synthetic', status: 403),
+        2 => ReplicationConfiguration.fromRows([]),
+        3 => ReplicationConfiguration.fromRows([
+          {
+            'id': '101-0',
+            'guest': 101,
+            'jobnum': 0,
+            'type': 'local',
+            'target': 'peer',
+          },
+        ]),
+        _ => gate.future,
+      };
+      final ctl = await _backupScanController(gateway);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: ClusterStatusPage(
+            controller: ctl,
+            session: ctl.clusterStatusSession!,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.replicationReads, 0);
+      final entry = find.byKey(const Key('open-replication-configuration'));
+      await tester.scrollUntilVisible(
+        entry.hitTestable(),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('cluster-status-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      final launch = tester.widget<OutlinedButton>(entry).onPressed!;
+      launch();
+      launch();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('denied'), findsOneWidget);
+      launch();
+      await tester.pumpAndSettle();
+      expect(gateway.replicationReads, 1);
+      final reload = find.byTooltip('Reload replication configuration');
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('No replication jobs were visible'),
+        findsOneWidget,
+      );
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Job 101-0'),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('replication-configuration-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(find.text('Job 101-0'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(reload);
+      await tester.pump();
+      ctl.setForeground(false);
+      await tester.pump();
+      gate.complete(
+        ReplicationConfiguration.fromRows([
+          {
+            'id': '404-0',
+            'guest': 404,
+            'jobnum': 0,
+            'type': 'local',
+            'target': 'peer',
+          },
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('connection changed'), findsOneWidget);
+      expect(find.textContaining('404-0'), findsNothing);
+      expect(gateway.replicationReads, 4);
+      expect(gateway.submissions + gateway.backupSubmissions, 0);
+    },
+  );
+
+  testWidgets('covered replication route cannot reload or display late data', (
+    tester,
+  ) async {
+    final gate = Completer<ReplicationConfiguration>();
+    final gateway = _ReplicationGateway()
+      ..statusReader = () => ClusterStatusObservation.fromRows([]);
+    gateway.reader = () => gate.future;
+    final ctl = await _backupScanController(gateway);
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: nav,
+        home: ClusterStatusPage(
+          controller: ctl,
+          session: ctl.clusterStatusSession!,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final entry = find.byKey(const Key('open-replication-configuration'));
+    await tester.scrollUntilVisible(
+      entry.hitTestable(),
+      120,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('cluster-status-list')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(entry);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final refresh = tester
+        .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+        .onRefresh;
+    expect(gateway.replicationReads, 1);
+    unawaited(
+      nav.currentState!.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('Other view')),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await refresh();
+    gate.complete(
+      ReplicationConfiguration.fromRows([
+        {
+          'id': '555-0',
+          'guest': 555,
+          'jobnum': 0,
+          'type': 'local',
+          'target': 'peer',
+        },
+      ]),
+    );
+    await tester.pump();
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('This view expired'), findsOneWidget);
+    expect(find.textContaining('555-0'), findsNothing);
+    expect(gateway.replicationReads, 1);
+    ctl.setForeground(false);
+  });
+
+  test(
+    'replication configuration 401 expires the foreground session',
+    () async {
+      final gw = _ReplicationGateway()
+        ..reader = () =>
+            throw const PveFailure('Authentication failed.', status: 401);
+      final ctl = await _backupScanController(gw);
+      final session = ctl.replicationConfigurationSession!;
+      expect(await ctl.inspectReplicationConfiguration(session), isNull);
+      expect(ctl.replicationConfigurationSession, isNull);
+      expect(await ctl.inspectReplicationConfiguration(session), isNull);
+      expect(gw.replicationReads, 1);
+      ctl.setForeground(false);
+    },
+  );
   testWidgets(
     'SDN inventory loads only on opening and discards obsolete replies',
     (tester) async {

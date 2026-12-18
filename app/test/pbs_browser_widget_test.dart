@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/pbs_browser.dart';
+import 'package:virthelm/core/pbs_snapshot_contents.dart';
 import 'package:virthelm/core/pbs_endpoint_presets.dart';
 import 'package:virthelm/ui/pbs_browser_page.dart';
 import 'package:virthelm/ui/theme.dart';
@@ -407,6 +408,12 @@ void _pairedRecoveryPointTests() {
       expect(tester.widget<TextButton>(thirdControl).onPressed, isNull);
       await _bring(tester, find.text('2026-12-09 12:00:00 UTC'), snapshots);
       expect(_comparePoint(disputed), findsNothing);
+      expect(
+        find.byKey(
+          ValueKey('pbs-inspect-snapshot-${disputed.microsecondsSinceEpoch}'),
+        ),
+        findsNothing,
+      );
       expect(browser.calls, baseline);
       expect(tester.takeException(), isNull);
     },
@@ -537,6 +544,64 @@ void _pairedRecoveryPointTests() {
 }
 
 void main() {
+  testWidgets(
+    'expand the only selected-scope snapshot locally; stale reload gesture cannot reopen it',
+    (tester) async {
+      final time = _latePoint.microsecondsSinceEpoch;
+      final browser = _Browser()
+        ..snapshotRows = PbsSnapshotRows(
+          items: [_samplePair().items.first],
+          reportedContents: {
+            time: PbsSnapshotContents.fromReported([
+              {'filename': 'PRIVATE.fidx', 'size': 0},
+              {'filename': 'dir/SECRET', 'crypt-mode': 'SECRET'},
+            ]),
+          },
+        );
+      await _openRecoveryPoints(tester, browser);
+      final calls = List.of(browser.calls);
+      final button = find.byKey(ValueKey('pbs-inspect-snapshot-$time'));
+      await _bring(tester, button, 'pbs-snapshots');
+      final stale = tester.widget<ListTile>(button).onTap!;
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await _bring(tester, find.text('Fixed indexes: 1'), 'pbs-snapshots');
+      expect(
+        find.text('Entries with a reported size: 1 of 1.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Unusable or repeated entries omitted: 1.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('PRIVATE'), findsNothing);
+      expect(find.textContaining('SECRET'), findsNothing);
+      expect(find.text('Select to compare'), findsNothing);
+      expect(browser.calls, calls);
+      final reload = find.byKey(const Key('pbs-reload'));
+      final pending = browser.pendingSnapshots = Completer<PbsSnapshotRows>();
+      await _near(tester, reload, 'pbs-snapshots', -180);
+      await tester.tap(reload);
+      await tester.pump();
+      stale();
+      await tester.pump();
+      expect(find.text('Reported contents'), findsNothing);
+      pending.complete(PbsSnapshotRows(items: [_samplePair().items.first]));
+      await tester.pumpAndSettle();
+      stale();
+      await tester.pumpAndSettle();
+      expect(find.text('Reported contents'), findsNothing);
+      await _bring(tester, button, 'pbs-snapshots');
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('PBS did not report a file list for this snapshot.'),
+        findsOneWidget,
+      );
+      expect(browser.calls.length, calls.length + 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
   _pairedRecoveryPointTests();
   Future<void> openMetrics(WidgetTester tester, _Browser browser) async {
     await _mount(tester, browser);

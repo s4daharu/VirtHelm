@@ -21,6 +21,7 @@ Evidence status codes: **DOC** = official source substantiates the concept; **AU
 | Full-screen threshold-rule editor with searchable grouped targets and rule editing | AUTO widget tests + analyzer | physical Android TalkBack, large-text editor layout and 360/393/412dp review |
 | Pre-merge UI/repository cross-check | AUTO analyzer/tests/source/docs/delivery checks + generated-runner hardening | pinned-toolchain CI debug build; physical Android and live PVE gates remain open |
 | Bounded local Home capacity review from fresh complete node/guest RAM and per-node storage measurements, with 85% high-usage heuristic, missing-data handling, five-card cap and no aggregation/persistence/action | AUTO synthetic pure/widget tests and source guards; pinned source-head CI run 44559806966 and docs check 44559807523 passed; final verification-record check pending | PVE 8.4/9.2 storage/ACL fixtures, physical Android large-text/accessibility and 200-guest performance evidence; not a forecast or release PASS |
+| [Visible replication configuration](399-implementation-replication-configuration.md), single intentional `GET /cluster/replication` | DOC pinned manager 8.4.1/9.2.0 guest-scoped configuration reader; AUTO synthetic schema/HTTP, scoped mobile route and invalidation checks | Live token/ACL, deployment and physical accessibility unverified; no replication health or recovery proof |
 | Read-only cluster backup schedule directory via `GET /cluster/backup`; bounded metadata, separate denied/empty/partial states, no job actions or coverage claims | DOC [upstream backup schedule GET](https://github.com/proxmox/pve-manager/blob/e14bdc9a7d367b9e73dbec9456b4cd46f4f90753/PVE/API2/Backup.pm) + synthetic parser, gateway, and 320dp/200% widget tests | PVE 8.4/9.2 schema and root `Sys.Audit` ACL fixtures, physical Android TalkBack |
 | On-demand per-job guest and volume inclusion via `GET /cluster/backup/{id}/included_volumes` | DOC [upstream inclusion GET](https://github.com/proxmox/pve-manager/blob/e14bdc9a7d367b9e73dbec9456b4cd46f4f90753/PVE/API2/Backup.pm) + synthetic allowlist, ACL, and route-isolation regressions | PVE 8.4/9.2 live ACL fixtures and physical Android TalkBack |
 | Latest visible exact-guest backup comparison across bounded eligible storage reads | AUTO synthetic controller and 320dp/200%-text widget tests; reuses the [existing archive contract](90-implementation-guest-backup-archive-read.md) | Live PVE 8.4/9.2 storage/ACL fixtures and physical Android accessibility; archive visibility is not verification |
@@ -355,3 +356,9 @@ No datastore quota, bucket capacity, or live readiness claim.
 groups the current visible plan's exact nominations and follow-ups. Synthetic
 tests exercise ambiguous identities, stale scope and callbacks, no new reads,
 Back, and 320dp/200% text. It does not schedule or move workloads.
+
+[Reported PBS snapshot contents](398-implementation-pbs-reported-contents.md)
+use the existing scoped snapshot response with no additional read. Synthetic
+checks cover conflicting identities, truncated-tail duplicates, bounded and
+sanitized archive evidence, collapsed layout, 320dp/200% text and expired
+callbacks. No manifest, archive verification or restore claim.

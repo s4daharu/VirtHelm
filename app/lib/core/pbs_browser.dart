@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import 'pbs_origin.dart';
+import 'pbs_snapshot_contents.dart';
 
 final _credentialId = RegExp(
   r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+![A-Za-z0-9_.-]+$',
@@ -110,9 +111,11 @@ final class PbsSnapshotRows extends PbsRows<PbsSnapshot> {
     super.malformed,
     super.truncated,
     this.disputedEpochMicros = const {},
+    this.reportedContents = const {},
   });
 
   final Set<int> disputedEpochMicros;
+  final Map<int, PbsSnapshotContents> reportedContents;
 }
 
 const _maxExactPbsInteger = 9007199254740991;
@@ -514,53 +517,75 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
       throw const PbsFailure(PbsFailureKind.invalid);
     }
     final disputed = <int>{};
-    final result = _rows(
-      await _get(
-        ['admin', 'datastore', selected, 'snapshots'],
-        query: {
-          ..._namespaceQuery(namespace),
-          'backup-type': group.type,
-          'backup-id': group.id,
-        },
-      ),
-      (row) {
-        if (!_matchesNamespace(row, namespace) ||
-            row['backup-type'] != group.type ||
-            row['backup-id'] != group.id) {
-          return null;
-        }
-        final time = row['backup-time'];
-        if (time is! int || time < 0 || time > 253402300799) return null;
-        final timestamp = DateTime.fromMillisecondsSinceEpoch(
-          time * 1000,
-          isUtc: true,
+    final result =
+        _rows<({PbsSnapshot snapshot, Object? files, bool hasFiles})>(
+          await _get(
+            ['admin', 'datastore', selected, 'snapshots'],
+            query: {
+              ..._namespaceQuery(namespace),
+              'backup-type': group.type,
+              'backup-id': group.id,
+            },
+          ),
+          (row) {
+            // PBS normally omits these scope echoes. Never trust a row
+            // that explicitly contradicts the path/query, including null.
+            if ((row.containsKey('store') && row['store'] != selected) ||
+                (row.containsKey('ns') && row['ns'] != namespace) ||
+                row['backup-type'] != group.type ||
+                row['backup-id'] != group.id) {
+              return null;
+            }
+            final time = row['backup-time'];
+            if (time is! int || time < 0 || time > 253402300799) return null;
+            final timestamp = DateTime.fromMillisecondsSinceEpoch(
+              time * 1000,
+              isUtc: true,
+            );
+            final protected = row['protected'];
+            return (
+              files: row['files'],
+              hasFiles: row.containsKey('files'),
+              snapshot: (
+                time: timestamp,
+                protected: protected is bool ? protected : null,
+                verification: _snapshotVerification(row['verification']),
+                reportedSizeBytes: _boundedPbsInteger(row['size']),
+              ),
+            );
+          },
+          (entry) => entry.snapshot.time,
+          onDuplicate: (entry) {
+            disputed.add(entry.snapshot.time.microsecondsSinceEpoch);
+            return (
+              files: null,
+              hasFiles: false,
+              snapshot: (
+                time: entry.snapshot.time,
+                protected: null,
+                verification: PbsVerification.unrecognized,
+                reportedSizeBytes: null,
+              ),
+            );
+          },
         );
-        final protected = row['protected'];
-        return (
-          time: timestamp,
-          protected: protected is bool ? protected : null,
-          verification: _snapshotVerification(row['verification']),
-          reportedSizeBytes: _boundedPbsInteger(row['size']),
-        );
-      },
-      (snapshot) => snapshot.time,
-      onDuplicate: (snapshot) {
-        disputed.add(snapshot.time.microsecondsSinceEpoch);
-        return (
-          time: snapshot.time,
-          protected: null,
-          verification: PbsVerification.unrecognized,
-          reportedSizeBytes: null,
-        );
-      },
-    );
     return PbsSnapshotRows(
       items: List.unmodifiable(
-        result.items.toList()..sort((a, b) => b.time.compareTo(a.time)),
+        result.items.map((item) => item.snapshot).toList()
+          ..sort((a, b) => b.time.compareTo(a.time)),
       ),
       malformed: result.malformed,
       truncated: result.truncated,
       disputedEpochMicros: Set.unmodifiable(disputed),
+      reportedContents: Map.unmodifiable({
+        for (final entry in result.items)
+          if (!disputed.contains(entry.snapshot.time.microsecondsSinceEpoch))
+            entry.snapshot.time.microsecondsSinceEpoch:
+                PbsSnapshotContents.fromReported(
+                  entry.files,
+                  present: entry.hasFiles,
+                ),
+      }),
     );
   }
 
