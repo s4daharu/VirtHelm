@@ -396,3 +396,8 @@ one visual system to production routes and inherited controls. Synthetic
 checks cover theme modes, narrow screens, large text, workflow controls,
 confirmation boundaries and route scope. They do not establish physical
 Android accessibility or live server acceptance.
+
+[Node CPU and PBS evidence](409-implementation-cpu-and-pbs-evidence.md):
+focused fixtures cover missing or disputed inputs, strict sample spacing,
+already-loaded read reuse, stale UI actions, and compact large-text routes.
+No live-server, archive recovery, or device acceptance is implied.

@@ -725,6 +725,153 @@ void _pairedRecoveryPointTests() {
 }
 
 void main() {
+  testWidgets('reported encryption review is scoped, local and ephemeral', (
+    tester,
+  ) async {
+    final a = _samplePair().items.first;
+    final b = _samplePair().items.last;
+    final disputedTime = DateTime.utc(2026, 12, 6);
+    final disputedEpoch = disputedTime.microsecondsSinceEpoch;
+    final browser = _Browser()
+      ..snapshotRows = PbsSnapshotRows(
+        items: [
+          a,
+          b,
+          (
+            time: disputedTime,
+            protected: null,
+            verification: PbsVerification.unrecognized,
+            reportedSizeBytes: null,
+          ),
+        ],
+        truncated: true,
+        disputedEpochMicros: {disputedEpoch},
+        reportedContents: {
+          disputedEpoch: PbsSnapshotContents.fromReported([
+            {
+              'filename': 'VIRTUAL-DISPUTED.fidx',
+              'size': 10,
+              'crypt-mode': 'encrypt',
+            },
+          ]),
+          a.time.microsecondsSinceEpoch: PbsSnapshotContents.fromReported([
+            {
+              'filename': 'VIRTUAL-ARCHIVE.fidx',
+              'size': 0,
+              'crypt-mode': 'encrypt',
+            },
+            {'filename': 'other.didx'},
+          ]),
+          b.time.microsecondsSinceEpoch: PbsSnapshotContents.fromReported([
+            {
+              'filename': 'index.json.blob',
+              'size': 10,
+              'crypt-mode': 'sign-only',
+            },
+            {
+              'filename': 'VIRTUAL-CONFIG.blob',
+              'size': 0,
+              'crypt-mode': 'none',
+            },
+          ]),
+        },
+      );
+    await _openRecoveryPoints(tester, browser);
+    final calls = List.of(browser.calls);
+    const list = 'pbs-snapshots';
+    final review = find.byKey(const Key('pbs-open-encryption-review'));
+    await _bring(tester, review, list);
+    await tester.tap(review);
+    await tester.pumpAndSettle();
+    expect(find.text('1 loaded snapshot reports encryption.'), findsOneWidget);
+    expect(
+      find.text('1 loaded snapshot has uncertain entry evidence.'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('ambiguous or unusable timestamps: 1'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Partial snapshot list. Other snapshots may be missing.'),
+      findsOneWidget,
+    );
+    final encrypted = find.byKey(const Key('pbs-encryption-filter-encrypted'));
+    await _bring(tester, encrypted, list);
+    final staleFilter = tester.widget<ChoiceChip>(encrypted).onSelected!;
+    await tester.tap(encrypted);
+    await tester.pumpAndSettle();
+    final aRow = find.byKey(
+      ValueKey('pbs-inspect-snapshot-${a.time.microsecondsSinceEpoch}'),
+    );
+    final bRow = find.byKey(
+      ValueKey('pbs-inspect-snapshot-${b.time.microsecondsSinceEpoch}'),
+    );
+    await _bring(tester, aRow, list);
+    expect(aRow, findsOneWidget);
+    expect(bRow, findsNothing);
+    expect(find.textContaining('2026-12-06 00:00'), findsNothing);
+    final reading = find.text('Reported encrypted entries: 1');
+    await _bring(tester, reading, list);
+    expect(reading, findsOneWidget);
+    expect(find.textContaining('VIRTUAL-'), findsNothing);
+    expect(browser.calls, calls);
+    final dateFilter = find.byKey(const Key('pbs-filter'));
+    await _near(tester, dateFilter, list, -170);
+    await tester.enterText(dateFilter, '2026-12-05');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final noMatch = find.text('No matches in the loaded results.');
+    await _bring(tester, noMatch, list);
+    expect(noMatch, findsOneWidget);
+    expect(browser.calls, calls);
+
+    final reload = find.byKey(const Key('pbs-reload'));
+    await _near(tester, reload, list, -180);
+    final pending = browser.pendingSnapshots = Completer<PbsSnapshotRows>();
+    await tester.tap(reload);
+    await tester.pump();
+    staleFilter(true);
+    await tester.pump();
+    expect(review, findsNothing);
+    expect(reading, findsNothing);
+    pending.complete(PbsSnapshotRows(items: [a, b]));
+    await tester.pumpAndSettle();
+    staleFilter(true);
+    await tester.pumpAndSettle();
+    expect(reading, findsNothing);
+    expect(find.text('Close encryption review'), findsNothing);
+    await _bring(tester, review, list);
+    final staleOpen = tester.widget<OutlinedButton>(review).onPressed!;
+    await tester.tap(review);
+    await tester.pumpAndSettle();
+    expect(find.text('0 loaded snapshots report encryption.'), findsOneWidget);
+    expect(
+      find.text('2 loaded snapshots have uncertain entry evidence.'),
+      findsOneWidget,
+    );
+
+    // A popup cover with no intervening frame still severs the exact session.
+    final previousRoute = tester.element(review);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      showGeneralDialog<void>(
+        context: previousRoute,
+        transitionDuration: Duration.zero,
+        pageBuilder: (_, _, _) => const SizedBox(),
+      ),
+    );
+    navigator.pop();
+    staleOpen();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pbs-connect-list')), findsOneWidget);
+    expect(review, findsNothing);
+    expect(reading, findsNothing);
+    expect(browser.closed, isTrue);
+    expect(browser.calls, [...calls, calls.last]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('PBS inputs are reachable in the first ordinary phone viewport', (
     tester,
   ) async {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import '../core/models.dart';
+import '../core/node_cpu_pressure.dart';
 import '../core/node_history_comparison.dart';
 import 'ceph_inventory_page.dart';
 import 'components.dart';
@@ -11,6 +12,7 @@ import 'inventory_presentation.dart';
 import 'node_brief.dart';
 import 'node_certificates_page.dart';
 import 'node_clock_page.dart';
+import 'node_cpu_pressure_page.dart';
 import 'node_disks_page.dart';
 import 'node_firewall_page.dart';
 import 'node_interfaces_page.dart';
@@ -40,6 +42,28 @@ class NodePage extends StatefulWidget {
   State<NodePage> createState() => _NodePageState();
 }
 
+/// Bound to one explicit primary history read and its adopted node roster.
+final class _LoadedCpuObservation {
+  _LoadedCpuObservation({
+    required this.inventory,
+    required this.session,
+    required this.series,
+    required this.timeframe,
+    required this.readAt,
+  });
+
+  final Inventory inventory;
+  final ForegroundReadSession session;
+  final NodeMetricSeries series;
+  final NodeMetricTimeframe timeframe;
+  final DateTime readAt;
+  late final NodeCpuPressureReview report = NodeCpuPressureReview.evaluate(
+    series: series,
+    timeframe: timeframe,
+    readAt: readAt,
+  );
+}
+
 class _NodePageState extends State<NodePage> {
   bool loadingMetrics = false;
   NodeMetricTimeframe metricTimeframe = NodeMetricTimeframe.hour;
@@ -53,6 +77,8 @@ class _NodePageState extends State<NodePage> {
 
   ForegroundReadSession? _historySession;
   int _historyEpoch = 0;
+  _LoadedCpuObservation? _cpuObservation;
+  final _cpuReviewChanges = ValueNotifier(0);
 
   ForegroundReadSession? get _currentHistorySession =>
       widget.controller.nodeHistorySession(
@@ -94,10 +120,12 @@ class _NodePageState extends State<NodePage> {
   @override
   void dispose() {
     widget.controller.removeListener(_checkHistoryScope);
+    _cpuReviewChanges.dispose();
     super.dispose();
   }
 
   void _clearHistory() {
+    _retireCpuObservation();
     _historySession = null;
     _historyEpoch++;
     loadingMetrics = false;
@@ -113,7 +141,47 @@ class _NodePageState extends State<NodePage> {
   void _checkHistoryScope() {
     if (_historySession != null && !_hasHistorySession) {
       setState(_clearHistory);
+    } else if (_cpuObservation case final observation?) {
+      if (!_cpuObservationCurrent(observation)) _retireCpuObservation();
     }
+  }
+
+  Inventory? _currentCpuInventory(String node) {
+    final controller = widget.controller;
+    final inventory = controller.inventory;
+    if (inventory == null ||
+        inventory.nodes.length > 1024 ||
+        inventory.malformedGuestRecords != 0 ||
+        controller.inventoryWarning != null ||
+        controller.refreshing ||
+        !controller.isInventoryFresh ||
+        !Node.isExactTargetName(node)) {
+      return null;
+    }
+    final match = inventory.nodes
+        .where((row) => row.name.trim().toLowerCase() == node.toLowerCase())
+        .take(2);
+    return match.length == 1 && match.single.name == node ? inventory : null;
+  }
+
+  bool _cpuObservationCurrent(_LoadedCpuObservation observation) =>
+      mounted &&
+      !loadingMetrics &&
+      identical(_cpuObservation, observation) &&
+      identical(metricSeries, observation.series) &&
+      observation.timeframe == metricTimeframe &&
+      _currentHistorySession == observation.session &&
+      identical(_currentCpuInventory(widget.node.name), observation.inventory);
+
+  void _retireCpuObservation() {
+    if (_cpuObservation == null) return;
+    _cpuObservation = null;
+    // Retire immediately for callbacks; notify any opened overlay after this
+    // frame so a source widget update never marks another route during build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _cpuReviewChanges.value++;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   bool get _currentSession =>
@@ -140,8 +208,11 @@ class _NodePageState extends State<NodePage> {
       return;
     }
     final epoch = _historyEpoch;
+    final timeframe = metricTimeframe;
+    final cpuInventory = _currentCpuInventory(node.name);
     bool current() => mounted && _historyEpoch == epoch && _hasHistorySession;
     setState(() {
+      _retireCpuObservation();
       _historySession = session;
       loadingMetrics = true;
       metricError = null;
@@ -154,7 +225,7 @@ class _NodePageState extends State<NodePage> {
         profileId: widget.profileId,
         generation: widget.generation,
         node: node,
-        timeframe: metricTimeframe,
+        timeframe: timeframe,
       );
       if (!current()) return;
       setState(() {
@@ -162,6 +233,16 @@ class _NodePageState extends State<NodePage> {
         if (result == null) {
           metricError =
               'Node performance data is no longer current. Refresh and try again.';
+        } else if (cpuInventory != null &&
+            metricTimeframe == timeframe &&
+            identical(cpuInventory, _currentCpuInventory(node.name))) {
+          _cpuObservation = _LoadedCpuObservation(
+            inventory: cpuInventory,
+            session: session,
+            series: result,
+            timeframe: timeframe,
+            readAt: DateTime.now().toUtc(),
+          );
         }
       });
     } on PveFailure catch (error) {
@@ -186,6 +267,7 @@ class _NodePageState extends State<NodePage> {
   void selectMetricTimeframe(NodeMetricTimeframe value) {
     if (value == metricTimeframe || loadingMetrics || comparisonLoading) return;
     setState(() {
+      _retireCpuObservation();
       metricTimeframe = value;
       metricSeries = null;
       metricError = null;
@@ -734,6 +816,7 @@ class _NodePageState extends State<NodePage> {
     }
     final session = _currentHistorySession;
     final series = _hasHistorySession ? metricSeries : null;
+    final cpuObservation = _cpuObservation;
     final epoch = _historyEpoch;
     final tableScope = (
       changes: widget.controller,
@@ -799,6 +882,38 @@ class _NodePageState extends State<NodePage> {
             label: Text(series == null ? 'Load history' : 'Refresh history'),
           ),
         ),
+        if (cpuObservation != null &&
+            _cpuObservationCurrent(cpuObservation)) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Builder(
+              builder: (buttonContext) => OutlinedButton.icon(
+                key: const Key('open-node-cpu-pressure'),
+                onPressed: () {
+                  if (!buttonContext.mounted ||
+                      ModalRoute.of(buttonContext)?.isCurrent != true ||
+                      DefaultTabController.maybeOf(buttonContext)?.index != 1 ||
+                      !_cpuObservationCurrent(cpuObservation)) {
+                    return;
+                  }
+                  openNodeCpuPressureReview(
+                    buttonContext,
+                    node: node.name,
+                    changes: Listenable.merge([
+                      widget.controller,
+                      _cpuReviewChanges,
+                    ]),
+                    isCurrent: () => _cpuObservationCurrent(cpuObservation),
+                    readReport: () => cpuObservation.report,
+                  );
+                },
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('Review high CPU readings'),
+              ),
+            ),
+          ),
+        ],
         if (session == null)
           const Text('Reconnect or refresh the overview to load history.'),
         if (_hasHistorySession && metricError != null) ...[

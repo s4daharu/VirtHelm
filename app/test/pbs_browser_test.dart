@@ -192,7 +192,12 @@ void main() {
         'backup-id': '101',
         'backup-time': time,
         'files': [
-          {'filename': 'private.img.fidx', 'size': 0, 'comment': 'SECRET'},
+          {
+            'filename': 'private.img.fidx',
+            'size': 0,
+            'crypt-mode': 'encrypt',
+            'comment': 'SECRET',
+          },
         ],
       };
       final adapter = _Adapter(
@@ -242,6 +247,9 @@ void main() {
       expect(observed[us(2)]!.recognized, 0);
       expect(observed[us(7)]!.counts, {PbsContentKind.fixedIndex: 1});
       expect(observed[us(7)]!.withSize, 1);
+      expect(observed[us(7)]!.cryptModes, {PbsCryptMode.encrypted: 1});
+      expect(observed[us(0)]!.hasReportedEncryption, isFalse);
+      expect(observed[us(7)]!.toString(), isNot(contains('SECRET')));
       expect(() => observed.clear(), throwsUnsupportedError);
       expect(adapter.requests.length, 3);
       expect(adapter.requests.last.uri.path, endsWith('/snapshots'));

@@ -5,9 +5,11 @@ expand **Show reported contents** on a recovery point. The summary explains
 what kinds of entries this snapshot already reported: fixed and dynamic
 indexes, the manifest filename, other blobs, and other names. It counts
 entries with an explicitly reported integer byte size from zero through 2^53 − 1,
-but does not total those sizes or show filenames. File-level encryption,
-checksums, notes, keys and owner information are neither displayed nor retained
-in the summary. Two-point comparison remains a separate control.
+but does not total those sizes or show filenames. This contents panel does
+not display encryption evidence. The separate
+[reported encryption review](pbs-reported-encryption.md) counts allowlisted
+entry modes from the same list. Neither view retains checksums, notes, key
+metadata or owners. Two-point comparison remains a separate control.
 
 ## What the list means
 

@@ -2,6 +2,88 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/pbs_snapshot_contents.dart';
 
 void main() {
+  test(
+    'projects only recognized modes for distinct reviewed archive entries',
+    () {
+      final contents = PbsSnapshotContents.fromReported([
+        {'filename': 'VIRTUAL-ONE.fidx', 'size': 0, 'crypt-mode': 'encrypt'},
+        {'filename': 'VIRTUAL-TWO.didx', 'size': 0, 'crypt-mode': 'none'},
+        {
+          'filename': 'VIRTUAL-THREE.blob',
+          'size': 0,
+          'crypt-mode': 'sign-only',
+        },
+        {'filename': 'VIRTUAL-FOUR.blob', 'size': 0},
+        {'filename': 'VIRTUAL-FIVE.fidx', 'size': 0, 'crypt-mode': null},
+        {'filename': 'VIRTUAL-SIX.fidx', 'size': 0, 'crypt-mode': 'UNREVIEWED'},
+        {'filename': 'VIRTUAL-SEVEN.fidx', 'size': 0, 'crypt-mode': true},
+        {'filename': 'index.json.blob', 'size': 0, 'crypt-mode': 'sign-only'},
+        {
+          'filename': 'directory/hidden.fidx',
+          'size': 0,
+          'crypt-mode': 'encrypt',
+        },
+        {'filename': 'directory', 'size': 0, 'crypt-mode': 'encrypt'},
+        {'filename': 'duplicate.blob', 'size': 0, 'crypt-mode': 'encrypt'},
+        {'filename': 'duplicate.blob', 'size': 0, 'crypt-mode': 'none'},
+        {'filename': 'unsized.fidx', 'crypt-mode': 'encrypt'},
+        {'filename': 'bad-size.fidx', 'size': 0.0, 'crypt-mode': 'encrypt'},
+        {
+          'filename': 'huge-size.fidx',
+          'size': 9007199254740992,
+          'crypt-mode': 'encrypt',
+        },
+      ]);
+      expect(contents.cryptModes, {
+        PbsCryptMode.encrypted: 1,
+        PbsCryptMode.neither: 1,
+        PbsCryptMode.signedOnly: 1,
+        PbsCryptMode.notReported: 1,
+        PbsCryptMode.unrecognized: 3,
+        PbsCryptMode.noUsableSize: 3,
+      });
+      expect(contents.hasReportedEncryption, isTrue);
+      expect(contents.encryptionUncertain, isTrue);
+      expect(() => contents.cryptModes.clear(), throwsUnsupportedError);
+    },
+  );
+
+  test(
+    'overflow, fallback rows and the synthesized manifest cannot prove a mode',
+    () {
+      for (final contents in [
+        PbsSnapshotContents.fromReported(null, present: false),
+        PbsSnapshotContents.fromReported(null),
+        PbsSnapshotContents.fromReported([]),
+        PbsSnapshotContents.fromReported(
+          List.generate(
+            129,
+            (i) => {'filename': '$i.fidx', 'crypt-mode': 'encrypt'},
+          ),
+        ),
+        PbsSnapshotContents.fromReported([
+          {'filename': 'index.json.blob', 'size': 0, 'crypt-mode': 'encrypt'},
+        ]),
+      ]) {
+        expect(contents.encryptionUncertain, isTrue);
+        expect(contents.hasReportedEncryption, isFalse);
+        expect(contents.cryptModes, isEmpty);
+      }
+      final fallback = PbsSnapshotContents.fromReported([
+        {'filename': 'one.fidx'},
+        {'filename': 'one.didx'},
+      ]);
+      expect(fallback.cryptModes, {PbsCryptMode.noUsableSize: 2});
+      expect(fallback.encryptionUncertain, isTrue);
+      final reported = PbsSnapshotContents.fromReported([
+        {'filename': 'report.blob', 'size': 0, 'crypt-mode': 'none'},
+      ]);
+      expect(reported.encryptionUncertain, isFalse);
+      expect(reported.hasReportedEncryption, isFalse);
+      expect(reported.cryptModes, {PbsCryptMode.neither: 1});
+    },
+  );
+
   test('missing, malformed, empty and oversized lists remain distinct', () {
     expect(
       PbsSnapshotContents.fromReported(null, present: false).state,

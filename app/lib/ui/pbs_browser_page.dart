@@ -11,6 +11,7 @@ import 'backup_ledger_row.dart';
 import 'pbs_snapshot_contents_panel.dart';
 import 'components.dart';
 import 'pbs_snapshot_comparison_panel.dart';
+import 'pbs_encryption_review_panel.dart';
 import 'pbs_incident_time_panel.dart';
 import 'pbs_prune_rules_panel.dart';
 
@@ -167,6 +168,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   final _selectedSnapshots = <int>{};
   int? _inspectedSnapshot;
   int _comparisonEpoch = 0;
+  bool _encryptionReviewOpen = false;
+  PbsEncryptionFilter _encryptionFilter = PbsEncryptionFilter.all;
+  int _encryptionReviewEpoch = 0;
   bool _partial = false;
   bool _busy = false;
   int _sequence = 0;
@@ -313,6 +317,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _snapshotComparison = null;
     _inspectedSnapshot = null;
     _selectedSnapshots.clear();
+    _encryptionReviewOpen = false;
+    _encryptionFilter = PbsEncryptionFilter.all;
+    _encryptionReviewEpoch++;
   }
 
   bool _comparisonCurrent(_SnapshotComparisonScope comparison) =>
@@ -327,6 +334,40 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _store == comparison.store &&
       _namespace == comparison.namespace &&
       _group == comparison.group;
+
+  PbsSnapshotContents? _encryptionEvidence(
+    _SnapshotComparisonScope scope,
+    _Row row,
+  ) {
+    final time = row.snapshotEpochMicros;
+    return time != null && scope.window.canSelect(time)
+        ? scope.contents[time] ?? PbsSnapshotContents.notReported
+        : null;
+  }
+
+  void _changeEncryptionReview(
+    _SnapshotComparisonScope scope,
+    int epoch, {
+    PbsEncryptionFilter? filter,
+  }) {
+    if (!_comparisonCurrent(scope) ||
+        _encryptionReviewEpoch != epoch ||
+        (filter != null &&
+            (!_encryptionReviewOpen || filter == _encryptionFilter))) {
+      return;
+    }
+    setState(() {
+      final previous = _encryptionFilter;
+      _encryptionReviewEpoch++;
+      if (filter == null) {
+        _encryptionReviewOpen = !_encryptionReviewOpen;
+        _encryptionFilter = PbsEncryptionFilter.all;
+      } else {
+        _encryptionFilter = filter;
+      }
+      if (previous != _encryptionFilter) _visible = _pageSize;
+    });
+  }
 
   void _toggleSnapshot(
     _SnapshotComparisonScope comparison,
@@ -1319,6 +1360,19 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         ? scope
         : null;
     final comparisonEpoch = _comparisonEpoch;
+    final reviewEpoch = _encryptionReviewEpoch;
+    final evidence = <_Row, PbsSnapshotContents?>{
+      if (scope != null && _encryptionReviewOpen)
+        for (final row in _rows) row: _encryptionEvidence(scope, row),
+    };
+    final counts = evidence.values;
+    bool matchesEncryption(_Row row) => switch (_encryptionFilter) {
+      PbsEncryptionFilter.all => true,
+      PbsEncryptionFilter.encrypted =>
+        evidence[row]?.hasReportedEncryption == true,
+      PbsEncryptionFilter.uncertain =>
+        evidence[row]?.encryptionUncertain == true,
+    };
     final pair = comparison?.window.compare(_selectedSnapshots);
     final query = _filter.text.trim().toLowerCase();
     // Pending and denied reads never expose an older result.
@@ -1331,6 +1385,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     final matches = _rows
         .where(
           (row) =>
+              matchesEncryption(row) &&
               (_verification == null || row.verification == _verification) &&
               (_jobOutcome == null || row.jobOutcome == _jobOutcome) &&
               (query.isEmpty ||
@@ -1538,6 +1593,23 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               label: _jobOutcomeLabel,
               update: (value) => _jobOutcome = value,
             ),
+          if (scope != null && _rows.isNotEmpty)
+            PbsEncryptionReviewPanel(
+              key: ValueKey(('pbs-encryption-review', scope)),
+              open: _encryptionReviewOpen,
+              reportedEncrypted: counts
+                  .where((row) => row?.hasReportedEncryption == true)
+                  .length,
+              uncertain: counts
+                  .where((row) => row?.encryptionUncertain == true)
+                  .length,
+              withheld: counts.where((row) => row == null).length,
+              partial: _partial,
+              filter: _encryptionFilter,
+              onToggle: () => _changeEncryptionReview(scope, reviewEpoch),
+              onFilter: (filter) =>
+                  _changeEncryptionReview(scope, reviewEpoch, filter: filter),
+            ),
           if (_rows.isEmpty)
             MessageCard(
               text: _partial
@@ -1580,7 +1652,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               ),
           ],
           for (final row in matches.take(_visible))
-            _resultRow(row, scope, comparisonEpoch),
+            _resultRow(row, scope, comparisonEpoch, encryption: evidence[row]),
           if (matches.length > _visible)
             OutlinedButton(
               onPressed: () => setState(() => _visible += _pageSize),
@@ -1591,7 +1663,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     );
   }
 
-  Widget _resultRow(_Row row, _SnapshotComparisonScope? comparison, int epoch) {
+  Widget _resultRow(
+    _Row row,
+    _SnapshotComparisonScope? comparison,
+    int epoch, {
+    PbsSnapshotContents? encryption,
+  }) {
     final time = row.snapshotEpochMicros;
     final canInspect =
         comparison != null && time != null && comparison.window.canSelect(time);
@@ -1656,6 +1733,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           tile,
+          if (encryption != null) PbsEncryptionReading(contents: encryption),
           if (expanded)
             PbsSnapshotContentsPanel(
               key: ValueKey('pbs-snapshot-contents-$time'),
