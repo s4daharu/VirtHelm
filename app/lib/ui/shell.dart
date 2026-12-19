@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import 'capacity_review_section.dart';
+import 'app_lock_screen.dart';
 import '../core/guest_list_filter.dart';
 import '../core/guest_saved_view.dart';
 import '../core/incident_center.dart';
@@ -32,6 +33,7 @@ import 'rejected_connection_recovery_page.dart';
 import 'resource_navigation.dart';
 import 'resource_search_page.dart';
 import 'settings_page.dart';
+import 'search_workspace.dart';
 import 'storage_browser_page.dart';
 import 'storage_page.dart';
 import 'theme.dart';
@@ -50,6 +52,7 @@ class ShellPage extends StatefulWidget {
 
 class _ShellPageState extends State<ShellPage> {
   late int selectedIndex;
+  var _searchOwner = SearchSourceOwner();
   String? _incidentNavigationTargetHash;
   IncidentReviewSession? _incidentNavigationSession;
   int _incidentNavigationEpoch = 0;
@@ -71,6 +74,8 @@ class _ShellPageState extends State<ShellPage> {
   void didUpdateWidget(covariant ShellPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
+      _searchOwner.retire();
+      _searchOwner = SearchSourceOwner();
       oldWidget.controller.removeListener(_handleControllerNavigation);
       widget.controller.addListener(_handleControllerNavigation);
       _handleControllerNavigation();
@@ -92,8 +97,63 @@ class _ShellPageState extends State<ShellPage> {
 
   @override
   void dispose() {
+    _searchOwner.retire();
     widget.controller.removeListener(_handleControllerNavigation);
     super.dispose();
+  }
+
+  Future<void> _openSearch(
+    AppController controller,
+    ForegroundReadSession session,
+    SearchSourceOwner owner,
+  ) async {
+    if (!mounted ||
+        !owner.current ||
+        !identical(controller, widget.controller)) {
+      return;
+    }
+    final lock = AppLockScope.maybeOf(context);
+    bool current() =>
+        mounted &&
+        owner.current &&
+        identical(controller, widget.controller) &&
+        identical(lock, AppLockScope.maybeOf(context)) &&
+        lock?.accessible != false &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        controller.recentResourceScope?.session == session;
+    if (!current()) return;
+    final selected = await Navigator.of(context).push<WorkspaceChoice>(
+      MaterialPageRoute<WorkspaceChoice>(
+        builder: (_) => ResourceSearchPage(
+          controller: controller,
+          session: session,
+          owner: owner,
+          lock: lock,
+        ),
+      ),
+    );
+    if (!mounted ||
+        selected == null ||
+        !current() ||
+        controller.recentResourceScope != selected.scope) {
+      return;
+    }
+    final tab = switch (selected.destination) {
+      SearchWorkspace.guests => 1,
+      SearchWorkspace.tasks => 2,
+      SearchWorkspace.incidents => 3,
+      SearchWorkspace.settings => 4,
+      SearchWorkspace.connections => null,
+    };
+    if (tab != null) {
+      setState(() => selectedIndex = tab);
+    } else {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => ConnectionsPage(controller: controller),
+        ),
+      );
+    }
   }
 
   Future<void> _openConnectionSwitcher() async {
@@ -148,6 +208,7 @@ class _ShellPageState extends State<ShellPage> {
     final controller = widget.controller;
     final profile = controller.active;
     final searchSession = controller.recentResourceScope?.session;
+    final searchOwner = _searchOwner;
     final insecure = profile?.allowInvalidCertificates == true;
     final inventory = controller.inventory;
     final textScaler = MediaQuery.textScalerOf(context);
@@ -189,24 +250,11 @@ class _ShellPageState extends State<ShellPage> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Search resources',
+            tooltip: 'Search resources and workspaces',
             icon: const Icon(Icons.search_rounded),
             onPressed: searchSession == null
                 ? null
-                : () {
-                    if (controller.recentResourceScope?.session !=
-                        searchSession) {
-                      return;
-                    }
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => ResourceSearchPage(
-                          controller: controller,
-                          session: searchSession,
-                        ),
-                      ),
-                    );
-                  },
+                : () => _openSearch(controller, searchSession, searchOwner),
           ),
           if (controller.validatingConnection || controller.refreshing)
             Padding(

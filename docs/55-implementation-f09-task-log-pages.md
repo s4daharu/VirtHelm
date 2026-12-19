@@ -18,3 +18,23 @@
 ## Verification boundary
 
 Synthetic gateway tests assert GET path, offset and page-size enforcement before network requests. Controller and widget tests cover explicit page navigation, refresh, retained zero POST calls, and redaction after a profile switch. Final CI must pass immutable Dart formatting, analyzer, Flutter tests, generated Android hardening, docs/source checks, and debug APK build on the **exact PR head**. Live PVE task-log response fixtures, ACL matrices and physical Android security/accessibility testing are still open.
+
+
+## Find in the loaded log (0.1.333)
+
+From **Task details**, tap the search icon (**Find in loaded log**). Enter literal,
+case-sensitive text. Previous/Next selects a matching **line**, not an occurrence,
+and shows its reported server line number and the adjacent displayed rows. The
+query is limited to 256 UTF-16 code units. A match is not evidence of task failure;
+no match applies only to the searchable part of the current page.
+
+Find never requests another page or task status. To search a different page, go
+back, use the existing **Next 100** or **Previous 100**, and reopen Find with a
+new query. The 100-row page and 500-line visit limits are unchanged. An unreadable
+or denied log is not treated as zero matches. Missing/duplicate/malformed line
+numbers, unsafe text, and cut-off line tails cannot establish absence; partial
+pages are labeled. Artificial truncation markers are not source text.
+
+Query, results, and context are transient. A new read, lost task/session, or
+another route covering Find retires the review. No history, export, sharing,
+new API, or live-server test is involved.

@@ -80,6 +80,20 @@ Future<_LogController> _controller() async {
   return controller;
 }
 
+Future<_LogController> _knownTaskController() async {
+  final controller = await _controller();
+  controller.tasks.add(
+    TrackedTask(
+      node: 'pve-lab',
+      upid: 'preview-1',
+      title: 'Synthetic worker',
+      startedAt: DateTime.utc(2026),
+      outcome: OperationOutcome.unknown,
+    ),
+  );
+  return controller;
+}
+
 Widget _workspace(
   _LogController controller,
   String upid, {
@@ -164,6 +178,189 @@ Future<void> _showTaskHandoff(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'find in loaded log revokes a vanished exact owner even if restored in one frame',
+    (tester) async {
+      final controller = await _knownTaskController();
+      await tester.pumpWidget(_workspace(controller, 'preview-1'));
+      controller.replies.single.complete(_page(0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Find in loaded log'));
+      await tester.pumpAndSettle();
+      final input = find.byKey(const Key('task-log-find-input'));
+      await tester.enterText(input, 'Log line');
+      await tester.pumpAndSettle();
+      final nav = Navigator.of(tester.element(input));
+      final owner = controller.tasks.removeLast();
+      controller.notifyListeners();
+      controller.tasks.add(owner);
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Log search expired.'), findsOneWidget);
+      nav.pop();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Find in loaded log'), findsNothing);
+      await tester.tap(find.byKey(const Key('task-detail-refresh')));
+      controller.replies.last.complete(_page(0));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Find in loaded log'), findsOneWidget);
+      expect(controller.reads.length, 2);
+    },
+  );
+
+  testWidgets(
+    'find in loaded log does not retain terms across explicit manual paging',
+    (tester) async {
+      final controller = await _knownTaskController();
+      await tester.pumpWidget(_workspace(controller, 'preview-1'));
+      controller.replies.single.complete(_page(0));
+      await tester.pumpAndSettle();
+      final findButton = find.byTooltip('Find in loaded log');
+      final input = find.byKey(const Key('task-log-find-input'));
+      await tester.tap(findButton);
+      await tester.pumpAndSettle();
+      await tester.enterText(input, 'Log line 99');
+      await tester.pumpAndSettle();
+      expect(find.text('Reported line 99 · match'), findsOneWidget);
+      Navigator.of(tester.element(input)).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next 100'));
+      await tester.pump();
+      controller.replies.last.complete(_page(100));
+      await tester.pumpAndSettle();
+      await tester.tap(findButton);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      await tester.enterText(input, 'Log line 99');
+      await tester.pumpAndSettle();
+      expect(find.text('No match on this loaded page.'), findsOneWidget);
+      expect(find.text('Reported line 99 · match'), findsNothing);
+      await tester.enterText(input, 'Log line 101');
+      await tester.pumpAndSettle();
+      expect(find.text('Reported line 101 · match'), findsOneWidget);
+      expect(controller.reads, [
+        (upid: 'preview-1', start: 0),
+        (upid: 'preview-1', start: 100),
+      ]);
+    },
+  );
+
+  testWidgets(
+    'find in loaded log is literal, local, navigable and scoped at 320dp/200%',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _knownTaskController();
+      await tester.pumpWidget(_workspace(controller, 'preview-1', scale: 2));
+      controller.replies.single.complete(
+        const TaskInspection(
+          log: TaskLogResult(
+            malformedRecords: 1,
+            entries: [
+              TaskLogEntry(number: 2, text: '.*雪🦊 .*雪🦊'),
+              TaskLogEntry(number: 4, text: 'context nearby'),
+              TaskLogEntry(number: 5, text: 'second .*雪🦊'),
+              TaskLogEntry(number: 8, text: 'OTHER'),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Find in loaded log'));
+      await tester.pumpAndSettle();
+      final input = find.byKey(const Key('task-log-find-input'));
+      await tester.enterText(input, '.*雪🦊');
+      await tester.pumpAndSettle();
+      expect(find.text('Matching line 1 of 2'), findsOneWidget);
+      expect(find.text('Reported line 2 · match'), findsOneWidget);
+      expect(find.text('context nearby'), findsOneWidget);
+      final next = find.byTooltip('Next matching line');
+      await tester.ensureVisible(next);
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+      expect(find.text('Matching line 2 of 2'), findsOneWidget);
+      expect(find.text('Reported line 5 · match'), findsOneWidget);
+      final prev = find.byTooltip('Previous matching line');
+      await tester.ensureVisible(prev);
+      await tester.tap(prev);
+      await tester.pumpAndSettle();
+      expect(find.text('Matching line 1 of 2'), findsOneWidget);
+      await tester.ensureVisible(input);
+      await tester.enterText(input, 'other');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('No match in the searchable text on this partial page.'),
+        findsOneWidget,
+      );
+      expect(controller.reads, [(upid: 'preview-1', start: 0)]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'find in loaded log retires on same-frame route cover and foreground loss',
+    (tester) async {
+      final controller = await _knownTaskController();
+      await tester.pumpWidget(_workspace(controller, 'preview-1'));
+      controller.replies.single.complete(_page(0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Find in loaded log'));
+      await tester.pumpAndSettle();
+      final input = find.byKey(const Key('task-log-find-input'));
+      await tester.enterText(input, 'Log line 8');
+      await tester.pumpAndSettle();
+      final navigator = Navigator.of(tester.element(input));
+      navigator.push<void>(MaterialPageRoute(builder: (_) => const Scaffold()));
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(find.text('Log search expired.'), findsOneWidget);
+      expect(input, findsNothing);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Find in loaded log'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).controller?.text ?? '', isEmpty);
+      await tester.enterText(input, 'Log line 4');
+      controller.changeForeground(false);
+      controller.changeForeground(true);
+      await tester.pumpAndSettle();
+      expect(find.text('Log search expired.'), findsOneWidget);
+      expect(input, findsNothing);
+      expect(controller.reads.length, 1);
+    },
+  );
+
+  testWidgets(
+    'find in loaded log cannot search an old page, denied log or stale callback',
+    (tester) async {
+      final controller = await _knownTaskController();
+      await tester.pumpWidget(_workspace(controller, 'preview-1'));
+      controller.replies.single.complete(_page(0));
+      await tester.pumpAndSettle();
+      final open = find.byTooltip('Find in loaded log');
+      final oldCallback = tester
+          .widget<IconButton>(find.byKey(const Key("task-log-find-open")))
+          .onPressed!;
+      await tester.tap(find.text('Next 100'));
+      await tester.pump();
+      oldCallback();
+      await tester.pump();
+      expect(find.byKey(const Key('task-log-find-input')), findsNothing);
+      expect(open, findsNothing);
+      controller.replies.last.complete(
+        const TaskInspection(logError: 'Denied'),
+      );
+      await tester.pumpAndSettle();
+      expect(open, findsNothing);
+      expect(controller.reads, [
+        (upid: 'preview-1', start: 0),
+        (upid: 'preview-1', start: 100),
+      ]);
+    },
+  );
+
   testWidgets(
     'portrait task review keeps first log line visible with history and paging',
     (tester) async {

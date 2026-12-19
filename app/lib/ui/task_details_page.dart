@@ -7,8 +7,10 @@ import '../core/models.dart';
 import '../core/task_audit.dart';
 import '../core/task_insight_text.dart';
 import '../core/task_insights.dart';
+import '../core/task_log_find.dart';
 import 'components.dart';
 import 'task_temporal_context_page.dart';
+import 'task_log_find_page.dart';
 import 'theme.dart';
 import 'watch_brief_theme.dart';
 
@@ -49,6 +51,19 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   int _pageStart = 0;
   int _inspectionRevision = 0;
 
+  TaskLogFindLease? _findLease;
+  bool _findOwnerLost = false;
+
+  // Reuse the same exact node + UPID admission as inspectTask. A task leaving
+  // both rosters invalidates this read for Find even if restored before paint.
+  bool get _knownFindOwner =>
+      widget.controller.tasks.any(
+        (t) => t.node == widget.node && t.upid == widget.upid,
+      ) ||
+      widget.controller.serverTasks.any(
+        (t) => t.node == widget.node && t.upid == widget.upid,
+      );
+
   bool get _current {
     final sessionCurrent =
         _session != null && widget.controller.taskInspectionSession == _session;
@@ -65,18 +80,25 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   }
 
   void _openInspection() {
+    _findLease?.retire();
     _inspectionRevision++;
     final entrySession = widget.entrySession;
     _session = widget.controller.taskInspectionSession == entrySession
         ? entrySession
         : null;
     _pageStart = 0;
+    _findOwnerLost = !_current || !_knownFindOwner;
     _inspection = _current ? _readPage(0) : null;
   }
 
   void _discardExpiredInspection() {
+    if (!_findOwnerLost && (!_current || !_knownFindOwner)) {
+      _findOwnerLost = true;
+      _findLease?.retire();
+    }
     if (_session == null || _current) return;
     setState(() {
+      _findLease?.retire();
       _inspectionRevision++;
       _session = null;
       _inspection = null;
@@ -117,6 +139,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
 
   @override
   void dispose() {
+    _findLease?.retire();
     widget.controller.removeListener(_discardExpiredInspection);
     super.dispose();
   }
@@ -142,8 +165,10 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
       return;
     }
     setState(() {
+      _findLease?.retire();
       _inspectionRevision++;
       _pageStart = start;
+      _findOwnerLost = !_knownFindOwner;
       _inspection = _readPage(start);
     });
   }
@@ -152,10 +177,18 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     required Widget body,
     required bool canRefresh,
     Widget? footer,
+    VoidCallback? onFind,
   }) => Scaffold(
     appBar: AppBar(
       title: const Text('Task details'),
       actions: [
+        if (onFind != null)
+          IconButton(
+            key: const Key('task-log-find-open'),
+            tooltip: 'Find in loaded log',
+            onPressed: onFind,
+            icon: const Icon(Icons.search_rounded),
+          ),
         IconButton(
           key: const Key('task-detail-refresh'),
           tooltip: 'Refresh task status and log',
@@ -225,8 +258,36 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
               log != null &&
               entries.length + log.malformedRecords == _pageSize;
           final hasPrevious = _pageStart > 0;
+          final revision = _inspectionRevision;
+          final sourceRoute = ModalRoute.of(context);
+          bool ownerCurrent() =>
+              mounted &&
+              _current &&
+              !_findOwnerLost &&
+              _knownFindOwner &&
+              revision == _inspectionRevision &&
+              sourceRoute?.isActive == true;
+          void findLoaded() {
+            if (!ownerCurrent() || sourceRoute?.isCurrent != true) return;
+            final page = TaskLogFindPage.fromInspection(detail, _pageStart);
+            if (page == null) return;
+            _findLease?.retire();
+            final lease = TaskLogFindLease(page, ownerCurrent);
+            _findLease = lease;
+            openTaskLogFind(context, lease);
+          }
+
           return _scaffold(
             body: _taskContent(context, detail, entries, reachedLimit),
+            onFind:
+                !_findOwnerLost &&
+                    detail.logError == null &&
+                    log != null &&
+                    entries.isNotEmpty &&
+                    log.malformedRecords >= 0 &&
+                    entries.length + log.malformedRecords <= _pageSize
+                ? findLoaded
+                : null,
             canRefresh: true,
             footer: hasPrevious || hasNext
                 ? _TaskLogPager(
