@@ -18,6 +18,31 @@ typedef ObservedWorkerOverlap = ({
   Duration overlap,
 });
 
+typedef WorkerProcessClaim = ({String node, int pid, int processStart});
+
+final _hex = RegExp(r'^[0-9a-fA-F]+$');
+
+/// Identifies a claimed process, without accepting its other metadata. Count
+/// claims before validating individual rows, including out-of-window rows,
+/// so contradictory metadata or alternate hex spellings cannot add evidence.
+WorkerProcessClaim? workerProcessClaim(String upid) {
+  if (upid.length > 512) return null;
+  final fields = upid.split(':');
+  if (fields.length != 9 ||
+      fields[0] != 'UPID' ||
+      !Node.isExactTargetName(fields[1]) ||
+      fields[2].length != 8 ||
+      (fields[3].length != 8 && fields[3].length != 9) ||
+      !_hex.hasMatch(fields[2]) ||
+      !_hex.hasMatch(fields[3])) {
+    return null;
+  }
+  final pid = int.parse(fields[2], radix: 16);
+  final processStart = int.parse(fields[3], radix: 16);
+  if (pid == 0 || processStart == 0) return null;
+  return (node: fields[1], pid: pid, processStart: processStart);
+}
+
 final _operationCode = RegExp(r'^[A-Za-z][A-Za-z0-9_-]{0,31}$');
 final _unsafeEvidence = RegExp(
   r'[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]',

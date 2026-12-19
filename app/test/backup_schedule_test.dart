@@ -1121,6 +1121,181 @@ void main() {
       controller.setForeground(false);
     },
   );
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'compares two selected inclusion reads at 320dp/200% in ${brightness.name}',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 740);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        var reads = 0;
+        final controller = await openController(
+          () => (200, [_job]),
+          coverage: (_) => BackupScheduleCoverage.fromRows(
+            ++reads == 1
+                ? [
+                    {
+                      'id': 101,
+                      'type': 'qemu',
+                      'children': [
+                        {'id': 'private-volume', 'included': 1},
+                      ],
+                    },
+                    {'id': 102, 'type': 'lxc'},
+                  ]
+                : [
+                    {
+                      'id': 101,
+                      'type': 'qemu',
+                      'children': [
+                        {'id': 'private-volume', 'included': 0},
+                      ],
+                    },
+                    {'id': 103, 'type': 'lxc'},
+                  ],
+          ),
+        );
+        await tester.pumpWidget(
+          shell(controller, theme: virthelmTheme(brightness)),
+        );
+        await tapLauncher(tester);
+        await tester.pumpAndSettle();
+        final inspect = find.byKey(
+          const ValueKey('inspect-backup-inclusion-nightly-job'),
+        );
+        await scrollReport(tester, 'backup-schedule-list', inspect);
+        await tester.tap(inspect);
+        await tester.pumpAndSettle();
+        expect(reads, 1);
+
+        final mark = find.text('Mark this read');
+        await scrollReport(tester, 'backup-coverage-list', mark);
+        await tester.tap(mark);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Reload to compare'), findsOneWidget);
+        expect(reads, 1);
+
+        await tester.tap(find.byTooltip('Reload backup inclusion'));
+        await tester.pumpAndSettle();
+        expect(reads, 2);
+        final compare = find.text('Compare inclusion reads');
+        await scrollReport(tester, 'backup-coverage-list', compare);
+        await tester.tap(compare);
+        await tester.pumpAndSettle();
+        expect(find.text('Inclusion comparison'), findsOneWidget);
+        await scrollReport(
+          tester,
+          'backup-inclusion-comparison',
+          find.text('VM 101'),
+        );
+        expect(find.text('Before: 1 included, 0 excluded'), findsOneWidget);
+        expect(find.text('After: 0 included, 1 excluded'), findsOneWidget);
+        await scrollReport(
+          tester,
+          'backup-inclusion-comparison',
+          find.text('Container 103'),
+        );
+        expect(find.text('Newly reported'), findsOneWidget);
+        await scrollReport(
+          tester,
+          'backup-inclusion-comparison',
+          find.text('Container 102'),
+          delta: -120,
+        );
+        expect(find.text('Not reported again'), findsOneWidget);
+        expect(find.text('private-volume'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(reads, 2);
+        await scrollReport(tester, 'backup-coverage-list', compare);
+        final oldTap = tester
+            .widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, 'Compare inclusion reads'),
+            )
+            .onPressed!;
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        navigator.push<void>(
+          PageRouteBuilder(
+            pageBuilder: (_, _, _) => const SizedBox(),
+            transitionDuration: Duration.zero,
+            reverseTransitionDuration: Duration.zero,
+          ),
+        );
+        navigator.pop();
+        oldTap();
+        await tester.pumpAndSettle();
+        expect(find.text('Inclusion comparison'), findsNothing);
+        expect(compare, findsNothing);
+        expect(reads, 2);
+        expect(tester.takeException(), isNull);
+        controller.setForeground(false);
+      },
+    );
+  }
+
+  testWidgets('an ambiguous read or denial consumes the marked baseline', (
+    tester,
+  ) async {
+    var reads = 0;
+    final controller = await openController(
+      () => (200, [_job]),
+      coverage: (_) => switch (++reads) {
+        2 => BackupScheduleCoverage.fromRows([
+          {'id': 101, 'type': 'qemu'},
+          {'id': 101, 'type': 'lxc'},
+        ]),
+        4 => throw const PveFailure('denied', status: 403),
+        _ => BackupScheduleCoverage.fromRows([
+          {'id': 101, 'type': 'qemu'},
+        ]),
+      },
+    );
+    await tester.pumpWidget(shell(controller, textScale: 1));
+    await tapLauncher(tester);
+    await tester.pumpAndSettle();
+    final inspect = find.byKey(
+      const ValueKey('inspect-backup-inclusion-nightly-job'),
+    );
+    await scrollReport(tester, 'backup-schedule-list', inspect);
+    await tester.tap(inspect);
+    await tester.pumpAndSettle();
+    final mark = find.text('Mark this read');
+    final compare = find.text('Compare inclusion reads');
+    final reload = find.byTooltip('Reload backup inclusion');
+    Future<void> markRead() async {
+      await scrollReport(tester, 'backup-coverage-list', mark);
+      await tester.tap(mark);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> reloadRead() async {
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+    }
+
+    await markRead();
+    await reloadRead();
+    expect(
+      find.textContaining('The new guest list was incomplete'),
+      findsOneWidget,
+    );
+    expect(compare, findsNothing);
+    await reloadRead();
+    expect(compare, findsNothing);
+    await markRead();
+    await reloadRead();
+    expect(find.textContaining('cannot read inclusion'), findsOneWidget);
+    expect(compare, findsNothing);
+    await reloadRead();
+    expect(compare, findsNothing);
+    expect(mark, findsOneWidget);
+    expect(reads, 5);
+    expect(tester.takeException(), isNull);
+    controller.setForeground(false);
+  });
+
   testWidgets(
     'job inclusion links only complete current rows to on-demand archives',
     (tester) async {
@@ -1202,6 +1377,7 @@ void main() {
       await controller.refresh();
       delayed.complete(complete);
       await tester.pumpAndSettle();
+      await scrollReport(tester, 'backup-coverage-list', find.text('VM 101'));
       expect(find.text('VM 101'), findsOneWidget);
       expect(action, findsNothing);
       expect(reads, hasLength(1));

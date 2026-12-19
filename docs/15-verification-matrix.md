@@ -401,3 +401,8 @@ Android accessibility or live server acceptance.
 focused fixtures cover missing or disputed inputs, strict sample spacing,
 already-loaded read reuse, stale UI actions, and compact large-text routes.
 No live-server, archive recovery, or device acceptance is implied.
+
+[Incident and backup observations](410-implementation-incident-and-backup-observations.md):
+synthetic fixtures cover exact timelines and identities, observation expiry,
+partial backup reports, zero extra reads, and narrow large-text layouts.
+They do not establish live server or device acceptance.

@@ -363,7 +363,7 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                           }
                           unawaited(
                             Navigator.of(context).push<void>(
-                              MaterialPageRoute<void>(
+                              BackupScheduleCoverageRoute(
                                 builder: (_) => BackupScheduleCoveragePage(
                                   controller: widget.controller,
                                   session: widget.session,

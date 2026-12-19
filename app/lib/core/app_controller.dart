@@ -28,6 +28,7 @@ import 'guest_notes.dart';
 import 'guest_saved_view.dart';
 import 'incident_center.dart';
 import 'incident_history.dart';
+import 'incident_node_timeline.dart';
 import 'incident_triage.dart';
 import 'models.dart';
 import 'node_certificates.dart';
@@ -178,6 +179,28 @@ final class TaskTemporalContextScope {
   final ForegroundReadSession session;
   final TaskTemporalContext report;
   final _AcceptedServerTaskWindow _window;
+}
+
+typedef _TimelineMarker = ({
+  NodeIncidentAnchor anchor,
+  ForegroundThresholdAlertRule? rule,
+});
+
+/// The selected occurrence and accepted task read must remain exactly current.
+final class IncidentNodeTimelineScope {
+  const IncidentNodeTimelineScope._(
+    this._session,
+    this._occurrence,
+    this._marker,
+    this._window,
+    this.report,
+  );
+
+  final ForegroundReadSession _session;
+  final IncidentTriageRecord _occurrence;
+  final _TimelineMarker _marker;
+  final _AcceptedServerTaskWindow _window;
+  final IncidentNodeTimeline report;
 }
 
 /// Opt-in review bound to the task window that rendered the Tasks entry point.
@@ -1667,6 +1690,120 @@ class AppController extends ChangeNotifier {
   bool isTaskTemporalContextCurrent(TaskTemporalContextScope scope) =>
       taskInspectionSession == scope.session &&
       identical(_currentServerTaskWindow, scope._window);
+
+  _TimelineMarker? _timelineMarker(
+    CockpitIncident incident,
+    _AcceptedServerTaskWindow window,
+  ) {
+    final node = incident.node;
+    if (node == null) return null;
+    final NodeIncidentMarker marker;
+    ForegroundThresholdAlertRule? rule;
+    switch (incident.source) {
+      case CockpitIncidentSource.task:
+        // A task signal's observation may be the start, not the failure.
+        return null;
+      case CockpitIncidentSource.node:
+        if (incident.key != 'node:$node' ||
+            !incident.observedAt.isAtSameMomentAs(window.inventory.fetchedAt)) {
+          return null;
+        }
+        marker = NodeIncidentMarker.inventoryObservation;
+      case CockpitIncidentSource.rule:
+        final id = incident.ruleId;
+        if (id == null ||
+            incident.key != 'rule:$id' ||
+            incident.storageId != null ||
+            incident.guestKind != null ||
+            incident.guestVmid != null ||
+            incident.observedAt.isAfter(window.inventory.fetchedAt)) {
+          return null;
+        }
+        final matches = thresholdAlertRules
+            .where((candidate) => candidate.id == id)
+            .take(2)
+            .toList(growable: false);
+        if (matches.length != 1 ||
+            !matches.single.enabled ||
+            matches.single.node != node ||
+            matches.single.metric != ForegroundThresholdMetric.nodeCpu ||
+            !_thresholdAlertEngine.hasOriginalNodeCpuTrigger(
+              incident,
+              matches.single,
+            )) {
+          return null;
+        }
+        rule = matches.single;
+        marker = NodeIncidentMarker.foregroundRuleTrigger;
+    }
+    final anchor = (
+      node: node,
+      observedAt: incident.observedAt.toUtc(),
+      marker: marker,
+    );
+    return IncidentNodeTimeline.eligible(
+          anchor: anchor,
+          roster: window.inventory.nodes,
+          rowCount: window.history.values.length,
+          historyObservedAt: window.readAt,
+        )
+        ? (anchor: anchor, rule: rule)
+        : null;
+  }
+
+  bool canReviewIncidentNodeTimeline(IncidentTriageRecord occurrence) {
+    if (incidentDetailSession == null ||
+        !_incidentTriage.isCurrentOccurrence(occurrence)) {
+      return false;
+    }
+    final window = _currentServerTaskWindow;
+    return window != null &&
+        _timelineMarker(occurrence.incident, window) != null;
+  }
+
+  _TimelineMarker? _currentTimelineMarker(
+    IncidentTriageRecord occurrence,
+    _AcceptedServerTaskWindow window,
+  ) {
+    if (!_incidentTriage.isCurrentOccurrence(occurrence)) return null;
+    final visible = incidents.where(
+      (item) => item.key == occurrence.incident.key,
+    );
+    return visible.length == 1 ? _timelineMarker(visible.single, window) : null;
+  }
+
+  IncidentNodeTimelineScope? incidentNodeTimelineScope(
+    IncidentTriageRecord occurrence,
+  ) {
+    final session = incidentDetailSession;
+    final window = _currentServerTaskWindow;
+    if (session == null || window == null) return null;
+    final selected = _timelineMarker(occurrence.incident, window);
+    if (selected == null ||
+        _currentTimelineMarker(occurrence, window) != selected) {
+      return null;
+    }
+    final report = IncidentNodeTimeline.fromHistory(
+      anchor: selected.anchor,
+      roster: window.inventory.nodes,
+      history: window.history,
+      historyObservedAt: window.readAt,
+    );
+    return report == null
+        ? null
+        : IncidentNodeTimelineScope._(
+            session,
+            occurrence,
+            selected,
+            window,
+            report,
+          );
+  }
+
+  bool isIncidentNodeTimelineCurrent(IncidentNodeTimelineScope scope) =>
+      incidentDetailSession == scope._session &&
+      identical(_currentServerTaskWindow, scope._window) &&
+      _currentTimelineMarker(scope._occurrence, scope._window) == scope._marker;
 
   TaskWorkerRepeatScope? get taskWorkerRepeatScope {
     final session = taskInspectionSession;

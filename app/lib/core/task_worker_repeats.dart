@@ -14,10 +14,6 @@ final class RepeatedWorkerResult {
   final List<DateTime> completions;
 }
 
-typedef _WorkerProcess = ({String node, int pid, int processStart});
-
-final _hex = RegExp(r'^[0-9a-fA-F]+$');
-
 /// Only sanitized fields from an already accepted, bounded task observation.
 final class TaskWorkerRepeatReport {
   const TaskWorkerRepeatReport._({
@@ -71,9 +67,9 @@ final class TaskWorkerRepeatReport {
         rosterClaims.update(node.name.trim(), (n) => n + 1, ifAbsent: () => 1);
         if (Node.isExactTargetName(node.name)) exactNodes.add(node.name);
       }
-      final claims = <_WorkerProcess, int>{};
+      final claims = <WorkerProcessClaim, int>{};
       final inputs = [
-        for (final row in history.values) (row, _processClaim(row.upid)),
+        for (final row in history.values) (row, workerProcessClaim(row.upid)),
       ];
       for (final (_, claim) in inputs) {
         if (claim != null) {
@@ -146,26 +142,4 @@ final class TaskWorkerRepeatReport {
       scanLimited: limited,
     );
   }
-}
-
-/// The PID and process-start counter jointly identify a process on that node.
-/// Count claims before validating individual rows so that conflicting claims,
-/// including alternate hex spellings or a different resource, cannot inflate
-/// a group's results. No process identifiers are copied to the report.
-_WorkerProcess? _processClaim(String upid) {
-  if (upid.length > 512) return null;
-  final fields = upid.split(':');
-  if (fields.length != 9 ||
-      fields[0] != 'UPID' ||
-      !Node.isExactTargetName(fields[1]) ||
-      fields[2].length != 8 ||
-      (fields[3].length != 8 && fields[3].length != 9) ||
-      !_hex.hasMatch(fields[2]) ||
-      !_hex.hasMatch(fields[3])) {
-    return null;
-  }
-  final pid = int.parse(fields[2], radix: 16);
-  final processStart = int.parse(fields[3], radix: 16);
-  if (pid == 0 || processStart == 0) return null;
-  return (node: fields[1], pid: pid, processStart: processStart);
 }

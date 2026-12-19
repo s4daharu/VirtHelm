@@ -11,6 +11,7 @@ import '../core/models.dart';
 import 'alert_rules_page.dart';
 import 'components.dart';
 import 'guest_page.dart';
+import 'incident_node_timeline_page.dart';
 import 'node_page.dart';
 import 'storage_page.dart';
 import 'task_details_page.dart';
@@ -945,6 +946,13 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                     record,
                     detailSession,
                   ),
+                  onTimeline: controller.canReviewIncidentNodeTimeline(record)
+                      ? () => openIncidentNodeTimeline(
+                          context,
+                          controller,
+                          record,
+                        )
+                      : null,
                   onAcknowledge: renderingReviewSession == null
                       ? null
                       : () => controller.setIncidentAcknowledged(
@@ -1209,6 +1217,7 @@ class _IncidentCard extends StatelessWidget {
     required this.incident,
     required this.onTap,
     required this.onAcknowledge,
+    required this.onTimeline,
     required this.acknowledged,
     this.nodeContext,
   });
@@ -1216,6 +1225,7 @@ class _IncidentCard extends StatelessWidget {
   final CockpitIncident incident;
   final VoidCallback? onTap;
   final VoidCallback? onAcknowledge;
+  final VoidCallback? onTimeline;
   final bool acknowledged;
   final IncidentNodeContext? nodeContext;
 
@@ -1318,6 +1328,14 @@ class _IncidentCard extends StatelessWidget {
           spacing: 8,
           children: [
             Text('Acknowledgement is local.', style: text.bodySmall),
+            if (onTimeline != null)
+              TextButton.icon(
+                key: Key('incident-timeline-${incident.key}'),
+                onPressed: onTimeline,
+                style: TextButton.styleFrom(foregroundColor: colors.link),
+                icon: const Icon(Icons.timeline_rounded),
+                label: const Text('Review node timeline'),
+              ),
             TextButton.icon(
               key: Key('incident-triage-action-${incident.key}'),
               onPressed: onAcknowledge,
