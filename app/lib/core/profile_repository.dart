@@ -1227,35 +1227,75 @@ class ProfileRepository {
     }
   }
 
-  List<IncidentHistoryEntry> readIncidentHistory(String profileId) {
-    final raw = _storedString(_incidentHistoryKey);
-    if (raw == null) return const <IncidentHistoryEntry>[];
+  List<IncidentHistoryEntry> readIncidentHistory(String profileId) =>
+      readIncidentHistorySnapshot(profileId).entries;
+
+  /// Preserve tolerant legacy display, but don't export aggregates if the
+  /// retained source had discarded/ambiguous rows. Never store this flag.
+  ({List<IncidentHistoryEntry> entries, bool usableForHandoff})
+  readIncidentHistorySnapshot(String profileId) {
+    const empty = <IncidentHistoryEntry>[];
+    final raw = _prefs.get(_incidentHistoryKey);
+    if (raw == null) return (entries: empty, usableForHandoff: true);
+    if (raw is! String) return (entries: empty, usableForHandoff: false);
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) {
-        return const <IncidentHistoryEntry>[];
+        return (entries: empty, usableForHandoff: false);
       }
       final items = decoded[profileId];
-      if (items is! List) return const <IncidentHistoryEntry>[];
+      if (!decoded.containsKey(profileId)) {
+        return (entries: empty, usableForHandoff: true);
+      }
+      if (items is! List) return (entries: empty, usableForHandoff: false);
       final entries = <IncidentHistoryEntry>[];
       final ids = <String>{};
+      var usable = items.length <= maxPersistedIncidentHistory;
+      final comparableIds = <String>{};
+      // The history writer emits UTC ISO timestamps. The legacy parser tolerates
+      // timezone-less and calendar-overflow dates; keep display compatible, but
+      // don't turn such a value into an authoritative UTC handoff timestamp.
+      bool exactDate(Object? value, DateTime? date) =>
+          value == date?.toUtc().toIso8601String();
       for (final item in items) {
-        if (item is! Map) continue;
+        if (item is! Map) {
+          usable = false;
+          continue;
+        }
         try {
           final entry = IncidentHistoryEntry.fromJson(
             Map<String, dynamic>.from(item),
           );
+          if (item['occurrence_id'] != entry.occurrenceId ||
+              !comparableIds.add(entry.occurrenceId.toLowerCase()) ||
+              !exactDate(item['first_seen'], entry.firstSeen) ||
+              !exactDate(item['last_seen'], entry.lastSeen) ||
+              !exactDate(item['reviewed_at'], entry.reviewedAt) ||
+              !exactDate(
+                item['no_longer_observed_at'],
+                entry.noLongerObservedAt,
+              ) ||
+              !exactDate(
+                item['scheduled_observed_at'],
+                entry.scheduledObservedAt,
+              )) {
+            usable = false;
+          }
           if (!ids.add(entry.occurrenceId)) continue;
           entries.add(entry);
           if (entries.length == maxPersistedIncidentHistory) break;
         } on FormatException {
+          usable = false;
           continue;
         }
       }
       entries.sort((a, b) => b.lastSeen.compareTo(a.lastSeen));
-      return List<IncidentHistoryEntry>.unmodifiable(entries);
+      return (
+        entries: List<IncidentHistoryEntry>.unmodifiable(entries),
+        usableForHandoff: usable,
+      );
     } catch (_) {
-      return const <IncidentHistoryEntry>[];
+      return (entries: empty, usableForHandoff: false);
     }
   }
 

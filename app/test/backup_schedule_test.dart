@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
+import 'package:virthelm/core/app_lock.dart';
+import 'package:virthelm/ui/app_lock_screen.dart';
 import 'package:virthelm/core/backup_destination.dart';
 import 'package:virthelm/core/backup_schedule.dart';
 import 'package:virthelm/core/device_connectivity.dart';
@@ -54,6 +56,14 @@ final _coverageRows = <Object?>[
   {'id': 202, 'type': 'lxc', 'children': []},
   {'id': 303, 'type': 'unknown'},
 ];
+
+class _AgendaLock extends Fake implements AppLockPlatform {
+  @override
+  Future<bool> readAppLock() async => true;
+  @override
+  Future<AppLockProof> verifyAppLock(AppLockAction action) async =>
+      AppLockProof.verified;
+}
 
 class _Vault implements CredentialVault {
   @override
@@ -740,6 +750,187 @@ void main() {
       ),
     );
   }
+
+  testWidgets(
+    'Home schedules agenda uses exactly one read and shows a local UTC plan at 320dp/200%',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 820);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final now = DateTime.timestamp();
+      final start = DateTime.utc(now.year, now.month, now.day + 1);
+      String input(DateTime t) =>
+          t.toIso8601String().substring(0, 16).replaceFirst('T', ' ');
+      var reads = 0;
+      final c = await openController(() {
+        reads++;
+        return (
+          200,
+          BackupScheduleInventory.fromRows([
+            {
+              'id': 'night-shift',
+              'next-run': start.millisecondsSinceEpoch ~/ 1000,
+            },
+          ], fetchedAt: DateTime.timestamp()),
+        );
+      });
+      await tester.pumpWidget(shell(c));
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      Future<void> tap(Key key) async {
+        final target = find.byKey(key);
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(const Key('backup-maintenance-open'));
+      Future<void> enter(String key, String text) async {
+        final f = find.byKey(Key(key));
+        await tester.ensureVisible(f);
+        await tester.enterText(f, text);
+        await tester.pump();
+      }
+
+      await enter('maintenance-start', input(start));
+      await enter(
+        'maintenance-end',
+        input(start.add(const Duration(hours: 1))),
+      );
+      await tap(const Key('maintenance-assess'));
+      expect(find.text('Inside window: 1'), findsOneWidget);
+      expect(find.textContaining('night-shift · '), findsOneWidget);
+      final stale = tester
+          .widget<OutlinedButton>(find.byKey(const Key('maintenance-assess')))
+          .onPressed!;
+      await tester.tap(find.byTooltip('Reload backup schedules'));
+      stale();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('maintenance-start')), findsNothing);
+      expect(find.text('Inside window: 1'), findsNothing);
+      expect(reads, 2);
+      expect(tester.takeException(), isNull);
+      c.setForeground(false);
+    },
+  );
+
+  testWidgets(
+    'coverage, foreground loss and elapsed age permanently discard a maintenance draft',
+    (tester) async {
+      var reads = 0;
+      final c = await openController(
+        () => (
+          200,
+          BackupScheduleInventory.fromRows([
+            {'id': 'job-${++reads}'},
+          ], fetchedAt: DateTime.timestamp()),
+        ),
+      );
+      await tester.pumpWidget(shell(c, textScale: 1));
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      final entry = find.byKey(const Key('backup-maintenance-open'));
+      final old = tester.widget<OutlinedButton>(entry).onPressed!;
+      old();
+      await tester.pump();
+      final nav = Navigator.of(
+        tester.element(find.byKey(const Key('maintenance-assess'))),
+      );
+      nav.push<void>(MaterialPageRoute(builder: (_) => const SizedBox()));
+      nav.pop();
+      old();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('maintenance-start')), findsNothing);
+      expect(tester.widget<OutlinedButton>(entry).onPressed, isNull);
+      await tester.tap(find.byTooltip('Reload backup schedules'));
+      await tester.pumpAndSettle();
+      final reopen = tester.widget<OutlinedButton>(entry).onPressed!;
+      reopen();
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 6));
+      reopen();
+      await tester.pump();
+      expect(find.byKey(const Key('maintenance-start')), findsNothing);
+      expect(tester.widget<OutlinedButton>(entry).onPressed, isNull);
+      await tester.tap(find.byTooltip('Reload backup schedules'));
+      await tester.pumpAndSettle();
+      tester.widget<OutlinedButton>(entry).onPressed!();
+      await tester.pump();
+      c.setForeground(false);
+      c.setForeground(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('maintenance-start')), findsNothing);
+      expect(reads, 3);
+      c.setForeground(false);
+    },
+  );
+
+  testWidgets(
+    'a schedule read spanning lock loss or a cover cannot become a maintenance source',
+    (tester) async {
+      final lock = AppLockController(_AgendaLock());
+      addTearDown(lock.dispose);
+      await lock.load();
+      await lock.authenticate(AppLockAction.open);
+      expect(lock.accessible, isTrue);
+      final first = Completer<(int, Object?)>(),
+          next = Completer<(int, Object?)>();
+      final read = BackupScheduleInventory.fromRows([
+        {'id': 'one'},
+      ], fetchedAt: DateTime.timestamp());
+      var calls = 0;
+      final c = await openController(() {
+        calls++;
+        if (calls == 1) return first.future;
+        if (calls == 2) return next.future;
+        return (200, read);
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => AppLockScope(lock: lock, child: child!),
+          onGenerateRoute: (_) => BackupSchedulesRoute(
+            builder: (_) => BackupSchedulesPage(
+              controller: c,
+              session: c.backupScheduleSession!,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      lock.profileChanged();
+      await lock.authenticate(AppLockAction.open);
+      expect(lock.accessible, isTrue);
+      first.complete((200, read));
+      await tester.pumpAndSettle();
+      final open = find.byKey(const Key('backup-maintenance-open'));
+      expect(tester.widget<OutlinedButton>(open).onPressed, isNull);
+      await tester.tap(find.byTooltip('Reload backup schedules'));
+      await tester.pump();
+      final nav = Navigator.of(
+        tester.element(find.byType(BackupSchedulesPage)),
+      );
+      nav.push<void>(MaterialPageRoute(builder: (_) => const SizedBox()));
+      nav.pop();
+      next.complete((200, read));
+      await tester.pumpAndSettle();
+      expect(tester.widget<OutlinedButton>(open).onPressed, isNull);
+      await tester.tap(find.byTooltip('Reload backup schedules'));
+      await tester.pumpAndSettle();
+      final before = tester.widget<OutlinedButton>(open).onPressed!;
+      before();
+      await tester.pump();
+      expect(find.byKey(const Key('maintenance-start')), findsOneWidget);
+      lock.profileChanged();
+      await lock.authenticate(AppLockAction.open);
+      before();
+      await tester.pumpAndSettle();
+      expect(tester.widget<OutlinedButton>(open).onPressed, isNull);
+      expect(find.byKey(const Key('maintenance-start')), findsNothing);
+      expect(calls, 3);
+      c.setForeground(false);
+    },
+  );
 
   testWidgets(
     'Schedule actions are reachable in the first ordinary phone viewport',

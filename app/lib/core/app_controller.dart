@@ -553,6 +553,9 @@ class AppController extends ChangeNotifier {
       const <CockpitIncident>[];
   final IncidentTriageLedger _incidentTriage = IncidentTriageLedger();
   List<IncidentHistoryEntry> incidentHistory = const <IncidentHistoryEntry>[];
+  bool _historyHandoffReadable = false;
+  ForegroundReadSession? get incidentHistoryHandoffSession =>
+      _historyHandoffReadable && !refreshing ? _foregroundReadSession : null;
   ForegroundNotificationPolicy foregroundNotificationPolicy =
       const ForegroundNotificationPolicy();
   IncidentNotificationLockScreenPrivacy notificationLockScreenPrivacy =
@@ -5929,7 +5932,9 @@ class AppController extends ChangeNotifier {
     );
     guestSavedViews = repository.readGuestViews(profile.id);
     thresholdAlertRules = repository.readThresholdAlertRules(profile.id);
-    incidentHistory = repository.readIncidentHistory(profile.id);
+    final savedHistory = repository.readIncidentHistorySnapshot(profile.id);
+    incidentHistory = savedHistory.entries;
+    _historyHandoffReadable = savedHistory.usableForHandoff;
     foregroundNotificationPolicy = repository.readForegroundNotificationPolicy(
       profile.id,
     );

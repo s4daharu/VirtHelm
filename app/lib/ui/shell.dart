@@ -224,6 +224,7 @@ class _ShellPageState extends State<ShellPage> {
     final searchSession = controller.recentResourceScope?.session;
     final searchOwner = _searchOwner;
     final activation = _workspaceActivation;
+    final incidentNavigationEpoch = _incidentNavigationEpoch;
     final insecure = profile?.allowInvalidCertificates == true;
     final inventory = controller.inventory;
     final textScaler = MediaQuery.textScalerOf(context);
@@ -375,6 +376,12 @@ class _ShellPageState extends State<ShellPage> {
                     '$_incidentNavigationEpoch',
                   ),
                   controller: controller,
+                  ownsHistory: () =>
+                      mounted &&
+                      selectedIndex == 3 &&
+                      identical(controller, widget.controller) &&
+                      identical(_workspaceActivation, activation) &&
+                      incidentNavigationEpoch == _incidentNavigationEpoch,
                   notificationTargetHash:
                       _incidentNavigationSession != null &&
                           _incidentNavigationSession ==

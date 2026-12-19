@@ -53,6 +53,8 @@ final class BackupSchedule {
     required this.storage,
     required this.targets,
     required this.nextRun,
+    required this.agendaEnabled,
+    required this.agendaNextRun,
     required this.retentionKind,
     required this.retention,
   });
@@ -65,6 +67,10 @@ final class BackupSchedule {
   final String? storage;
   final BackupScheduleTargets targets;
   final DateTime? nextRun;
+  // More conservative wire provenance for the local maintenance agenda.
+  // Do not change the existing schedule index or other consumers.
+  final bool? agendaEnabled;
+  final DateTime? agendaNextRun;
   final BackupRetentionKind retentionKind;
   final Map<String, int> retention;
 
@@ -189,6 +195,13 @@ final class BackupSchedule {
         ? _boolean(value['enabled'])
         : true; // Proxmox's documented default.
     final (retentionKind, retention) = _retention(value);
+    final parsedNextRun =
+        enabled == true &&
+            nextRun != null &&
+            nextRun > 0 &&
+            nextRun < 4102444800
+        ? DateTime.fromMillisecondsSinceEpoch(nextRun * 1000, isUtc: true)
+        : null;
     return BackupSchedule._(
       id: id,
       enabled: enabled,
@@ -202,12 +215,12 @@ final class BackupSchedule {
       nodeRestrictionUnreadable: value['node'] != null && node == null,
       storage: _safeIdentifier(value['storage']),
       targets: _targets(value),
-      nextRun:
-          enabled == true &&
-              nextRun != null &&
-              nextRun > 0 &&
-              nextRun < 4102444800
-          ? DateTime.fromMillisecondsSinceEpoch(nextRun * 1000, isUtc: true)
+      nextRun: parsedNextRun,
+      agendaEnabled: value['enabled'] is double ? null : enabled,
+      agendaNextRun:
+          value['next-run'] is int ||
+              (nextRun != null && value['next-run'] == nextRun.toString())
+          ? parsedNextRun
           : null,
       retentionKind: retentionKind,
       retention: retention,

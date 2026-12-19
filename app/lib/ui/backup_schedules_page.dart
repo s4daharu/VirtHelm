@@ -3,12 +3,16 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
+import '../core/app_lock.dart';
+import '../core/backup_maintenance_agenda.dart';
 import '../core/backup_schedule.dart';
 import '../core/models.dart';
+import 'app_lock_screen.dart';
 import 'backup_destination_page.dart';
 import 'backup_job_gaps_page.dart';
 import 'backup_job_guest_lists_panel.dart';
 import 'backup_ledger_row.dart';
+import 'backup_maintenance_panel.dart';
 import 'backup_policy_panel.dart';
 import 'backup_schedule_coverage_page.dart';
 import 'backup_task_followup_page.dart';
@@ -56,12 +60,87 @@ class BackupSchedulesPage extends StatefulWidget {
   State<BackupSchedulesPage> createState() => _BackupSchedulesPageState();
 }
 
-class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
+// A clock correction, frozen wall clock or rebuild cannot extend this read.
+final class _AgendaRead {
+  _AgendaRead(this.route) : cover = route._coverEpoch;
+  final BackupSchedulesRoute route;
+  final int cover;
+  final _elapsed = Stopwatch()..start();
+  DateTime _latest = DateTime.timestamp();
+  bool expired = false;
+  Duration? remaining(DateTime fetchedAt) {
+    final now = DateTime.timestamp();
+    final age = now.difference(fetchedAt);
+    if (expired ||
+        now.isBefore(_latest) ||
+        age.isNegative ||
+        !route.isCurrent ||
+        route._coverEpoch != cover) {
+      expired = true;
+      return null;
+    }
+    _latest = now;
+    final spent = age > _elapsed.elapsed ? age : _elapsed.elapsed;
+    final left = BackupMaintenanceAgenda.maxAge - spent;
+    if (left <= Duration.zero) {
+      expired = true;
+      return null;
+    }
+    return left;
+  }
+}
+
+class _BackupSchedulesPageState extends State<BackupSchedulesPage>
+    with WidgetsBindingObserver {
   BackupScheduleInventory? _inventory;
   String? _error;
   bool _loading = false;
   int _loadEpoch = 0;
   bool _invalidated = false;
+  bool _started = false;
+  _AgendaRead? _agenda;
+  Timer? _agendaTimer;
+  AppLockController? _lock;
+  bool get _accessible {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return _lock?.accessible != false &&
+        (state == null || state == AppLifecycleState.resumed);
+  }
+
+  void _clearAgenda() {
+    _agenda?.expired = true;
+    _agenda = null;
+    _agendaTimer?.cancel();
+    _agendaTimer = null;
+  }
+
+  void _securityChanged() {
+    if (!_accessible && _agenda != null && mounted) setState(_clearAgenda);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _agenda != null && mounted) {
+      setState(_clearAgenda);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final lock = AppLockScope.maybeOf(context);
+    if (!identical(_lock, lock)) {
+      _clearAgenda();
+      _lock?.removeListener(_securityChanged);
+      _lock = lock;
+      _lock?.addListener(_securityChanged);
+    }
+    if (!_started) {
+      _started = true;
+      unawaited(_load());
+    }
+  }
+
   late bool _followupAvailable;
 
   bool get _current =>
@@ -75,7 +154,7 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
       widget.session,
     );
     widget.controller.addListener(_checkSession);
-    unawaited(_load());
+    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
@@ -90,6 +169,7 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
   }
 
   void _retire() {
+    _clearAgenda();
     _invalidated = true;
     _inventory = null;
     _error = null;
@@ -98,6 +178,9 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
 
   @override
   void dispose() {
+    _clearAgenda();
+    _lock?.removeListener(_securityChanged);
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_checkSession);
     super.dispose();
   }
@@ -118,6 +201,13 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
 
   Future<void> _load() async {
     if (!_current || _loading) return;
+    final route = ModalRoute.of(context);
+    _clearAgenda();
+    final agenda =
+        route is BackupSchedulesRoute && route.isCurrent && _accessible
+        ? _AgendaRead(route)
+        : null;
+    _agenda = agenda;
     setState(() {
       _loadEpoch++;
       _loading = true;
@@ -137,6 +227,16 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
       error = 'Could not read backup schedules from Proxmox.';
     }
     if (!mounted || !_current) return;
+    if (agenda != null && identical(_agenda, agenda) && result != null) {
+      final left = agenda.remaining(result.fetchedAt);
+      if (left != null && _accessible) {
+        _agendaTimer = Timer(left, () {
+          if (mounted && identical(_agenda, agenda)) setState(_clearAgenda);
+        });
+      } else {
+        _clearAgenda();
+      }
+    }
     setState(() {
       _inventory = result;
       _error = error;
@@ -307,6 +407,13 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                                   identical(_inventory, inventory) &&
                                   owner.isCurrent &&
                                   owner._coverEpoch == epoch;
+                              final agenda = _agenda;
+                              bool agendaCurrent() =>
+                                  isCurrent() &&
+                                  _accessible &&
+                                  agenda != null &&
+                                  identical(agenda, _agenda) &&
+                                  agenda.remaining(inventory.fetchedAt) != null;
                               return Column(
                                 key: ValueKey((inventory, loadEpoch, epoch)),
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -314,6 +421,11 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                                   BackupPolicyPanel(
                                     inventory: inventory,
                                     isCurrent: isCurrent,
+                                  ),
+                                  BackupMaintenancePanel(
+                                    key: ObjectKey(agenda),
+                                    inventory: inventory,
+                                    isCurrent: agendaCurrent,
                                   ),
                                   if (inventory.rows.length >= 2)
                                     BackupJobGuestListsPanel(

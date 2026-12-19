@@ -1,14 +1,19 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import '../core/device_connectivity.dart';
 import '../core/incident_center.dart';
 import '../core/incident_history.dart';
+import '../core/incident_shift_handoff.dart';
+import '../core/app_lock.dart';
 import '../core/incident_triage.dart';
 import '../core/models.dart';
 import 'alert_rules_page.dart';
+import 'app_lock_screen.dart';
+import 'incident_shift_handoff_page.dart';
 import 'foreground_rule_evidence_page.dart';
 import 'components.dart';
 import 'guest_page.dart';
@@ -46,16 +51,19 @@ class IncidentCenterTab extends StatefulWidget {
     super.key,
     required this.controller,
     this.notificationTargetHash,
+    this.ownsHistory,
   });
 
   final AppController controller;
   final String? notificationTargetHash;
+  final bool Function()? ownsHistory;
 
   @override
   State<IncidentCenterTab> createState() => _IncidentCenterTabState();
 }
 
-class _IncidentCenterTabState extends State<IncidentCenterTab> {
+class _IncidentCenterTabState extends State<IncidentCenterTab>
+    with WidgetsBindingObserver {
   _IncidentFilter filter = _IncidentFilter.all;
   _IncidentSourceFilter source = _IncidentSourceFilter.all;
   _IncidentTriageView view = _IncidentTriageView.needsReview;
@@ -67,9 +75,44 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
   int _focusAttempt = 0;
   var _ruleEvidenceOwner = ForegroundRuleEvidenceOwner();
 
+  IncidentShiftHandoffRoute? _handoff;
+  int _historyViewEpoch = 0;
+  AppLockController? _handoffLock;
+  void _retireHandoff() {
+    _historyViewEpoch++;
+    _handoff?.retire();
+  }
+
+  void _changeView(VoidCallback change) {
+    _retireHandoff();
+    setState(change);
+  }
+
+  void _checkLock() {
+    if (_handoffLock?.accessible == false) _retireHandoff();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _retireHandoff();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final lock = AppLockScope.maybeOf(context);
+    if (!identical(_handoffLock, lock)) {
+      _retireHandoff();
+      _handoffLock?.removeListener(_checkLock);
+      _handoffLock = lock;
+      lock?.addListener(_checkLock);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final targetHash = widget.notificationTargetHash;
     if (targetHash != null) {
       unawaited(_resolveNotificationTarget(targetHash));
@@ -79,6 +122,11 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
   @override
   void didUpdateWidget(covariant IncidentCenterTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(widget.controller, oldWidget.controller) ||
+        oldWidget.ownsHistory?.call() == false ||
+        widget.notificationTargetHash != oldWidget.notificationTargetHash) {
+      _retireHandoff();
+    }
     if (!identical(widget.controller, oldWidget.controller)) {
       _ruleEvidenceOwner.dispose();
       _ruleEvidenceOwner = ForegroundRuleEvidenceOwner();
@@ -116,7 +164,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
     );
     if (records.length != 1) return;
     _searchController.clear();
-    setState(() {
+    _changeView(() {
       _query = '';
       filter = _IncidentFilter.all;
       source = _IncidentSourceFilter.all;
@@ -129,6 +177,9 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _handoffLock?.removeListener(_checkLock);
+    _retireHandoff();
     _ruleEvidenceOwner.dispose();
     _searchController.dispose();
     super.dispose();
@@ -144,7 +195,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
 
   void _clearFilters() {
     _searchController.clear();
-    setState(() {
+    _changeView(() {
       _query = '';
       _cancelNotificationFocus();
       filter = _IncidentFilter.all;
@@ -158,7 +209,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
 
   void _selectView(_IncidentTriageView selection) {
     if (selection == view) return;
-    setState(() {
+    _changeView(() {
       view = selection;
       _cancelNotificationFocus();
     });
@@ -218,6 +269,122 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
             _matches(entry.incident),
       )
       .toList(growable: false);
+
+  Widget _handoffEntry(
+    List<IncidentHistoryEntry> history,
+    List<IncidentHistoryEntry> shown,
+  ) {
+    final app = widget.controller, session = app.incidentHistoryHandoffSession;
+    final epoch = _historyViewEpoch,
+        ownsHistory = widget.ownsHistory,
+        lock = _handoffLock;
+    final all = history.length <= maxPersistedIncidentHistory
+        ? List<IncidentHistoryEntry>.unmodifiable(history)
+        : const <IncidentHistoryEntry>[];
+    final filters = ShiftHistoryFilters(
+      period: _historyPeriod,
+      severity: switch (filter) {
+        _IncidentFilter.all => null,
+        _IncidentFilter.critical => CockpitIncidentSeverity.critical,
+        _IncidentFilter.warning => CockpitIncidentSeverity.warning,
+      },
+      source: switch (source) {
+        _IncidentSourceFilter.all => null,
+        _IncidentSourceFilter.nodes => CockpitIncidentSource.node,
+        _IncidentSourceFilter.tasks => CockpitIncidentSource.task,
+        _IncidentSourceFilter.rules => CockpitIncidentSource.rule,
+      },
+      reviewed: switch (_historyReview) {
+        _HistoryReview.any => null,
+        _HistoryReview.reviewed => true,
+        _HistoryReview.unreviewed => false,
+      },
+      textFilter: _query.trim().isNotEmpty,
+    );
+    bool current(DateTime now) =>
+        mounted &&
+        epoch == _historyViewEpoch &&
+        ownsHistory?.call() != false &&
+        view == _IncidentTriageView.history &&
+        identical(widget.controller, app) &&
+        session != null &&
+        app.incidentHistoryHandoffSession == session &&
+        identical(lock, _handoffLock) &&
+        lock?.accessible != false &&
+        identical(history, app.incidentHistory) &&
+        listEquals(all, history) &&
+        listEquals(shown, _visibleHistory(history, now));
+    final now = DateTime.now().toUtc();
+    final eligible =
+        session != null &&
+        shown.isNotEmpty &&
+        history.length <= maxPersistedIncidentHistory &&
+        buildIncidentShiftHandoff(all, shown, filters, now) != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          key: const Key('history-shift-handoff'),
+          icon: const Icon(Icons.assignment_outlined),
+          label: const Text('Prepare shift handoff'),
+          onPressed: !eligible
+              ? null
+              : () async {
+                  final prepared = DateTime.now().toUtc();
+                  if (_handoff != null ||
+                      !current(prepared) ||
+                      ModalRoute.of(context)?.isCurrent != true ||
+                      (WidgetsBinding.instance.lifecycleState != null &&
+                          WidgetsBinding.instance.lifecycleState !=
+                              AppLifecycleState.resumed)) {
+                    return;
+                  }
+                  final text = buildIncidentShiftHandoff(
+                    all,
+                    shown,
+                    filters,
+                    prepared,
+                  );
+                  if (text == null) return;
+                  var age = const Duration(minutes: 5);
+                  final span = switch (filters.period) {
+                    IncidentHistoryPeriod.all => null,
+                    IncidentHistoryPeriod.day => const Duration(days: 1),
+                    IncidentHistoryPeriod.week => const Duration(days: 7),
+                  };
+                  if (span != null) {
+                    for (final e in shown) {
+                      final left = e.lastSeen
+                          .add(span)
+                          .add(const Duration(microseconds: 1))
+                          .difference(prepared);
+                      if (left < age) age = left;
+                    }
+                  }
+                  if (age <= Duration.zero) return;
+                  final route = IncidentShiftHandoffRoute(
+                    app: app,
+                    lock: lock,
+                    sourceCurrent: current,
+                    report: text,
+                    prepared: prepared,
+                    maximumAge: age,
+                  );
+                  _handoff = route;
+                  try {
+                    await Navigator.of(context).push<void>(route);
+                  } finally {
+                    if (identical(_handoff, route)) _handoff = null;
+                  }
+                },
+        ),
+        if (!eligible)
+          const Text(
+            'A handoff needs an unlocked, validated connection and unambiguous saved observations.',
+          ),
+      ],
+    );
+  }
 
   Future<void> _acknowledgeVisible(
     BuildContext themedContext,
@@ -491,7 +658,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
           view != _IncidentTriageView.history) {
         return;
       }
-      setState(() {
+      _changeView(() {
         change();
         _cancelNotificationFocus();
       });
@@ -687,7 +854,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
           TextField(
             key: const Key('incident-search'),
             controller: _searchController,
-            onChanged: (value) => setState(() {
+            onChanged: (value) => _changeView(() {
               _cancelNotificationFocus();
               _query = value;
             }),
@@ -703,7 +870,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                       tooltip: 'Clear incident search',
                       onPressed: () {
                         _searchController.clear();
-                        setState(() => _query = '');
+                        _changeView(() => _query = '');
                       },
                       icon: const Icon(Icons.close_rounded),
                     ),
@@ -732,19 +899,19 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                       label: const Text('All'),
                       selected: filter == _IncidentFilter.all,
                       onSelected: (_) =>
-                          setState(() => filter = _IncidentFilter.all),
+                          _changeView(() => filter = _IncidentFilter.all),
                     ),
                     ChoiceChip(
                       label: const Text('Critical'),
                       selected: filter == _IncidentFilter.critical,
                       onSelected: (_) =>
-                          setState(() => filter = _IncidentFilter.critical),
+                          _changeView(() => filter = _IncidentFilter.critical),
                     ),
                     ChoiceChip(
                       label: const Text('Warnings'),
                       selected: filter == _IncidentFilter.warning,
                       onSelected: (_) =>
-                          setState(() => filter = _IncidentFilter.warning),
+                          _changeView(() => filter = _IncidentFilter.warning),
                     ),
                   ],
                 ),
@@ -763,25 +930,28 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                       label: const Text('All sources'),
                       selected: source == _IncidentSourceFilter.all,
                       onSelected: (_) =>
-                          setState(() => source = _IncidentSourceFilter.all),
+                          _changeView(() => source = _IncidentSourceFilter.all),
                     ),
                     ChoiceChip(
                       label: const Text('Nodes'),
                       selected: source == _IncidentSourceFilter.nodes,
-                      onSelected: (_) =>
-                          setState(() => source = _IncidentSourceFilter.nodes),
+                      onSelected: (_) => _changeView(
+                        () => source = _IncidentSourceFilter.nodes,
+                      ),
                     ),
                     ChoiceChip(
                       label: const Text('Tasks'),
                       selected: source == _IncidentSourceFilter.tasks,
-                      onSelected: (_) =>
-                          setState(() => source = _IncidentSourceFilter.tasks),
+                      onSelected: (_) => _changeView(
+                        () => source = _IncidentSourceFilter.tasks,
+                      ),
                     ),
                     ChoiceChip(
                       label: const Text('Rules'),
                       selected: source == _IncidentSourceFilter.rules,
-                      onSelected: (_) =>
-                          setState(() => source = _IncidentSourceFilter.rules),
+                      onSelected: (_) => _changeView(
+                        () => source = _IncidentSourceFilter.rules,
+                      ),
                     ),
                   ],
                 ),
@@ -823,6 +993,8 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                   '${view == _IncidentTriageView.history ? selectedHistory.length : selected.length} SHOWN',
             ),
           ],
+          if (view == _IncidentTriageView.history && hasSelected)
+            _handoffEntry(history, selectedHistory),
           if (hasActiveFilters && hasSelected && focusedIncidentKey == null)
             Align(
               alignment: Alignment.centerRight,
@@ -909,7 +1081,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
               title: 'No signals in this view',
               body: 'Choose another triage view or severity to see incidents.',
               action: TextButton(
-                onPressed: () => setState(() {
+                onPressed: () => _changeView(() {
                   filter = _IncidentFilter.all;
                   view = _IncidentTriageView.needsReview;
                 }),
