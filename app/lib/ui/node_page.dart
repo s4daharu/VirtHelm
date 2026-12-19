@@ -79,6 +79,7 @@ class _NodePageState extends State<NodePage> {
   int _historyEpoch = 0;
   _LoadedCpuObservation? _cpuObservation;
   final _cpuReviewChanges = ValueNotifier(0);
+  var _maintenanceOwner = MaintenanceReviewOwner();
 
   ForegroundReadSession? get _currentHistorySession =>
       widget.controller.nodeHistorySession(
@@ -113,6 +114,8 @@ class _NodePageState extends State<NodePage> {
         oldWidget.profileId != widget.profileId ||
         oldWidget.generation != widget.generation ||
         oldWidget.node.name != widget.node.name) {
+      _maintenanceOwner.dispose();
+      _maintenanceOwner = MaintenanceReviewOwner();
       _clearHistory();
     }
   }
@@ -120,6 +123,7 @@ class _NodePageState extends State<NodePage> {
   @override
   void dispose() {
     widget.controller.removeListener(_checkHistoryScope);
+    _maintenanceOwner.dispose();
     _cpuReviewChanges.dispose();
     super.dispose();
   }
@@ -663,6 +667,7 @@ class _NodePageState extends State<NodePage> {
     required S? Function() readScope,
     required Widget Function(S scope) page,
     Route<void> Function(WidgetBuilder)? route,
+    bool Function()? mayOpen,
   }) {
     final scope = readScope();
     if (scope == null) return null;
@@ -672,7 +677,12 @@ class _NodePageState extends State<NodePage> {
       title: Text(title),
       trailing: const Icon(Icons.chevron_right_rounded),
       onTap: () {
-        if (!_currentSession || readScope() != scope) return;
+        if (!mounted ||
+            mayOpen?.call() == false ||
+            !_currentSession ||
+            readScope() != scope) {
+          return;
+        }
         Widget builder(BuildContext _) => page(scope);
         Navigator.of(context).push<void>(
           route?.call(builder) ?? MaterialPageRoute<void>(builder: builder),
@@ -696,6 +706,7 @@ class _NodePageState extends State<NodePage> {
   Widget _inspectTab(Node? node) {
     final controller = widget.controller;
     final name = node?.name;
+    final maintenanceOwner = _maintenanceOwner;
     final sections = name == null
         ? const <Widget>[]
         : [
@@ -736,9 +747,15 @@ class _NodePageState extends State<NodePage> {
                 id: 'open-node-maintenance-review',
                 title: 'Maintenance review',
                 icon: Icons.fact_check_outlined,
+                mayOpen: () =>
+                    maintenanceOwner.isCurrent &&
+                    ModalRoute.of(context)?.isCurrent == true,
                 readScope: () => controller.maintenanceReviewScope(name),
-                page: (scope) =>
-                    NodeMaintenancePage(controller: controller, scope: scope),
+                page: (scope) => NodeMaintenancePage(
+                  controller: controller,
+                  scope: scope,
+                  owner: maintenanceOwner,
+                ),
                 route: (builder) => NodeMaintenanceRoute(builder: builder),
               ),
             ]),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/models.dart';
 import 'components.dart';
+import 'connection_site_controls.dart';
 import 'settings_ledger.dart';
 
 enum ConnectionShortcut { manage, add }
@@ -23,6 +24,16 @@ class ConnectionSwitcherPage extends StatefulWidget {
 
 class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
   final _search = TextEditingController();
+  String? siteFilter;
+
+  @override
+  void didUpdateWidget(ConnectionSwitcherPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      siteFilter = null;
+      _search.clear();
+    }
+  }
 
   @override
   void dispose() {
@@ -45,9 +56,11 @@ class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
           builder: (context, _) {
             final active = controller.active;
             final query = _search.text.trim().toLowerCase();
+            final sites = controller.repository.connectionSites;
             final matches = [
               for (final profile in controller.profiles)
                 if (profile.id != active?.id &&
+                    sites.matchesFilter(profile, siteFilter) &&
                     (profile.name.toLowerCase().contains(query) ||
                         profile.endpoint.toLowerCase().contains(query)))
                   profile,
@@ -68,6 +81,7 @@ class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
                           _ConnectionChoiceEntry(
                             key: const Key('switcher-active-profile'),
                             profile: active,
+                            group: sites.groupOf(active),
                           ),
                           const SizedBox(height: 12),
                         ],
@@ -114,6 +128,11 @@ class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
                                     ),
                             ),
                           ),
+                          ConnectionSiteFilter(
+                            value: siteFilter,
+                            groups: sites.groupsFor(controller.profiles),
+                            onChanged: (s) => setState(() => siteFilter = s),
+                          ),
                           const SizedBox(height: 14),
                           SectionHeading(
                             title: active == null
@@ -131,7 +150,9 @@ class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 18),
                     sliver: SliverToBoxAdapter(
                       child: MessageCard(
-                        text: query.isEmpty
+                        text: siteFilter != null
+                            ? 'No other saved connections match this site and search.'
+                            : query.isEmpty
                             ? 'No other saved connections. Add a server to switch between connections.'
                             : 'No matches. Search by connection name or server address.',
                       ),
@@ -149,6 +170,7 @@ class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
                           child: _ConnectionChoiceEntry(
                             key: ValueKey('switcher-profile-${profile.id}'),
                             profile: profile,
+                            group: sites.groupOf(profile),
                             onSelect: () =>
                                 Navigator.of(context).pop<ConnectionChoice>((
                                   profile: profile,
@@ -172,10 +194,12 @@ class _ConnectionChoiceEntry extends StatelessWidget {
   const _ConnectionChoiceEntry({
     super.key,
     required this.profile,
+    this.group,
     this.onSelect,
   });
 
   final ConnectionProfile profile;
+  final String? group;
   final VoidCallback? onSelect;
 
   @override
@@ -198,6 +222,7 @@ class _ConnectionChoiceEntry extends StatelessWidget {
                 color: theme.colorScheme.secondary,
               ),
             ),
+            if (group != null) Text('Site: $group'),
             const SizedBox(height: 6),
             Text(
               profile.allowInvalidCertificates

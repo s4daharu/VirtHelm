@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:virthelm/core/connection_site_groups.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/restore_test_record.dart';
@@ -192,6 +193,60 @@ void main() {
           tokenChange ? isEmpty : {archive: _report},
         );
         expect(vault.writes, tokenChange ? 3 : 1);
+      },
+    );
+  }
+
+  Future<void> assignSite(ConnectionProfile target, String label) async {
+    expect(
+      await repository.changeSiteGroup(
+        target,
+        label,
+        expectedConfiguration: repository.offlineCacheScope(target.id),
+        expectedRevision: repository.siteGroupRevision,
+        authorize: () => true,
+      ),
+      SiteGroupChange.saved,
+    );
+  }
+
+  for (final (tokenChange, restoreCredentials, rejections) in [
+    (false, true, 1),
+    (true, true, 1),
+    (true, false, 1),
+    (false, true, 2),
+  ]) {
+    test(
+      'identity rollback preserves only confirmed site annotations '
+      '(token=$tokenChange, rollback=$restoreCredentials, rejections=$rejections)',
+      () async {
+        await repository.save(_other, _credentials);
+        await assignSite(_profile, 'Original');
+        await assignSite(_other, 'Other site');
+        final fault = _ProfileWriteFault(prefs)
+          ..rejectedProfileWrites = rejections;
+        vault.failRollback = !restoreCredentials;
+        final held = ProfileRepository(fault, vault);
+        final action = tokenChange
+            ? held.update(_profile, _replacement)
+            : held.updateConfigurationMetadata(_moved);
+        await expectLater(action, throwsStateError);
+        final confirmed = restoreCredentials && rejections == 1;
+        expect(
+          held.connectionSites.groupOf(_profile),
+          confirmed ? 'Original' : null,
+        );
+        expect(held.connectionSites.groupOf(_moved), isNull);
+        if (rejections == 1) {
+          await prefs.reload();
+          expect(held.connectionSites.groupOf(_other), 'Other site');
+          final cold = ProfileRepository(prefs, vault);
+          expect(
+            cold.connectionSites.groupOf(_profile),
+            confirmed ? 'Original' : null,
+          );
+          expect(cold.connectionSites.groupOf(_other), 'Other site');
+        }
       },
     );
   }

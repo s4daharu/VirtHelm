@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../core/app_controller.dart';
 import '../core/device_connectivity.dart';
 import '../core/models.dart';
+import '../core/connection_site_groups.dart';
+import 'connection_site_controls.dart';
 import 'background_checks_page.dart';
 import 'components.dart';
 import 'connect_page.dart';
@@ -19,6 +21,7 @@ import 'settings_ledger.dart';
 enum _ConnectionAction {
   scheduledChecks,
   edit,
+  siteGroup,
   previewSavedCounts,
   compareSavedCounts,
   clearOfflineData,
@@ -42,6 +45,81 @@ class ConnectionsPage extends StatefulWidget {
 class _ConnectionsPageState extends State<ConnectionsPage> {
   String? testingProfileId;
   String? removingProfileId;
+
+  String? siteFilter;
+  Object _siteOwner = Object();
+
+  @override
+  void didUpdateWidget(ConnectionsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.controller, oldWidget.controller) ||
+        widget.chooserMode != oldWidget.chooserMode) {
+      siteFilter = null;
+      _siteOwner = Object();
+    }
+  }
+
+  Future<void> _editSite(
+    ConnectionProfile target,
+    AppController owner,
+    (int, int) session,
+    Object configuration,
+    Object revision,
+    Object sourceOwner,
+  ) async {
+    bool current() =>
+        mounted &&
+        identical(_siteOwner, sourceOwner) &&
+        identical(widget.controller, owner) &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        _allowAction(target) &&
+        owner.siteGroupEditSession == session &&
+        identical(
+          owner.repository.offlineCacheScope(target.id),
+          configuration,
+        ) &&
+        identical(owner.repository.siteGroupRevision, revision);
+    if (!current()) return;
+    final roster = owner.repository.connectionSites;
+    if (roster.indexOf(target) == null) return;
+    final label = await showDialog<String>(
+      context: context,
+      builder: (_) => ConnectionSiteEditor(
+        profile: target,
+        initial: roster.groupOf(target),
+        groups: roster.groupsFor(owner.profiles),
+      ),
+    );
+    if (label == null || !mounted || !identical(_siteOwner, sourceOwner)) {
+      return;
+    }
+    if (!current()) {
+      _showChangedProfile();
+      return;
+    }
+    final result = await owner.changeConnectionSite(
+      target,
+      label.isEmpty ? null : label,
+      session: session,
+      configuration: configuration,
+      revision: revision,
+      routeCurrent: current,
+    );
+    if (!mounted || !identical(_siteOwner, sourceOwner)) return;
+    if (result == SiteGroupChange.stale) {
+      _showChangedProfile();
+      return;
+    }
+    if (result != SiteGroupChange.saved) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Site group save was not confirmed. Check the current label before trying again.',
+          ),
+        ),
+      );
+    }
+  }
 
   bool get _operationBusy =>
       testingProfileId != null ||
@@ -321,6 +399,16 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     final disabled = _operationBusy;
     final notice = controller.message ?? controller.inventoryWarning;
     final audit = active ? controller.connectionAuditSession : null;
+    final sites = controller.repository.connectionSites;
+    final group = sites.groupOf(profile);
+    final siteSession = sites.indexOf(profile) != null
+        ? controller.siteGroupEditSession
+        : null;
+    final siteScope = siteSession == null
+        ? null
+        : controller.repository.offlineCacheScope(profile.id);
+    final siteRevision = controller.repository.siteGroupRevision;
+    final siteOwner = _siteOwner;
     return SettingsRule(
       key: ValueKey('connection-card-${profile.id}'),
       child: Padding(
@@ -350,6 +438,19 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                         _openBackgroundChecks(profile);
                       case _ConnectionAction.edit:
                         _openEdit(profile);
+                      case _ConnectionAction.siteGroup:
+                        if (siteSession != null && siteScope != null) {
+                          unawaited(
+                            _editSite(
+                              profile,
+                              controller,
+                              siteSession,
+                              siteScope,
+                              siteRevision,
+                              siteOwner,
+                            ),
+                          );
+                        }
                       case _ConnectionAction.previewSavedCounts:
                         if (!widget.chooserMode) {
                           unawaited(
@@ -393,6 +494,11 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                       value: _ConnectionAction.edit,
                       child: const Text('Edit connection'),
                     ),
+                    if (siteSession != null && !widget.chooserMode)
+                      const PopupMenuItem(
+                        value: _ConnectionAction.siteGroup,
+                        child: Text('Edit site group'),
+                      ),
                     if (!widget.chooserMode &&
                         controller.canReviewInactiveSavedCounts(profile))
                       const PopupMenuItem(
@@ -433,6 +539,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                 color: Theme.of(context).colorScheme.secondary,
               ),
             ),
+            if (group != null) Text('Site: $group'),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -523,8 +630,10 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     builder: (context, _) {
       final profiles = widget.controller.profiles;
       final activeId = widget.controller.active?.id;
-      final active = profiles.where((profile) => profile.id == activeId);
-      final others = profiles.where((profile) => profile.id != activeId);
+      final sites = widget.controller.repository.connectionSites;
+      final visible = profiles.where((p) => sites.matchesFilter(p, siteFilter));
+      final active = visible.where((profile) => profile.id == activeId);
+      final others = visible.where((profile) => profile.id != activeId);
       return Scaffold(
         appBar: AppBar(
           automaticallyImplyLeading: !widget.chooserMode,
@@ -563,6 +672,13 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                   ),
                 ],
               ),
+              ConnectionSiteFilter(
+                value: siteFilter,
+                groups: sites.groupsFor(profiles),
+                onChanged: (s) => setState(() => siteFilter = s),
+              ),
+              if (profiles.isNotEmpty && visible.isEmpty)
+                const Text('No saved connections match this site.'),
               const SizedBox(height: 12),
               if (profiles.isEmpty)
                 const MessageCard(

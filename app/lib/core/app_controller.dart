@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 
 import 'alert_rules.dart';
+import 'connection_site_groups.dart';
 import 'app_preferences.dart';
 import 'backup_destination.dart';
 import 'backup_schedule.dart';
@@ -1280,6 +1281,39 @@ class AppController extends ChangeNotifier {
     return matches.length == 1 && matches.single.name == node
         ? (session: session, inventory: snapshot, node: node)
         : null;
+  }
+
+  /// Same-foreground inventory adoption and the separately accepted storage
+  /// roster. A late supplemental response cannot renew the inventory deadline.
+  DateTime? maintenanceBackupReadTime(MaintenanceReviewScope scope) {
+    final lifetime = _foregroundEvidenceLifetime;
+    if (lifetime == null ||
+        !identical(lifetime.inventory, scope.inventory) ||
+        scope.session != _foregroundReadSession ||
+        _maintenanceBackupClockInvalid) {
+      return null;
+    }
+    final now = _inventoryClock().toUtc();
+    final last = _maintenanceBackupLastAt;
+    if (lifetime.remaining(now, _inventoryFreshFor) == null ||
+        (last != null && now.isBefore(last))) {
+      // A later wall-clock correction must not revive the same observation.
+      _maintenanceBackupClockInvalid = true;
+      return null;
+    }
+    final storageLifetime = _storageComparisonLifetime;
+    if (maintenanceReviewScope(scope.node) != scope ||
+        storageLifetime == null ||
+        _comparisonRemaining(storageLifetime) == null ||
+        scope.inventory.malformedGuestRecords != 0 ||
+        !scope.inventory.haLocationIdentitiesConsistent ||
+        scope.inventory.guests.length > 10000 ||
+        scope.inventory.nodes.length > 1024 ||
+        storages.length > 4096) {
+      return null;
+    }
+    _maintenanceBackupLastAt = now;
+    return now;
   }
 
   ({int running, int stopped, int other, DateTime observedAt})?
@@ -3902,33 +3936,39 @@ class AppController extends ChangeNotifier {
 
   ({ForegroundReadSession session, _InventoryObservation observation})?
   _ruleEvidenceWindow;
-  _InventoryWindowLifetime? _ruleEvidenceLifetime;
-  Timer? _ruleEvidenceExpiryTimer;
+  _InventoryWindowLifetime? _foregroundEvidenceLifetime;
+  Timer? _foregroundEvidenceExpiryTimer;
 
-  void _retireRuleEvidenceWindow() {
+  DateTime? _maintenanceBackupLastAt;
+  bool _maintenanceBackupClockInvalid = false;
+
+  void _retireForegroundEvidenceWindow() {
+    _maintenanceBackupLastAt = null;
+    _maintenanceBackupClockInvalid = false;
     _ruleEvidenceWindow = null;
-    _ruleEvidenceLifetime = null;
-    _ruleEvidenceExpiryTimer?.cancel();
-    _ruleEvidenceExpiryTimer = null;
+    _foregroundEvidenceLifetime = null;
+    _foregroundEvidenceExpiryTimer?.cancel();
+    _foregroundEvidenceExpiryTimer = null;
   }
 
   void _interruptThresholdSamples() {
-    _retireRuleEvidenceWindow();
+    _retireForegroundEvidenceWindow();
     _thresholdAlertEngine.interruptSamples();
   }
 
-  void _startRuleEvidenceWindow(Inventory inventory) {
+  void _startForegroundEvidenceWindow(Inventory inventory) {
     final adoptedAt = _inventoryClock();
     final lifetime = _InventoryWindowLifetime(inventory, adoptedAt);
     final remaining = lifetime.remaining(adoptedAt, _inventoryFreshFor);
     if (remaining == null) return;
-    _ruleEvidenceLifetime = lifetime;
+    _foregroundEvidenceLifetime = lifetime;
     // Start once on inventory adoption, not after waiting for supplements.
     // Unconditionally retire at the elapsed deadline even on a frozen clock.
-    _ruleEvidenceExpiryTimer = Timer(remaining, () {
-      if (!identical(_ruleEvidenceLifetime, lifetime)) return;
-      final accepted = _ruleEvidenceWindow != null;
-      _retireRuleEvidenceWindow();
+    _foregroundEvidenceExpiryTimer = Timer(remaining, () {
+      if (!identical(_foregroundEvidenceLifetime, lifetime)) return;
+      final accepted =
+          _ruleEvidenceWindow != null || _maintenanceBackupLastAt != null;
+      _retireForegroundEvidenceWindow();
       if (accepted && !_disposed) notifyListeners();
     });
   }
@@ -3939,7 +3979,7 @@ class AppController extends ChangeNotifier {
     required int generation,
   }) {
     final window = _ruleEvidenceWindow;
-    final lifetime = _ruleEvidenceLifetime;
+    final lifetime = _foregroundEvidenceLifetime;
     final live = _foregroundReadSession;
     if (window == null ||
         lifetime == null ||
@@ -3954,7 +3994,7 @@ class AppController extends ChangeNotifier {
     }
     if (!isInventoryFresh ||
         lifetime.remaining(_inventoryClock(), _inventoryFreshFor) == null) {
-      _retireRuleEvidenceWindow();
+      _retireForegroundEvidenceWindow();
       // This getter can run during a widget build. Redraw other viewers
       // after the current stack without updating notification/widget policy.
       scheduleMicrotask(() {
@@ -3981,12 +4021,12 @@ class AppController extends ChangeNotifier {
       storageDataCurrent: storageMessage == null,
     );
     final session = _foregroundReadSession;
-    final lifetime = _ruleEvidenceLifetime;
+    final lifetime = _foregroundEvidenceLifetime;
     if (session == null ||
         lifetime == null ||
         !identical(lifetime.inventory, snapshot) ||
         lifetime.remaining(_inventoryClock(), _inventoryFreshFor) == null) {
-      _retireRuleEvidenceWindow();
+      _retireForegroundEvidenceWindow();
       return;
     }
     _ruleEvidenceWindow = (
@@ -4523,6 +4563,46 @@ class AppController extends ChangeNotifier {
     incidentNotificationMaintenanceUntil = validated;
     _notify();
     return true;
+  }
+
+  // Local settings review, including when no connection has been activated.
+  (int, int)? get siteGroupEditSession =>
+      !_disposed && _foreground && !connecting
+      ? (_generation, _foregroundEpoch)
+      : null;
+
+  Future<SiteGroupChange> changeConnectionSite(
+    ConnectionProfile target,
+    String? label, {
+    required (int, int) session,
+    required Object configuration,
+    required Object revision,
+    required bool Function() routeCurrent,
+  }) async {
+    bool current() {
+      if (siteGroupEditSession != session ||
+          !routeCurrent() ||
+          _deletingProfiles.contains(target.id)) {
+        return false;
+      }
+      final matches = profiles.where((p) => p.id == target.id);
+      return matches.length == 1 &&
+          matches.single.name == target.name &&
+          matches.single.endpoint == target.endpoint &&
+          matches.single.allowInvalidCertificates ==
+              target.allowInvalidCertificates;
+    }
+
+    if (!current()) return SiteGroupChange.stale;
+    final result = await repository.changeSiteGroup(
+      target,
+      label,
+      expectedConfiguration: configuration,
+      expectedRevision: revision,
+      authorize: current,
+    );
+    _notify();
+    return result;
   }
 
   OfflineCacheClearReview? reviewOfflineCacheClear(ConnectionProfile target) {
@@ -5625,7 +5705,7 @@ class AppController extends ChangeNotifier {
         incidentNotificationMaintenanceUntil,
       ),
     );
-    _retireRuleEvidenceWindow();
+    _retireForegroundEvidenceWindow();
     _thresholdAlertEngine.clear();
     _incidentTriage.clear();
     inventory = null;
@@ -5802,7 +5882,7 @@ class AppController extends ChangeNotifier {
     final cacheRevision = profileId == null
         ? null
         : repository.offlineCacheRevision(profileId);
-    _retireRuleEvidenceWindow();
+    _retireForegroundEvidenceWindow();
     final haInventorySession = haStatusSession;
     _haLocationInventory = null;
     _retireBackupTaskWindow();
@@ -5821,7 +5901,7 @@ class AppController extends ChangeNotifier {
       }
       inventory = next;
       if (_foreground && foregroundEpoch == _foregroundEpoch) {
-        _startRuleEvidenceWindow(next);
+        _startForegroundEvidenceWindow(next);
         if (gateway is BackupScheduleGateway) {
           _startBackupTaskWindowLifetime(next);
         }
@@ -6165,7 +6245,7 @@ class AppController extends ChangeNotifier {
       if (isInventoryFresh) {
         _scheduleInventoryExpiry();
       } else {
-        _retireRuleEvidenceWindow();
+        _retireForegroundEvidenceWindow();
         _notify();
       }
     });
@@ -9069,7 +9149,7 @@ class AppController extends ChangeNotifier {
       storages = [];
       serverTasks = [];
       _retireBackupTaskWindow();
-      _retireRuleEvidenceWindow();
+      _retireForegroundEvidenceWindow();
       _retainedServerTaskIncidents = const <CockpitIncident>[];
       _incidentTriage.clear();
       incidentHistory = const <IncidentHistoryEntry>[];
@@ -9134,7 +9214,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _clearHealthWidget();
     _disposed = true;
-    _retireRuleEvidenceWindow();
+    _retireForegroundEvidenceWindow();
     _storageComparisonLifetime = null;
     _retireBackupTaskWindow();
     _recentResources.clear();

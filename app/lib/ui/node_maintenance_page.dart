@@ -9,22 +9,38 @@ import '../core/maintenance_plan.dart';
 import '../core/models.dart';
 import '../core/node_replication_review.dart';
 import 'components.dart';
+import 'maintenance_backup_followup.dart';
 import 'node_brief.dart';
 import 'replication_configuration_page.dart';
 
 typedef _Read<T> = ({T? value, String? issue, bool denied});
 
 /// Full-screen navigation retires a comparison even if it covers this
-/// route and returns in one frame. Checklist dropdowns are not page covers.
+/// route and returns in one frame. Any overlay retires an open backup check;
+/// a checklist dropdown does not retire the worksheet comparison.
 class NodeMaintenanceRoute extends MaterialPageRoute<void> {
   NodeMaintenanceRoute({required super.builder});
 
-  VoidCallback? _onPageCover;
+  ValueChanged<bool>? _onCover;
 
   @override
   void didChangeNext(Route<dynamic>? nextRoute) {
-    if (nextRoute is PageRoute<dynamic>) _onPageCover?.call();
+    if (nextRoute != null) _onCover?.call(nextRoute is PageRoute<dynamic>);
     super.didChangeNext(nextRoute);
+  }
+}
+
+/// The exact Node detail screen that opened a maintenance review. Replacing
+/// its connection or target must also retire already-pushed descendants.
+final class MaintenanceReviewOwner extends ChangeNotifier {
+  bool _current = true;
+  bool get isCurrent => _current;
+
+  @override
+  void dispose() {
+    _current = false;
+    notifyListeners();
+    super.dispose();
   }
 }
 
@@ -33,8 +49,10 @@ class NodeMaintenancePage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.scope,
+    this.owner,
   });
 
+  final MaintenanceReviewOwner? owner;
   final AppController controller;
   final MaintenanceReviewScope scope;
 
@@ -51,6 +69,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   int _evidenceRevision = 0;
   int _draftRevision = 0;
   final _drafts = <int, MaintenanceWorkloadDraft>{};
+  GuestBackupScanScope? _backupFollowup;
   bool _worksheetOpen = false;
   bool _replicationOpen = false;
   MaintenanceWorkloadDraft? _worksheetGroup;
@@ -62,6 +81,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
 
   bool get _current =>
       !_expired &&
+      widget.owner?.isCurrent != false &&
       widget.controller.maintenanceReviewScope(widget.scope.node) ==
           widget.scope;
 
@@ -69,6 +89,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   void initState() {
     super.initState();
     widget.controller.addListener(_inventoryChanged);
+    if (widget.owner?.isCurrent == true) widget.owner!.addListener(_sourceLost);
     unawaited(_load());
   }
 
@@ -78,9 +99,9 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     final route = ModalRoute.of(context);
     final owner = route is NodeMaintenanceRoute ? route : null;
     if (!identical(_route, owner)) {
-      _route?._onPageCover = null;
+      _route?._onCover = null;
       _route = owner;
-      owner?._onPageCover = _coverComparison;
+      owner?._onCover = _coverComparison;
     }
   }
 
@@ -95,7 +116,14 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
       oldWidget.controller.removeListener(_inventoryChanged);
       widget.controller.addListener(_inventoryChanged);
     }
-    if (changedController || oldWidget.scope != widget.scope) {
+    final changedOwner = !identical(oldWidget.owner, widget.owner);
+    if (changedOwner) {
+      oldWidget.owner?.removeListener(_sourceLost);
+      if (widget.owner?.isCurrent == true) {
+        widget.owner!.addListener(_sourceLost);
+      }
+    }
+    if (changedController || changedOwner || oldWidget.scope != widget.scope) {
       _expired = false;
       _discard();
       unawaited(_load());
@@ -104,17 +132,34 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
 
   @override
   void dispose() {
-    _route?._onPageCover = null;
+    _route?._onCover = null;
+    widget.owner?.removeListener(_sourceLost);
     widget.controller.removeListener(_inventoryChanged);
     _scroll.dispose();
     super.dispose();
   }
 
-  void _coverComparison() {
-    _comparisonEpoch++;
-    _clearComparison();
-    if (!_worksheetOpen) return;
-    // Navigation may be locked in this hook. Repaint after the frame.
+  void _sourceLost() {
+    if (!mounted || _expired) return;
+    _expired = true;
+    _discard();
+    // The source may be updating or unmounting on another route.
+    _scheduleRepaint();
+  }
+
+  void _coverComparison(bool pageCover) {
+    if (pageCover) {
+      _comparisonEpoch++;
+      _clearComparison();
+    }
+    final hadFollowup = _backupFollowup != null;
+    _backupFollowup = null;
+    if (hadFollowup) _draftRevision++;
+    if ((pageCover && _worksheetOpen) || hadFollowup) _scheduleRepaint();
+  }
+
+  void _scheduleRepaint() {
+    // Route notifications and validity checks may occur during build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() {});
     });
@@ -129,6 +174,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   void _discard() {
     _evidenceRevision++;
     _draftRevision++;
+    _backupFollowup = null;
     _cluster = null;
     _ha = null;
     _reviewedAt = null;
@@ -140,7 +186,12 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   }
 
   void _inventoryChanged() {
-    if (_expired || _current) return;
+    if (_expired) return;
+    if (_current) {
+      final scan = _backupFollowup;
+      if (scan != null) _backupCurrent(scan);
+      return;
+    }
     setState(() {
       _expired = true;
       _discard();
@@ -327,12 +378,72 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     ),
   );
 
+  bool _backupCurrent(GuestBackupScanScope scan) {
+    if (!mounted || !identical(_backupFollowup, scan)) return false;
+    if (widget.controller.maintenanceBackupReadTime(widget.scope) != null &&
+        _current &&
+        !widget.controller.isGuestActionBlocked(scan.guest) &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        widget.controller.isGuestBackupScanCurrent(scan)) {
+      return true;
+    }
+    _backupFollowup = null;
+    _draftRevision++;
+    _scheduleRepaint();
+    return false;
+  }
+
+  void _openBackup(Guest guest, int revision, int cover) {
+    if (!mounted ||
+        !_current ||
+        _loading ||
+        _worksheetOpen ||
+        _backupFollowup != null ||
+        revision != _draftRevision ||
+        cover != _comparisonEpoch ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    final owner = widget.controller;
+    final scope = widget.scope;
+    final conn = scope.session.connection;
+    final scan =
+        owner.maintenanceBackupReadTime(scope) == null ||
+            !NodeReplicationReview.hasExactNode(scope.inventory, scope.node) ||
+            scope.node.toLowerCase() == 'unknown' ||
+            owner.isGuestActionBlocked(guest) ||
+            guest.node != scope.node ||
+            guest.isTemplate ||
+            (!guest.isRunning && !guest.isStopped)
+        ? null
+        : owner.guestBackupScanScope(
+            profileId: conn.profileId,
+            generation: conn.generation,
+            guest: guest,
+          );
+    if (scan == null || !identical(scan.guest, guest)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'No current, unambiguous backup storage is available for this workload. Refresh the inventory before checking again.',
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _backupFollowup = scan;
+      _draftRevision++;
+    });
+  }
+
   Widget _workloadRow(
     BuildContext context,
     Guest guest,
     List<MaintenanceDestination> candidates,
     int revision,
   ) {
+    final cover = _comparisonEpoch;
     final draft = _drafts[guest.vmid];
     final step = draft?.nextStep ?? MaintenanceNextStep.notRecorded;
     final target = candidates
@@ -420,6 +531,15 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
           const SizedBox(height: 8),
           Text(_workloadHa(guest)),
           const Text('Per-workload permissions: not checked.'),
+          if (guest.isRunning || guest.isStopped)
+            OutlinedButton.icon(
+              key: ValueKey('maintenance-followup-${guest.vmid}'),
+              onPressed: _loading
+                  ? null
+                  : () => _openBackup(guest, revision, cover),
+              icon: const Icon(Icons.archive_outlined),
+              label: const Text('Check backup storage'),
+            ),
         ],
       ),
     );
@@ -807,6 +927,26 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     final revision = _draftRevision;
     final owner = widget.controller;
     final scope = widget.scope;
+    if (_backupFollowup case final scan? when workload != null) {
+      return MaintenanceBackupFollowup(
+        key: ObjectKey(scan),
+        controller: owner,
+        source: scope,
+        scan: scan,
+        isCurrent: () => _backupCurrent(scan),
+        back: () {
+          if (!mounted ||
+              !identical(_backupFollowup, scan) ||
+              ModalRoute.of(context)?.isCurrent != true) {
+            return;
+          }
+          setState(() {
+            _backupFollowup = null;
+            _draftRevision++;
+          });
+        },
+      );
+    }
     if (_comparison case final review? when workload != null) {
       return _comparePlans(review, revision);
     }

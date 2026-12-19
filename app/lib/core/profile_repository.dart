@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'alert_rules.dart';
+import 'connection_site_groups.dart';
 import 'app_preferences.dart';
 import 'foreground_notifications.dart';
 import 'guest_saved_view.dart';
@@ -1513,12 +1514,128 @@ class ProfileRepository {
     }
   }
 
-  Future<void> _writeProfiles(List<ConnectionProfile> profiles) async {
+  String? _siteSource;
+  ConnectionSiteRoster _siteRoster = ConnectionSiteRoster.unavailable;
+  ConnectionSiteRoster? _beforeSiteWrite;
+  String? _unconfirmedSiteTarget;
+  Object _siteRevision = Object();
+  String? _siteRevisionSource;
+  Object get siteGroupRevision {
+    // The same preferences owner may be shared by more than one repository.
+    // An intervening annotation/profile write must also retire our open editor.
+    final raw = _storedString(_profilesKey);
+    if (!identical(_siteRevisionSource, raw)) {
+      _siteRevisionSource = raw;
+      _siteRevision = Object();
+    }
+    return _siteRevision;
+  }
+
+  ConnectionSiteRoster get connectionSites {
+    if (_unconfirmedSiteTarget != null) return ConnectionSiteRoster.unavailable;
+    final pending = _beforeSiteWrite;
+    if (pending != null) return pending;
+    final raw = _storedString(_profilesKey);
+    if (!identical(raw, _siteSource)) {
+      _siteSource = raw;
+      _siteRoster = ConnectionSiteRoster.read(raw);
+    }
+    return _siteRoster;
+  }
+
+  Future<SiteGroupChange> changeSiteGroup(
+    ConnectionProfile profile,
+    String? label, {
+    required Object expectedConfiguration,
+    required Object expectedRevision,
+    required bool Function() authorize,
+  }) => _mutate(() async {
+    if (label != null && !ConnectionSiteRoster.validLabel(label)) {
+      return SiteGroupChange.invalid;
+    }
+    if (!authorize() ||
+        !identical(expectedConfiguration, offlineCacheScope(profile.id)) ||
+        !identical(expectedRevision, siteGroupRevision)) {
+      return SiteGroupChange.stale;
+    }
+    final roster = connectionSites;
+    final index = roster.indexOf(profile);
+    if (index == null) return SiteGroupChange.stale;
+    if (roster.groupOf(profile) == label) return SiteGroupChange.saved;
+    // Patch exactly one field in the latest metadata row, within the same
+    // queue as profile edits. Never rebuild neighbors or access a vault slot.
+    final raw = _storedString(_profilesKey)!;
+    final rows = jsonDecode(raw) as List;
+    final row = rows[index] as Map<String, dynamic>;
+    if (label == null) {
+      row.remove(ConnectionSiteRoster.labelKey);
+    } else {
+      row[ConnectionSiteRoster.labelKey] = ConnectionSiteRoster.annotation(
+        profile,
+        label,
+      );
+    }
+    final next = jsonEncode(rows);
+    if (next.length > ConnectionSiteRoster.maxRawLength ||
+        (raw.length <= 64 * 1024 && next.length > 64 * 1024)) {
+      return SiteGroupChange.unavailable;
+    }
+    _beforeSiteWrite = roster;
+    try {
+      try {
+        if (await _prefs.setString(_profilesKey, next)) {
+          return SiteGroupChange.saved;
+        }
+      } catch (_) {
+        // A failed acknowledgement is not a failed write. Do not retry.
+      }
+      try {
+        await _prefs.reload();
+      } catch (_) {
+        // Do not paint optimistic local metadata. Reopen after app restart.
+        _unconfirmedSiteTarget = profile.id;
+      }
+      return SiteGroupChange.unavailable;
+    } finally {
+      _beforeSiteWrite = null;
+      _siteRevision = Object();
+    }
+  });
+
+  Future<void> _writeProfiles(
+    List<ConnectionProfile> profiles, {
+    String? dropSiteGroupFor,
+    ({ConnectionProfile profile, String label})? siteRollback,
+  }) async {
+    // A projection can be unavailable (too many rows or an unconfirmed
+    // annotation). It is NOT a declaration that every profile is ungrouped.
+    final prior = ConnectionSiteRoster.preserveForProfileWrite(
+      _storedString(_profilesKey),
+      profiles,
+    );
     final saved = await _prefs.setString(
       _profilesKey,
-      jsonEncode(profiles.map((profile) => profile.toJson()).toList()),
+      jsonEncode([
+        for (final profile in profiles)
+          {
+            ...profile.toJson(),
+            if (profile.id != dropSiteGroupFor &&
+                profile.id != _unconfirmedSiteTarget)
+              if ((identical(profile, siteRollback?.profile)
+                      ? siteRollback?.label
+                      : prior[profile.id])
+                  case final String label)
+                ConnectionSiteRoster.labelKey: ConnectionSiteRoster.annotation(
+                  profile,
+                  label,
+                ),
+          },
+      ]),
     );
     if (!saved) throw StateError('Could not store profile metadata.');
+    // A confirmed normal write has discarded the uncertain target rather
+    // than promoting an optimistic choice. Unaffected annotations survived.
+    _unconfirmedSiteTarget = null;
   }
 
   Future<void> save(ConnectionProfile profile, ApiCredentials credentials) =>
@@ -1562,12 +1679,27 @@ class ProfileRepository {
     );
     final previousSessionReports = _restoreTestsAfterTokenRollback.remove(key);
     var metadataAttempted = false;
+    ({ConnectionProfile profile, String label})? previousSite;
     try {
       if (nextCredentials != null) {
         await vault.store(profileId, nextCredentials);
       }
+      // Capture the validated annotation before SharedPreferences can expose
+      // an optimistic replacement (which intentionally has no annotation).
+      if (_unconfirmedSiteTarget != profileId) {
+        final priorSites = ConnectionSiteRoster.preserveForProfileWrite(
+          _storedString(_profilesKey),
+          previousProfiles,
+        );
+        if (priorSites[profileId] case final String label) {
+          previousSite = (
+            profile: previousProfiles.firstWhere((p) => p.id == profileId),
+            label: label,
+          );
+        }
+      }
       metadataAttempted = true;
-      await _writeProfiles(nextProfiles);
+      await _writeProfiles(nextProfiles, dropSiteGroupFor: profileId);
     } catch (error, stackTrace) {
       var credentialsRestored = nextCredentials == null;
       if (nextCredentials != null) {
@@ -1590,12 +1722,19 @@ class ProfileRepository {
       }
       var metadataRestored = !metadataAttempted;
       if (metadataAttempted) {
+        final siteRollback = credentialsRestored ? previousSite : null;
+        if (siteRollback != null) _beforeSiteWrite = connectionSites;
         try {
-          await _writeProfiles(previousProfiles);
+          // The snapshot is only valid for the exact old profile we restore,
+          // and only after the old credential slot is confirmed.
+          await _writeProfiles(previousProfiles, siteRollback: siteRollback);
           metadataRestored = true;
         } catch (_) {
           // A SharedPreferences read can reflect its optimistic cache, so
           // it cannot substitute for the platform write acknowledgement.
+          if (siteRollback != null) _unconfirmedSiteTarget = profileId;
+        } finally {
+          _beforeSiteWrite = null;
         }
       }
       final identityRestored = credentialsRestored && metadataRestored;
