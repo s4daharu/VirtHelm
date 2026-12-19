@@ -11,6 +11,7 @@ import 'package:virthelm/core/device_connectivity.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/ui/backup_schedules_page.dart';
 import 'package:virthelm/ui/shell.dart';
 import 'package:virthelm/ui/theme.dart';
 
@@ -797,6 +798,265 @@ void main() {
       controller.setForeground(false);
     });
   }
+
+  testWidgets('two backup jobs need separately chosen reads at 320dp/200%', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final calls = <String>[];
+    final c = await openController(
+      () => (
+        200,
+        [
+          _job,
+          {..._job, 'id': 'weekend'},
+        ],
+      ),
+      coverage: (job) {
+        calls.add(job.id);
+        return BackupScheduleCoverage.fromRows([
+          {'id': 101, 'type': 'qemu'},
+          if (job.id == 'nightly-job')
+            {'id': 102, 'type': 'lxc'}
+          else
+            {'id': 103, 'type': 'qemu'},
+        ]);
+      },
+    );
+    await tester.pumpWidget(shell(c));
+    await tapLauncher(tester);
+    await tester.pumpAndSettle();
+    Future<void> press(String label) async {
+      final f = find.text(label);
+      await scrollReport(tester, 'backup-schedule-list', f);
+      await tester.tap(f.hitTestable());
+      await tester.pumpAndSettle();
+    }
+
+    final launch = find.text('Compare guest lists');
+    expect(launch, findsOneWidget);
+    await press('Compare guest lists');
+    expect(calls, isEmpty);
+    await press('Read A: nightly-job');
+    expect(calls, ['nightly-job']);
+    expect(find.text('Read B: nightly-job'), findsNothing);
+    await press('Read B: weekend');
+    expect(calls, ['nightly-job', 'weekend']);
+    expect(find.text('VM 101 · Both lists'), findsOneWidget);
+    expect(find.text('CT 102 · List A only'), findsOneWidget);
+    expect(find.text('VM 103 · List B only'), findsOneWidget);
+    expect(find.textContaining('UTC'), findsAtLeastNWidgets(2));
+    expect(tester.takeException(), isNull);
+    c.setForeground(false);
+    await tester.pumpAndSettle();
+    expect(find.text('VM 101 · Both lists'), findsNothing);
+  });
+
+  testWidgets(
+    'cover, reload and retry cannot reuse an earlier pair or late guest read',
+    (tester) async {
+      final calls = <String>[];
+      final hold = Completer<BackupScheduleCoverage>();
+      final ok = BackupScheduleCoverage.fromRows([
+        {'id': 102, 'type': 'qemu'},
+      ]);
+      final roster = BackupScheduleInventory.fromRows([
+        {'id': 'a'},
+        {'id': 'b'},
+      ], fetchedAt: DateTime.utc(2026));
+      final c = await openController(
+        () => (200, roster),
+        coverage: (job) {
+          calls.add(job.id);
+          if (calls.length == 2) return hold.future;
+          if (calls.length == 4) {
+            throw const PveFailure('private failure', status: 403);
+          }
+          return ok;
+        },
+      );
+      await tester.pumpWidget(shell(c, textScale: 1));
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      Future<VoidCallback> button(String label) async {
+        final f = find.widgetWithText(OutlinedButton, label);
+        await tester.ensureVisible(f);
+        return tester.widget<OutlinedButton>(f).onPressed!;
+      }
+
+      Future<void> press(String label) async {
+        (await button(label))();
+        await tester.pumpAndSettle();
+      }
+
+      await press('Compare guest lists');
+      final staleA = await button('Read A: a');
+      await press('Read A: a');
+      final staleB = await button('Read B: b');
+      staleB();
+      staleB();
+      await tester.pump();
+      expect(calls, ['a', 'b']);
+      final nav = Navigator.of(
+        tester.element(find.text('Close guest comparison')),
+      );
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: Text('Covered')),
+          ),
+        ),
+      );
+      nav.pop();
+      staleA();
+      staleB();
+      hold.complete(ok);
+      await tester.pumpAndSettle();
+      expect(find.text('VM 102 · Both lists'), findsNothing);
+      expect(find.text('Close guest comparison'), findsNothing);
+      await scrollReport(
+        tester,
+        'backup-schedule-list',
+        find.text('Compare guest lists'),
+        delta: -140,
+      );
+      await press('Compare guest lists');
+      await press('Read A: a');
+      await press('Read B: b');
+      expect(find.textContaining('Read both jobs again'), findsOneWidget);
+      expect(find.textContaining('private failure'), findsNothing);
+      expect(find.text('VM 102 · Both lists'), findsNothing);
+      expect(find.text('Read A: a'), findsOneWidget);
+      final retry = await button('Read A: a');
+      await tester.tap(find.byTooltip('Reload backup schedules'));
+      retry();
+      staleA();
+      staleB();
+      await tester.pumpAndSettle();
+      expect(calls, ['a', 'b', 'a', 'b']);
+      expect(find.text('Read A: a'), findsNothing);
+      c.setForeground(false);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'replacing a schedules owner cannot combine observations or issue another read',
+    (tester) async {
+      final list = BackupScheduleInventory.fromRows([
+        {'id': 'a'},
+        {'id': 'b'},
+      ], fetchedAt: DateTime.utc(2026));
+      final held = Completer<BackupScheduleCoverage>();
+      final calls = <String>[];
+      Future<AppController> owner(String tag) => openController(
+        () => (200, list),
+        coverage: (job) {
+          calls.add('$tag:${job.id}');
+          return held.future;
+        },
+      );
+      final a = await owner('one');
+      SharedPreferences.setMockInitialValues({});
+      final b = await owner('two');
+      final selected = ValueNotifier(a);
+      addTearDown(selected.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          onGenerateRoute: (_) => BackupSchedulesRoute(
+            builder: (_) => ValueListenableBuilder<AppController>(
+              valueListenable: selected,
+              builder: (_, c, _) => BackupSchedulesPage(
+                controller: c,
+                session: c.backupScheduleSession!,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      VoidCallback press(String label) => tester
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, label))
+          .onPressed!;
+      press('Compare guest lists')();
+      await tester.pumpAndSettle();
+      final old = press('Read A: a');
+      old();
+      await tester.pump();
+      selected.value = b;
+      await tester.pump();
+      old();
+      held.complete(BackupScheduleCoverage.fromRows([]));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('connection is no longer available'),
+        findsOneWidget,
+      );
+      expect(find.text('Read B: b'), findsNothing);
+      expect(calls, ['one:a']);
+      a.setForeground(false);
+      b.setForeground(false);
+    },
+  );
+
+  testWidgets(
+    'paging jobs and comparison rows never reads and stale page buttons cannot select',
+    (tester) async {
+      final calls = <String>[];
+      final c = await openController(
+        () => (
+          200,
+          [
+            for (var i = 0; i < 10; i++) {'id': 'job-$i'},
+          ],
+        ),
+        coverage: (job) {
+          calls.add(job.id);
+          return BackupScheduleCoverage.fromRows([
+            for (var i = 0; i < 10; i++) {'id': 100 + i, 'type': 'qemu'},
+          ]);
+        },
+      );
+      await tester.pumpWidget(shell(c, textScale: 1));
+      await tapLauncher(tester);
+      await tester.pumpAndSettle();
+      VoidCallback outlined(String label) => tester
+          .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, label))
+          .onPressed!;
+      Future<void> press(String label) async {
+        outlined(label)();
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> nextPage() async {
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, 'Next page'))
+            .onPressed!();
+        await tester.pumpAndSettle();
+      }
+
+      await press('Compare guest lists');
+      final previous = outlined('Read A: job-0');
+      await nextPage();
+      previous();
+      expect(calls, isEmpty);
+      await press('Read A: job-9');
+      await press('Read B: job-0');
+      expect(find.text('VM 108 · Both lists'), findsNothing);
+      expect(
+        find.text('Both lists: 10 · A only: 0 · B only: 0'),
+        findsOneWidget,
+      );
+      await nextPage();
+      expect(find.text('VM 108 · Both lists'), findsOneWidget);
+      expect(calls, ['job-9', 'job-0']);
+      c.setForeground(false);
+      await tester.pumpAndSettle();
+    },
+  );
 
   testWidgets('compare destination policies locally at 320dp and large text', (
     tester,

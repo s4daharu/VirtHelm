@@ -4,6 +4,7 @@ import '../core/alert_rules.dart';
 import '../core/app_controller.dart';
 import '../core/background_checks.dart';
 import 'components.dart';
+import 'foreground_rule_evidence_page.dart';
 
 class ForegroundThresholdAlertRulesPage extends StatefulWidget {
   const ForegroundThresholdAlertRulesPage({
@@ -11,11 +12,13 @@ class ForegroundThresholdAlertRulesPage extends StatefulWidget {
     required this.controller,
     required this.profileId,
     required this.generation,
+    this.evidenceParent,
   });
 
   final AppController controller;
   final String profileId;
   final int generation;
+  final ForegroundRuleEvidenceOwner? evidenceParent;
 
   @override
   State<ForegroundThresholdAlertRulesPage> createState() =>
@@ -24,6 +27,26 @@ class ForegroundThresholdAlertRulesPage extends StatefulWidget {
 
 class _ForegroundThresholdAlertRulesPageState
     extends State<ForegroundThresholdAlertRulesPage> {
+  var _evidenceOwner = ForegroundRuleEvidenceOwner();
+
+  @override
+  void didUpdateWidget(covariant ForegroundThresholdAlertRulesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.controller, oldWidget.controller) ||
+        widget.profileId != oldWidget.profileId ||
+        widget.generation != oldWidget.generation ||
+        !identical(widget.evidenceParent, oldWidget.evidenceParent)) {
+      _evidenceOwner.dispose();
+      _evidenceOwner = ForegroundRuleEvidenceOwner();
+    }
+  }
+
+  @override
+  void dispose() {
+    _evidenceOwner.dispose();
+    super.dispose();
+  }
+
   bool get _currentSession =>
       widget.controller.active?.id == widget.profileId &&
       widget.controller.connectionGeneration == widget.generation;
@@ -236,38 +259,81 @@ class _ForegroundThresholdAlertRulesPageState
                         Card(
                           key: Key('threshold-rule-${rule.id}'),
                           clipBehavior: Clip.antiAlias,
-                          child: ListTile(
-                            leading: Icon(
-                              rule.metric ==
-                                      ForegroundThresholdMetric.storageUsage
-                                  ? Icons.storage_outlined
-                                  : Icons.speed_outlined,
-                            ),
-                            title: Text(rule.displayName),
-                            subtitle: Text(
-                              '${rule.metric.label} • at or above '
-                              '${rule.thresholdPercent}% • '
-                              '${rule.consecutiveSamples} sample(s) • '
-                              '${_durationLabel(rule.minimumDurationSeconds, compact: true)} • '
-                              '${rule.hysteresisPercent}% hysteresis • '
-                              '${rule.severity.name}',
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Switch(
-                                  value: rule.enabled,
-                                  onChanged: (value) =>
-                                      _setEnabled(rule, value),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ListTile(
+                                leading: Icon(
+                                  rule.metric ==
+                                          ForegroundThresholdMetric.storageUsage
+                                      ? Icons.storage_outlined
+                                      : Icons.speed_outlined,
                                 ),
-                                IconButton(
-                                  tooltip: 'Delete rule',
-                                  onPressed: () => _deleteRule(rule),
-                                  icon: const Icon(Icons.delete_outline),
+                                title: Text(rule.displayName),
+                                subtitle: Text(
+                                  '${rule.metric.label} • at or above '
+                                  '${rule.thresholdPercent}% • '
+                                  '${rule.consecutiveSamples} sample(s) • '
+                                  '${_durationLabel(rule.minimumDurationSeconds, compact: true)} • '
+                                  '${rule.hysteresisPercent}% hysteresis • '
+                                  '${rule.severity.name}',
                                 ),
-                              ],
-                            ),
-                            onTap: () => _openEditor(rule: rule),
+                                onTap: () => _openEditor(rule: rule),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                child: Wrap(
+                                  alignment: WrapAlignment.end,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Semantics(
+                                      label: 'Enable rule',
+                                      child: Switch(
+                                        value: rule.enabled,
+                                        onChanged: (value) =>
+                                            _setEnabled(rule, value),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Delete rule',
+                                      onPressed: () => _deleteRule(rule),
+                                      icon: const Icon(Icons.delete_outline),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (widget.evidenceParent?.isCurrent != false)
+                                if (widget.controller.foregroundRuleEvidence(
+                                      rule,
+                                      profileId: widget.profileId,
+                                      generation: widget.generation,
+                                    )
+                                    case final report?)
+                                  TextButton.icon(
+                                    icon: const Icon(Icons.fact_check_outlined),
+                                    label: const Text(
+                                      'Explain this foreground rule',
+                                    ),
+                                    onPressed: () => openForegroundRuleEvidence(
+                                      context,
+                                      widget.controller,
+                                      widget.profileId,
+                                      widget.generation,
+                                      report,
+                                      owner: _evidenceOwner,
+                                      parent: widget.evidenceParent,
+                                    ),
+                                  )
+                                else if (rule.enabled)
+                                  const Padding(
+                                    padding: EdgeInsets.all(12),
+                                    child: Text(
+                                      'No current foreground evaluation can be shown for this rule.',
+                                    ),
+                                  ),
+                            ],
                           ),
                         ),
                         const SizedBox(height: 8),

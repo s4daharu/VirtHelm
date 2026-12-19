@@ -9,6 +9,7 @@ import '../core/incident_history.dart';
 import '../core/incident_triage.dart';
 import '../core/models.dart';
 import 'alert_rules_page.dart';
+import 'foreground_rule_evidence_page.dart';
 import 'components.dart';
 import 'guest_page.dart';
 import 'incident_node_timeline_page.dart';
@@ -64,6 +65,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
   String _query = '';
   IncidentNotificationFocus? _notificationFocus;
   int _focusAttempt = 0;
+  var _ruleEvidenceOwner = ForegroundRuleEvidenceOwner();
 
   @override
   void initState() {
@@ -77,6 +79,10 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
   @override
   void didUpdateWidget(covariant IncidentCenterTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(widget.controller, oldWidget.controller)) {
+      _ruleEvidenceOwner.dispose();
+      _ruleEvidenceOwner = ForegroundRuleEvidenceOwner();
+    }
     final targetHash = widget.notificationTargetHash;
     if (targetHash != oldWidget.notificationTargetHash ||
         widget.controller != oldWidget.controller) {
@@ -123,6 +129,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
 
   @override
   void dispose() {
+    _ruleEvidenceOwner.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -533,12 +540,15 @@ class _IncidentCenterTabState extends State<IncidentCenterTab> {
                       ? null
                       : () {
                           final profileId = controller.active!.id;
+                          final owner = _ruleEvidenceOwner;
+                          final generation = controller.connectionGeneration;
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) => ForegroundThresholdAlertRulesPage(
                                 controller: controller,
                                 profileId: profileId,
-                                generation: controller.connectionGeneration,
+                                generation: generation,
+                                evidenceParent: owner,
                               ),
                             ),
                           );

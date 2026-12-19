@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'alert_rules.dart';
+import 'foreground_rule_evidence.dart';
 import 'incident_node_timeline.dart';
 import 'models.dart';
 
@@ -167,6 +168,27 @@ Map<String, _NodeCpuRuleEvidence?> _timelineConfiguredRules(
 }
 
 class ForegroundThresholdAlertEngine {
+  final _evidence = <String, ForegroundRuleEvidence>{};
+
+  ForegroundRuleEvidence? ruleEvidence(ForegroundThresholdAlertRule rule) {
+    final value = _evidence[rule.id];
+    return value != null && value.matches(rule) ? value : null;
+  }
+
+  Map<String, ForegroundThresholdAlertRule?> _exactRules(
+    Iterable<ForegroundThresholdAlertRule> rules,
+  ) {
+    final result = <String, ForegroundThresholdAlertRule?>{};
+    var n = 0;
+    for (final rule in rules) {
+      if (++n > maxForegroundThresholdRules) return {};
+      result[rule.id] = result.containsKey(rule.id) || !rule.enabled
+          ? null
+          : rule;
+    }
+    return result;
+  }
+
   final Map<String, CockpitIncident> _active = {};
   final Map<String, _PendingThresholdConfirmation> _pending = {};
   final _timelineTriggers =
@@ -203,13 +225,23 @@ class ForegroundThresholdAlertEngine {
     _active.clear();
     _pending.clear();
     _timelineTriggers.clear();
+    _evidence.clear();
   }
 
   /// A gap invalidates consecutive-sample evidence but not active incidents.
-  void interruptSamples() => _pending.clear();
+  void interruptSamples() {
+    _pending.clear();
+    _evidence.clear();
+  }
 
-  void reconcileRules(Iterable<ForegroundThresholdAlertRule> rules) =>
-      _reconcileTimelineRules(_timelineConfiguredRules(rules));
+  void reconcileRules(Iterable<ForegroundThresholdAlertRule> rules) {
+    _reconcileTimelineRules(_timelineConfiguredRules(rules));
+    final exact = _exactRules(rules);
+    _evidence.removeWhere((id, value) {
+      final rule = exact[id];
+      return rule == null || !value.matches(rule);
+    });
+  }
 
   void _reconcileTimelineRules(
     Map<String, _NodeCpuRuleEvidence?> timelineRules,
@@ -253,6 +285,9 @@ class ForegroundThresholdAlertEngine {
     final storageList = storages.toList(growable: false);
     final observedAtMs = inventory.fetchedAt.millisecondsSinceEpoch;
 
+    final exact = _exactRules(rules);
+    final previousEvidence = Map.of(_evidence);
+    _evidence.clear();
     for (final rule in enabled.values) {
       final sample = _sample(
         rule,
@@ -260,9 +295,55 @@ class ForegroundThresholdAlertEngine {
         storageList,
         storageDataCurrent: storageDataCurrent,
       );
+      final old = previousEvidence[rule.id];
+      final hadActive = _active.containsKey(rule.id);
+      final pendingBefore = _pending[rule.id];
+      final inheritsState =
+          hadActive ||
+          (pendingBefore != null && observedAtMs >= pendingBefore.lastSampleMs);
+      final attributable =
+          identical(exact[rule.id], rule) &&
+          ForegroundRuleEvidence.canAttribute(
+            rule,
+            inventory,
+            storageList,
+            storageDataCurrent: storageDataCurrent,
+          ) &&
+          (!inheritsState ||
+              (old != null &&
+                  old.matches(rule) &&
+                  !inventory.fetchedAt.isBefore(old.at)));
+      void record(
+        RuleSampleDecision decision, {
+        _PendingThresholdConfirmation? confirmation,
+        DateTime? trigger,
+      }) {
+        if (!attributable) return;
+        _evidence[rule.id] = ForegroundRuleEvidence(
+          rule: rule,
+          decision: decision,
+          at: inventory.fetchedAt.toUtc(),
+          fraction: sample?.fraction,
+          count: confirmation?.samples,
+          since: confirmation == null
+              ? null
+              : DateTime.fromMillisecondsSinceEpoch(
+                  confirmation.sinceMs,
+                  isUtc: true,
+                ),
+          trigger: trigger?.toUtc(),
+        );
+      }
+
       if (sample == null) {
         _pending.remove(rule.id);
         final previous = _active[rule.id];
+        record(
+          previous == null
+              ? RuleSampleDecision.missing
+              : RuleSampleDecision.retainedMissing,
+          trigger: previous?.observedAt,
+        );
         if (previous != null) {
           _active[rule.id] = CockpitIncident(
             key: previous.key,
@@ -290,11 +371,13 @@ class ForegroundThresholdAlertEngine {
             ? sample.fraction < rule.thresholdFraction
             : sample.fraction <= rule.clearThresholdFraction;
         if (shouldResolve) {
+          record(RuleSampleDecision.cleared, trigger: previous.observedAt);
           _active.remove(rule.id);
           _pending.remove(rule.id);
           _timelineTriggers.remove(rule.id);
           continue;
         }
+        record(RuleSampleDecision.active, trigger: previous.observedAt);
         final clearDetail = rule.hysteresisPercent == 0
             ? 'It clears only below ${rule.thresholdPercent}%.'
             : 'It clears only at or below '
@@ -317,6 +400,7 @@ class ForegroundThresholdAlertEngine {
       }
 
       if (sample.fraction < rule.thresholdFraction) {
+        record(RuleSampleDecision.below);
         _pending.remove(rule.id);
         continue;
       }
@@ -345,9 +429,18 @@ class ForegroundThresholdAlertEngine {
         confirmation = pending;
       }
 
-      if (confirmation.samples < rule.consecutiveSamples) continue;
       final elapsedMs = confirmation.lastSampleMs - confirmation.sinceMs;
-      if (elapsedMs < rule.minimumDurationSeconds * 1000) continue;
+      if (confirmation.samples < rule.consecutiveSamples ||
+          elapsedMs < rule.minimumDurationSeconds * 1000) {
+        record(RuleSampleDecision.pending, confirmation: confirmation);
+        continue;
+      }
+
+      record(
+        RuleSampleDecision.triggered,
+        confirmation: confirmation,
+        trigger: inventory.fetchedAt,
+      );
 
       _pending.remove(rule.id);
       final triggerRule = confirmation.timelineRule;

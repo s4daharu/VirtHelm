@@ -7,6 +7,7 @@ import '../core/backup_schedule.dart';
 import '../core/models.dart';
 import 'backup_destination_page.dart';
 import 'backup_job_gaps_page.dart';
+import 'backup_job_guest_lists_panel.dart';
 import 'backup_ledger_row.dart';
 import 'backup_policy_panel.dart';
 import 'backup_schedule_coverage_page.dart';
@@ -78,6 +79,24 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
   }
 
   @override
+  void didUpdateWidget(covariant BackupSchedulesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final changedOwner = !identical(oldWidget.controller, widget.controller);
+    if (changedOwner) {
+      oldWidget.controller.removeListener(_checkSession);
+      widget.controller.addListener(_checkSession);
+    }
+    if (changedOwner || oldWidget.session != widget.session) _retire();
+  }
+
+  void _retire() {
+    _invalidated = true;
+    _inventory = null;
+    _error = null;
+    _loading = false;
+  }
+
+  @override
   void dispose() {
     widget.controller.removeListener(_checkSession);
     super.dispose();
@@ -94,12 +113,7 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
       }
       return;
     }
-    setState(() {
-      _invalidated = true;
-      _inventory = null;
-      _error = null;
-      _loading = false;
-    });
+    setState(_retire);
   }
 
   Future<void> _load() async {
@@ -285,17 +299,33 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage> {
                             valueListenable: owner._covers,
                             builder: (context, _, _) {
                               final epoch = owner._coverEpoch;
-                              return BackupPolicyPanel(
+                              bool isCurrent() =>
+                                  mounted &&
+                                  _current &&
+                                  !_loading &&
+                                  _loadEpoch == loadEpoch &&
+                                  identical(_inventory, inventory) &&
+                                  owner.isCurrent &&
+                                  owner._coverEpoch == epoch;
+                              return Column(
                                 key: ValueKey((inventory, loadEpoch, epoch)),
-                                inventory: inventory,
-                                isCurrent: () =>
-                                    mounted &&
-                                    _current &&
-                                    !_loading &&
-                                    _loadEpoch == loadEpoch &&
-                                    identical(_inventory, inventory) &&
-                                    owner.isCurrent &&
-                                    owner._coverEpoch == epoch,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  BackupPolicyPanel(
+                                    inventory: inventory,
+                                    isCurrent: isCurrent,
+                                  ),
+                                  if (inventory.rows.length >= 2)
+                                    BackupJobGuestListsPanel(
+                                      inventory: inventory,
+                                      isCurrent: isCurrent,
+                                      read: (job) => widget.controller
+                                          .inspectBackupScheduleCoverage(
+                                            widget.session,
+                                            job,
+                                          ),
+                                    ),
+                                ],
                               );
                             },
                           ),

@@ -19,6 +19,7 @@ import 'health_widget.dart';
 import 'connection_audit.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
+import 'foreground_rule_evidence.dart';
 import 'guest_backup_overview.dart';
 import 'guest_filesystems.dart';
 import 'guest_firewall.dart';
@@ -3899,6 +3900,77 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  ({ForegroundReadSession session, _InventoryObservation observation})?
+  _ruleEvidenceWindow;
+  _InventoryWindowLifetime? _ruleEvidenceLifetime;
+  Timer? _ruleEvidenceExpiryTimer;
+
+  void _retireRuleEvidenceWindow() {
+    _ruleEvidenceWindow = null;
+    _ruleEvidenceLifetime = null;
+    _ruleEvidenceExpiryTimer?.cancel();
+    _ruleEvidenceExpiryTimer = null;
+  }
+
+  void _interruptThresholdSamples() {
+    _retireRuleEvidenceWindow();
+    _thresholdAlertEngine.interruptSamples();
+  }
+
+  void _startRuleEvidenceWindow(Inventory inventory) {
+    final adoptedAt = _inventoryClock();
+    final lifetime = _InventoryWindowLifetime(inventory, adoptedAt);
+    final remaining = lifetime.remaining(adoptedAt, _inventoryFreshFor);
+    if (remaining == null) return;
+    _ruleEvidenceLifetime = lifetime;
+    // Start once on inventory adoption, not after waiting for supplements.
+    // Unconditionally retire at the elapsed deadline even on a frozen clock.
+    _ruleEvidenceExpiryTimer = Timer(remaining, () {
+      if (!identical(_ruleEvidenceLifetime, lifetime)) return;
+      final accepted = _ruleEvidenceWindow != null;
+      _retireRuleEvidenceWindow();
+      if (accepted && !_disposed) notifyListeners();
+    });
+  }
+
+  ForegroundRuleEvidence? foregroundRuleEvidence(
+    ForegroundThresholdAlertRule rule, {
+    required String profileId,
+    required int generation,
+  }) {
+    final window = _ruleEvidenceWindow;
+    final lifetime = _ruleEvidenceLifetime;
+    final live = _foregroundReadSession;
+    if (window == null ||
+        lifetime == null ||
+        live == null ||
+        live != window.session ||
+        live.connection.profileId != profileId ||
+        live.connection.generation != generation ||
+        !_isCurrentInventoryObservation(window.observation) ||
+        refreshing ||
+        !identical(lifetime.inventory, inventory)) {
+      return null;
+    }
+    if (!isInventoryFresh ||
+        lifetime.remaining(_inventoryClock(), _inventoryFreshFor) == null) {
+      _retireRuleEvidenceWindow();
+      // This getter can run during a widget build. Redraw other viewers
+      // after the current stack without updating notification/widget policy.
+      scheduleMicrotask(() {
+        if (!_disposed) notifyListeners();
+      });
+      return null;
+    }
+    final matches = thresholdAlertRules
+        .where((r) => r.id == rule.id)
+        .take(2)
+        .toList();
+    if (matches.length != 1) return null;
+    final report = _thresholdAlertEngine.ruleEvidence(matches.single);
+    return report != null && report.matches(rule) ? report : null;
+  }
+
   void _evaluateThresholdAlerts() {
     final snapshot = inventory;
     if (snapshot == null) return;
@@ -3907,6 +3979,19 @@ class AppController extends ChangeNotifier {
       storages: storages,
       rules: thresholdAlertRules,
       storageDataCurrent: storageMessage == null,
+    );
+    final session = _foregroundReadSession;
+    final lifetime = _ruleEvidenceLifetime;
+    if (session == null ||
+        lifetime == null ||
+        !identical(lifetime.inventory, snapshot) ||
+        lifetime.remaining(_inventoryClock(), _inventoryFreshFor) == null) {
+      _retireRuleEvidenceWindow();
+      return;
+    }
+    _ruleEvidenceWindow = (
+      session: session,
+      observation: _currentInventoryObservation,
     );
   }
 
@@ -4723,7 +4808,7 @@ class AppController extends ChangeNotifier {
     final profileId = active?.id;
     _offlineAuthEpoch++;
     _retireBackupTaskWindow();
-    _thresholdAlertEngine.interruptSamples();
+    _interruptThresholdSamples();
     _authRejectedGeneration = generation;
     if (_gatewayValidated || serverTasks.isNotEmpty) {
       serverTaskMessage = _staleTaskHistory;
@@ -4917,7 +5002,7 @@ class AppController extends ChangeNotifier {
     _inventoryExpiryTimer?.cancel();
     _refreshFuture = null;
     refreshing = false;
-    _thresholdAlertEngine.interruptSamples();
+    _interruptThresholdSamples();
     _clearHealthWidget();
     inventory = null;
     cachedOverview = null;
@@ -5540,6 +5625,7 @@ class AppController extends ChangeNotifier {
         incidentNotificationMaintenanceUntil,
       ),
     );
+    _retireRuleEvidenceWindow();
     _thresholdAlertEngine.clear();
     _incidentTriage.clear();
     inventory = null;
@@ -5716,6 +5802,7 @@ class AppController extends ChangeNotifier {
     final cacheRevision = profileId == null
         ? null
         : repository.offlineCacheRevision(profileId);
+    _retireRuleEvidenceWindow();
     final haInventorySession = haStatusSession;
     _haLocationInventory = null;
     _retireBackupTaskWindow();
@@ -5733,10 +5820,11 @@ class AppController extends ChangeNotifier {
         return;
       }
       inventory = next;
-      if (gateway is BackupScheduleGateway &&
-          _foreground &&
-          foregroundEpoch == _foregroundEpoch) {
-        _startBackupTaskWindowLifetime(next);
+      if (_foreground && foregroundEpoch == _foregroundEpoch) {
+        _startRuleEvidenceWindow(next);
+        if (gateway is BackupScheduleGateway) {
+          _startBackupTaskWindowLifetime(next);
+        }
       }
       _inventoryCacheRevision = cacheRevision;
       _inventoryRevision++;
@@ -5795,7 +5883,7 @@ class AppController extends ChangeNotifier {
       if (canUseForegroundEvidence()) {
         _evaluateThresholdAlerts();
       } else {
-        _thresholdAlertEngine.interruptSamples();
+        _interruptThresholdSamples();
       }
       // Bind both writes to the same authenticated observation, including
       // when waiting for the counts write yields to a connection change.
@@ -5894,7 +5982,7 @@ class AppController extends ChangeNotifier {
           _disposed) {
         return;
       }
-      _thresholdAlertEngine.interruptSamples();
+      _interruptThresholdSamples();
       message = e is PveFailure ? e.message : 'Unable to refresh inventory.';
       if (e is PveFailure && e.status == 401) {
         await _clearOfflineAfterAuth(generation);
@@ -6077,6 +6165,7 @@ class AppController extends ChangeNotifier {
       if (isInventoryFresh) {
         _scheduleInventoryExpiry();
       } else {
+        _retireRuleEvidenceWindow();
         _notify();
       }
     });
@@ -8295,7 +8384,7 @@ class AppController extends ChangeNotifier {
     deviceNetworkState = next;
     if (next == DeviceNetworkState.unavailable) {
       _retireBackupTaskWindow();
-      _thresholdAlertEngine.interruptSamples();
+      _interruptThresholdSamples();
       _networkEpoch++;
       _requiresRecovery = true;
       if (_gatewayValidated || serverTasks.isNotEmpty) {
@@ -8382,7 +8471,7 @@ class AppController extends ChangeNotifier {
         _haLocationInventory = null;
         _retireBackupTaskWindow();
         _storageComparisonLifetime = null;
-        _thresholdAlertEngine.interruptSamples();
+        _interruptThresholdSamples();
       }
     }
     _foreground = visible;
@@ -8980,6 +9069,7 @@ class AppController extends ChangeNotifier {
       storages = [];
       serverTasks = [];
       _retireBackupTaskWindow();
+      _retireRuleEvidenceWindow();
       _retainedServerTaskIncidents = const <CockpitIncident>[];
       _incidentTriage.clear();
       incidentHistory = const <IncidentHistoryEntry>[];
@@ -9044,6 +9134,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     _clearHealthWidget();
     _disposed = true;
+    _retireRuleEvidenceWindow();
     _storageComparisonLifetime = null;
     _retireBackupTaskWindow();
     _recentResources.clear();
