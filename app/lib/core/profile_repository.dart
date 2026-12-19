@@ -9,6 +9,7 @@ import 'connection_site_groups.dart';
 import 'app_preferences.dart';
 import 'foreground_notifications.dart';
 import 'guest_saved_view.dart';
+import 'home_layout.dart';
 import 'incident_history.dart';
 import 'models.dart';
 import 'offline_inventory.dart';
@@ -141,6 +142,14 @@ class _SiteOverviewFence extends ChangeNotifier {
   }
 }
 
+/// SharedPreferences changes its in-memory cache before acknowledging a write.
+class _AcknowledgedHomeOrder {
+  _AcknowledgedHomeOrder(this.value);
+  HomePreviewOrder value;
+  Object revision = Object();
+  bool writing = false;
+}
+
 class ProfileRepository {
   ProfileRepository(
     this._prefs,
@@ -172,6 +181,33 @@ class ProfileRepository {
       'incident_notification_maintenance_v1';
   static const _notificationLockScreenPrivacyKey =
       'notification_lock_screen_privacy_v1';
+  static const _homeOrderKey = 'ui_home_preview_order_v1';
+  static final _homeOrders = Expando<_AcknowledgedHomeOrder>();
+  _AcknowledgedHomeOrder get _homeState =>
+      _homeOrders[_prefs] ??= _AcknowledgedHomeOrder(
+        HomePreviewOrder.decode(_prefs.get(_homeOrderKey)),
+      );
+
+  HomePreviewOrder get homeOrder => _homeState.value;
+  Object get homeOrderRevision => _homeState.revision;
+
+  Future<bool> saveHomeOrder(
+    HomePreviewOrder value, {
+    required bool Function() authorize,
+  }) => _mutate(() async {
+    final state = _homeState;
+    if (state.writing || !authorize()) return false;
+    state.writing = true;
+    try {
+      if (!await _prefs.setString(_homeOrderKey, value.name)) return false;
+      state.value = value;
+      state.revision = Object();
+      return true;
+    } finally {
+      state.writing = false;
+    }
+  });
+
   static const _themeKey = 'ui_theme_v1';
   static const _refreshKey = 'ui_refresh_v1';
   static const _nodeMetricsKey = 'ui_node_metrics_v1';

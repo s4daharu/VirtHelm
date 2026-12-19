@@ -9,6 +9,7 @@ import 'app_lock_screen.dart';
 import '../core/guest_list_filter.dart';
 import '../core/guest_placement.dart';
 import '../core/guest_saved_view.dart';
+import '../core/home_layout.dart';
 import '../core/incident_center.dart';
 import '../core/models.dart';
 import '../core/offline_inventory.dart';
@@ -28,6 +29,7 @@ import 'guest_page.dart';
 import 'guest_placement_page.dart';
 import 'guest_power_review_page.dart';
 import 'home_workload_preview.dart';
+import 'home_layout_editor.dart';
 import 'incident_center_tab.dart';
 import 'lxc_create_page.dart';
 import 'node_browser_page.dart';
@@ -343,6 +345,11 @@ class _ShellPageState extends State<ShellPage> {
               children: [
                 _OverviewTab(
                   controller: controller,
+                  ownsHome: () =>
+                      mounted &&
+                      selectedIndex == 0 &&
+                      identical(controller, widget.controller) &&
+                      identical(_workspaceActivation, activation),
                   onOpenGuests: () => setState(() => _selectWorkspace(1)),
                   onOpenIncidents: () => setState(() => _selectWorkspace(3)),
                 ),
@@ -543,7 +550,9 @@ class _ConnectionStrip extends StatelessWidget {
 }
 
 class _OverviewTab extends StatelessWidget {
+  final bool Function() ownsHome;
   const _OverviewTab({
+    required this.ownsHome,
     required this.controller,
     required this.onOpenGuests,
     required this.onOpenIncidents,
@@ -829,203 +838,244 @@ class _OverviewTab extends StatelessWidget {
               label: const Text('Backup schedules'),
             ),
           ],
-          const SizedBox(height: 24),
-          SectionHeading(
-            title: 'Nodes',
-            action: profileId != null && nodeCount > 0
-                ? TextButton.icon(
-                    key: const Key('browse-nodes'),
-                    icon: const Icon(Icons.arrow_forward_rounded),
-                    iconAlignment: IconAlignment.end,
-                    label: const Text('Browse nodes'),
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => NodeBrowserPage(
-                          controller: controller,
-                          profileId: profileId,
-                          generation: generation,
-                        ),
-                      ),
-                    ),
-                  )
-                : null,
-          ),
-          if (nodeCount > nodePreviewLimit ||
-              (nodeCount > 0 && nodesLastObserved))
-            Text(
-              [
-                if (inv == null)
-                  'Cached / not live'
-                else if (nodesLastObserved)
-                  'Last observed',
-                if (nodeCount > nodePreviewLimit)
-                  'Showing $nodePreviewLimit of $nodeCount visible nodes'
-                else
-                  '$nodeCount visible ${nodeCount == 1 ? 'node' : 'nodes'}',
-              ].join(' • '),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          const SizedBox(height: 12),
-          if (inv == null && cachedInventory == null)
-            const MessageCard(
-              text: 'Connect to load node health. Pull to refresh.',
-            )
-          else if (nodeCount == 0)
-            MessageCard(
-              text: nodesLastObserved
-                  ? 'No node entries were retained from the last snapshot.'
-                  : 'No nodes are visible to this token. Review permissions.',
-            )
-          else if (inv != null)
-            for (final row in orderedVisibleNodes(
-              inv,
-              controller.favoriteNodes,
-              warningsFirst: true,
-            ).take(nodePreviewLimit)) ...[
-              LiveNodeTile(
-                controller: controller,
-                row: row,
-                profileId: profileId,
-                generation: generation,
-              ),
-              const SizedBox(height: 8),
-            ]
-          else
-            for (final node in cachedInventory!.nodes.take(
-              nodePreviewLimit,
-            )) ...[
-              NodeInventoryTile.cached(
-                key: ValueKey('offline-node-${node.name}'),
-                node: node,
-                onTap: cachedScope?.isCurrent == true
-                    ? () => cachedScope!.openNode(context, node)
-                    : null,
-              ),
-              const SizedBox(height: 8),
-            ],
-
-          const SizedBox(height: 22),
-          _HomeBriefLabel(
-            workloads?.rows.any(controller.isGuestFavorite) == true
-                ? '03 / FAVORITE WORKLOADS FIRST'
-                : '03 / WORKLOAD PREVIEW',
-          ),
-          SectionHeading(
-            title: 'Workloads',
-            action: TextButton.icon(
-              key: const Key('browse-home-workloads'),
-              icon: const Icon(Icons.arrow_forward_rounded),
-              iconAlignment: IconAlignment.end,
-              onPressed: onOpenGuests,
-              label: const Text('Browse guests'),
-            ),
-          ),
-          if (previewCount > 0 &&
-              (inv == null || !live || controller.refreshing || previewClipped))
-            Text(
-              [
-                if (inv == null)
-                  'Cached / not live'
-                else if (!live || controller.refreshing)
-                  'Last observed',
-                if (previewClipped)
-                  'Showing $previewCount of $totalPreviewCandidates visible workloads',
-              ].join(' • '),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          const SizedBox(height: 8),
-          if (workloads != null)
-            for (final guest in workloads.rows) ...[
-              _GuestTile(
-                guest: guest,
-                controller: controller,
-                homePreview: true,
-              ),
-              const SizedBox(height: 8),
-            ]
-          else if (cachedWorkloads != null)
-            for (final guest in cachedWorkloads.rows) ...[
-              CachedGuestTile(
-                guest: guest,
-                onTap: cachedScope?.isCurrent == true
-                    ? () => cachedScope!.openGuest(context, guest)
-                    : null,
-              ),
-              const SizedBox(height: 8),
-            ],
-          if (totalPreviewCandidates == 0)
-            MessageCard(
-              text: inv == null
-                  ? 'No cached workloads. Templates are listed in Guests.'
-                  : 'No workloads in this snapshot. Browse guests to see templates.',
-            )
-          else if (totalPreviewCandidates == null)
-            const MessageCard(text: 'Connect to load the workload list.'),
-          const SizedBox(height: 22),
-          SectionHeading(
-            title: 'Storage',
-            action: profileId != null && storageRows.isNotEmpty
-                ? TextButton.icon(
-                    key: const Key('browse-storage'),
-                    icon: const Icon(Icons.arrow_forward_rounded),
-                    iconAlignment: IconAlignment.end,
-                    label: const Text('Browse storage'),
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => StorageBrowserPage(
-                          controller: controller,
-                          profileId: profileId,
-                          generation: generation,
-                        ),
-                      ),
-                    ),
-                  )
-                : null,
-          ),
-          if (storageRows.isNotEmpty)
-            Text(
-              [
-                if (storageLastObserved) 'Last observed or incomplete',
-                if (storageRows.length > storagePreviewLimit)
-                  'Showing $storagePreviewLimit of ${storageRows.length} visible entries'
-                else
-                  '${storageRows.length} visible ${storageRows.length == 1 ? 'entry' : 'entries'}',
-              ].join(' • '),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          const SizedBox(height: 12),
           if (controller.storageMessage != null) ...[
             MessageCard(text: controller.storageMessage!),
             const SizedBox(height: 8),
           ],
-          if (inv != null &&
-              controller.storages.isEmpty &&
-              controller.storageMessage == null)
-            MessageCard(
-              text: storageLastObserved
-                  ? 'No storage entries were retained from the last snapshot.'
-                  : 'No storage entries are visible to this token.',
-            )
-          else
-            for (final storage in storageRows.take(storagePreviewLimit)) ...[
-              StorageInventoryTile(
-                storage: storage,
-                lastObserved: storageLastObserved,
-                onTap: profileId == null
-                    ? null
-                    : () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => StoragePage(
-                            controller: controller,
-                            storage: storage,
-                            profileId: profileId,
-                            generation: generation,
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const Key('customize-home'),
+              icon: const Icon(Icons.tune_rounded),
+              label: const Text('Customize Home'),
+              onPressed: () {
+                final scope = controller.homeLayoutScope;
+                final initial = controller.homeOrder;
+                if (scope == null ||
+                    !ownsHome() ||
+                    ModalRoute.of(context)?.isCurrent != true ||
+                    AppLockScope.maybeOf(context)?.accessible == false) {
+                  return;
+                }
+                Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => HomeLayoutEditor(
+                      controller: controller,
+                      initial: initial,
+                      scope: scope,
+                      ownsHome: ownsHome,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          for (final section in controller.homeOrder.sections)
+            ...switch (section) {
+              HomePreviewSection.nodes => <Widget>[
+                const SizedBox(height: 24),
+                SectionHeading(
+                  title: 'Nodes',
+                  action: profileId != null && nodeCount > 0
+                      ? TextButton.icon(
+                          key: const Key('browse-nodes'),
+                          icon: const Icon(Icons.arrow_forward_rounded),
+                          iconAlignment: IconAlignment.end,
+                          label: const Text('Browse nodes'),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => NodeBrowserPage(
+                                controller: controller,
+                                profileId: profileId,
+                                generation: generation,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-              ),
-              const SizedBox(height: 8),
-            ],
+                        )
+                      : null,
+                ),
+                if (nodeCount > nodePreviewLimit ||
+                    (nodeCount > 0 && nodesLastObserved))
+                  Text(
+                    [
+                      if (inv == null)
+                        'Cached / not live'
+                      else if (nodesLastObserved)
+                        'Last observed',
+                      if (nodeCount > nodePreviewLimit)
+                        'Showing $nodePreviewLimit of $nodeCount visible nodes'
+                      else
+                        '$nodeCount visible ${nodeCount == 1 ? 'node' : 'nodes'}',
+                    ].join(' • '),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                const SizedBox(height: 12),
+                if (inv == null && cachedInventory == null)
+                  const MessageCard(
+                    text: 'Connect to load node health. Pull to refresh.',
+                  )
+                else if (nodeCount == 0)
+                  MessageCard(
+                    text: nodesLastObserved
+                        ? 'No node entries were retained from the last snapshot.'
+                        : 'No nodes are visible to this token. Review permissions.',
+                  )
+                else if (inv != null)
+                  for (final row in orderedVisibleNodes(
+                    inv,
+                    controller.favoriteNodes,
+                    warningsFirst: true,
+                  ).take(nodePreviewLimit)) ...[
+                    LiveNodeTile(
+                      controller: controller,
+                      row: row,
+                      profileId: profileId,
+                      generation: generation,
+                    ),
+                    const SizedBox(height: 8),
+                  ]
+                else
+                  for (final node in cachedInventory!.nodes.take(
+                    nodePreviewLimit,
+                  )) ...[
+                    NodeInventoryTile.cached(
+                      key: ValueKey('offline-node-${node.name}'),
+                      node: node,
+                      onTap: cachedScope?.isCurrent == true
+                          ? () => cachedScope!.openNode(context, node)
+                          : null,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+              ],
+              HomePreviewSection.workloads => <Widget>[
+                const SizedBox(height: 22),
+                _HomeBriefLabel(
+                  workloads?.rows.any(controller.isGuestFavorite) == true
+                      ? '03 / FAVORITE WORKLOADS FIRST'
+                      : '03 / WORKLOAD PREVIEW',
+                ),
+                SectionHeading(
+                  title: 'Workloads',
+                  action: TextButton.icon(
+                    key: const Key('browse-home-workloads'),
+                    icon: const Icon(Icons.arrow_forward_rounded),
+                    iconAlignment: IconAlignment.end,
+                    onPressed: onOpenGuests,
+                    label: const Text('Browse guests'),
+                  ),
+                ),
+                if (previewCount > 0 &&
+                    (inv == null ||
+                        !live ||
+                        controller.refreshing ||
+                        previewClipped))
+                  Text(
+                    [
+                      if (inv == null)
+                        'Cached / not live'
+                      else if (!live || controller.refreshing)
+                        'Last observed',
+                      if (previewClipped)
+                        'Showing $previewCount of $totalPreviewCandidates visible workloads',
+                    ].join(' • '),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                const SizedBox(height: 8),
+                if (workloads != null)
+                  for (final guest in workloads.rows) ...[
+                    _GuestTile(
+                      guest: guest,
+                      controller: controller,
+                      homePreview: true,
+                    ),
+                    const SizedBox(height: 8),
+                  ]
+                else if (cachedWorkloads != null)
+                  for (final guest in cachedWorkloads.rows) ...[
+                    CachedGuestTile(
+                      guest: guest,
+                      onTap: cachedScope?.isCurrent == true
+                          ? () => cachedScope!.openGuest(context, guest)
+                          : null,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                if (totalPreviewCandidates == 0)
+                  MessageCard(
+                    text: inv == null
+                        ? 'No cached workloads. Templates are listed in Guests.'
+                        : 'No workloads in this snapshot. Browse guests to see templates.',
+                  )
+                else if (totalPreviewCandidates == null)
+                  const MessageCard(text: 'Connect to load the workload list.'),
+              ],
+              HomePreviewSection.storage => <Widget>[
+                const SizedBox(height: 22),
+                SectionHeading(
+                  title: 'Storage',
+                  action: profileId != null && storageRows.isNotEmpty
+                      ? TextButton.icon(
+                          key: const Key('browse-storage'),
+                          icon: const Icon(Icons.arrow_forward_rounded),
+                          iconAlignment: IconAlignment.end,
+                          label: const Text('Browse storage'),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => StorageBrowserPage(
+                                controller: controller,
+                                profileId: profileId,
+                                generation: generation,
+                              ),
+                            ),
+                          ),
+                        )
+                      : null,
+                ),
+                if (storageRows.isNotEmpty)
+                  Text(
+                    [
+                      if (storageLastObserved) 'Last observed or incomplete',
+                      if (storageRows.length > storagePreviewLimit)
+                        'Showing $storagePreviewLimit of ${storageRows.length} visible entries'
+                      else
+                        '${storageRows.length} visible ${storageRows.length == 1 ? 'entry' : 'entries'}',
+                    ].join(' • '),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                const SizedBox(height: 12),
+                if (inv != null &&
+                    controller.storages.isEmpty &&
+                    controller.storageMessage == null)
+                  MessageCard(
+                    text: storageLastObserved
+                        ? 'No storage entries were retained from the last snapshot.'
+                        : 'No storage entries are visible to this token.',
+                  )
+                else
+                  for (final storage in storageRows.take(
+                    storagePreviewLimit,
+                  )) ...[
+                    StorageInventoryTile(
+                      storage: storage,
+                      lastObserved: storageLastObserved,
+                      onTap: profileId == null
+                          ? null
+                          : () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => StoragePage(
+                                  controller: controller,
+                                  storage: storage,
+                                  profileId: profileId,
+                                  generation: generation,
+                                ),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+              ],
+            },
           if (inv != null) ...[
             const SizedBox(height: 18),
             CapacityReviewSection(

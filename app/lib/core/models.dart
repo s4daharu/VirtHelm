@@ -513,6 +513,8 @@ class RecentServerTask {
     required this.operation,
     required this.status,
     this.resourceId,
+    this.directPowerIdExact = true,
+    this.directPowerResultExact = true,
     this.actor,
     this.exitStatus,
     this.startedAt,
@@ -523,6 +525,14 @@ class RecentServerTask {
   final String node;
   final String operation;
   final String? resourceId;
+
+  /// The historical display accepts integral JSON doubles. They are not an
+  /// exact decimal ID for the direct guest power-worker timeline.
+  final bool directPowerIdExact;
+
+  /// Whether the optional reported exit corroborates the original wire text.
+  /// Preserve legacy display normalization; do not promote it to evidence.
+  final bool directPowerResultExact;
 
   /// Server-reported user or API token identity, never a credential.
   final String? actor;
@@ -599,6 +609,18 @@ class RecentServerTask {
       upid: upid,
       node: asText(json['node']) ?? node,
       operation: asText(json['type']) ?? 'task',
+      directPowerIdExact: json['id'] is int || json['id'] is String,
+      directPowerResultExact:
+          rawStatus is String &&
+          rawStatus == reportedStatus &&
+          (rawExit == null ||
+              (rawExit is String &&
+                  rawExit.isNotEmpty &&
+                  rawExit == explicitExit &&
+                  (reportedStatus == 'stopped' ||
+                      reportedStatus == explicitExit))) &&
+          exitStatus != null &&
+          candidate == exitStatus,
       resourceId: asText(json['id']) ?? asInteger(json['id'])?.toString(),
       actor: _taskActor(json['user'], json['tokenid']),
       status: running

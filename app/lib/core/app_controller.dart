@@ -20,11 +20,13 @@ import 'health_widget.dart';
 import 'connection_audit.dart';
 import 'device_connectivity.dart';
 import 'foreground_notifications.dart';
+import 'home_layout.dart';
 import 'foreground_rule_evidence.dart';
 import 'guest_backup_overview.dart';
 import 'guest_filesystems.dart';
 import 'guest_firewall.dart';
 import 'guest_network.dart';
+import 'guest_power_timeline.dart';
 import 'guest_os.dart';
 import 'guest_notes.dart';
 import 'guest_saved_view.dart';
@@ -251,6 +253,14 @@ final class IncidentNodeTimelineScope {
   final _TimelineMarker _marker;
   final _AcceptedServerTaskWindow _window;
   final IncidentNodeTimeline report;
+}
+
+/// A local observation anchored to the guest object in one accepted roster.
+final class GuestPowerTimelineScope {
+  const GuestPowerTimelineScope._(this._session, this._window, this.guest);
+  final ForegroundReadSession _session;
+  final _AcceptedServerTaskWindow _window;
+  final Guest guest;
 }
 
 /// Opt-in review bound to the task window that rendered the Tasks entry point.
@@ -2004,6 +2014,32 @@ class AppController extends ChangeNotifier {
       incidentDetailSession == scope._session &&
       identical(_currentServerTaskWindow, scope._window) &&
       _currentTimelineMarker(scope._occurrence, scope._window) == scope._marker;
+
+  GuestPowerTimelineScope? guestPowerTimelineScope(Guest guest) {
+    final session = taskInspectionSession;
+    final window = _currentServerTaskWindow;
+    if (session == null ||
+        window == null ||
+        window.history.values.length > 60 ||
+        !GuestPowerTimeline.eligible(window.inventory, guest)) {
+      return null;
+    }
+    return GuestPowerTimelineScope._(session, window, guest);
+  }
+
+  GuestPowerTimeline? readGuestPowerTimeline(GuestPowerTimelineScope scope) =>
+      !isGuestPowerTimelineCurrent(scope)
+      ? null
+      : GuestPowerTimeline.fromHistory(
+          inventory: scope._window.inventory,
+          guest: scope.guest,
+          history: scope._window.history,
+          observedAt: scope._window.readAt,
+        );
+
+  bool isGuestPowerTimelineCurrent(GuestPowerTimelineScope scope) =>
+      taskInspectionSession == scope._session &&
+      identical(_currentServerTaskWindow, scope._window);
 
   TaskWorkerRepeatScope? get taskWorkerRepeatScope {
     final session = taskInspectionSession;
@@ -4359,6 +4395,37 @@ class AppController extends ChangeNotifier {
     } finally {
       initialized = true;
       _notify();
+    }
+  }
+
+  final _homeLayoutOwner = Object();
+  bool _homeLayoutWriting = false;
+  HomePreviewOrder get homeOrder => repository.homeOrder;
+  HomeLayoutScope? get homeLayoutScope => _disposed || !_foreground
+      ? null
+      : (
+          owner: _homeLayoutOwner,
+          revision: repository.homeOrderRevision,
+          foregroundEpoch: _foregroundEpoch,
+        );
+
+  Future<bool> saveHomeOrder(
+    HomePreviewOrder order,
+    HomeLayoutScope expected, {
+    required bool Function() authorize,
+  }) async {
+    bool current() => homeLayoutScope == expected && authorize();
+    if (_homeLayoutWriting || !current()) return false;
+    _homeLayoutWriting = true;
+    try {
+      final saved = await repository.saveHomeOrder(order, authorize: current);
+      if (saved && !_disposed) notifyListeners();
+      return saved;
+    } catch (_) {
+      // An unacknowledged write must not replace the visible device layout.
+      return false;
+    } finally {
+      _homeLayoutWriting = false;
     }
   }
 

@@ -22,6 +22,7 @@ import 'guest_migration_dialog.dart';
 import 'guest_filesystems_page.dart';
 import 'guest_os_page.dart';
 import 'guest_power_followup.dart';
+import 'guest_power_timeline_page.dart';
 import 'guest_network_page.dart';
 import 'guest_notes_page.dart';
 import 'guest_firewall_page.dart';
@@ -2746,6 +2747,8 @@ class _GuestPageState extends State<GuestPage> {
               ? MessageTone.warning
               : MessageTone.neutral,
         ),
+        if (guest != null)
+          GuestPowerTimelineEntry(app: controller, guest: guest),
         if (guest != null && !guest.isTemplate) ...[
           const SizedBox(height: 10),
           _guestNetworkEntry(guest),
