@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart' show formatBytes;
 import '../core/pbs_browser.dart';
 import '../core/pbs_endpoint_presets.dart';
+import '../core/pbs_job_window.dart';
 import '../core/pbs_snapshot_comparison.dart';
 import '../core/pbs_snapshot_contents.dart';
 import 'backup_ledger_row.dart';
@@ -13,6 +14,7 @@ import 'components.dart';
 import 'pbs_snapshot_comparison_panel.dart';
 import 'pbs_encryption_review_panel.dart';
 import 'pbs_incident_time_panel.dart';
+import 'pbs_job_window_panel.dart';
 import 'pbs_prune_rules_panel.dart';
 
 class OpenPbsBrowserButton extends StatelessWidget {
@@ -164,6 +166,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   PbsGarbageCollectionStatus? _gc;
   PbsStorageMetrics? _metrics;
   PbsUsageHistory? _history;
+  PbsJobWindowSource? _jobWindow;
   _SnapshotComparisonScope? _snapshotComparison;
   final _selectedSnapshots = <int>{};
   int? _inspectedSnapshot;
@@ -215,6 +218,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _sequence++;
     _formEpoch++;
     _retireSnapshotComparison();
+    _jobWindow = null;
     final gateway = _gateway;
     _gateway = null;
     gateway?.close();
@@ -245,6 +249,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _ownerRoute?._onRetire = null;
     _sequence++;
     _retireSnapshotComparison();
+    _jobWindow = null;
     _gateway?.close();
     _address.dispose();
     _token.dispose();
@@ -284,6 +289,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     final gateway = _gateway;
     _sequence++;
     _retireSnapshotComparison();
+    _jobWindow = null;
     gateway?.close();
     if (clearAddress) _address.clear();
     _clearCredentialForm();
@@ -444,8 +450,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   void _setRows<T>(
     PbsRows<T> result,
     _Row Function(T) make,
-    bool Function() isCurrent,
-  ) {
+    bool Function() isCurrent, {
+    PbsWindowJob Function(T)? projectJob,
+  }) {
     _rows = result.items
         .map((value) {
           final row = make(value);
@@ -469,6 +476,14 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         })
         .toList(growable: false);
     _partial = result.truncated || result.malformed != 0;
+    if (projectJob != null) {
+      _jobWindow = PbsJobWindowSource(
+        result.items.length <= pbsMaxVisibleRows
+            ? result.items.map(projectJob).toList(growable: false)
+            : const [],
+        partial: _partial || result.items.length > pbsMaxVisibleRows,
+      );
+    }
   }
 
   Future<void> _load({int visible = _pageSize}) async {
@@ -486,6 +501,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     final level = _level;
     setState(() {
       _retireSnapshotComparison();
+      _jobWindow = null;
       _busy = true;
       _error = null;
       _rows = const [];
@@ -579,6 +595,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 open: null,
               ),
               current,
+              projectJob: (value) =>
+                  (id: value.id, nextAt: value.report.nextAt, scheduling: null),
             ),
           );
         case _PbsLevel.syncJobs:
@@ -608,6 +626,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 open: null,
               ),
               current,
+              projectJob: (value) =>
+                  (id: value.id, nextAt: value.report.nextAt, scheduling: null),
             ),
           );
         case _PbsLevel.pruneJobs:
@@ -627,6 +647,11 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 open: null,
               ),
               current,
+              projectJob: (value) => (
+                id: value.id,
+                nextAt: value.report.nextAt,
+                scheduling: value.scheduling,
+              ),
             ),
           );
         case _PbsLevel.usageHistory:
@@ -742,6 +767,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _filter.text = position.query;
     setState(() {
       _retireSnapshotComparison();
+      _jobWindow = null;
       _busy = false;
       _level = previous;
       _verification = null;
@@ -1351,6 +1377,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
 
   Widget _browserPane() {
     final sequence = _sequence;
+    final jobWindow = _jobWindow;
+    final jobLevel = _level,
+        jobStore = _store,
+        jobRoute = _ownerRoute,
+        jobGateway = _gateway;
+    final jobEpoch = jobRoute?._coverEpoch;
     final loadedComparison = _snapshotComparison;
     final scope =
         loadedComparison != null && _comparisonCurrent(loadedComparison)
@@ -1531,6 +1563,26 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             ),
             const SizedBox(height: 8),
           ],
+          if (showResults && jobView && jobWindow != null && jobStore != null)
+            PbsJobWindowPanel(
+              key: ObjectKey(jobWindow),
+              source: jobWindow,
+              family: jobLevel.label,
+              store: jobStore,
+              isPrune: jobLevel == _PbsLevel.pruneJobs,
+              isCurrent: () =>
+                  _routeLive &&
+                  !_busy &&
+                  _error == null &&
+                  sequence == _sequence &&
+                  identical(jobRoute, _ownerRoute) &&
+                  jobEpoch == _ownerRoute?._coverEpoch &&
+                  identical(jobGateway, _gateway) &&
+                  jobGateway != null &&
+                  _level == jobLevel &&
+                  _store == jobStore &&
+                  identical(jobWindow, _jobWindow),
+            ),
           if (_level == _PbsLevel.snapshots && _rows.isNotEmpty) ...[
             const Text('Reported by PBS. A pass is not a restore test.'),
             const SizedBox(height: 8),

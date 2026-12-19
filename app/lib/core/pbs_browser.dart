@@ -714,6 +714,10 @@ String? _safeId(Object? value, int maxLength) =>
     ? value
     : null;
 
+/// The accepted PBS job-ID contract; display projections must use the same bounds.
+bool isPbsJobId(String value) =>
+    value.length >= 3 && _safeId(value, 32) != null;
+
 String _validatedStore(String value) {
   if (_safeId(value, 32) == null) {
     throw const PbsFailure(PbsFailureKind.invalid);
@@ -762,8 +766,8 @@ PbsRows<T> _scopedJobs<T>(
   final jobs = <String, T>{};
   var malformed = 0;
   for (final (index, row) in data.indexed) {
-    final id = row is Map ? _safeId(row['id'], 32) : null;
-    if (row is! Map || id == null || id.length < 3) {
+    final id = row is Map ? row['id'] : null;
+    if (row is! Map || id is! String || !isPbsJobId(id)) {
       malformed++;
       continue;
     }

@@ -1,0 +1,7 @@
+# Compare reported HA guest locations
+
+Open **Home → Cluster status → High availability → Compare reported guest locations**. For each service returned by HA, compare the node named by that service with the node of the matching inventory guest. The comparison shows when inventory was fetched and when the separate HA read finished, in UTC. Use **Different**, **Same**, or **Cannot compare** to narrow the list. These are two readings, not a verdict about current placement, migration, failover, healthy HA, or safe maintenance.
+
+Only a unique numeric guest ID, exact VM/container type, non-template inventory guest and two unique, exact node names qualify. Missing information, conflicting VMIDs, case or whitespace collisions and unrecognized node names stay **Cannot compare** without attributing either location. Inventory-only guests are not labeled unmanaged. A partial or oversized HA listing, malformed inventory, contradictory optional typed inventory IDs or a roster exceeding 1,024 nodes / 10,000 guests disables comparison; the normal HA status list remains independent.
+
+The comparison uses only the HA and inventory observations already accepted in the same foreground connection. Opening it or filtering performs no extra reads, writes, persistent caching or server actions. Inventory refresh (including a failed refresh), stale evidence, leaving the foreground or covering the HA page discards the pair. After returning, use the existing **Reload HA status** with fresh, complete inventory to compare again. A changed connection requires reopening the page.

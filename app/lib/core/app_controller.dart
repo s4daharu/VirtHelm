@@ -139,6 +139,14 @@ typedef IncidentNotificationFocus = ({
   IncidentTriageRecord occurrence,
 });
 
+typedef _HaLocationRead = ({
+  ClusterObservationSession session,
+  int revision,
+  WeakReference<Inventory> ref,
+  DateTime at,
+  Stopwatch elapsed,
+});
+
 typedef _InventoryObservation = ({
   int generation,
   int revision,
@@ -1126,6 +1134,50 @@ class AppController extends ChangeNotifier {
 
   ClusterObservationSession? get haStatusSession =>
       _gateway is HaStatusGateway ? _foregroundReadSession : null;
+
+  // Receiving ordinary inventory is allowed across background transitions. It
+  // can only participate in the HA comparison if its request began and ended
+  // in this exact foreground session. A weak reference does not retain rows.
+  _HaLocationRead? _haLocationInventory;
+
+  Inventory? haLocationInventory(ClusterObservationSession session) {
+    final snapshot = inventory;
+    return snapshot != null && haLocationReadWindow(session, snapshot) != null
+        ? snapshot
+        : null;
+  }
+
+  ({DateTime now, Duration remaining})? haLocationReadWindow(
+    ClusterObservationSession session,
+    Inventory snapshot,
+  ) {
+    final evidence = _haLocationInventory;
+    if (evidence == null ||
+        evidence.session != session ||
+        haStatusSession != session ||
+        evidence.revision != _inventoryRevision ||
+        refreshing ||
+        inventoryWarning != null ||
+        !identical(inventory, snapshot) ||
+        !identical(snapshot, evidence.ref.target)) {
+      return null;
+    }
+    final now = _inventoryClock();
+    final initialAge = evidence.at.difference(snapshot.fetchedAt);
+    if (initialAge.isNegative || now.isBefore(evidence.at)) {
+      _haLocationInventory = null;
+      return null;
+    }
+    final wall = now.difference(snapshot.fetchedAt),
+        elapsed = initialAge + evidence.elapsed.elapsed;
+    final age = wall > elapsed ? wall : elapsed;
+    if (age >= _inventoryFreshFor) {
+      _haLocationInventory = null;
+      return null;
+    }
+    if (!isInventoryFresh) return null;
+    return (now: now.toUtc(), remaining: _inventoryFreshFor - age);
+  }
 
   Future<HaStatusObservation?> inspectHaStatus(
     ClusterObservationSession session,
@@ -5664,6 +5716,8 @@ class AppController extends ChangeNotifier {
     final cacheRevision = profileId == null
         ? null
         : repository.offlineCacheRevision(profileId);
+    final haInventorySession = haStatusSession;
+    _haLocationInventory = null;
     _retireBackupTaskWindow();
     _storageComparisonLifetime = null;
     refreshing = true;
@@ -5686,6 +5740,15 @@ class AppController extends ChangeNotifier {
       }
       _inventoryCacheRevision = cacheRevision;
       _inventoryRevision++;
+      if (haInventorySession != null && haStatusSession == haInventorySession) {
+        _haLocationInventory = (
+          session: haInventorySession,
+          revision: _inventoryRevision,
+          ref: WeakReference(next),
+          at: _inventoryClock(),
+          elapsed: Stopwatch()..start(),
+        );
+      }
       // A read spanning a lock or background event must not be shared at resume.
       _widgetObservationEpoch = AndroidHealthWidget.canSummarize(next)
           ? foregroundEpoch
@@ -8316,6 +8379,7 @@ class AppController extends ChangeNotifier {
     if (changed) {
       _foregroundEpoch++;
       if (!visible) {
+        _haLocationInventory = null;
         _retireBackupTaskWindow();
         _storageComparisonLifetime = null;
         _thresholdAlertEngine.interruptSamples();

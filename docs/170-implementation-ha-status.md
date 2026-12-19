@@ -24,3 +24,5 @@ cover the request and ACL contract. A 320dp/200% text widget test covers
 explicit load, reported/requested state and redaction on network loss.
 Physical Android, live PVE 8.4/9.2 HA variants and security/release gates
 remain open.
+
+For a separate local comparison with current guest inventory, see [Compare reported HA guest locations](ha-guest-location-review.md).

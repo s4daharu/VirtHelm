@@ -191,6 +191,18 @@ class _HaObservationGateway extends _ClusterObservationGateway
   }
 }
 
+class _SequencedHaGateway extends _HaObservationGateway {
+  final pendingInventories = <Completer<Inventory>>[];
+  bool hold = false;
+  @override
+  Future<Inventory> inventory() {
+    if (!hold) return super.inventory();
+    final pending = Completer<Inventory>();
+    pendingInventories.add(pending);
+    return pending.future;
+  }
+}
+
 class _CephObservationGateway extends _ClusterObservationGateway
     implements CephStatusGateway {
   int cephReads = 0;
@@ -542,7 +554,10 @@ GuestBackupArchive _comparisonArchive(
   createdAt: time,
 );
 
-Future<AppController> _backupScanController(_BackupScanGateway gateway) async {
+Future<AppController> _backupScanController(
+  _BackupScanGateway gateway, {
+  DateTime Function()? inventoryClock,
+}) async {
   final repo = ProfileRepository(
     await SharedPreferences.getInstance(),
     _Vault(),
@@ -557,6 +572,7 @@ Future<AppController> _backupScanController(_BackupScanGateway gateway) async {
   );
   final controller = AppController(
     repository: repo,
+    inventoryClock: inventoryClock,
     gatewayFactory: (profile, credentials) => gateway,
   );
   addTearDown(controller.dispose);
@@ -5859,6 +5875,196 @@ void main() {
       expect(await controller.inspectCephStatus(resumed!), isNull);
       expect(controller.cephStatusSession, isNull);
       expect(gateway.cephReads, 2);
+      controller.setForeground(false);
+    },
+  );
+
+  test(
+    'HA comparison does not revive an expired inventory after a wall-clock correction',
+    () async {
+      final anchor = DateTime.now().toUtc().add(const Duration(seconds: 5));
+      var now = anchor;
+      final gateway = _HaObservationGateway();
+      final c = await _backupScanController(gateway, inventoryClock: () => now);
+      final session = c.haStatusSession!;
+      final snapshot = c.inventory!;
+      expect(c.haLocationInventory(session), same(snapshot));
+      now = anchor.add(const Duration(minutes: 3));
+      expect(c.haLocationInventory(session), isNull);
+      now = anchor;
+      expect(c.haLocationInventory(session), isNull);
+      expect(gateway.haReads, 0);
+      c.setForeground(false);
+    },
+  );
+
+  test(
+    'HA location inventory must start and finish in one accepted foreground connection',
+    () async {
+      final gateway = _SequencedHaGateway();
+      final c = await _backupScanController(gateway);
+      final first = c.haStatusSession!;
+      final prior = c.inventory!;
+      expect(c.haLocationInventory(first), same(prior));
+      gateway.hold = true;
+      final original = c.refresh();
+      expect(c.haLocationInventory(first), isNull);
+      c.setForeground(false);
+      c.setForeground(true);
+      final resumed = c.haStatusSession!;
+      expect(resumed, isNot(first));
+      expect(c.haLocationInventory(resumed), isNull);
+      gateway.pendingInventories.first.complete(prior);
+      await original;
+      for (var i = 0; i < 30 && gateway.pendingInventories.length < 2; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(gateway.pendingInventories, hasLength(2));
+      expect(c.haLocationInventory(resumed), isNull);
+      final settled = c.refresh(); // coalesces with the resume read
+      gateway.pendingInventories.last.complete(prior);
+      await settled;
+      expect(c.haLocationInventory(resumed), same(prior));
+      expect(c.haLocationInventory(first), isNull);
+      gateway.hold = false;
+      await c.activate(c.active!);
+      expect(c.haStatusSession, isNot(resumed));
+      expect(c.haLocationInventory(resumed), isNull);
+      expect(c.haLocationReadWindow(resumed, prior), isNull);
+      expect(gateway.haReads, 0);
+      c.setForeground(false);
+    },
+  );
+
+  testWidgets(
+    'HA guest location review uses only the pinned reads and retires on any route cover',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gateway = _HaObservationGateway()
+        ..inventoryResources = [
+          {'type': 'node', 'node': 'a'},
+          {'type': 'node', 'node': 'b'},
+          {'type': 'qemu', 'vmid': 101, 'node': 'a', 'name': 'private fixture'},
+        ]
+        ..statusReader = () => ClusterStatusObservation.fromRows([]);
+      gateway.haReader = () => HaStatusObservation.fromRows([
+        {
+          'type': 'service',
+          'id': 'service:vm:101',
+          'sid': 'vm:101',
+          'node': 'b',
+        },
+        {
+          'type': 'service',
+          'id': 'service:ct:102',
+          'sid': 'ct:102',
+          'node': 'b',
+        },
+      ]);
+      final controller = await _backupScanController(gateway);
+      final nav = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: nav,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          home: AnimatedBuilder(
+            animation: controller,
+            builder: (context, _) => ShellPage(controller: controller),
+          ),
+        ),
+      );
+      final cluster = find.byKey(const Key('open-cluster-status'));
+      await tester.scrollUntilVisible(
+        cluster.hitTestable(),
+        120,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('home-overview-list')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(cluster);
+      await tester.pumpAndSettle();
+      final invReads = gateway.inventoryCalls;
+      await tester.tap(find.byKey(const Key('open-ha-status')));
+      await tester.pumpAndSettle();
+      final action = find.byKey(const Key('ha-location-review'));
+      final scroller = find.descendant(
+        of: find.byKey(const Key('ha-status-list')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        action.hitTestable(),
+        120,
+        scrollable: scroller,
+      );
+      final open = tester.widget<OutlinedButton>(action).onPressed!;
+      open();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Inventory read:'), findsOneWidget);
+      expect(find.textContaining('HA read completed:'), findsOneWidget);
+      final filter = find.text('Different (1)');
+      await tester.scrollUntilVisible(
+        filter.hitTestable(),
+        120,
+        scrollable: scroller,
+      );
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Inventory node: a').hitTestable(),
+        120,
+        scrollable: scroller,
+      );
+      expect(find.text('HA service node: b'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final cover = MaterialPageRoute<void>(builder: (_) => const Scaffold());
+      unawaited(nav.currentState!.push(cover));
+      nav.currentState!.pop();
+      open(); // the push/pop and stale callback all occur before another frame
+      await tester.pumpAndSettle();
+      expect(find.text('Inventory node: a'), findsNothing);
+      tester.state<ScrollableState>(scroller).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(tester.widget<OutlinedButton>(action).onPressed, isNull);
+      expect(gateway.inventoryCalls, invReads);
+      expect(gateway.haReads, 1);
+      await tester.tap(find.byTooltip('Reload HA status'));
+      await tester.pumpAndSettle();
+      final reopen = tester.widget<OutlinedButton>(action).onPressed!;
+      reopen();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Inventory read:'), findsOneWidget);
+      // A new inventory observation cannot be paired with an old HA read.
+      await controller.refresh();
+      await tester.pumpAndSettle();
+      reopen();
+      await tester.pump();
+      expect(find.textContaining('Inventory read:'), findsNothing);
+      expect(tester.widget<OutlinedButton>(action).onPressed, isNull);
+      // The pair has its own local expiry even when the controller's wall
+      // clock has not advanced with the synthetic Flutter timer.
+      final readsAfterRefresh = gateway.inventoryCalls;
+      await tester.tap(find.byTooltip('Reload HA status'));
+      await tester.pumpAndSettle();
+      final beforeExpiry = tester.widget<OutlinedButton>(action).onPressed!;
+      beforeExpiry();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(minutes: 2, seconds: 1));
+      beforeExpiry();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Inventory read:'), findsNothing);
+      expect(tester.widget<OutlinedButton>(action).onPressed, isNull);
+      expect(gateway.inventoryCalls, readsAfterRefresh);
+      expect(gateway.haReads, 3);
+      expect(gateway.submissions, 0);
       controller.setForeground(false);
     },
   );

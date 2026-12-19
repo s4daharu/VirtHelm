@@ -725,6 +725,145 @@ void _pairedRecoveryPointTests() {
 }
 
 void main() {
+  for (final (button, list, family) in const [
+    ('pbs-verification-jobs', 'pbs-verificationJobs', 'Verification jobs'),
+    ('pbs-prune-jobs', 'pbs-pruneJobs', 'Prune jobs'),
+    ('pbs-sync-jobs', 'pbs-syncJobs', 'Sync jobs'),
+  ]) {
+    testWidgets('$family maintenance window uses only current loaded rows', (
+      tester,
+    ) async {
+      final browser = _Browser()
+        ..respondWithJobs([
+          for (var i = 0; i < 45; i++)
+            (
+              id: 'sample-$i',
+              namespace: '',
+              report: (
+                outcome: PbsJobOutcome.unrecognized,
+                endedAt: null,
+                nextAt: i == 44 ? DateTime.utc(2000, 12, 20, 10, 30) : null,
+                incomplete: true,
+              ),
+            ),
+        ], partial: true);
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      final store = find.text('lab-vault');
+      await _bring(tester, store, 'pbs-stores');
+      await tester.tap(store);
+      await tester.pumpAndSettle();
+      await _bring(tester, find.byKey(Key(button)), 'pbs-namespaces');
+      await tester.tap(find.byKey(Key(button)));
+      await tester.pumpAndSettle();
+      final calls = List.of(browser.calls);
+      final open = find.byKey(const Key('pbs-window-open'));
+      final filter = find.byKey(const Key('pbs-filter'));
+      await _bring(tester, filter, list);
+      await tester.enterText(filter, 'does-not-match');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        open.hitTestable(),
+        -160,
+        scrollable: _scroll(list),
+      );
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      Future<void> enter(String key, String value) async {
+        final field = find.byKey(Key(key));
+        await _bring(tester, field, list);
+        await tester.enterText(field, value);
+        await tester.pumpAndSettle();
+      }
+
+      await enter('pbs-window-start', '2000-12-20 10:30');
+      await enter('pbs-window-end', '2000-12-20 11:30');
+      final run = find.byKey(const Key('pbs-window-compare'));
+      await _bring(tester, run, list);
+      await tester.tap(run);
+      await tester.pumpAndSettle();
+      final result = find.byKey(const Key('pbs-window-result'));
+      await _bring(tester, result, list);
+      expect(
+        find.descendant(
+          of: result,
+          matching: find.textContaining(
+            "Reported next times inside: ${family == 'Prune jobs' ? 0 : 1}",
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: result,
+          matching: find.textContaining('Some rows were omitted'),
+        ),
+        findsOneWidget,
+      );
+      if (family != 'Prune jobs') {
+        expect(
+          find.descendant(
+            of: result,
+            matching: find.textContaining('sample-44'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: result,
+            matching: find.textContaining(
+              'Already due at the read; execution not confirmed',
+            ),
+          ),
+          findsOneWidget,
+        );
+      } else {
+        expect(
+          find.descendant(
+            of: result,
+            matching: find.textContaining('Disabled: 45'),
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(browser.calls, calls);
+      await tester.scrollUntilVisible(
+        run.hitTestable(),
+        -140,
+        scrollable: _scroll(list),
+      );
+      final oldRun = tester.widget<OutlinedButton>(run).onPressed!;
+      final refresh = find.byKey(const Key('pbs-reload'));
+      await tester.scrollUntilVisible(
+        refresh.hitTestable(),
+        -150,
+        scrollable: _scroll(list),
+      );
+      await tester.tap(refresh);
+      oldRun();
+      await tester.pumpAndSettle();
+      expect(result, findsNothing);
+      await _bring(tester, open, list);
+      expect(find.byKey(const Key('pbs-window-start')), findsNothing);
+      final oldOpen = tester.widget<TextButton>(open).onPressed!;
+      final nav = Navigator.of(tester.element(open));
+      unawaited(
+        nav.push<void>(MaterialPageRoute(builder: (_) => const SizedBox())),
+      );
+      nav.pop();
+      oldOpen();
+      oldRun();
+      await tester.pumpAndSettle();
+      expect(browser.closed, isTrue);
+      expect(result, findsNothing);
+      expect(open, findsNothing);
+      expect(browser.calls.length, calls.length + 1);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('reported encryption review is scoped, local and ephemeral', (
     tester,
   ) async {

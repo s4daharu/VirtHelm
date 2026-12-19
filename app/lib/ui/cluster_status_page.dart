@@ -159,14 +159,16 @@ class _ClusterStatusPageState extends State<ClusterStatusPage> {
                         OutlinedButton.icon(
                           key: const Key('open-ha-status'),
                           onPressed: () {
-                            if (!_current ||
+                            if (!mounted ||
+                                ModalRoute.of(context)?.isCurrent != true ||
+                                !_current ||
                                 widget.controller.haStatusSession !=
                                     widget.session) {
                               return;
                             }
                             unawaited(
                               Navigator.of(context).push<void>(
-                                MaterialPageRoute<void>(
+                                HaStatusRoute(
                                   builder: (_) => HaStatusPage(
                                     controller: widget.controller,
                                     session: widget.session,

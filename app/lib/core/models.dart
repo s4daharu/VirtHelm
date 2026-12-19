@@ -1646,34 +1646,59 @@ class Inventory {
     required this.guests,
     required this.fetchedAt,
     this.malformedGuestRecords = 0,
+    this.haLocationIdentitiesConsistent = true,
   });
   final List<Node> nodes;
   final List<Guest> guests;
   final DateTime fetchedAt;
   final int malformedGuestRecords;
 
+  /// Comparison-only evidence. Do not change ordinary inventory or action
+  /// semantics for a mismatched, optional typed /cluster/resources ID.
+  final bool haLocationIdentitiesConsistent;
+
   factory Inventory.fromResources(List<dynamic> values, {DateTime? fetchedAt}) {
     final nodes = <Node>[];
     final guests = <Guest>[];
     final vmids = <int>{};
     var malformedGuestRecords = 0;
+    var haLocationIds = true;
     for (final entry in values) {
       if (entry is! Map<String, dynamic>) {
         malformedGuestRecords++;
         continue;
       }
       final kind = entry['type'];
+      final id = entry['id'];
       if (kind == 'node') {
+        final declaredNode = entry['node'];
+        // The display model can fall back to ID for unnamed nodes. That
+        // fallback is not a reported node identity for this comparison.
+        if (declaredNode is! String ||
+            declaredNode.isEmpty ||
+            declaredNode.length > 256 ||
+            (entry.containsKey('id') && id != 'node/$declaredNode')) {
+          haLocationIds = false;
+        }
         nodes.add(Node.fromResource(entry));
       } else if (kind == 'qemu' || kind == 'lxc') {
         try {
           final guest = Guest.fromResource(entry);
+          if (entry.containsKey('id') && id != '$kind/${guest.vmid}') {
+            haLocationIds = false;
+          }
           if (!vmids.add(guest.vmid)) malformedGuestRecords++;
           guests.add(guest);
         } on FormatException {
           malformedGuestRecords++;
           continue;
         }
+      } else if (id is String &&
+          (id.startsWith('qemu/') ||
+              id.startsWith('lxc/') ||
+              id.startsWith('node/'))) {
+        // A conflicting type must not disappear before identity comparison.
+        haLocationIds = false;
       }
     }
     nodes.sort((a, b) => a.name.compareTo(b.name));
@@ -1683,6 +1708,7 @@ class Inventory {
       guests: List.unmodifiable(guests),
       fetchedAt: fetchedAt ?? DateTime.now(),
       malformedGuestRecords: malformedGuestRecords,
+      haLocationIdentitiesConsistent: haLocationIds,
     );
   }
 }
