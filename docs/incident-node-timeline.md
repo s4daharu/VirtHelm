@@ -29,3 +29,22 @@ identities or exits, or persist the comparison. A retired occurrence or
 replaced read, app background or lock, lost scope, or covering route closes
 the review instead of rebinding it. Existing incident acknowledgement and
 detail links are unchanged. Device and live acceptance remain separate.
+
+### Hand off an incident investigation
+
+Choose **Review handoff** within the timeline to preview the exact text. The
+brief includes the UTC marker and requested window, the history read time,
+counts of comparable worker results, coverage limits and a suggested next
+check. It counts ordinary OK, non-OK and unknown results separately from HA
+request acceptance or unconfirmed HA outcomes. It never asserts placement,
+a failure rate, an outage start or a cause. The read may predate the end
+of the requested window. Rejected same-node rows are counted across the
+loaded history, not as known events inside the window.
+
+Only **Copy handoff** writes that text to the device clipboard, which may
+display or retain it. The brief includes times but no node or worker names,
+task identifiers, operation labels, raw exits, logs, addresses or credentials.
+VirtHelm neither saves nor sends it. Closing the preview discards it. The
+same timeline-expiry rules revoke it; losing scope does not recall a copy
+already authorized and sent to the operating system. Preview and copy make
+no network requests and perform no server operations.

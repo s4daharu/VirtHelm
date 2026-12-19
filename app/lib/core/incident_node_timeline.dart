@@ -30,6 +30,58 @@ final class IncidentNodeTimeline {
   DateTime get from => anchor.observedAt.subtract(radius);
   DateTime get to => anchor.observedAt.add(radius);
 
+  static String utcLabel(DateTime date) {
+    final instant = date.toUtc().toIso8601String().replaceFirst('T', ' ');
+    final suffix = instant.endsWith('.000Z') ? 5 : 1;
+    return '${instant.substring(0, instant.length - suffix)} UTC';
+  }
+
+  /// A clipboard-safe brief built from typed observations only. In particular
+  /// neither the node nor free-form operation labels are allowed into it.
+  String get handoffText {
+    final counts = {for (final kind in TemporalWorkerResult.values) kind: 0};
+    for (final worker in workers) {
+      counts[worker.result] = counts[worker.result]! + 1;
+    }
+    final marker = switch (anchor.marker) {
+      NodeIncidentMarker.inventoryObservation =>
+        'Node state observed in inventory',
+      NodeIncidentMarker.foregroundRuleTrigger =>
+        'Foreground node CPU rule triggered',
+    };
+    final nonOk = counts[TemporalWorkerResult.nonOk]!;
+    final accepted = counts[TemporalWorkerResult.haAccepted]!;
+    final unconfirmed = counts[TemporalWorkerResult.haUnconfirmed]!;
+    return [
+      'Node incident handoff',
+      '$marker: ${utcLabel(anchor.observedAt)}',
+      'Requested window: ${utcLabel(from)} to ${utcLabel(to)}',
+      'History read: ${utcLabel(historyObservedAt)}',
+      if (to.isAfter(historyObservedAt))
+        'The requested window extends beyond the history read. Later activity was not observed by this read.',
+      '',
+      if (workers.isEmpty)
+        'No comparable completed intervals in the loaded window.'
+      else ...[
+        'Comparable completed worker intervals overlapping the window: ${workers.length}.',
+        'OK: ${counts[TemporalWorkerResult.ok]}; non-OK: $nonOk; unknown: ${counts[TemporalWorkerResult.unknown]}.',
+        'HA requests accepted: $accepted; unconfirmed: $unconfirmed. Placement not verified.',
+      ],
+      'This bounded history does not show all activity.',
+      if (historyLimited) 'Coverage limits were reported.',
+      if (withheldRows > 0)
+        'Same-node rows withheld across the loaded history: $withheldRows.',
+      'The marker is not an outage start. Timing does not establish cause.',
+      '',
+      if (nonOk > 0)
+        'Next check: review the non-OK worker details in Tasks and independently check resource state.'
+      else if (accepted + unconfirmed > 0)
+        'Next check: review HA status separately before making a placement decision.'
+      else
+        'Next check: review the node state independently before drawing a conclusion.',
+    ].join('\n');
+  }
+
   /// A collision is withheld, never normalized into an accepted identity.
   /// This also gates samples used to establish a historical rule marker.
   static bool hasExactNode(String name, List<Node> roster) {

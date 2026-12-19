@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_controller.dart';
 import '../core/app_lock.dart';
@@ -65,6 +66,9 @@ class _IncidentTimelinePage extends StatefulWidget {
 class _IncidentTimelinePageState extends State<_IncidentTimelinePage>
     with WidgetsBindingObserver {
   bool _retired = false;
+  Object? _preview;
+  bool _copying = false;
+  String? _feedback;
   AppLockController? _lock;
   _IncidentTimelineRoute? _route;
 
@@ -120,6 +124,71 @@ class _IncidentTimelinePageState extends State<_IncidentTimelinePage>
     super.dispose();
   }
 
+  bool get _canUsePreview =>
+      mounted && !_retired && _route?.isCurrent == true && _hasEvidence;
+
+  Future<void> _copy(Object preview, String text) async {
+    if (!_canUsePreview || !identical(preview, _preview) || _copying) return;
+    setState(() {
+      _copying = true;
+      _feedback = null;
+    });
+    var copied = false;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      copied = true;
+    } on PlatformException {
+      // Do not include a platform error or its details in the UI.
+    } on MissingPluginException {
+      // The current platform has no clipboard implementation.
+    }
+    if (!mounted) return;
+    setState(() {
+      _copying = false;
+      if (_canUsePreview && identical(preview, _preview)) {
+        _feedback = copied ? 'Copied to clipboard.' : 'Clipboard copy failed.';
+      }
+    });
+  }
+
+  Widget _handoff() {
+    final preview = _preview;
+    final text = preview == null ? null : widget.scope.report.handoffText;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OutlinedButton.icon(
+          key: const Key('incident-handoff-toggle'),
+          icon: const Icon(Icons.assignment_outlined),
+          label: Text(preview == null ? 'Review handoff' : 'Close handoff'),
+          onPressed: () {
+            if (!_canUsePreview || !identical(_preview, preview)) return;
+            setState(() {
+              _preview = preview == null ? Object() : null;
+              _feedback = null;
+            });
+          },
+        ),
+        if (preview != null && text != null) ...[
+          const SizedBox(height: 8),
+          const Text(
+            'Review before copying. This includes times and counts, but no names, task IDs or logs. Your device may show or retain clipboard text.',
+          ),
+          const SizedBox(height: 8),
+          Text(text, key: const Key('incident-handoff-text')),
+          const SizedBox(height: 8),
+          FilledButton.tonal(
+            key: const Key('incident-handoff-copy'),
+            onPressed: _copying ? null : () => _copy(preview, text),
+            child: const Text('Copy handoff'),
+          ),
+          if (_feedback case final feedback?)
+            Semantics(liveRegion: true, child: Text(feedback)),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => WatchBriefTheme(
     child: Scaffold(
@@ -131,7 +200,7 @@ class _IncidentTimelinePageState extends State<_IncidentTimelinePage>
         ),
       ),
       body: !_retired && _route?.isCurrent == true && _hasEvidence
-          ? _Timeline(report: widget.scope.report)
+          ? _Timeline(report: widget.scope.report, handoff: _handoff())
           : const EmptyState(
               icon: Icons.history_toggle_off_rounded,
               title: 'Timeline expired',
@@ -143,17 +212,11 @@ class _IncidentTimelinePageState extends State<_IncidentTimelinePage>
 }
 
 class _Timeline extends StatelessWidget {
-  const _Timeline({required this.report});
+  const _Timeline({required this.report, required this.handoff});
 
   final IncidentNodeTimeline report;
 
-  String _utc(DateTime date) {
-    final iso = date.toUtc().toIso8601String().replaceFirst('T', ' ');
-    final seconds = iso.endsWith('.000Z')
-        ? iso.substring(0, iso.length - 5)
-        : iso.substring(0, iso.length - 1);
-    return '$seconds UTC';
-  }
+  final Widget handoff;
 
   @override
   Widget build(BuildContext context) {
@@ -181,10 +244,16 @@ class _Timeline extends StatelessWidget {
                     ? 'Foreground node CPU rule originally triggered'
                     : 'Node state observed in inventory',
               ),
-              Text(_utc(report.anchor.observedAt)),
+              Text(IncidentNodeTimeline.utcLabel(report.anchor.observedAt)),
+              const SizedBox(height: 10),
+              handoff,
               const SizedBox(height: 12),
-              Text('History read: ${_utc(report.historyObservedAt)}'),
-              Text('Review from ${_utc(report.from)} to ${_utc(report.to)}'),
+              Text(
+                'History read: ${IncidentNodeTimeline.utcLabel(report.historyObservedAt)}',
+              ),
+              Text(
+                'Review from ${IncidentNodeTimeline.utcLabel(report.from)} to ${IncidentNodeTimeline.utcLabel(report.to)}',
+              ),
               const SizedBox(height: 12),
               const Text(
                 'This is not the start of an outage. Only completed workers from loaded history are shown. Proximity in time does not explain the incident.',
@@ -216,8 +285,12 @@ class _Timeline extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
-            Text('Reported start: ${_utc(worker.startedAt)}'),
-            Text('Reported end: ${_utc(worker.endedAt)}'),
+            Text(
+              'Reported start: ${IncidentNodeTimeline.utcLabel(worker.startedAt)}',
+            ),
+            Text(
+              'Reported end: ${IncidentNodeTimeline.utcLabel(worker.endedAt)}',
+            ),
             Text(switch (worker.result) {
               TemporalWorkerResult.ok => 'OK worker result reported',
               TemporalWorkerResult.nonOk => 'Non-OK worker result reported',

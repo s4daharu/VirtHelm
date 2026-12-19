@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/alert_rules.dart';
@@ -249,6 +252,228 @@ void main() {
     },
   );
 
+  test(
+    'handoff separates all five worker outcomes and discloses read cutoff',
+    () {
+      final report = IncidentNodeTimeline.fromHistory(
+        anchor: (
+          node: 'pve-a',
+          observedAt: _at,
+          marker: NodeIncidentMarker.foregroundRuleTrigger,
+        ),
+        roster: const [Node(name: 'pve-a', status: 'online')],
+        history: ReadCollection(
+          values: [
+            _worker('00000001', 'qmstart', -2, -1),
+            _worker(
+              '00000002',
+              'privateoperation',
+              -3,
+              -2,
+              exit: 'private error',
+            ),
+            _worker('00000003', 'qmclone', -4, -3, exit: 'unknown'),
+            _worker('00000004', 'hamigrate', -5, -4),
+            _worker('00000005', 'hamigrate', -6, -5, exit: 'ERROR'),
+            _worker('00000006', 'qmresize', -2, 1),
+          ],
+          omittedRecords: 1,
+        ),
+        historyObservedAt: _at,
+      )!;
+      final text = report.handoffText;
+      for (final phrase in [
+        'Foreground node CPU rule triggered: 2026-12-19 10:00:00 UTC',
+        'Requested window: 2026-12-19 09:45:00 UTC to 2026-12-19 10:15:00 UTC',
+        'History read: 2026-12-19 10:00:00 UTC',
+        'The requested window extends beyond the history read.',
+        'OK: 1; non-OK: 1; unknown: 1.',
+        'HA requests accepted: 1; unconfirmed: 1. Placement not verified.',
+        'Coverage limits were reported.',
+        'Same-node rows withheld across the loaded history: 1.',
+        'Next check:',
+      ]) {
+        expect(text, contains(phrase));
+      }
+      for (final private in [
+        'pve-a',
+        'pve-b',
+        'private',
+        'UPID:',
+        'qmstart',
+        'hamigrate',
+        'audit',
+        'Fixture',
+        '100:',
+      ]) {
+        expect(text, isNot(contains(private)));
+      }
+    },
+  );
+
+  test('empty complete bounded read is not evidence of no node activity', () {
+    final report = IncidentNodeTimeline.fromHistory(
+      anchor: (
+        node: 'pve-a',
+        observedAt: _at,
+        marker: NodeIncidentMarker.inventoryObservation,
+      ),
+      roster: const [Node(name: 'pve-a', status: 'unknown')],
+      history: ReadCollection(values: []),
+      historyObservedAt: _at.add(const Duration(minutes: 16)),
+    )!;
+    final text = report.handoffText;
+    expect(text, contains('Node state observed in inventory:'));
+    expect(
+      text,
+      contains('No comparable completed intervals in the loaded window.'),
+    );
+    expect(text, contains('This bounded history does not show all activity.'));
+    expect(text, isNot(contains('extends beyond')));
+    expect(text, isNot(contains('Coverage limits were reported.')));
+    expect(text.toLowerCase(), isNot(contains('no activity')));
+  });
+
+  testWidgets('copy uses only the exact preview, no reads or automatic copy', (
+    tester,
+  ) async {
+    final writes = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        writes.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    final gateway = _Gateway();
+    await _withInbox(tester, gateway, (controller, _) async {
+      gateway.calls.clear();
+      await _openTimeline(tester);
+      final toggle = find.byKey(const Key('incident-handoff-toggle'));
+      await tester.scrollUntilVisible(toggle.hitTestable(), 180);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      final text = tester
+          .widget<Text>(find.byKey(const Key('incident-handoff-text')))
+          .data!;
+      expect(writes, isEmpty);
+      final btn = find.byKey(const Key('incident-handoff-copy'));
+      await tester.scrollUntilVisible(btn.hitTestable(), 260, maxScrolls: 40);
+      final previous = tester.widget<FilledButton>(btn).onPressed!;
+      await tester.tap(btn);
+      await tester.pumpAndSettle();
+      expect(writes, [text]);
+      expect(find.text('Copied to clipboard.'), findsOneWidget);
+      expect(gateway.calls, isEmpty);
+      await controller.refreshManually();
+      previous();
+      await tester.pumpAndSettle();
+      expect(find.text('Timeline expired'), findsOneWidget);
+      expect(writes, [text]);
+      expect(gateway.calls.where((c) => c == 'tasks'), hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets(
+    'in-flight copy cannot reappear or be replayed after route cover',
+    (tester) async {
+      final completion = Completer<void>();
+      var writes = 0;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          writes++;
+          await completion.future;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await _withInbox(tester, _Gateway(), (_, nav) async {
+        await _openTimeline(tester);
+        final toggle = find.byKey(const Key('incident-handoff-toggle'));
+        await tester.scrollUntilVisible(toggle.hitTestable(), 180);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        final btn = find.byKey(const Key('incident-handoff-copy'));
+        await tester.scrollUntilVisible(btn.hitTestable(), 260, maxScrolls: 40);
+        final stale = tester.widget<FilledButton>(btn).onPressed!;
+        stale();
+        stale();
+        expect(writes, 1);
+        nav.currentState!.push<void>(
+          MaterialPageRoute(
+            builder: (_) => const Scaffold(body: Text('Cover')),
+          ),
+        );
+        stale(); // Even before rebuilding.
+        nav.currentState!.pop();
+        completion.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('Timeline expired'), findsOneWidget);
+        expect(find.text('Copied to clipboard.'), findsNothing);
+        stale();
+        expect(writes, 1);
+        expect(tester.takeException(), isNull);
+      });
+    },
+  );
+
+  testWidgets(
+    'a closed preview loses copy authority; platform errors stay private',
+    (tester) async {
+      var writes = 0;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          writes++;
+          throw PlatformException(
+            code: 'denied',
+            message: 'sensitive platform state',
+          );
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final gateway = _Gateway();
+      await _withInbox(tester, gateway, (_, _) async {
+        gateway.calls.clear();
+        await _openTimeline(tester);
+        final toggle = find.byKey(const Key('incident-handoff-toggle'));
+        final btn = find.byKey(const Key('incident-handoff-copy'));
+        await tester.scrollUntilVisible(toggle.hitTestable(), 180);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        final stale = tester.widget<FilledButton>(btn).onPressed!;
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        stale();
+        expect(writes, 0);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        stale();
+        expect(writes, 0);
+        await tester.scrollUntilVisible(btn.hitTestable(), 260, maxScrolls: 40);
+        await tester.tap(btn);
+        await tester.pumpAndSettle();
+        expect(writes, 1);
+        expect(find.text('Clipboard copy failed.'), findsOneWidget);
+        expect(find.textContaining('sensitive platform state'), findsNothing);
+        expect(gateway.calls, isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    },
+  );
+
   testWidgets(
     'node timeline displays only bounded corroborated worker evidence',
     (tester) async {
@@ -281,15 +506,34 @@ void main() {
   testWidgets('covering an incident timeline permanently retires it', (
     tester,
   ) async {
+    var writes = 0;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') writes++;
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
     final gateway = _Gateway();
     await _withInbox(tester, gateway, (_, navigator) async {
       await _openTimeline(tester);
+      final toggle = find.byKey(const Key('incident-handoff-toggle'));
+      await tester.scrollUntilVisible(toggle.hitTestable(), 180);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      final stale = tester
+          .widget<FilledButton>(find.byKey(const Key('incident-handoff-copy')))
+          .onPressed!;
       navigator.currentState!.push<void>(
         MaterialPageRoute(builder: (_) => const Scaffold(body: Text('Cover'))),
       );
-      await tester.pumpAndSettle();
+      stale(); // A covered route cannot write, even before the next frame.
       navigator.currentState!.pop();
+      stale();
       await tester.pumpAndSettle();
+      stale();
+      expect(writes, 0);
       expect(find.text('Timeline expired'), findsOneWidget);
       expect(find.textContaining('2026-12-19 10:00:00 UTC'), findsNothing);
     });

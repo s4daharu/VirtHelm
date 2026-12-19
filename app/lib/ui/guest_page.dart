@@ -9,6 +9,7 @@ import '../core/guest_history_comparison.dart';
 import '../core/guest_network.dart';
 import '../core/models.dart';
 import '../core/recovery_handoff.dart';
+import '../core/recovery_window.dart';
 import '../core/restore_archive_config.dart';
 import '../core/restore_test_coverage.dart';
 import '../core/restore_test_record.dart';
@@ -28,6 +29,7 @@ import 'history_comparison_ui.dart';
 import 'inventory_presentation.dart';
 import 'operation_review_dialog.dart';
 import 'restore_handoff_page.dart';
+import 'recovery_window_page.dart';
 import 'restore_test_coverage_panel.dart';
 import 'restore_test_dialog.dart';
 import 'snapshot_action_dialog.dart';
@@ -168,6 +170,7 @@ class _GuestPageState extends State<GuestPage> {
   GuestBackupArchiveInventory? _restoreCoverageListing;
   int _restoreCoverageEpoch = 0;
   int? _restoreCoverageArchiveSequence;
+  int? _consumedWindowSequence;
   String? backupArchiveError;
   DateTime? backupArchivesLoadedAt;
   String? selectedBackupArchiveStorage;
@@ -4531,6 +4534,71 @@ class _GuestPageState extends State<GuestPage> {
     );
   }
 
+  void _openRecoveryWindow(
+    BuildContext panelContext,
+    GuestBackupArchiveInventory listing,
+    int sequence,
+    int epoch,
+  ) {
+    if (!mounted ||
+        !panelContext.mounted ||
+        ModalRoute.of(panelContext)?.isCurrent != true ||
+        _recoverySection != _RecoverySection.evidence ||
+        _restoreCoverageEpoch != epoch ||
+        _consumedWindowSequence == sequence) {
+      return;
+    }
+    final tabs = DefaultTabController.of(panelContext);
+    if (tabs.index != _GuestSectionMenu.sections.length - 1 ||
+        tabs.indexIsChanging ||
+        tabs.offset != 0) {
+      return;
+    }
+    final controller = widget.controller;
+    final capturedSession = _archiveSession;
+    final observed = backupArchivesLoadedAt;
+    if (capturedSession == null || observed == null) return;
+    bool current() {
+      if (!mounted ||
+          !identical(widget.controller, controller) ||
+          !_currentSession ||
+          controller.refreshing ||
+          loadingBackupArchives ||
+          _archiveSequence != sequence ||
+          _restoreCoverageArchiveSequence != sequence ||
+          _archiveSession != capturedSession ||
+          observed.isAfter(DateTime.now())) {
+        return false;
+      }
+      final guest = currentGuest();
+      final storage = _effectiveBackupArchiveStorage(_backupStorageIds(guest));
+      return identical(listing, _visibleBackupArchives(guest, storage));
+    }
+
+    final guest = currentGuest();
+    if (guest == null || !current()) return;
+    final source = PveRecoveryWindowSource.fromListing(
+      guest: guest,
+      listing: listing,
+      observedAt: observed,
+      reviewedAt: DateTime.now(),
+      reports: _visibleRestoreTests(listing),
+    );
+    setState(() => _consumedWindowSequence = sequence);
+    // An ambiguous identity or unreliable timestamp also consumes the stale
+    // source. Do not leave an inert-looking actionable control behind.
+    if (source == null) return;
+    Navigator.of(panelContext).push<void>(
+      RecoveryWindowRoute(
+        builder: (_) => RecoveryWindowPage(
+          source: source,
+          changes: controller,
+          current: current,
+        ),
+      ),
+    );
+  }
+
   void _openRestoreCoverageFilter(
     BuildContext panelContext,
     GuestBackupArchiveInventory listing,
@@ -5052,6 +5120,41 @@ class _GuestPageState extends State<GuestPage> {
                 subtitle: Text(
                   _reportedTestEvidence(visibleBackupArchives, restoreReports),
                 ),
+              ),
+              Builder(
+                builder: (panelContext) {
+                  final windowAvailable =
+                      coverage != null &&
+                      visibleBackupArchives != null &&
+                      _consumedWindowSequence != archiveSequence &&
+                      PveRecoveryWindowSource.supportsListing(
+                        visibleBackupArchives,
+                      );
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      OutlinedButton(
+                        key: const Key('guest-review-recovery-window'),
+                        onPressed: windowAvailable
+                            ? () => _openRecoveryWindow(
+                                panelContext,
+                                visibleBackupArchives,
+                                archiveSequence,
+                                coverageEpoch,
+                              )
+                            : null,
+                        child: const Text('Review recovery window'),
+                      ),
+                      if (!windowAvailable)
+                        Text(
+                          coverage != null &&
+                                  _consumedWindowSequence != archiveSequence
+                              ? 'An archive identifier, size or timestamp cannot be compared unambiguously.'
+                              : 'Load a fresh, complete archive list in Backups to review a recovery window.',
+                        ),
+                    ],
+                  );
+                },
               ),
               Builder(
                 builder: (panelContext) => RestoreTestCoveragePanel(

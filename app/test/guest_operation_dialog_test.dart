@@ -700,6 +700,154 @@ void main() {
     },
   );
 
+  testWidgets(
+    'recovery window compares exact PVE candidates without network or writes',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 690);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = await _openGuest(tester, largeText: true);
+      final profile = controller.active!;
+      await controller.repository.save(
+        profile,
+        const ApiCredentials(tokenId: 'test@pve!test', secret: 'example'),
+      );
+      controller.archiveOverride = _datedArchives;
+      await controller.repository.saveRestoreTest(
+        profile,
+        _datedArchives.archives.last,
+        (day: '2024-03-02', outcome: RestoreTestOutcome.failed),
+      );
+      await _openDialog(tester, 'archives');
+      await selectRecoverySection(tester, 'evidence');
+      final start = find.byKey(const Key('guest-review-recovery-window'));
+      await tester.scrollUntilVisible(
+        start.hitTestable(),
+        160,
+        scrollable: _recoveryScroll(),
+      );
+      final queued = tester.widget<OutlinedButton>(start).onPressed!;
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      final incident = find.byKey(const Key('recovery-window-incident'));
+      final minutes = find.byKey(const Key('recovery-window-minutes'));
+      final compare = find.byKey(const Key('recovery-window-compare'));
+      expect(find.text('Recovery window expired.'), findsNothing);
+      expect(find.text('Find archives before an incident'), findsOneWidget);
+      final sheetScroll = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        incident.hitTestable(),
+        140,
+        scrollable: sheetScroll,
+      );
+      await tester.enterText(incident, '2024-03-01 12:00');
+      await tester.scrollUntilVisible(
+        minutes.hitTestable(),
+        140,
+        scrollable: sheetScroll,
+      );
+      await tester.enterText(minutes, '2880');
+      await tester.scrollUntilVisible(
+        compare.hitTestable(),
+        140,
+        scrollable: sheetScroll,
+      );
+      await tester.tap(compare);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('2 listed archives in this window.'),
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final failed = find.textContaining('Restore failed');
+      await tester.scrollUntilVisible(
+        failed,
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(failed, findsOneWidget);
+      expect(find.textContaining('2024-03-02 UTC'), findsOneWidget);
+      expect(find.textContaining('older.vma.zst'), findsOneWidget);
+      expect(controller.archiveReads, ['backup']);
+      expect(controller.restoreRequests, isEmpty);
+      expect(controller.backups, isEmpty);
+      final nav = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        nav.push<void>(MaterialPageRoute(builder: (_) => const SizedBox())),
+      );
+      nav.pop(); // Same-frame covers must retire the worksheet too.
+      await tester.pumpAndSettle();
+      expect(find.text('Recovery window expired.'), findsOneWidget);
+      expect(failed, findsNothing);
+      nav.pop();
+      await tester.pumpAndSettle();
+      queued();
+      await tester.pumpAndSettle();
+      expect(incident, findsNothing);
+      await _openDialog(tester, 'archives');
+      await selectRecoverySection(tester, 'evidence');
+      await tester.scrollUntilVisible(
+        start.hitTestable(),
+        160,
+        scrollable: _recoveryScroll(),
+      );
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(find.text('Find archives before an incident'), findsOneWidget);
+      controller.refreshing = true;
+      controller.notifyListeners();
+      controller.refreshing = false;
+      controller.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Recovery window expired.'), findsOneWidget);
+      expect(controller.archiveReads, ['backup', 'backup']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'recovery window withholds conflicting nested volume before opening',
+    (tester) async {
+      final controller = await _openGuest(tester);
+      controller.archiveOverride = GuestBackupArchiveInventory(
+        storage: 'backup',
+        archives: [
+          GuestBackupArchive(
+            node: 'pve1',
+            vmid: 101,
+            kind: 'qemu',
+            storage: 'backup',
+            volid: 'backup:backup/ct/999/vzdump-qemu-101-false.vma.zst',
+            createdAt: DateTime.utc(2024, 3, 1),
+          ),
+        ],
+      );
+      await _openDialog(tester, 'archives');
+      await selectRecoverySection(tester, 'evidence');
+      final entry = find.byKey(const Key('guest-review-recovery-window'));
+      await tester.scrollUntilVisible(
+        entry,
+        140,
+        scrollable: _recoveryScroll(),
+      );
+      expect(tester.widget<OutlinedButton>(entry).onPressed, isNull);
+      expect(
+        find.text(
+          'An archive identifier, size or timestamp cannot be compared unambiguously.',
+        ),
+        findsOneWidget,
+      );
+      expect(controller.archiveReads, ['backup']);
+      expect(controller.restoreRequests, isEmpty);
+    },
+  );
+
   testWidgets('restore-test coverage cannot borrow an older archive report', (
     tester,
   ) async {
