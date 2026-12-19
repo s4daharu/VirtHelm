@@ -7,6 +7,7 @@ import '../core/device_connectivity.dart';
 import '../core/models.dart';
 import '../core/connection_site_groups.dart';
 import 'connection_site_controls.dart';
+import 'site_overview_page.dart';
 import 'background_checks_page.dart';
 import 'components.dart';
 import 'connect_page.dart';
@@ -48,12 +49,25 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
 
   String? siteFilter;
   Object _siteOwner = Object();
+  ValueNotifier<bool> _overviewOwner = ValueNotifier(true);
+  void _replaceOverviewOwner() {
+    _overviewOwner.value = false;
+    _overviewOwner.dispose();
+  }
+
+  @override
+  void dispose() {
+    _replaceOverviewOwner();
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(ConnectionsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(widget.controller, oldWidget.controller) ||
         widget.chooserMode != oldWidget.chooserMode) {
+      _replaceOverviewOwner();
+      _overviewOwner = ValueNotifier(true);
       siteFilter = null;
       _siteOwner = Object();
     }
@@ -677,6 +691,22 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                 groups: sites.groupsFor(profiles),
                 onChanged: (s) => setState(() => siteFilter = s),
               ),
+              if (siteFilter case final String site when site.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _operationBusy
+                        ? null
+                        : () => openSiteOverview(
+                            context,
+                            widget.controller,
+                            site,
+                            _overviewOwner,
+                          ),
+                    icon: const Icon(Icons.view_list_outlined),
+                    label: const Text('Site overview'),
+                  ),
+                ),
               if (profiles.isNotEmpty && visible.isEmpty)
                 const Text('No saved connections match this site.'),
               const SizedBox(height: 12),

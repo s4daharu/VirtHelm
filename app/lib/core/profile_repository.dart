@@ -59,6 +59,88 @@ class DisplayPreferencesWriteStale implements Exception {
   const DisplayPreferencesWriteStale();
 }
 
+/// Only the latest, non-overlapped acknowledged write can restore consent.
+/// Queued writes block captures before their optimistic cache changes.
+class _OfflineConsentWrites {
+  int pending = 0, active = 0;
+  bool uncertain = false, overlapped = false;
+
+  void dispatch() {
+    if (active == 0) overlapped = false;
+    if (++active > 1) overlapped = true;
+  }
+
+  void settle({required bool dispatched, required bool acknowledged}) {
+    pending--;
+    if (dispatched) {
+      active--;
+      uncertain = overlapped || !acknowledged;
+    }
+  }
+}
+
+/// SharedPreferences updates its local cache before acknowledging a write.
+/// A different repository can see that optimistic value. An overview must
+/// never be created from it or retain old counts across an intervening write.
+class _SiteOverviewFence extends ChangeNotifier {
+  // Only process-local identities, never cached counts or credentials.
+  final countSources = <String, Object>{};
+  void forgetCount(String id) {
+    if (countSources.remove(id) != null) notifyListeners();
+  }
+
+  final _consentWrites = <String, _OfflineConsentWrites>{};
+  bool _consentCapacityExceeded = false;
+
+  bool consentConfirmed(String id) =>
+      !_consentCapacityExceeded && !_consentWrites.containsKey(id);
+
+  _OfflineConsentWrites? beginConsent(String id) {
+    final existing = _consentWrites[id];
+    if (existing == null &&
+        _consentWrites.length >= ConnectionSiteRoster.maxProfiles) {
+      _consentCapacityExceeded = true;
+      countSources.clear();
+      notifyListeners();
+      return null;
+    }
+    final writes = _consentWrites[id] ??= _OfflineConsentWrites();
+    writes.pending++;
+    countSources.remove(id);
+    notifyListeners();
+    return writes;
+  }
+
+  void finishConsent(
+    String id,
+    _OfflineConsentWrites? writes, {
+    required bool dispatched,
+    required bool acknowledged,
+  }) {
+    if (writes == null || !identical(_consentWrites[id], writes)) return;
+    writes.settle(dispatched: dispatched, acknowledged: acknowledged);
+    if (writes.pending == 0 && !writes.uncertain) _consentWrites.remove(id);
+    notifyListeners();
+  }
+
+  Object revision = Object();
+  int pending = 0;
+  bool uncertain = false;
+  Object? get ready => pending == 0 && !uncertain ? revision : null;
+  void begin() {
+    pending++;
+    revision = Object();
+    notifyListeners();
+  }
+
+  void end({required bool confirmed}) {
+    pending--;
+    if (!confirmed) uncertain = true;
+    revision = Object();
+    notifyListeners();
+  }
+}
+
 class ProfileRepository {
   ProfileRepository(
     this._prefs,
@@ -440,7 +522,6 @@ class ProfileRepository {
   }
 
   final _pendingCountObservations = <String, Object>{};
-  final _unconfirmedCountConsent = <String, Object>{};
   final _countObservations = <String, _AcknowledgedCounts>{};
   final _countObservationChanges = ValueNotifier<int>(0);
   Listenable get savedOfflineCountsChanges => _countObservationChanges;
@@ -448,6 +529,7 @@ class ProfileRepository {
   /// Retires only the optional review. Existing cache storage and Home
   /// behavior remain untouched even when an existing edit/test is uncertain.
   void retireSavedOfflineCounts(String id) {
+    _siteFence.forgetCount(id);
     _pendingCountObservations.remove(id);
     if (_countObservations.remove(id) != null) _countObservationChanges.value++;
   }
@@ -521,8 +603,7 @@ class ProfileRepository {
     final elapsed = _countPreviewElapsed();
     final eligible =
         identical(_offlineCacheScopes[id], observed.configuration) &&
-        !_unconfirmedCountConsent.containsKey(id) &&
-        offlineOverviewEnabled(id) &&
+        confirmedOverviewConsent(id) == true &&
         !hasUnconfirmedCredentialReplacement(id) &&
         !_rejectedOfflineSnapshots.containsKey(_offlineCountsKey(id)) &&
         profile != null &&
@@ -541,6 +622,38 @@ class ProfileRepository {
     }
     observed.lastWall = now;
     return decoded;
+  }
+
+  // The shared preference cache can look enabled during another repository's
+  // pending or unconfirmed write. Legacy snapshot storage does not consume
+  // this proof; only reviews and new in-memory observation witnesses do.
+  bool? confirmedOverviewConsent(String id) => !_siteFence.consentConfirmed(id)
+      ? null
+      : switch (_prefs.get(_offlineEnabledKey(id))) {
+          final bool consent => consent,
+          null => false,
+          _ => null,
+        };
+
+  bool siteCountReviewCurrent(SavedOfflineCountsReview review, DateTime now) =>
+      identical(_siteFence.countSources[review._profileId], review._revision) &&
+      savedOfflineCountsReviewCurrent(review, now);
+
+  Duration? remainingSavedCountsTime(
+    SavedOfflineCountsReview review,
+    DateTime now,
+  ) {
+    final sample = _reviewedCountSnapshot(review, now);
+    final ack = _countObservations[review._profileId];
+    if (sample == null ||
+        ack == null ||
+        !identical(ack.revision, review._revision)) {
+      return null;
+    }
+    final elapsed = ack.expiresAt - _countPreviewElapsed();
+    final wall = sample.fetchedAt.add(OfflineOverview.maxAge).difference(now);
+    final remaining = elapsed < wall ? elapsed : wall;
+    return remaining > Duration.zero ? remaining : null;
   }
 
   Future<OfflineOverview?> readReviewedOfflineCounts(
@@ -619,13 +732,35 @@ class ProfileRepository {
   }
 
   Future<void> setOfflineOverviewEnabled(String profileId, bool value) {
+    final fence = _siteFence;
+    final writes = fence.beginConsent(profileId);
     retireSavedOfflineCounts(profileId);
-    final consent = Object();
-    _unconfirmedCountConsent[profileId] = consent;
-    return _mutate(() async {
-      if (!readProfiles().any((profile) => profile.id == profileId)) {
+    return _mutate(
+      () => _writeOfflineOverviewConsent(
+        profileId,
+        value,
+        fence,
+        writes,
+        requireProfile: true,
+      ),
+    );
+  }
+
+  Future<void> _writeOfflineOverviewConsent(
+    String profileId,
+    bool value,
+    _SiteOverviewFence fence,
+    _OfflineConsentWrites? writes, {
+    required bool requireProfile,
+  }) async {
+    var dispatched = false, acknowledged = false;
+    try {
+      if (requireProfile &&
+          !readProfiles().any((profile) => profile.id == profileId)) {
         throw StateError('Connection no longer exists.');
       }
+      writes?.dispatch();
+      dispatched = true;
       if (value) {
         if (!await _prefs.setBool(_offlineEnabledKey(profileId), true)) {
           throw StateError('Could not enable offline overview.');
@@ -638,10 +773,15 @@ class ProfileRepository {
           throw StateError('Could not disable offline overview.');
         }
       }
-      if (identical(_unconfirmedCountConsent[profileId], consent)) {
-        _unconfirmedCountConsent.remove(profileId);
-      }
-    });
+      acknowledged = true;
+    } finally {
+      fence.finishConsent(
+        profileId,
+        writes,
+        dispatched: dispatched,
+        acknowledged: acknowledged,
+      );
+    }
   }
 
   Future<void> saveOfflineOverview(
@@ -652,6 +792,11 @@ class ProfileRepository {
     retireSavedOfflineCounts(profileId);
     final pending = Object();
     _pendingCountObservations[profileId] = pending;
+    // Capture consent before queueing. A subsequent consent change erases
+    // this exact permit, even if the optimistic value later becomes true.
+    if (confirmedOverviewConsent(profileId) == true) {
+      _siteFence.countSources[profileId] = pending;
+    }
     return _mutate(() async {
       try {
         if (canWrite?.call() == false ||
@@ -679,7 +824,8 @@ class ProfileRepository {
             configuration != null &&
             identical(_pendingCountObservations[profileId], pending) &&
             identical(_offlineCacheScopes[profileId], configuration) &&
-            !_unconfirmedCountConsent.containsKey(profileId) &&
+            identical(_siteFence.countSources[profileId], pending) &&
+            confirmedOverviewConsent(profileId) == true &&
             canWrite?.call() != false &&
             !age.isNegative &&
             age < OfflineOverview.maxAge &&
@@ -692,9 +838,14 @@ class ProfileRepository {
             elapsed,
             elapsed + (OfflineOverview.maxAge - age),
           );
+          _siteFence.countSources[profileId] =
+              _countObservations[profileId]!.revision;
           _countObservationChanges.value++;
         }
       } finally {
+        if (identical(_siteFence.countSources[profileId], pending)) {
+          _siteFence.forgetCount(profileId);
+        }
         if (identical(_pendingCountObservations[profileId], pending)) {
           _pendingCountObservations.remove(profileId);
         }
@@ -1514,6 +1665,13 @@ class ProfileRepository {
     }
   }
 
+  // Ephemeral only. No new preference keys or platform calls.
+  static final _siteOverviewFences = Expando<_SiteOverviewFence>();
+  _SiteOverviewFence get _siteFence =>
+      _siteOverviewFences[_prefs] ??= _SiteOverviewFence();
+  Object? get stableSiteOverviewRevision => _siteFence.ready;
+  Listenable get siteOverviewChanges => _siteFence;
+
   String? _siteSource;
   ConnectionSiteRoster _siteRoster = ConnectionSiteRoster.unavailable;
   ConnectionSiteRoster? _beforeSiteWrite;
@@ -1581,9 +1739,12 @@ class ProfileRepository {
       return SiteGroupChange.unavailable;
     }
     _beforeSiteWrite = roster;
+    final fence = _siteFence..begin();
+    bool confirmed = false;
     try {
       try {
         if (await _prefs.setString(_profilesKey, next)) {
+          confirmed = true;
           return SiteGroupChange.saved;
         }
       } catch (_) {
@@ -1591,6 +1752,7 @@ class ProfileRepository {
       }
       try {
         await _prefs.reload();
+        confirmed = true;
       } catch (_) {
         // Do not paint optimistic local metadata. Reopen after app restart.
         _unconfirmedSiteTarget = profile.id;
@@ -1599,6 +1761,7 @@ class ProfileRepository {
     } finally {
       _beforeSiteWrite = null;
       _siteRevision = Object();
+      fence.end(confirmed: confirmed);
     }
   });
 
@@ -1613,29 +1776,34 @@ class ProfileRepository {
       _storedString(_profilesKey),
       profiles,
     );
-    final saved = await _prefs.setString(
-      _profilesKey,
-      jsonEncode([
-        for (final profile in profiles)
-          {
-            ...profile.toJson(),
-            if (profile.id != dropSiteGroupFor &&
-                profile.id != _unconfirmedSiteTarget)
-              if ((identical(profile, siteRollback?.profile)
-                      ? siteRollback?.label
-                      : prior[profile.id])
-                  case final String label)
-                ConnectionSiteRoster.labelKey: ConnectionSiteRoster.annotation(
-                  profile,
-                  label,
-                ),
-          },
-      ]),
-    );
-    if (!saved) throw StateError('Could not store profile metadata.');
-    // A confirmed normal write has discarded the uncertain target rather
-    // than promoting an optimistic choice. Unaffected annotations survived.
-    _unconfirmedSiteTarget = null;
+    final fence = _siteFence..begin();
+    bool confirmed = false;
+    try {
+      final saved = await _prefs.setString(
+        _profilesKey,
+        jsonEncode([
+          for (final profile in profiles)
+            {
+              ...profile.toJson(),
+              if (profile.id != dropSiteGroupFor &&
+                  profile.id != _unconfirmedSiteTarget)
+                if ((identical(profile, siteRollback?.profile)
+                        ? siteRollback?.label
+                        : prior[profile.id])
+                    case final String label)
+                  ConnectionSiteRoster.labelKey:
+                      ConnectionSiteRoster.annotation(profile, label),
+            },
+        ]),
+      );
+      if (!saved) throw StateError('Could not store profile metadata.');
+      // A confirmed normal write has discarded the uncertain target rather
+      // than promoting an optimistic choice. Unaffected annotations survived.
+      _unconfirmedSiteTarget = null;
+      confirmed = true;
+    } finally {
+      fence.end(confirmed: confirmed);
+    }
   }
 
   Future<void> save(ConnectionProfile profile, ApiCredentials credentials) =>
@@ -2024,8 +2192,14 @@ class ProfileRepository {
         await _clearForegroundNotificationMetadata(id);
       } catch (_) {}
       try {
-        await _clearOfflineOverview(id);
-        await _prefs.remove(_offlineEnabledKey(id));
+        final fence = _siteFence;
+        await _writeOfflineOverviewConsent(
+          id,
+          false,
+          fence,
+          fence.beginConsent(id),
+          requireProfile: false,
+        );
       } catch (_) {}
       try {
         await _clearOfflineInventory(id);
@@ -2034,7 +2208,6 @@ class ProfileRepository {
       if (activeId == id) {
         await _setActive(remaining.isEmpty ? null : remaining.first.id);
       }
-      _unconfirmedCountConsent.remove(id);
     });
   }
 }

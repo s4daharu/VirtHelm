@@ -29,6 +29,9 @@ The authenticated read is scoped to one current online node and a fresh
 foreground inventory observation. Scope loss clears the page and discards
 an in-flight response. No background reads or persistence are added.
 
+The [two-node comparison](node-package-comparison.md) reuses this same read
+for one manually selected peer and keeps the two observation times separate.
+
 Synthetic tests cover exact request scope, denial, bounded package parsing,
 the installed/candidate distinction, and the route at 320 dp / 200% text.
 Live 8.4/9.2 package/ACL fixtures and physical Android/TalkBack validation

@@ -1,12 +1,14 @@
 import 'dart:convert';
 
 import 'models.dart';
+import 'saved_counts_pair_labels.dart';
 
 /// A display-only projection of a bounded set of saved PVE metadata rows.
 /// Nothing here is an authorization, credential, connection, or export model.
 class ConnectionSiteRoster {
-  ConnectionSiteRoster._(this._slots);
-  static final unavailable = ConnectionSiteRoster._(const {});
+  ConnectionSiteRoster._(this._slots, this._complete);
+  final bool _complete;
+  static final unavailable = ConnectionSiteRoster._(const {}, false);
   static const maxRawLength = 256 * 1024;
   static const maxProfiles = 2048;
   static const labelKey = 'localSiteGroup';
@@ -60,6 +62,7 @@ class ConnectionSiteRoster {
       final slots =
           <String, ({ConnectionProfile profile, String? label, int index})>{};
       final seen = <String>{};
+      var validLabels = true;
       for (var index = 0; index < rows.length; index++) {
         final row = rows[index];
         if (row is! Map<String, dynamic> || row['id'] is! String) continue;
@@ -83,12 +86,17 @@ class ConnectionSiteRoster {
             continue;
           }
           final label = row[labelKey];
-          slots[id] = (profile: p, label: _label(p, label), index: index);
+          final name = _label(p, label);
+          if (row.containsKey(labelKey) && name == null) validLabels = false;
+          slots[id] = (profile: p, label: name, index: index);
         } on Object {
           continue;
         }
       }
-      return ConnectionSiteRoster._(Map.unmodifiable(slots));
+      return ConnectionSiteRoster._(
+        Map.unmodifiable(slots),
+        validLabels && slots.length == rows.length,
+      );
     } on FormatException {
       return unavailable;
     }
@@ -151,6 +159,43 @@ class ConnectionSiteRoster {
 
   List<String> groupsFor(Iterable<ConnectionProfile> profiles) =>
       (profiles.map(groupOf).whereType<String>().toSet().toList()..sort());
+
+  bool includesExactRoster(List<ConnectionProfile> profiles) =>
+      _complete &&
+      profiles.length == _slots.length &&
+      profiles.length <= maxSavedCountPairProfiles &&
+      profiles.length == profiles.map((p) => p.id).toSet().length &&
+      profiles.every((p) => indexOf(p) != null);
+
+  /// Strict board projection. Never silently omit a malformed/duplicate row or
+  /// choose the first among visually interchangeable group or profile names.
+  List<ConnectionProfile>? overviewMembers(
+    String site,
+    List<ConnectionProfile> profiles,
+  ) {
+    if (!validLabel(site) || !includesExactRoster(profiles)) return null;
+    final key = savedCountsLabelKey(site, selected: true);
+    if (key == null || key.isEmpty) return null;
+    final matches = <ConnectionProfile>[];
+    final names = <String>{};
+    for (final p in profiles) {
+      final label = groupOf(p);
+      if (label == null) continue;
+      if (label != site) {
+        if (savedCountsLabelKey(label) == key) return null;
+        continue;
+      }
+      final name = savedCountsLabelKey(p.name, selected: true);
+      if (name == null ||
+          name.isEmpty ||
+          !names.add(name) ||
+          matches.length >= 16) {
+        return null;
+      }
+      matches.add(p);
+    }
+    return matches.isEmpty ? null : List.unmodifiable(matches);
+  }
 
   bool matchesFilter(ConnectionProfile p, String? filter) =>
       filter == null || (indexOf(p) != null && (groupOf(p) ?? '') == filter);

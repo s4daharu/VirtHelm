@@ -18,32 +18,33 @@ final _pairUnsafeLayout = RegExp(
 );
 final _pairSpaces = RegExp(r'\s+', unicode: true);
 
+String? savedCountsLabelKey(String name, {bool selected = false}) {
+  if (name.length > 128) return null;
+  if (_pairAscii.hasMatch(name)) {
+    return name.trim().replaceAll(_pairSpaces, ' ').toLowerCase();
+  }
+  if (_pairUnsafeLayout.hasMatch(name) ||
+      (selected && _pairIgnorable.hasMatch(name))) {
+    return null;
+  }
+  // Include invisible neighboring aliases in collision checks rather than
+  // skipping them. Reordering controls cannot be reasoned about by deletion.
+  return unorm
+      .nfkc(name.replaceAll(_pairIgnorable, ''))
+      .toUpperCase()
+      .toLowerCase()
+      .trim()
+      .replaceAll(_pairSpaces, ' ');
+}
+
 bool countPairLabelsUnambiguous(
   ConnectionProfile a,
   ConnectionProfile b,
   Iterable<({Object? id, Object? name})> roster,
 ) {
-  String? folded(String name, {bool selected = false}) {
-    if (name.length > 128) return null;
-    if (_pairAscii.hasMatch(name)) {
-      return name.trim().replaceAll(_pairSpaces, ' ').toLowerCase();
-    }
-    if (_pairUnsafeLayout.hasMatch(name) ||
-        (selected && _pairIgnorable.hasMatch(name))) {
-      return null;
-    }
-    // Include invisible neighboring aliases in collision checks rather than
-    // skipping them. Reordering controls cannot be reasoned about by deletion.
-    return unorm
-        .nfkc(name.replaceAll(_pairIgnorable, ''))
-        .toUpperCase()
-        .toLowerCase()
-        .trim()
-        .replaceAll(_pairSpaces, ' ');
-  }
-
   if (a.id == b.id) return false;
-  final x = folded(a.name, selected: true), y = folded(b.name, selected: true);
+  final x = savedCountsLabelKey(a.name, selected: true),
+      y = savedCountsLabelKey(b.name, selected: true);
   if (x == null || y == null || x.isEmpty || y.isEmpty || x == y) {
     return false;
   }
@@ -62,7 +63,7 @@ bool countPairLabelsUnambiguous(
       if (++by != 1) return false;
       continue;
     }
-    final normalized = folded(name);
+    final normalized = savedCountsLabelKey(name);
     if (normalized == null || normalized == x || normalized == y) return false;
   }
   return ax == 1 && by == 1;

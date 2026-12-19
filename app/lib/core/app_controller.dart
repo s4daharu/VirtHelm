@@ -119,6 +119,27 @@ final class SavedCountsPairReview {
   bool _retired = false;
 }
 
+/// Ephemeral, counts-only review of one explicitly chosen local label.
+final class SiteOverviewReview {
+  SiteOverviewReview._(
+    this._owner,
+    this.site,
+    this.members,
+    this._session,
+    this._revision,
+    this._roster,
+    this._configs,
+  );
+  final AppController _owner;
+  final String site;
+  final List<ConnectionProfile> members;
+  final (int, int, int, int, String?) _session;
+  final Object _revision;
+  final ConnectionSiteRoster _roster;
+  final Map<String, Object> _configs;
+  bool _retired = false;
+}
+
 typedef RecentResourceScope = ({ForegroundReadSession session, int revision});
 typedef ClusterObservationSession = ForegroundReadSession;
 typedef MaintenanceReviewScope = ({
@@ -1397,6 +1418,27 @@ class AppController extends ChangeNotifier {
     node,
     supported: _gateway is NodeVersionsGateway && NodeVersions.isNodeName(node),
   );
+
+  /// Acceptance time for an explicit two-node comparison only. Uses the
+  /// original foreground inventory adoption deadline, never a new read timer.
+  DateTime? nodeVersionsComparisonTime(NodeObservationScope scope) {
+    final lifetime = _foregroundEvidenceLifetime;
+    if (lifetime == null ||
+        _nodeVersionsClockInvalid ||
+        !identical(lifetime.inventory, scope.observation)) {
+      return null;
+    }
+    final now = _inventoryClock().toUtc();
+    final last = _nodeVersionsLastAt;
+    if (lifetime.remaining(now, _inventoryFreshFor) == null ||
+        (last != null && now.isBefore(last))) {
+      _nodeVersionsClockInvalid = true;
+      return null;
+    }
+    if (nodeVersionsScope(scope.node) != scope) return null;
+    _nodeVersionsLastAt = now;
+    return now;
+  }
 
   NodeObservationScope? _nodeObservationScope(
     String node, {
@@ -3939,10 +3981,14 @@ class AppController extends ChangeNotifier {
   _InventoryWindowLifetime? _foregroundEvidenceLifetime;
   Timer? _foregroundEvidenceExpiryTimer;
 
+  DateTime? _nodeVersionsLastAt;
+  bool _nodeVersionsClockInvalid = false;
   DateTime? _maintenanceBackupLastAt;
   bool _maintenanceBackupClockInvalid = false;
 
   void _retireForegroundEvidenceWindow() {
+    _nodeVersionsClockInvalid = false;
+    _nodeVersionsLastAt = null;
     _maintenanceBackupLastAt = null;
     _maintenanceBackupClockInvalid = false;
     _ruleEvidenceWindow = null;
@@ -3967,7 +4013,9 @@ class AppController extends ChangeNotifier {
     _foregroundEvidenceExpiryTimer = Timer(remaining, () {
       if (!identical(_foregroundEvidenceLifetime, lifetime)) return;
       final accepted =
-          _ruleEvidenceWindow != null || _maintenanceBackupLastAt != null;
+          _ruleEvidenceWindow != null ||
+          _maintenanceBackupLastAt != null ||
+          _nodeVersionsLastAt != null;
       _retireForegroundEvidenceWindow();
       if (accepted && !_disposed) notifyListeners();
     });
@@ -4711,6 +4759,80 @@ class AppController extends ChangeNotifier {
     authorize: () => routeCurrent() && inactiveSavedCountsReviewCurrent(review),
     now: _inventoryClock,
   );
+
+  (int, int, int, int, String?)? get _siteCountsSession =>
+      _disposed || !_foreground || connecting
+      ? null
+      : (
+          _generation,
+          _foregroundEpoch,
+          _networkEpoch,
+          _offlineAuthEpoch,
+          active?.id,
+        );
+
+  SiteOverviewReview? beginSiteOverview(String site) {
+    final session = _siteCountsSession, roster = repository.connectionSites;
+    final revision = repository.stableSiteOverviewRevision;
+    final members = roster.overviewMembers(site, profiles);
+    if (session == null ||
+        revision == null ||
+        members == null ||
+        members.any((p) => _deletingProfiles.contains(p.id))) {
+      return null;
+    }
+    return SiteOverviewReview._(
+      this,
+      site,
+      members,
+      session,
+      revision,
+      roster,
+      {for (final p in members) p.id: repository.offlineCacheScope(p.id)},
+    );
+  }
+
+  bool siteOverviewCurrent(SiteOverviewReview review) {
+    if (!identical(review._owner, this) || review._retired) return false;
+    final roster = repository.connectionSites;
+    if (_siteCountsSession == review._session &&
+        identical(review._revision, repository.stableSiteOverviewRevision) &&
+        identical(roster, review._roster) &&
+        roster.includesExactRoster(profiles) &&
+        profiles.where((p) => roster.groupOf(p) == review.site).length ==
+            review.members.length &&
+        review.members.every(
+          (p) =>
+              !_deletingProfiles.contains(p.id) &&
+              identical(
+                review._configs[p.id],
+                repository.offlineCacheScope(p.id),
+              ),
+        )) {
+      return true;
+    }
+    review._retired = true;
+    return false;
+  }
+
+  bool? siteCountConsent(ConnectionProfile p) =>
+      _credentialRecoveryBlocksResume(p.id) || p.allowInvalidCertificates
+      ? null
+      : repository.confirmedOverviewConsent(p.id);
+
+  SavedOfflineCountsReview? beginSiteMemberCounts(
+    SiteOverviewReview site,
+    ConnectionProfile p,
+  ) {
+    if (!siteOverviewCurrent(site) ||
+        !site.members.contains(p) ||
+        siteCountConsent(p) != true) {
+      return null;
+    }
+    final now = _inventoryClock();
+    final h = repository.reviewSavedOfflineCounts(p, now: now);
+    return h != null && repository.siteCountReviewCurrent(h, now) ? h : null;
+  }
 
   // Merely building a menu must not inspect anyone's saved observation.
   bool canOfferSavedCountsPair(ConnectionProfile selected) {

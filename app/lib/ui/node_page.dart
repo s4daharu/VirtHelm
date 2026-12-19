@@ -79,7 +79,7 @@ class _NodePageState extends State<NodePage> {
   int _historyEpoch = 0;
   _LoadedCpuObservation? _cpuObservation;
   final _cpuReviewChanges = ValueNotifier(0);
-  var _maintenanceOwner = MaintenanceReviewOwner();
+  var _inspectionOwner = MaintenanceReviewOwner();
 
   ForegroundReadSession? get _currentHistorySession =>
       widget.controller.nodeHistorySession(
@@ -114,8 +114,8 @@ class _NodePageState extends State<NodePage> {
         oldWidget.profileId != widget.profileId ||
         oldWidget.generation != widget.generation ||
         oldWidget.node.name != widget.node.name) {
-      _maintenanceOwner.dispose();
-      _maintenanceOwner = MaintenanceReviewOwner();
+      _inspectionOwner.dispose();
+      _inspectionOwner = MaintenanceReviewOwner();
       _clearHistory();
     }
   }
@@ -123,7 +123,7 @@ class _NodePageState extends State<NodePage> {
   @override
   void dispose() {
     widget.controller.removeListener(_checkHistoryScope);
-    _maintenanceOwner.dispose();
+    _inspectionOwner.dispose();
     _cpuReviewChanges.dispose();
     super.dispose();
   }
@@ -706,7 +706,7 @@ class _NodePageState extends State<NodePage> {
   Widget _inspectTab(Node? node) {
     final controller = widget.controller;
     final name = node?.name;
-    final maintenanceOwner = _maintenanceOwner;
+    final inspectionOwner = _inspectionOwner;
     final sections = name == null
         ? const <Widget>[]
         : [
@@ -732,8 +732,16 @@ class _NodePageState extends State<NodePage> {
                 title: 'Package versions',
                 icon: Icons.inventory_2_outlined,
                 readScope: () => controller.nodeVersionsScope(name),
-                page: (scope) =>
-                    NodeVersionsPage(controller: controller, scope: scope),
+                mayOpen: () =>
+                    inspectionOwner.isCurrent &&
+                    ModalRoute.of(context)?.isCurrent == true,
+                page: (scope) => NodeVersionsPage(
+                  controller: controller,
+                  scope: scope,
+                  ownerChanges: inspectionOwner,
+                  ownerCurrent: () => inspectionOwner.isCurrent,
+                ),
+                route: (builder) => NodeVersionsRoute(builder: builder),
               ),
               _inspectionTile(
                 id: 'open-node-certificates',
@@ -748,13 +756,13 @@ class _NodePageState extends State<NodePage> {
                 title: 'Maintenance review',
                 icon: Icons.fact_check_outlined,
                 mayOpen: () =>
-                    maintenanceOwner.isCurrent &&
+                    inspectionOwner.isCurrent &&
                     ModalRoute.of(context)?.isCurrent == true,
                 readScope: () => controller.maintenanceReviewScope(name),
                 page: (scope) => NodeMaintenancePage(
                   controller: controller,
                   scope: scope,
-                  owner: maintenanceOwner,
+                  owner: inspectionOwner,
                 ),
                 route: (builder) => NodeMaintenanceRoute(builder: builder),
               ),
