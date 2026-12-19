@@ -14,6 +14,20 @@ import 'replication_configuration_page.dart';
 
 typedef _Read<T> = ({T? value, String? issue, bool denied});
 
+/// Full-screen navigation retires a comparison even if it covers this
+/// route and returns in one frame. Checklist dropdowns are not page covers.
+class NodeMaintenanceRoute extends MaterialPageRoute<void> {
+  NodeMaintenanceRoute({required super.builder});
+
+  VoidCallback? _onPageCover;
+
+  @override
+  void didChangeNext(Route<dynamic>? nextRoute) {
+    if (nextRoute is PageRoute<dynamic>) _onPageCover?.call();
+    super.didChangeNext(nextRoute);
+  }
+}
+
 class NodeMaintenancePage extends StatefulWidget {
   const NodeMaintenancePage({
     super.key,
@@ -40,6 +54,10 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
   bool _worksheetOpen = false;
   bool _replicationOpen = false;
   MaintenanceWorkloadDraft? _worksheetGroup;
+  NodeMaintenanceRoute? _route;
+  MaintenanceWorksheetBaseline? _planA;
+  MaintenanceWorksheetComparison? _comparison;
+  int _comparisonEpoch = 0;
   final _scroll = ScrollController();
 
   bool get _current =>
@@ -52,6 +70,18 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     super.initState();
     widget.controller.addListener(_inventoryChanged);
     unawaited(_load());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    final owner = route is NodeMaintenanceRoute ? route : null;
+    if (!identical(_route, owner)) {
+      _route?._onPageCover = null;
+      _route = owner;
+      owner?._onPageCover = _coverComparison;
+    }
   }
 
   @override
@@ -74,9 +104,26 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
 
   @override
   void dispose() {
+    _route?._onPageCover = null;
     widget.controller.removeListener(_inventoryChanged);
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _coverComparison() {
+    _comparisonEpoch++;
+    _clearComparison();
+    if (!_worksheetOpen) return;
+    // Navigation may be locked in this hook. Repaint after the frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _clearComparison() {
+    _planA = null;
+    _comparison = null;
   }
 
   void _discard() {
@@ -89,6 +136,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     _drafts.clear();
     _worksheetOpen = false;
     _worksheetGroup = null;
+    _clearComparison();
   }
 
   void _inventoryChanged() {
@@ -136,6 +184,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
       _loading = true;
       _worksheetOpen = false;
       _worksheetGroup = null;
+      _clearComparison();
       _cluster = null;
       _ha = null;
       _reviewedAt = requestedAt;
@@ -475,6 +524,7 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
         revision != _draftRevision ||
         !_current ||
         _loading ||
+        _comparison != null ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
@@ -483,6 +533,155 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
       _worksheetOpen = open;
       _worksheetGroup = group;
     });
+  }
+
+  bool _canChangeComparison(int revision, int epoch) =>
+      mounted &&
+      revision == _draftRevision &&
+      epoch == _comparisonEpoch &&
+      _current &&
+      !_loading &&
+      _worksheetOpen &&
+      _worksheetGroup == null &&
+      ModalRoute.of(context)?.isCurrent == true;
+
+  List<Widget> _planActions(MaintenancePlan plan, int revision) {
+    final marked = _planA;
+    final epoch = _comparisonEpoch;
+    return [
+      if (marked == null)
+        OutlinedButton(
+          key: const Key('maintenance-mark-plan-a'),
+          onPressed: !plan.canCompareWorksheet || _drafts.isEmpty
+              ? null
+              : () {
+                  if (!_canChangeComparison(revision, epoch) ||
+                      _planA != null) {
+                    return;
+                  }
+                  final baseline = MaintenanceWorksheetBaseline.capture(
+                    plan,
+                    _drafts,
+                  );
+                  if (baseline == null) return;
+                  setState(() {
+                    _draftRevision++;
+                    _planA = baseline;
+                  });
+                },
+          child: const Text('Mark current notes as Plan A'),
+        )
+      else ...[
+        const Text(
+          'Plan A is marked. Return to the checklist to edit Plan B, '
+          'then compare the two.',
+        ),
+        OutlinedButton(
+          key: const Key('maintenance-compare-plans'),
+          onPressed: () {
+            if (!_canChangeComparison(revision, epoch) ||
+                _comparison != null ||
+                !identical(_planA, marked)) {
+              return;
+            }
+            final comparison = marked.compare(plan, _drafts);
+            if (comparison == null) return;
+            setState(() {
+              _draftRevision++;
+              _comparison = comparison;
+            });
+          },
+          child: const Text('Compare plans'),
+        ),
+        TextButton(
+          key: const Key('maintenance-discard-plan-a'),
+          onPressed: () {
+            if (!_canChangeComparison(revision, epoch) ||
+                _comparison != null ||
+                !identical(_planA, marked)) {
+              return;
+            }
+            setState(() {
+              _draftRevision++;
+              _clearComparison();
+            });
+          },
+          child: const Text('Discard Plan A'),
+        ),
+      ],
+      if (!plan.canCompareWorksheet)
+        const Text('This roster cannot be used for a plan comparison.'),
+    ];
+  }
+
+  static String _noteLabel(MaintenanceWorksheetNote note) {
+    if (note.nextStep != MaintenanceNextStep.verifyMigration) {
+      return note.nextStep.label;
+    }
+    if (note.destination case final node?) return 'Nominated $node';
+    return note.withdrawn
+        ? 'Migration follow-up: destination not confirmed'
+        : 'Migration follow-up: no destination noted';
+  }
+
+  Widget _comparePlans(MaintenanceWorksheetComparison review, int revision) {
+    final epoch = _comparisonEpoch;
+    void back() {
+      if (!_canChangeComparison(revision, epoch) ||
+          !identical(_comparison, review)) {
+        return;
+      }
+      setState(() {
+        _draftRevision++;
+        _comparison = null;
+      });
+    }
+
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) back();
+      },
+      child: NodeBriefScaffold(
+        appBar: AppBar(
+          leading: BackButton(onPressed: back),
+          title: const Text('Compare plans'),
+        ),
+        body: SafeArea(
+          child: ListView.builder(
+            key: const Key('maintenance-plan-comparison'),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            itemCount: review.rows.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return _card('Local worksheet notes', [
+                  '${review.rows.length} visible workloads on ${widget.scope.node}.',
+                  '${review.changed} different · ${review.same} same recorded '
+                      '· ${review.unrecorded} neither noted '
+                      '· ${review.unresolved} with an incomplete nomination',
+                  if (review.unresolvedWorkloads > 0)
+                    '${review.unresolvedWorkloads} source workload rows excluded '
+                        'because their identities are unresolved.',
+                  'Plan A is the marked copy. Plan B is the current checklist.',
+                  'Access can hide workloads. Notes do not check fit, capacity, '
+                      'permissions, or whether a move can run.',
+                ]);
+              }
+              final row = review.rows[index - 1];
+              return KeyedSubtree(
+                key: ValueKey('maintenance-plan-row-${row.guest.vmid}'),
+                child: _card(row.guest.name, [
+                  '${row.guest.kind == 'qemu' ? 'VM' : 'Container'} ${row.guest.vmid}'
+                      ' · ${row.status.label}',
+                  'Plan A: ${_noteLabel(row.before)}',
+                  'Plan B: ${_noteLabel(row.after)}',
+                ]),
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _openReplication(
@@ -548,13 +747,20 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
             itemCount: 1 + (selected?.guests.length ?? groups.length),
             itemBuilder: (context, index) {
               if (index == 0 && selected == null) {
-                return _card('Destination worksheet', [
-                  'Source: ${widget.scope.node}. ${plan.workloads.length} visible workloads with exact identities.',
-                  if (plan.unresolvedWorkloads > 0)
-                    '${plan.unresolvedWorkloads} source workload rows excluded because their identities are unresolved.',
-                  'Manual follow-ups only. Access may hide workloads; this is not an evacuation, placement, or capacity check.',
-                  if (groups.isEmpty) 'No exact visible workloads to group.',
-                ]);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _card('Destination worksheet', [
+                      'Source: ${widget.scope.node}. ${plan.workloads.length} visible workloads with exact identities.',
+                      if (plan.unresolvedWorkloads > 0)
+                        '${plan.unresolvedWorkloads} source workload rows excluded because their identities are unresolved.',
+                      'Manual follow-ups only. Access may hide workloads; this is not an evacuation, placement, or capacity check.',
+                      if (groups.isEmpty)
+                        'No exact visible workloads to group.',
+                    ]),
+                    ..._planActions(plan, revision),
+                  ],
+                );
               }
               if (index == 0 && selected != null) {
                 return _card(selected.label, [
@@ -601,6 +807,9 @@ class _NodeMaintenancePageState extends State<NodeMaintenancePage> {
     final revision = _draftRevision;
     final owner = widget.controller;
     final scope = widget.scope;
+    if (_comparison case final review? when workload != null) {
+      return _comparePlans(review, revision);
+    }
     if (_worksheetOpen && workload != null) {
       return _worksheet(context, revision);
     }

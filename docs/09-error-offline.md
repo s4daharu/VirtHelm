@@ -47,5 +47,26 @@ invalidated, or the viewer is covered, locked or backgrounded. Reopen the
 review to see another observation. This does not change Android’s existing
 screen-capture settings or promise protection in the system task switcher.
 
+### Compare saved counts for two connections
+
+In **Manage connections**, open an inactive connection's menu and choose
+**Compare with active saved counts**. Review the active and selected names,
+then choose **Show both observations**. Each column is an independently dated
+on-device observation, not live inventory. Permissions may differ and resources
+can overlap, even when the addresses differ. The counts are not added,
+subtracted or ranked.
+
+Both connections must have opted into offline counts and have a confirmed
+save from this app run. If either observation is unavailable, expired,
+replaced or loses consent, neither is shown. Profiles with ambiguous names
+are not disambiguated by showing addresses. The comparison rejects names
+that differ only by case, spacing, Unicode normalization or invisible marks.
+The pair review supports up to 128 saved profiles, up to 128 UTF-16 code
+units per name and 4,096 across the roster. Unsafe direction or line controls
+also make it unavailable. Locking, leaving the foreground
+or covering the comparison closes it; the app does not remember the pair.
+Opening or closing it does not refresh a server, switch connections, read a
+credential, or change a preference. The single-connection preview is unchanged.
+
 ## Instrumentation
 Log coarse timings, anonymized identifiers where possible and error class **without** Authorization, cookies, response bodies, task log lines, hostnames or guest names by default. Diagnostics require explicit opt-in and preview/redaction.

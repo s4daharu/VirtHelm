@@ -13,12 +13,14 @@ import 'connection_audit_page.dart';
 import 'operation_review_dialog.dart';
 import 'offline_cache_clear_dialog.dart';
 import 'saved_offline_counts_dialog.dart';
+import 'saved_counts_pair_page.dart';
 import 'settings_ledger.dart';
 
 enum _ConnectionAction {
   scheduledChecks,
   edit,
   previewSavedCounts,
+  compareSavedCounts,
   clearOfflineData,
   remove,
 }
@@ -358,6 +360,12 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                             ),
                           );
                         }
+                      case _ConnectionAction.compareSavedCounts:
+                        if (!widget.chooserMode) {
+                          unawaited(
+                            showSavedCountsPair(context, controller, profile),
+                          );
+                        }
                       case _ConnectionAction.clearOfflineData:
                         if (!widget.chooserMode) {
                           unawaited(
@@ -390,6 +398,12 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                       const PopupMenuItem(
                         value: _ConnectionAction.previewSavedCounts,
                         child: Text('Preview saved counts'),
+                      ),
+                    if (!widget.chooserMode &&
+                        controller.canOfferSavedCountsPair(profile))
+                      const PopupMenuItem(
+                        value: _ConnectionAction.compareSavedCounts,
+                        child: Text('Compare with active saved counts'),
                       ),
                     if (!widget.chooserMode)
                       PopupMenuItem(

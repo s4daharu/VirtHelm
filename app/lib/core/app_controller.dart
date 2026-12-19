@@ -44,6 +44,7 @@ import 'offline_inventory.dart';
 import 'offline_overview.dart';
 import 'profile_portability.dart';
 import 'profile_repository.dart';
+import 'saved_counts_pair_labels.dart';
 import 'rejected_connection_recovery.dart';
 import 'pve_api.dart';
 import 'restore_archive_config.dart';
@@ -96,6 +97,24 @@ final class InactiveSavedCountsReview {
   final String _profileId;
   final int _generation, _foregroundEpoch;
   final SavedOfflineCountsReview _review;
+}
+
+/// One explicit review of two different *saved connections*, not clusters.
+final class SavedCountsPairReview {
+  SavedCountsPairReview._(
+    this._owner,
+    this.active,
+    this.selected,
+    this._generation,
+    this._foregroundEpoch,
+    this._activeCounts,
+    this._selectedCounts,
+  );
+  final AppController _owner;
+  final ConnectionProfile active, selected;
+  final int _generation, _foregroundEpoch;
+  final SavedOfflineCountsReview _activeCounts, _selectedCounts;
+  bool _retired = false;
 }
 
 typedef RecentResourceScope = ({ForegroundReadSession session, int revision});
@@ -4475,6 +4494,101 @@ class AppController extends ChangeNotifier {
     authorize: () => routeCurrent() && inactiveSavedCountsReviewCurrent(review),
     now: _inventoryClock,
   );
+
+  // Merely building a menu must not inspect anyone's saved observation.
+  bool canOfferSavedCountsPair(ConnectionProfile selected) {
+    final origin = active;
+    return origin != null &&
+        canReviewInactiveSavedCounts(selected) &&
+        !origin.allowInvalidCertificates &&
+        !_deletingProfiles.contains(origin.id) &&
+        !_credentialRecoveryBlocksResume(origin.id) &&
+        repository.offlineOverviewEnabled(origin.id);
+  }
+
+  bool _savedPairTargetsCurrent(
+    ConnectionProfile origin,
+    ConnectionProfile selected,
+  ) {
+    bool same(ConnectionProfile? a, ConnectionProfile b) =>
+        a != null &&
+        a.id == b.id &&
+        a.name == b.name &&
+        a.endpoint == b.endpoint &&
+        a.allowInvalidCertificates == b.allowInvalidCertificates;
+    if (!same(active, origin) ||
+        !canOfferSavedCountsPair(selected) ||
+        profiles.length > maxSavedCountPairProfiles) {
+      return false;
+    }
+    final originMatches = profiles.where((p) => p.id == origin.id);
+    final selectedMatches = profiles.where((p) => p.id == selected.id);
+    if (originMatches.length != 1 ||
+        selectedMatches.length != 1 ||
+        !same(originMatches.single, origin) ||
+        !same(selectedMatches.single, selected)) {
+      return false;
+    }
+    return countPairLabelsUnambiguous(
+          origin,
+          selected,
+          profiles.map((p) => (id: p.id, name: p.name)),
+        ) &&
+        repository.savedCountPairRosterCurrent(origin, selected);
+  }
+
+  SavedCountsPairReview? beginSavedCountsPair(ConnectionProfile selected) {
+    final origin = active;
+    if (origin == null || !_savedPairTargetsCurrent(origin, selected)) {
+      return null;
+    }
+    final now = _inventoryClock();
+    final a = repository.reviewSavedOfflineCounts(origin, now: now);
+    final b = repository.reviewSavedOfflineCounts(selected, now: now);
+    if (a == null || b == null) return null;
+    return SavedCountsPairReview._(
+      this,
+      origin,
+      selected,
+      _generation,
+      _foregroundEpoch,
+      a,
+      b,
+    );
+  }
+
+  bool savedCountsPairCurrent(SavedCountsPairReview pair) {
+    if (!identical(pair._owner, this) || pair._retired) return false;
+    final now = _inventoryClock();
+    if (_generation != pair._generation ||
+        _foregroundEpoch != pair._foregroundEpoch ||
+        !_savedPairTargetsCurrent(pair.active, pair.selected) ||
+        !repository.savedOfflineCountsReviewCurrent(pair._activeCounts, now) ||
+        !repository.savedOfflineCountsReviewCurrent(
+          pair._selectedCounts,
+          now,
+        )) {
+      pair._retired = true;
+      return false;
+    }
+    return true;
+  }
+
+  Future<({OfflineOverview active, OfflineOverview selected})?>
+  readSavedCountsPair(
+    SavedCountsPairReview pair, {
+    required bool Function() routeCurrent,
+  }) async {
+    bool current() => routeCurrent() && savedCountsPairCurrent(pair);
+    if (!current()) return null;
+    final result = await repository.readReviewedCountPair(
+      pair._activeCounts,
+      pair._selectedCounts,
+      authorize: current,
+      now: _inventoryClock,
+    );
+    return result != null && current() ? result : null;
+  }
 
   bool Function() _offlineCacheWriteGuard(
     String profileId,

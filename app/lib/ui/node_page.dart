@@ -662,6 +662,7 @@ class _NodePageState extends State<NodePage> {
     required IconData icon,
     required S? Function() readScope,
     required Widget Function(S scope) page,
+    Route<void> Function(WidgetBuilder)? route,
   }) {
     final scope = readScope();
     if (scope == null) return null;
@@ -672,9 +673,10 @@ class _NodePageState extends State<NodePage> {
       trailing: const Icon(Icons.chevron_right_rounded),
       onTap: () {
         if (!_currentSession || readScope() != scope) return;
-        Navigator.of(
-          context,
-        ).push<void>(MaterialPageRoute<void>(builder: (_) => page(scope)));
+        Widget builder(BuildContext _) => page(scope);
+        Navigator.of(context).push<void>(
+          route?.call(builder) ?? MaterialPageRoute<void>(builder: builder),
+        );
       },
     );
   }
@@ -737,6 +739,7 @@ class _NodePageState extends State<NodePage> {
                 readScope: () => controller.maintenanceReviewScope(name),
                 page: (scope) =>
                     NodeMaintenancePage(controller: controller, scope: scope),
+                route: (builder) => NodeMaintenanceRoute(builder: builder),
               ),
             ]),
             ..._inspectionSection('Storage', [

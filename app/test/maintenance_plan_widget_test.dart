@@ -33,6 +33,8 @@ class _MaintenanceController extends AppController {
   MaintenanceReviewScope? rendered;
   int clusterReads = 0;
   int haReads = 0;
+  bool bothCandidatesOnline = false;
+  Completer<ClusterStatusObservation?>? clusterGate;
 
   @override
   MaintenanceReviewScope? maintenanceReviewScope(String node) => rendered;
@@ -42,6 +44,7 @@ class _MaintenanceController extends AppController {
     ClusterObservationSession session,
   ) async {
     clusterReads++;
+    if (clusterGate case final gate?) return gate.future;
     return ClusterStatusObservation.fromRows([
       {'type': 'cluster', 'id': 'cluster', 'quorate': 0, 'nodes': 3},
       for (final node in ['alpha', 'beta', 'charlie'])
@@ -49,7 +52,7 @@ class _MaintenanceController extends AppController {
           'type': 'node',
           'id': 'node/$node',
           'name': node,
-          'online': node == 'charlie' ? 0 : 1,
+          'online': node == 'charlie' && !bothCandidatesOnline ? 0 : 1,
         },
     ]);
   }
@@ -597,6 +600,233 @@ void main() {
       expect(checklist, findsNothing);
       expect(candidate, findsNothing);
       expect(find.text('beta'), findsNothing);
+      expect(prefs.getKeys(), isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'compares local per-workload notes at large text and retires them on reload or scope loss',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 840);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final c = _MaintenanceController(ProfileRepository(prefs, _Vault()))
+        ..bothCandidatesOnline = true;
+      addTearDown(c.dispose);
+      final nav = GlobalKey<NavigatorState>();
+      final scope = (
+        session: (
+          connection: (
+            profileId: 'fixture',
+            generation: 1,
+            networkEpoch: 0,
+            authEpoch: 0,
+            configuration: Object(),
+          ),
+          foregroundEpoch: 0,
+        ),
+        inventory: Inventory(
+          nodes: const [
+            Node(name: 'alpha', status: 'online'),
+            Node(name: 'beta', status: 'online'),
+            Node(name: 'charlie', status: 'online'),
+          ],
+          guests: const [
+            Guest(
+              node: 'alpha',
+              vmid: 101,
+              kind: 'qemu',
+              name: 'DB fixture',
+              status: 'running',
+            ),
+            Guest(
+              node: 'alpha',
+              vmid: 102,
+              kind: 'lxc',
+              name: 'Cache fixture',
+              status: 'stopped',
+            ),
+          ],
+          fetchedAt: DateTime.utc(2026),
+        ),
+        node: 'alpha',
+      );
+      c.rendered = scope;
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: nav,
+          theme: virthelmTheme(Brightness.dark, highContrast: true),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
+          onGenerateRoute: (_) => NodeMaintenanceRoute(
+            builder: (_) => NodeMaintenancePage(controller: c, scope: scope),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> show(Finder finder) async {
+        if (finder.evaluate().isEmpty) {
+          await tester.scrollUntilVisible(
+            finder,
+            140,
+            scrollable: find.byType(Scrollable).first,
+          );
+        }
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tap(Finder finder) async {
+        await show(finder);
+        expect(finder.hitTestable(), findsOneWidget);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> choose(
+        int vmid,
+        String node, {
+        bool initialize = false,
+      }) async {
+        final workload = find.byKey(
+          PageStorageKey('maintenance-workload-$vmid'),
+        );
+        await show(workload);
+        final nextStep = find.byKey(Key('maintenance-next-step-$vmid'));
+        if (nextStep.evaluate().isEmpty) await tap(workload);
+        if (initialize) {
+          await tap(nextStep);
+          await tap(find.text('Verify migration separately').last);
+        }
+        await tap(find.byKey(Key('maintenance-destination-$vmid')));
+        await tap(find.text(node).last);
+      }
+
+      final worksheet = find.byTooltip('Open destination worksheet');
+      final mark = find.byKey(const Key('maintenance-mark-plan-a'));
+      final compare = find.byKey(const Key('maintenance-compare-plans'));
+      await choose(101, 'beta', initialize: true);
+      await choose(102, 'charlie', initialize: true);
+      await tap(worksheet);
+      final staleMark = tester.widget<OutlinedButton>(mark).onPressed!;
+      await tap(mark);
+      expect(compare, findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await choose(101, 'charlie');
+      await choose(102, 'beta');
+      await tap(worksheet);
+      staleMark();
+      await tester.pumpAndSettle();
+      final staleCompare = tester.widget<OutlinedButton>(compare).onPressed!;
+      await tap(compare);
+      expect(find.text('Compare plans'), findsOneWidget);
+      expect(find.textContaining('2 different'), findsOneWidget);
+      final row = find.byKey(const Key('maintenance-plan-row-101'));
+      await tester.scrollUntilVisible(
+        row,
+        140,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text('Plan A: Nominated beta')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.text('Plan B: Nominated charlie'),
+        ),
+        findsOneWidget,
+      );
+      final row2 = find.byKey(const Key('maintenance-plan-row-102'));
+      await tester.scrollUntilVisible(
+        row2,
+        140,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        find.descendant(
+          of: row2,
+          matching: find.text('Plan A: Nominated charlie'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: row2,
+          matching: find.text('Plan B: Nominated beta'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      expect(c.clusterReads, 1);
+      expect(c.haReads, 1);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      final compareBeforeCover = tester
+          .widget<OutlinedButton>(compare)
+          .onPressed!;
+      nav.currentState!.push<void>(
+        MaterialPageRoute(builder: (_) => const SizedBox.shrink()),
+      );
+      nav.currentState!.pop();
+      compareBeforeCover();
+      await tester.pumpAndSettle();
+      expect(compare, findsNothing);
+      expect(mark, findsOneWidget);
+      await tap(mark);
+      final compareBeforeDiscard = tester
+          .widget<OutlinedButton>(compare)
+          .onPressed!;
+      await tap(find.byKey(const Key('maintenance-discard-plan-a')));
+      await tap(mark);
+      compareBeforeDiscard();
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('maintenance-plan-comparison')),
+        findsNothing,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      final gate = Completer<ClusterStatusObservation?>();
+      c.clusterGate = gate;
+      await tap(find.byTooltip('Reload maintenance evidence'));
+      staleCompare();
+      await tester.pumpAndSettle();
+      expect(find.text('Compare plans'), findsNothing);
+      gate.complete(null);
+      await tester.pumpAndSettle();
+      await tap(worksheet);
+      expect(compare, findsNothing);
+      await tap(mark);
+      await tap(compare);
+      expect(
+        find.textContaining('2 with an incomplete nomination'),
+        findsOneWidget,
+      );
+      c.rendered = null;
+      c.notifyListeners();
+      c.rendered = scope;
+      c.notifyListeners();
+      staleCompare();
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('This review is no longer current'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Plan A:'), findsNothing);
+      expect(c.clusterReads, 2);
+      expect(c.haReads, 2);
       expect(prefs.getKeys(), isEmpty);
       expect(tester.takeException(), isNull);
     },

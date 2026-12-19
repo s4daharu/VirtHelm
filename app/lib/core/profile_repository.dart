@@ -16,6 +16,7 @@ import 'pbs_endpoint_presets.dart';
 import 'profile_portability.dart';
 import 'rejected_connection_recovery.dart';
 import 'restore_test_record.dart';
+import 'saved_counts_pair_labels.dart';
 
 abstract class CredentialVault {
   Future<void> store(String id, ApiCredentials credentials);
@@ -550,6 +551,43 @@ class ProfileRepository {
     review._consumed = true;
     if (!authorize()) return null;
     return _reviewedCountSnapshot(review, now());
+  });
+
+  bool savedCountPairRosterCurrent(ConnectionProfile a, ConnectionProfile b) {
+    final raw = _storedString(_profilesKey);
+    if (raw == null || raw.length > 64 * 1024) return false;
+    try {
+      final rows = jsonDecode(raw);
+      return rows is List &&
+          rows.length <= maxSavedCountPairProfiles &&
+          countPairLabelsUnambiguous(
+            a,
+            b,
+            rows.whereType<Map<String, dynamic>>().map(
+              (row) => (id: row['id'], name: row['name']),
+            ),
+          );
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<({OfflineOverview active, OfflineOverview selected})?>
+  readReviewedCountPair(
+    SavedOfflineCountsReview a,
+    SavedOfflineCountsReview b, {
+    required DateTime Function() now,
+    required bool Function() authorize,
+  }) => _mutate(() async {
+    if (a._profileId == b._profileId || a._consumed || b._consumed) return null;
+    a._consumed = b._consumed = true;
+    if (!authorize()) return null;
+    final at = now();
+    final left = _reviewedCountSnapshot(a, at),
+        right = _reviewedCountSnapshot(b, at);
+    return left == null || right == null
+        ? null
+        : (active: left, selected: right);
   });
 
   // Counts-only opt-in cache. No server names, resource IDs, endpoints,

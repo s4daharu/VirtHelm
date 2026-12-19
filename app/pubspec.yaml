@@ -1,7 +1,7 @@
 name: virthelm
 description: An unofficial, Android-only Proxmox VE client.
 publish_to: none
-version: 0.1.326+1
+version: 0.1.327+1
 
 environment:
   sdk: '>=3.12.0 <4.0.0'
@@ -14,6 +14,7 @@ dependencies:
   dio: ^5.11.1
   flutter_secure_storage: ^10.3.4
   shared_preferences: ^2.5.5
+  unorm_dart: 0.3.4
 
 dev_dependencies:
   flutter_test:

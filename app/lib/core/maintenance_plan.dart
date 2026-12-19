@@ -63,16 +63,32 @@ class MaintenanceDestination {
 
 class MaintenancePlan {
   const MaintenancePlan._({
+    required this._snapshot,
+    required this._source,
+    required this._cluster,
+    required this._exactSource,
     required this.workloads,
     required this.destinations,
     required this.unresolvedWorkloads,
     required this.unresolvedNodes,
   });
 
+  final Inventory _snapshot;
+  final String _source;
+  final ClusterStatusObservation? _cluster;
+  final bool _exactSource;
   final List<Guest> workloads;
   final List<MaintenanceDestination> destinations;
   final int unresolvedWorkloads;
   final int unresolvedNodes;
+
+  /// Bound the new comparison independently of the existing checklist.
+  bool get canCompareWorksheet =>
+      _exactSource &&
+      _snapshot.malformedGuestRecords == 0 &&
+      _snapshot.nodes.length <= 1024 &&
+      _snapshot.guests.length <= 10000 &&
+      _snapshot.nodes.every((node) => node.name.length <= 256);
 
   static String _nodeKey(String value) => value.trim().toLowerCase();
 
@@ -156,6 +172,10 @@ class MaintenancePlan {
     }
     destinations.sort((a, b) => a.node.name.compareTo(b.node.name));
     return MaintenancePlan._(
+      snapshot: snapshot,
+      source: source,
+      cluster: cluster,
+      exactSource: exactSource,
       workloads: List.unmodifiable(workloads),
       destinations: List.unmodifiable(destinations),
       unresolvedWorkloads: unresolvedWorkloads,
@@ -229,4 +249,153 @@ class MaintenancePlan {
         ? matches.single
         : null;
   }
+}
+
+enum MaintenanceWorksheetChange {
+  changed('Different notes'),
+  unresolved('Destination nomination incomplete'),
+  same('Same recorded note'),
+  unrecorded('Neither plan has a note');
+
+  const MaintenanceWorksheetChange(this.label);
+  final String label;
+}
+
+typedef MaintenanceWorksheetNote = ({
+  MaintenanceNextStep nextStep,
+  String? destination,
+  bool withdrawn,
+});
+
+typedef MaintenanceWorksheetRow = ({
+  Guest guest,
+  MaintenanceWorksheetNote before,
+  MaintenanceWorksheetNote after,
+  MaintenanceWorksheetChange status,
+});
+
+const MaintenanceWorksheetNote _unrecordedNote = (
+  nextStep: MaintenanceNextStep.notRecorded,
+  destination: null,
+  withdrawn: false,
+);
+
+Set<String> _nominatableNodes(MaintenancePlan plan) => {
+  for (final target in plan.destinations)
+    if (target.canNominate) target.node.name,
+};
+
+MaintenanceWorksheetNote _worksheetNote(
+  MaintenanceWorkloadDraft? draft,
+  Set<String> targets,
+) {
+  final step = draft?.nextStep ?? MaintenanceNextStep.notRecorded;
+  final nomination = step == MaintenanceNextStep.verifyMigration
+      ? draft?.destination
+      : null;
+  final confirmed = nomination != null && targets.contains(nomination);
+  return (
+    nextStep: step,
+    destination: confirmed ? nomination : null,
+    withdrawn: nomination != null && !confirmed,
+  );
+}
+
+/// A frozen set of local notes, not an earlier cluster observation.
+final class MaintenanceWorksheetBaseline {
+  const MaintenanceWorksheetBaseline._(this._plan, this._notes);
+
+  final MaintenancePlan _plan;
+  final Map<int, MaintenanceWorksheetNote> _notes;
+
+  static MaintenanceWorksheetBaseline? capture(
+    MaintenancePlan plan,
+    Map<int, MaintenanceWorkloadDraft> drafts,
+  ) {
+    if (!plan.canCompareWorksheet || drafts.isEmpty) return null;
+    final targets = _nominatableNodes(plan);
+    final notes = <int, MaintenanceWorksheetNote>{};
+    for (final guest in plan.workloads) {
+      final note = _worksheetNote(drafts[guest.vmid], targets);
+      if (note.nextStep != MaintenanceNextStep.notRecorded) {
+        notes[guest.vmid] = note;
+      }
+    }
+    return notes.isEmpty
+        ? null
+        : MaintenanceWorksheetBaseline._(plan, Map.unmodifiable(notes));
+  }
+
+  MaintenanceWorksheetComparison? compare(
+    MaintenancePlan current,
+    Map<int, MaintenanceWorkloadDraft> drafts,
+  ) {
+    if (!current.canCompareWorksheet ||
+        !identical(_plan._snapshot, current._snapshot) ||
+        _plan._source != current._source ||
+        !identical(_plan._cluster, current._cluster) ||
+        _plan.workloads.length != current.workloads.length ||
+        _plan.unresolvedWorkloads != current.unresolvedWorkloads) {
+      return null;
+    }
+    for (var i = 0; i < current.workloads.length; i++) {
+      if (!identical(_plan.workloads[i], current.workloads[i])) return null;
+    }
+    final targets = _nominatableNodes(current);
+    final buckets = {
+      for (final status in MaintenanceWorksheetChange.values)
+        status: <MaintenanceWorksheetRow>[],
+    };
+    // The same accepted inventory and exact source identify each workload.
+    // Guest IDs are unique across that inventory, including other nodes.
+    for (final guest in current.workloads) {
+      final before = _notes[guest.vmid] ?? _unrecordedNote;
+      final after = _worksheetNote(drafts[guest.vmid], targets);
+      final MaintenanceWorksheetChange status;
+      if ((before.nextStep == MaintenanceNextStep.verifyMigration &&
+              before.destination == null) ||
+          (after.nextStep == MaintenanceNextStep.verifyMigration &&
+              after.destination == null)) {
+        status = MaintenanceWorksheetChange.unresolved;
+      } else if (before != after) {
+        status = MaintenanceWorksheetChange.changed;
+      } else if (before == _unrecordedNote) {
+        status = MaintenanceWorksheetChange.unrecorded;
+      } else {
+        status = MaintenanceWorksheetChange.same;
+      }
+      buckets[status]!.add((
+        guest: guest,
+        before: before,
+        after: after,
+        status: status,
+      ));
+    }
+    return MaintenanceWorksheetComparison._(
+      rows: List.unmodifiable(buckets.values.expand((rows) => rows)),
+      changed: buckets[MaintenanceWorksheetChange.changed]!.length,
+      same: buckets[MaintenanceWorksheetChange.same]!.length,
+      unrecorded: buckets[MaintenanceWorksheetChange.unrecorded]!.length,
+      unresolved: buckets[MaintenanceWorksheetChange.unresolved]!.length,
+      unresolvedWorkloads: current.unresolvedWorkloads,
+    );
+  }
+}
+
+final class MaintenanceWorksheetComparison {
+  const MaintenanceWorksheetComparison._({
+    required this.rows,
+    required this.changed,
+    required this.same,
+    required this.unrecorded,
+    required this.unresolved,
+    required this.unresolvedWorkloads,
+  });
+
+  final List<MaintenanceWorksheetRow> rows;
+  final int changed;
+  final int same;
+  final int unrecorded;
+  final int unresolved;
+  final int unresolvedWorkloads;
 }
