@@ -1012,6 +1012,22 @@ class AppController extends ChangeNotifier {
     return (session: session, revision: _inventoryRevision);
   }
 
+  /// Time left on the original, foreground-adopted inventory. Opening a
+  /// placement review never starts a new observation window or reads PVE.
+  Duration? guestPlacementRemaining(
+    RecentResourceScope scope,
+    Inventory snapshot,
+  ) {
+    final lifetime = _foregroundEvidenceLifetime;
+    if (recentResourceScope != scope ||
+        lifetime == null ||
+        !identical(inventory, snapshot) ||
+        !identical(lifetime.inventory, snapshot)) {
+      return null;
+    }
+    return lifetime.remaining(_inventoryClock(), _inventoryFreshFor);
+  }
+
   bool containsCurrentResource(Object target) {
     final snapshot = inventory;
     if (snapshot == null) return false;
@@ -1374,6 +1390,42 @@ class AppController extends ChangeNotifier {
     node,
     supported: _gateway is NodeServicesGateway && NodeServices.isNodeName(node),
   );
+
+  /// Acceptance time for the exact, explicitly read service list. The
+  /// original foreground inventory deadline is not extended by a reload.
+  DateTime? nodeServicesComparisonTime(NodeObservationScope scope) {
+    final lifetime = _foregroundEvidenceLifetime;
+    if (lifetime == null ||
+        _nodeServicesClockInvalid ||
+        !identical(lifetime.inventory, scope.observation)) {
+      return null;
+    }
+    final now = _inventoryClock().toUtc();
+    final last = _nodeServicesLastAt;
+    if (lifetime.remaining(now, _inventoryFreshFor) == null ||
+        (last != null && now.isBefore(last))) {
+      _nodeServicesClockInvalid = true;
+      return null;
+    }
+    final snapshot = scope.observation;
+    if (!Node.isExactTargetName(scope.node) ||
+        nodeServicesScope(scope.node) != scope ||
+        !snapshot.haLocationIdentitiesConsistent ||
+        snapshot.malformedGuestRecords != 0 ||
+        snapshot.nodes.length > 1024 ||
+        snapshot.nodes
+                .where(
+                  (n) =>
+                      n.name.trim().toLowerCase() == scope.node.toLowerCase(),
+                )
+                .take(2)
+                .length !=
+            1) {
+      return null;
+    }
+    _nodeServicesLastAt = now;
+    return now;
+  }
 
   NodeObservationScope? nodeCertificatesScope(String node) =>
       _nodeObservationScope(
@@ -3981,12 +4033,16 @@ class AppController extends ChangeNotifier {
   _InventoryWindowLifetime? _foregroundEvidenceLifetime;
   Timer? _foregroundEvidenceExpiryTimer;
 
+  DateTime? _nodeServicesLastAt;
+  bool _nodeServicesClockInvalid = false;
   DateTime? _nodeVersionsLastAt;
   bool _nodeVersionsClockInvalid = false;
   DateTime? _maintenanceBackupLastAt;
   bool _maintenanceBackupClockInvalid = false;
 
   void _retireForegroundEvidenceWindow() {
+    _nodeServicesLastAt = null;
+    _nodeServicesClockInvalid = false;
     _nodeVersionsClockInvalid = false;
     _nodeVersionsLastAt = null;
     _maintenanceBackupLastAt = null;
@@ -4015,6 +4071,7 @@ class AppController extends ChangeNotifier {
       final accepted =
           _ruleEvidenceWindow != null ||
           _maintenanceBackupLastAt != null ||
+          _nodeServicesLastAt != null ||
           _nodeVersionsLastAt != null;
       _retireForegroundEvidenceWindow();
       if (accepted && !_disposed) notifyListeners();

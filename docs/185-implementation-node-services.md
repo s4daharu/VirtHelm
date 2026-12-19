@@ -39,3 +39,28 @@ duplicate and partial lists, opening the screen at 320 dp / 200% text,
 and clearing evidence when the app goes to the background. Live Proxmox
 8.4/9.2 service and restricted-ACL fixtures and physical Android/TalkBack
 checks remain open.
+
+## Compare two manual reads
+
+In **Node → Inspect → Services**, open the list and use the existing **Reload**
+button. **Review changes since last read** compares only two consecutive,
+complete responses for the same exact node, accepted at different times. It
+adds no GET and does not poll. The two UTC timestamps are when the app accepted
+each list, not when a service changed. Comparison requires an exact node
+name, not an alias or placeholder; this extra requirement does not change
+which names are allowed by the existing Services list.
+
+Activity, execution and boot settings are compared independently for each
+exact unit ID. Confirmed transitions into and then out of failed activity
+sort first; inactive is not a failure. A unit in just one complete list is
+“not reported” in the other, not installed, removed or stopped by inference.
+Unrecognized/absent field values are not comparable. Malformed/duplicated IDs
+or a response beyond the list limits withhold the comparison entirely.
+
+Reload immediately hides the previous comparison. Covering the page (even
+briefly), leaving the source Inspect tab, changing or disposing the node detail
+owner, locking the app, losing the current foreground session or inventory,
+or exceeding the original inventory deadline retires the review. A late response cannot restore it.
+Nothing is persisted or exported. No service control, logs or new request
+paths are introduced. The Back button and Android Back both return to the
+Services list first. The existing live/physical fixture limitations apply.

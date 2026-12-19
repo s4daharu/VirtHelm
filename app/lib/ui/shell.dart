@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
+import '../core/app_lock.dart';
 import 'capacity_review_section.dart';
 import 'app_lock_screen.dart';
 import '../core/guest_list_filter.dart';
+import '../core/guest_placement.dart';
 import '../core/guest_saved_view.dart';
 import '../core/incident_center.dart';
 import '../core/models.dart';
@@ -23,6 +25,7 @@ import 'connections_page.dart';
 import 'connection_switcher_page.dart';
 import 'inventory_presentation.dart';
 import 'guest_page.dart';
+import 'guest_placement_page.dart';
 import 'guest_power_review_page.dart';
 import 'home_workload_preview.dart';
 import 'incident_center_tab.dart';
@@ -52,6 +55,15 @@ class ShellPage extends StatefulWidget {
 
 class _ShellPageState extends State<ShellPage> {
   late int selectedIndex;
+  Object _workspaceActivation = Object();
+
+  void _selectWorkspace(int index) {
+    if (selectedIndex != index) {
+      _workspaceActivation = Object();
+      selectedIndex = index;
+    }
+  }
+
   var _searchOwner = SearchSourceOwner();
   String? _incidentNavigationTargetHash;
   IncidentReviewSession? _incidentNavigationSession;
@@ -86,7 +98,7 @@ class _ShellPageState extends State<ShellPage> {
     final request = widget.controller.takeIncidentCenterNavigationRequest();
     if (request == null || !mounted) return;
     setState(() {
-      selectedIndex = 3;
+      _selectWorkspace(3);
       _incidentNavigationTargetHash = request.targetHash;
       _incidentNavigationSession = request.targetHash != null
           ? widget.controller.incidentReviewSession
@@ -146,7 +158,7 @@ class _ShellPageState extends State<ShellPage> {
       SearchWorkspace.connections => null,
     };
     if (tab != null) {
-      setState(() => selectedIndex = tab);
+      setState(() => _selectWorkspace(tab));
     } else {
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
@@ -209,6 +221,7 @@ class _ShellPageState extends State<ShellPage> {
     final profile = controller.active;
     final searchSession = controller.recentResourceScope?.session;
     final searchOwner = _searchOwner;
+    final activation = _workspaceActivation;
     final insecure = profile?.allowInvalidCertificates == true;
     final inventory = controller.inventory;
     final textScaler = MediaQuery.textScalerOf(context);
@@ -330,11 +343,16 @@ class _ShellPageState extends State<ShellPage> {
               children: [
                 _OverviewTab(
                   controller: controller,
-                  onOpenGuests: () => setState(() => selectedIndex = 1),
-                  onOpenIncidents: () => setState(() => selectedIndex = 3),
+                  onOpenGuests: () => setState(() => _selectWorkspace(1)),
+                  onOpenIncidents: () => setState(() => _selectWorkspace(3)),
                 ),
                 GuestInventoryTab(
                   controller: controller,
+                  selected: selectedIndex == 1,
+                  ownsSelection: () =>
+                      mounted &&
+                      selectedIndex == 1 &&
+                      identical(_workspaceActivation, activation),
                   modalContext: this.context,
                 ),
                 _TasksTab(
@@ -400,7 +418,7 @@ class _ShellPageState extends State<ShellPage> {
                   : NavigationDestinationLabelBehavior.alwaysShow,
               height: compactNavigation ? 56 : null,
               onDestinationSelected: (value) =>
-                  setState(() => selectedIndex = value),
+                  setState(() => _selectWorkspace(value)),
               destinations: [
                 const NavigationDestination(
                   icon: Icon(Icons.dashboard_outlined),
@@ -1477,9 +1495,14 @@ class GuestInventoryTab extends StatefulWidget {
     super.key,
     required this.controller,
     this.modalContext,
+    this.selected = true,
+    this.ownsSelection,
   });
 
   final AppController controller;
+
+  final bool selected;
+  final bool Function()? ownsSelection;
 
   /// The shell's context before the list's visual override. Filters, saved
   /// views and provisioning keep their existing route styling.
@@ -1502,6 +1525,93 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
 
   (AppController, String?, int, Inventory?, Set<String>)? _indexedSource;
   GuestListIndex? _guestIndex;
+  Object _placementEpoch = Object();
+  Object _placementLaunch = Object();
+  AppLockController? _placementLock;
+  GuestPlacementRoute? _placementRoute;
+
+  void _retirePlacement() {
+    _placementEpoch = Object();
+    _placementRoute?.retire();
+  }
+
+  Future<void> _openPlacement({
+    required AppController controller,
+    required RecentResourceScope scope,
+    required Inventory inventory,
+    required List<Guest> guests,
+    required Object epoch,
+    required Object launch,
+    required bool Function()? ownsSelection,
+    required Set<String> favorites,
+    required AppLockController? lock,
+  }) async {
+    if (!mounted || !identical(launch, _placementLaunch)) return;
+    if (!identical(lock, AppLockScope.maybeOf(context))) return;
+    bool sourceCurrent() =>
+        mounted &&
+        widget.selected &&
+        (ownsSelection?.call() ?? true) &&
+        identical(controller, widget.controller) &&
+        identical(epoch, _placementEpoch) &&
+        identical(lock, _placementLock) &&
+        identical(controller.favoriteGuests, favorites) &&
+        controller.guestPlacementRemaining(scope, inventory) != null;
+    if (!sourceCurrent() ||
+        lock?.accessible == false ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        _placementRoute != null) {
+      return;
+    }
+    final report = GuestPlacement.build(inventory, guests);
+    final remaining = controller.guestPlacementRemaining(scope, inventory);
+    if (remaining == null) return;
+    if (report == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Placement could not be confirmed from this inventory.',
+          ),
+        ),
+      );
+      return;
+    }
+    final route = GuestPlacementRoute(
+      app: controller,
+      lock: lock,
+      sourceCurrent: sourceCurrent,
+      report: report,
+      inventory: inventory,
+      remaining: remaining,
+    );
+    setState(() {
+      _placementLaunch = Object();
+      _placementRoute = route;
+    });
+    final chosen = await Navigator.of(context).push<Guest>(route);
+    if (!mounted) return;
+    if (identical(_placementRoute, route)) _placementRoute = null;
+    if (chosen == null ||
+        !report.groups.any(
+          (group) => group.rows.any((row) => identical(row.target, chosen)),
+        ) ||
+        !sourceCurrent() ||
+        !route.valid ||
+        !identical(lock, AppLockScope.maybeOf(context)) ||
+        lock?.accessible == false ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    openCurrentResource(
+      context,
+      controller,
+      profileId: scope.session.connection.profileId,
+      generation: scope.session.connection.generation,
+      inventory: inventory,
+      storageRows: const [],
+      target: chosen,
+    );
+  }
 
   @override
   void initState() {
@@ -1510,8 +1620,23 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final lock = AppLockScope.maybeOf(context);
+    if (!identical(lock, _placementLock)) {
+      _retirePlacement();
+      _placementLock = lock;
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant GuestInventoryTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller) ||
+        oldWidget.selected != widget.selected ||
+        (oldWidget.selected && oldWidget.ownsSelection?.call() == false)) {
+      _retirePlacement();
+    }
     final nextId = widget.controller.active?.id;
     if (profileId != nextId) {
       // A saved list selection must not hide another profile's inventory.
@@ -1529,6 +1654,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
   }
 
   void _manualChange(VoidCallback update) {
+    _retirePlacement();
     setState(() {
       activeViewId = null;
       update();
@@ -1536,6 +1662,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
   }
 
   void _applyView(SavedGuestView view) {
+    _retirePlacement();
     setState(() {
       search.value = TextEditingValue(
         text: view.search,
@@ -1556,6 +1683,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
       query.trim().isNotEmpty || _filterCount > 0 || activeViewId != null;
 
   void _clearFilters() {
+    _retirePlacement();
     search.clear();
     setState(() {
       query = '';
@@ -1969,6 +2097,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
 
   @override
   void dispose() {
+    _retirePlacement();
     search.dispose();
     super.dispose();
   }
@@ -2044,6 +2173,7 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
       controller.favoriteGuests,
     );
     if (_indexedSource != source) {
+      _retirePlacement();
       _indexedSource = source;
       _guestIndex = GuestListIndex(
         inv?.guests ?? const [],
@@ -2072,6 +2202,14 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
       pool: poolFilter,
       sort: sort,
     );
+    final placementScope =
+        widget.selected && inv != null && GuestPlacement.supports(inv)
+        ? controller.recentResourceScope
+        : null;
+    final placementEpoch = _placementEpoch;
+    final placementLaunch = _placementLaunch;
+    final placementLock = _placementLock;
+    final ownsSelection = widget.ownsSelection;
     final refinements = _appliedRefinements(index);
     final templates = filter == 'templates';
     final includesTemplates =
@@ -2214,6 +2352,31 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
                     ],
                   ),
                 ),
+                if (placementScope != null &&
+                    controller.guestPlacementRemaining(placementScope, inv!) !=
+                        null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        key: const Key('guest-placement-open'),
+                        onPressed: () => _openPlacement(
+                          controller: controller,
+                          scope: placementScope,
+                          inventory: inv,
+                          guests: guests,
+                          epoch: placementEpoch,
+                          launch: placementLaunch,
+                          lock: placementLock,
+                          ownsSelection: ownsSelection,
+                          favorites: source.$5,
+                        ),
+                        icon: const Icon(Icons.account_tree_outlined),
+                        label: const Text('View by reported node'),
+                      ),
+                    ),
+                  ),
                 if (powerReview != null &&
                     powerReview.guests.any((guest) => !guest.isTemplate))
                   Align(

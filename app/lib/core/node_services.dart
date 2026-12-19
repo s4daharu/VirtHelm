@@ -71,7 +71,8 @@ final class NodeServices {
           'running' => 'Running',
           'exited' => 'Exited',
           'dead' => 'Stopped',
-          'auto-restart' || 'auto-restart-queued' => 'Auto-restart',
+          'auto-restart' => 'Auto-restart',
+          'auto-restart-queued' => 'Auto-restart queued',
           _ => null,
         },
         unitState: switch (startup) {

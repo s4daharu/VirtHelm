@@ -703,22 +703,40 @@ class _NodePageState extends State<NodePage> {
     ];
   }
 
-  Widget _inspectTab(Node? node) {
+  Widget _inspectTab(BuildContext inspectionContext, Node? node) {
     final controller = widget.controller;
     final name = node?.name;
     final inspectionOwner = _inspectionOwner;
+    final sourceTabs = DefaultTabController.maybeOf(inspectionContext);
+    const sourceTabIndex = 2;
     final sections = name == null
         ? const <Widget>[]
         : [
             ..._inspectionSection('System', [
-              _inspectionTile(
-                id: 'open-node-services',
-                title: 'Services',
-                icon: Icons.monitor_heart_outlined,
-                readScope: () => controller.nodeServicesScope(name),
-                page: (scope) =>
-                    NodeServicesPage(controller: controller, scope: scope),
-              ),
+              if (sourceTabs != null)
+                _inspectionTile(
+                  id: 'open-node-services',
+                  title: 'Services',
+                  icon: Icons.monitor_heart_outlined,
+                  readScope: () => controller.nodeServicesScope(name),
+                  mayOpen: () =>
+                      inspectionOwner.isCurrent &&
+                      inspectionContext.mounted &&
+                      sourceTabs.index == sourceTabIndex &&
+                      identical(
+                        DefaultTabController.maybeOf(inspectionContext),
+                        sourceTabs,
+                      ) &&
+                      ModalRoute.of(context)?.isCurrent == true,
+                  page: (scope) => NodeServicesPage(
+                    controller: controller,
+                    scope: scope,
+                    owner: inspectionOwner,
+                    sourceTabs: sourceTabs,
+                    sourceTabIndex: sourceTabIndex,
+                  ),
+                  route: (builder) => NodeServicesRoute(builder: builder),
+                ),
               _inspectionTile(
                 id: 'open-node-clock',
                 title: 'Clock and time zone',
@@ -1025,7 +1043,7 @@ class _NodePageState extends State<NodePage> {
           pages: [
             _overviewTab(node, scheme),
             _metricsTab(node),
-            _inspectTab(node),
+            Builder(builder: (ctx) => _inspectTab(ctx, node)),
           ],
         );
       },
