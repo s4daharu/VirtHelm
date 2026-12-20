@@ -11,6 +11,7 @@ import '../core/task_insights.dart';
 import '../core/task_log_find.dart';
 import 'components.dart';
 import 'task_temporal_context_page.dart';
+import 'task_current_guest_page.dart';
 import 'task_log_find_page.dart';
 import 'theme.dart';
 import 'watch_brief_theme.dart';
@@ -53,6 +54,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   int _inspectionRevision = 0;
 
   TaskLogFindLease? _findLease;
+  TaskCurrentGuestLease? _currentGuestLease;
   bool _findOwnerLost = false;
 
   // Reuse the same exact node + UPID admission as inspectTask. A task leaving
@@ -82,6 +84,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
 
   void _openInspection() {
     _findLease?.retire();
+    _currentGuestLease?.retire();
     _inspectionRevision++;
     final entrySession = widget.entrySession;
     _session = widget.controller.taskInspectionSession == entrySession
@@ -96,10 +99,12 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     if (!_findOwnerLost && (!_current || !_knownFindOwner)) {
       _findOwnerLost = true;
       _findLease?.retire();
+      _currentGuestLease?.retire();
     }
     if (_session == null || _current) return;
     setState(() {
       _findLease?.retire();
+      _currentGuestLease?.retire();
       _inspectionRevision++;
       _session = null;
       _inspection = null;
@@ -141,6 +146,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
   @override
   void dispose() {
     _findLease?.retire();
+    _currentGuestLease?.retire();
     widget.controller.removeListener(_discardExpiredInspection);
     super.dispose();
   }
@@ -167,6 +173,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
     }
     setState(() {
       _findLease?.retire();
+      _currentGuestLease?.retire();
       _inspectionRevision++;
       _pageStart = start;
       _findOwnerLost = !_knownFindOwner;
@@ -332,6 +339,35 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
             node: widget.node,
             upid: widget.upid,
           );
+    final guestScope = evidence.history == null
+        ? null
+        : controller.taskCurrentGuestScope(
+            widget.entrySession,
+            node: widget.node,
+            upid: widget.upid,
+          );
+    bool guestOwnerCurrent() =>
+        mounted &&
+        identical(widget.controller, controller) &&
+        _current &&
+        !_findOwnerLost &&
+        _knownFindOwner &&
+        revision == _inspectionRevision &&
+        route?.isActive == true;
+    void findCurrentGuest() {
+      final scope = guestScope;
+      if (scope == null ||
+          !guestOwnerCurrent() ||
+          route?.isCurrent != true ||
+          !controller.isTaskCurrentGuestScopeCurrent(scope)) {
+        return;
+      }
+      _currentGuestLease?.retire();
+      final lease = TaskCurrentGuestLease(controller, scope, guestOwnerCurrent);
+      _currentGuestLease = lease;
+      openTaskCurrentGuest(context, lease);
+    }
+
     TaskInsights getInsights() => TaskInsights.fromInspection(
       detail,
       pageStart: pageStart,
@@ -463,6 +499,9 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                     session: evidence.session,
                     history: evidence.history,
                     historyWarning: controller.serverTaskMessage,
+                    onFindCurrentGuest: guestScope == null
+                        ? null
+                        : findCurrentGuest,
                     onCompareTimes: temporalScope == null
                         ? null
                         : () {
@@ -962,12 +1001,14 @@ class _TaskAuditCard extends StatelessWidget {
     required this.history,
     required this.historyWarning,
     required this.onCompareTimes,
+    required this.onFindCurrentGuest,
   });
 
   final TrackedTask? session;
   final RecentServerTask? history;
   final String? historyWarning;
   final VoidCallback? onCompareTimes;
+  final VoidCallback? onFindCurrentGuest;
 
   String _utc(DateTime value) {
     final utc = value.toUtc();
@@ -1002,6 +1043,17 @@ class _TaskAuditCard extends StatelessWidget {
           if (historyWarning case final warning?) ...[
             const SizedBox(height: 6),
             Text(warning, style: Theme.of(context).textTheme.bodySmall),
+          ],
+          if (onFindCurrentGuest case final open?) ...[
+            const SizedBox(height: 8),
+            OutlinedButton(
+              key: const Key('find-task-current-guest'),
+              onPressed: open,
+              child: const Text(
+                'Find current guest by reported ID',
+                textAlign: TextAlign.center,
+              ),
+            ),
           ],
           if (onCompareTimes case final compare?) ...[
             const SizedBox(height: 8),

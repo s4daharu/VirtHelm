@@ -60,6 +60,13 @@ final class GuestPowerTimeline {
     'lxc': {'vzstart', 'vzstop', 'vzshutdown', 'vzreboot'},
   };
 
+  static String? kindForOperation(String operation) {
+    for (final entry in _operations.entries) {
+      if (entry.value.contains(operation)) return entry.key;
+    }
+    return null;
+  }
+
   static bool eligible(Inventory inventory, Guest guest) {
     if (inventory.malformedGuestRecords != 0 ||
         !inventory.haLocationIdentitiesConsistent ||

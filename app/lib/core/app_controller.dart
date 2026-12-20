@@ -58,6 +58,7 @@ import 'storage_content.dart';
 import 'storage_node_comparison.dart';
 import 'task_insights.dart';
 import 'task_audit.dart';
+import 'task_current_guest.dart';
 import 'task_temporal_context.dart';
 import 'task_worker_repeats.dart';
 import 'zfs_pools.dart';
@@ -254,6 +255,14 @@ final class TaskTemporalContextScope {
   final ForegroundReadSession session;
   final TaskTemporalContext report;
   final _AcceptedServerTaskWindow _window;
+}
+
+/// Task-to-current-guest navigation from one accepted task/inventory window.
+final class TaskCurrentGuestScope {
+  const TaskCurrentGuestScope._(this.session, this._window, this.report);
+  final ForegroundReadSession session;
+  final _AcceptedServerTaskWindow _window;
+  final TaskCurrentGuest report;
 }
 
 typedef _TimelineMarker = ({
@@ -1988,6 +1997,31 @@ class AppController extends ChangeNotifier {
   bool isTaskTemporalContextCurrent(TaskTemporalContextScope scope) =>
       taskInspectionSession == scope.session &&
       identical(_currentServerTaskWindow, scope._window);
+
+  TaskCurrentGuestScope? taskCurrentGuestScope(
+    ForegroundReadSession session, {
+    required String node,
+    required String upid,
+  }) {
+    if (taskInspectionSession != session) return null;
+    final window = _currentServerTaskWindow;
+    if (window == null) return null;
+    final candidate = TaskCurrentGuest.fromHistory(
+      node: node,
+      upid: upid,
+      history: window.history,
+      inventory: window.inventory,
+      observedAt: window.readAt,
+    );
+    return candidate == null
+        ? null
+        : TaskCurrentGuestScope._(session, window, candidate);
+  }
+
+  bool isTaskCurrentGuestScopeCurrent(TaskCurrentGuestScope scope) =>
+      taskInspectionSession == scope.session &&
+      identical(_currentServerTaskWindow, scope._window) &&
+      containsCurrentResource(scope.report.guest);
 
   _TimelineMarker? _timelineMarker(
     CockpitIncident incident,
