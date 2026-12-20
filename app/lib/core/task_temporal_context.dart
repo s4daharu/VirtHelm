@@ -59,6 +59,7 @@ final class TaskTemporalContext {
     required this.comparableRows,
     required this.unusableRows,
     required this.partialHistory,
+    required this.durations,
   });
 
   final String node;
@@ -70,12 +71,14 @@ final class TaskTemporalContext {
   final int comparableRows;
   final int unusableRows;
   final bool partialHistory;
+  final TaskWorkerDurationComparison? durations;
 
   static TaskTemporalContext? fromHistory({
     required String node,
     required String upid,
     required ReadCollection<RecentServerTask> history,
     required DateTime observedAt,
+    bool allowDurationComparison = true,
   }) {
     final selection = taskIdentity(node, upid);
     if (selection == null ||
@@ -143,6 +146,118 @@ final class TaskTemporalContext {
       comparableRows: comparable,
       unusableRows: unusable,
       partialHistory: !history.complete,
+      durations: allowDurationComparison
+          ? TaskWorkerDurationComparison._fromHistory(
+              anchor,
+              selected,
+              history,
+              observedAt,
+            )
+          : null,
+    );
+  }
+}
+
+/// Reported whole-second endpoints; this does not measure resource state,
+/// job throughput, queue time, or resource-side duration.
+typedef ReportedWorkerInterval = ({DateTime startedAt, DateTime endedAt});
+
+extension ReportedWorkerElapsed on ReportedWorkerInterval {
+  int get elapsedSeconds => endedAt.difference(startedAt).inSeconds;
+}
+
+final class TaskWorkerDurationComparison {
+  const TaskWorkerDurationComparison._(
+    this.selected,
+    this.peers,
+    this.withheldRows,
+    this.partialHistory,
+  );
+
+  final ReportedWorkerInterval selected;
+  final List<ReportedWorkerInterval> peers;
+  final int withheldRows;
+  final bool partialHistory;
+
+  int secondsDifference(ReportedWorkerInterval peer) =>
+      selected.elapsedSeconds - peer.elapsedSeconds;
+
+  static TaskWorkerDurationComparison? _fromHistory(
+    RecentServerTask anchor,
+    ObservedWorkerTimes selected,
+    ReadCollection<RecentServerTask> history,
+    DateTime observedAt,
+  ) {
+    // Any discarded row could corroborate or dispute a retained canonical
+    // process claim; the accepted subset cannot distinguish those cases.
+    if (history.omittedRecords != 0 || history.malformedRecords != 0) {
+      return null;
+    }
+    final node = anchor.node;
+    final foldedNode = node.toLowerCase();
+    bool aliases(String rawNode) =>
+        rawNode != node && rawNode.trim().toLowerCase() == foldedNode;
+    bool encodedAlias(String upid) {
+      if (upid.length > 512 || !upid.startsWith('UPID:')) return false;
+      final end = upid.indexOf(':', 5);
+      return end > 5 && aliases(upid.substring(5, end));
+    }
+
+    final anchorClaim = workerProcessClaim(anchor.upid);
+    if (anchorClaim == null || anchorClaim.node != node) return null;
+
+    final inputs = [
+      for (final row in history.values) (row, workerProcessClaim(row.upid)),
+    ];
+    final claims = <WorkerProcessClaim, int>{};
+    for (final (row, claim) in inputs) {
+      // The same visible name with different case/whitespace cannot establish
+      // exact scope, whether it arrived as a row or only in its encoded UPID.
+      if (aliases(row.node) || encodedAlias(row.upid)) return null;
+      if (claim != null) {
+        claims.update(claim, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
+    if (claims[anchorClaim] != 1) return null;
+
+    final intervals = <ReportedWorkerInterval, int>{};
+    var withheld = 0;
+    for (final (row, claim) in inputs) {
+      if (identical(row, anchor) ||
+          row.node != node ||
+          row.operation != anchor.operation) {
+        continue;
+      }
+      final peer = claim != null && claim.node == node && claims[claim] == 1
+          ? observedWorkerTimes(row, observedAt, allowSameSecond: true)
+          : null;
+      if (peer == null) {
+        withheld++;
+        continue;
+      }
+      final interval = (startedAt: peer.startedAt, endedAt: peer.endedAt);
+      intervals.update(interval, (n) => n + 1, ifAbsent: () => 1);
+    }
+
+    final peers = <ReportedWorkerInterval>[];
+    for (final MapEntry(key: interval, value: count) in intervals.entries) {
+      // Equal displayed pairs have no other safe identity for selection.
+      if (count == 1) {
+        peers.add(interval);
+      } else {
+        withheld += count;
+      }
+    }
+    if (peers.isEmpty) return null;
+    peers.sort((left, right) {
+      final end = right.endedAt.compareTo(left.endedAt);
+      return end != 0 ? end : right.startedAt.compareTo(left.startedAt);
+    });
+    return TaskWorkerDurationComparison._(
+      (startedAt: selected.startedAt, endedAt: selected.endedAt),
+      List.unmodifiable(peers),
+      withheld,
+      !history.complete,
     );
   }
 }

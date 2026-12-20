@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import '../core/task_temporal_context.dart';
+import 'task_worker_duration_review.dart';
 import 'theme.dart';
 import 'watch_brief_theme.dart';
 
@@ -60,7 +61,7 @@ class _WorkerOverlapPage extends StatelessWidget {
         if (route is _WorkerOverlapRoute) route._coverChanged,
       ]),
       builder: (context, _) {
-        final visible =
+        bool mayRead() =>
             route is _WorkerOverlapRoute &&
             route.isCurrent &&
             !route._covered &&
@@ -68,8 +69,8 @@ class _WorkerOverlapPage extends StatelessWidget {
         return WatchBriefTheme(
           child: Scaffold(
             appBar: AppBar(title: const Text('Worker overlap')),
-            body: visible
-                ? _OverlapReview(report: scope.report)
+            body: mayRead()
+                ? _OverlapReview(report: scope.report, mayRead: mayRead)
                 : const EmptyState(
                     icon: Icons.link_off_rounded,
                     title: 'Worker comparison expired.',
@@ -84,9 +85,10 @@ class _WorkerOverlapPage extends StatelessWidget {
 }
 
 class _OverlapReview extends StatelessWidget {
-  const _OverlapReview({required this.report});
+  const _OverlapReview({required this.report, required this.mayRead});
 
   final TaskTemporalContext report;
+  final bool Function() mayRead;
 
   String _utc(DateTime time) =>
       '${time.toUtc().toIso8601String().split('.').first.replaceFirst('T', ' ')} UTC';
@@ -147,6 +149,12 @@ class _OverlapReview extends StatelessWidget {
           selected.endedAt,
           selected.result,
         ),
+        if (report.durations case final durations?)
+          TaskWorkerDurationReview(
+            report: durations,
+            utc: _utc,
+            mayRead: mayRead,
+          ),
         const Divider(height: 28),
         Text(
           matched > 0

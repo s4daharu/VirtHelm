@@ -64,6 +64,7 @@ final class _Gateway implements PveGateway, BackupScheduleGateway {
   final calls = <String>[];
   DateTime now = _now;
   bool duplicateNode = false;
+  bool caseAliasNode = false;
   ReadCollection<RecentServerTask> history = ReadCollection(
     values: [_anchor, _peer, _unusable],
     omittedRecords: 1,
@@ -81,6 +82,7 @@ final class _Gateway implements PveGateway, BackupScheduleGateway {
     return Inventory.fromResources([
       {'type': 'node', 'node': 'pve-a', 'status': 'online'},
       if (duplicateNode) {'type': 'node', 'node': 'pve-a ', 'status': 'online'},
+      if (caseAliasNode) {'type': 'node', 'node': 'PVE-A', 'status': 'online'},
     ], fetchedAt: now);
   }
 
@@ -203,6 +205,130 @@ Future<void> _openCompare(WidgetTester tester) async {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('compare same-operation recorded durations without more reads', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final previous = _worker('00000005', 'vzdump', -20, -16);
+    final sameSecond = _worker('00000006', 'vzdump', -14, -14);
+    final gateway = _Gateway()
+      ..history = ReadCollection(
+        values: [_anchor, _peer, previous, sameSecond],
+        permissionDeniedNodes: 1,
+      );
+    await _withDetails(tester, gateway, (_) async {
+      gateway.calls.clear();
+      await _openCompare(tester);
+      Future<void> tapText(String label) async {
+        final target = find.text(label);
+        if (target.evaluate().isEmpty) {
+          await tester.scrollUntilVisible(target.hitTestable(), 120);
+        } else {
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+        }
+        expect(target.hitTestable(), findsOneWidget);
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tapText('Compare reported durations');
+      expect(find.textContaining('09:44:00 UTC'), findsOneWidget);
+      await tapText('Ended 2026-12-17 09:44:00 UTC');
+      expect(find.text('Selected worker: 120 seconds'), findsOneWidget);
+      expect(find.text('Comparison worker: 240 seconds'), findsOneWidget);
+      expect(
+        find.text('Difference (selected minus comparison): −120 seconds'),
+        findsOneWidget,
+      );
+      await tapText('Ended 2026-12-17 09:46:00 UTC');
+      expect(find.text('Comparison worker: 0 seconds'), findsOneWidget);
+      expect(
+        find.text('Difference (selected minus comparison): +120 seconds'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('private@pve'), findsNothing);
+      expect(gateway.calls, isEmpty);
+      expect(tester.takeException(), isNull);
+    }, textScale: 2);
+  });
+
+  testWidgets(
+    'duration callbacks and chosen evidence retire after a same-frame route cover',
+    (tester) async {
+      final gateway = _Gateway()
+        ..history = ReadCollection(
+          values: [_anchor, _worker('00000007', 'vzdump', -20, -16)],
+        );
+      final nav = GlobalKey<NavigatorState>();
+      await _withDetails(tester, gateway, (_) async {
+        gateway.calls.clear();
+        await _openCompare(tester);
+        final toggle = find.text('Compare reported durations');
+        await tester.scrollUntilVisible(toggle.hitTestable(), 120);
+        await tester.tap(toggle.hitTestable());
+        await tester.pumpAndSettle();
+        final choose = find.byKey(const ValueKey('task-duration-peer-0'));
+        final activate = tester.widget<TextButton>(choose).onPressed!;
+        await tester.ensureVisible(choose);
+        await tester.tap(choose.hitTestable());
+        await tester.pumpAndSettle();
+        expect(find.text('Comparison worker: 240 seconds'), findsOneWidget);
+        nav.currentState!.push<void>(
+          MaterialPageRoute(builder: (_) => const SizedBox()),
+        );
+        nav.currentState!.pop();
+        activate();
+        await tester.pumpAndSettle();
+        expect(find.text('Worker comparison expired.'), findsOneWidget);
+        expect(find.text('Comparison worker: 240 seconds'), findsNothing);
+        expect(gateway.calls, isEmpty);
+      }, navigator: nav);
+    },
+  );
+
+  testWidgets(
+    'case alias in observed inventory withholds durations, not the existing overlap',
+    (tester) async {
+      final gateway = _Gateway()
+        ..caseAliasNode = true
+        ..history = ReadCollection(
+          values: [_anchor, _worker('00000007', 'vzdump', -20, -16), _peer],
+        );
+      await _withDetails(tester, gateway, (_) async {
+        await _openCompare(tester);
+        expect(find.text('Compare reported durations'), findsNothing);
+        expect(
+          find.textContaining('comparable rows overlapped.'),
+          findsOneWidget,
+        );
+      });
+    },
+  );
+
+  testWidgets(
+    'an omitted task row withholds duration choices but leaves overlap available',
+    (tester) async {
+      final gateway = _Gateway()
+        ..history = ReadCollection(
+          values: [_anchor, _worker('00000007', 'vzdump', -20, -16), _peer],
+          omittedRecords: 1,
+        );
+      await _withDetails(tester, gateway, (_) async {
+        await _openCompare(tester);
+        expect(find.text('Compare reported durations'), findsNothing);
+        expect(find.text('Recent task history is partial.'), findsOneWidget);
+        expect(
+          find.textContaining('comparable rows overlapped.'),
+          findsOneWidget,
+        );
+      });
+    },
+  );
 
   testWidgets('Task evidence compares bounded worker times without requests', (
     tester,

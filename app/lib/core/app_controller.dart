@@ -1968,6 +1968,17 @@ class AppController extends ChangeNotifier {
       upid: upid,
       history: window.history,
       observedAt: window.readAt,
+      allowDurationComparison:
+          window.inventory.nodes.length <= 256 &&
+          window.inventory.nodes
+                  .where(
+                    (candidate) =>
+                        candidate.name.trim().toLowerCase() ==
+                        node.toLowerCase(),
+                  )
+                  .take(2)
+                  .length ==
+              1,
     );
     return report == null
         ? null
