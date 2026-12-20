@@ -6,7 +6,12 @@ import 'saved_counts_pair_labels.dart';
 /// A display-only projection of a bounded set of saved PVE metadata rows.
 /// Nothing here is an authorization, credential, connection, or export model.
 class ConnectionSiteRoster {
-  ConnectionSiteRoster._(this._slots, this._complete);
+  ConnectionSiteRoster._(
+    this._slots,
+    this._complete, [
+    this._losslessRenameSource = false,
+  ]);
+  final bool _losslessRenameSource;
   final bool _complete;
   static final unavailable = ConnectionSiteRoster._(const {}, false);
   static const maxRawLength = 256 * 1024;
@@ -96,6 +101,11 @@ class ConnectionSiteRoster {
       return ConnectionSiteRoster._(
         Map.unmodifiable(slots),
         validLabels && slots.length == rows.length,
+        validLabels &&
+            slots.length == rows.length &&
+            rows.length <= maxSavedCountPairProfiles &&
+            slots.values.any((s) => s.label != null) &&
+            _canReencode(raw, rows),
       );
     } on FormatException {
       return unavailable;
@@ -195,6 +205,63 @@ class ConnectionSiteRoster {
       matches.add(p);
     }
     return matches.isEmpty ? null : List.unmodifiable(matches);
+  }
+
+  // A JSON decoder can coalesce duplicate map keys or round an unknown
+  // extended number. Ordinary app records round-trip byte for byte. Refuse
+  // a group-wide rewrite unless that is also true of every unknown field.
+  static bool _canReencode(String raw, List<dynamic> rows) {
+    try {
+      return jsonEncode(rows) == raw;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// Group-wide edits must account for every row, not just the visible matches.
+  /// Normalization rejects confusing choices; it never selects a target.
+  List<ConnectionProfile>? renameMembers(
+    String site,
+    List<ConnectionProfile> profiles,
+  ) {
+    final matches = overviewMembers(site, profiles);
+    if (matches == null || !_losslessRenameSource) return null;
+    final ids = <String>{}, names = <String>{}, groups = <String, String>{};
+    for (final p in profiles) {
+      final id = savedCountsLabelKey(p.id, selected: true);
+      final name = savedCountsLabelKey(p.name, selected: true);
+      if (id == null ||
+          id.isEmpty ||
+          !ids.add(id) ||
+          name == null ||
+          name.isEmpty ||
+          !names.add(name)) {
+        return null;
+      }
+      final label = groupOf(p);
+      if (label == null) continue;
+      final key = savedCountsLabelKey(label, selected: true);
+      if (key == null ||
+          key.isEmpty ||
+          _filterNames.contains(key) ||
+          groups.putIfAbsent(key, () => label) != label) {
+        return null;
+      }
+    }
+    return matches;
+  }
+
+  static const _filterNames = {'all sites', 'ungrouped'};
+
+  bool acceptsNewGroup(String label) {
+    if (!validLabel(label)) return false;
+    final key = savedCountsLabelKey(label, selected: true);
+    return key != null &&
+        key.isNotEmpty &&
+        !_filterNames.contains(key) &&
+        !_slots.values.any(
+          (s) => s.label != null && savedCountsLabelKey(s.label!) == key,
+        );
   }
 
   bool matchesFilter(ConnectionProfile p, String? filter) =>

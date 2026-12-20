@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../core/connection_site_groups.dart';
 import 'connection_site_controls.dart';
 import 'site_overview_page.dart';
+import 'site_group_rename_page.dart';
 import 'background_checks_page.dart';
 import 'components.dart';
 import 'connect_page.dart';
@@ -163,6 +164,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
   }
 
   Future<void> _openAdd() async {
+    if (!widget.controller.repository.canEditProfileMetadata) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ConnectPage(controller: widget.controller),
@@ -171,6 +173,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
   }
 
   Future<void> _openEdit(ConnectionProfile profile) async {
+    if (!widget.controller.repository.canEditProfileMetadata) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) =>
@@ -306,6 +309,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
   }
 
   Future<void> _remove(ConnectionProfile profile) async {
+    if (!widget.controller.repository.canEditProfileMetadata) return;
     if (!_allowAction(profile) || ModalRoute.of(context)?.isCurrent != true) {
       return;
     }
@@ -505,6 +509,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                     ),
                     PopupMenuItem(
                       key: ValueKey('connection-edit-${profile.id}'),
+                      enabled: controller.repository.canEditProfileMetadata,
                       value: _ConnectionAction.edit,
                       child: const Text('Edit connection'),
                     ),
@@ -534,6 +539,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                     const PopupMenuDivider(),
                     PopupMenuItem(
                       key: ValueKey('connection-remove-${profile.id}'),
+                      enabled: controller.repository.canEditProfileMetadata,
                       value: _ConnectionAction.remove,
                       child: Text(
                         'Remove connection',
@@ -640,11 +646,18 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: widget.controller,
+    animation: Listenable.merge([
+      widget.controller,
+      widget.controller.repository.siteOverviewChanges,
+    ]),
     builder: (context, _) {
       final profiles = widget.controller.profiles;
       final activeId = widget.controller.active?.id;
       final sites = widget.controller.repository.connectionSites;
+      final site = siteFilter, owner = _overviewOwner, app = widget.controller;
+      final rename = !widget.chooserMode && site != null && site.isNotEmpty
+          ? app.beginSiteGroupRename(site)
+          : null;
       final visible = profiles.where((p) => sites.matchesFilter(p, siteFilter));
       final active = visible.where((profile) => profile.id == activeId);
       final others = visible.where((profile) => profile.id != activeId);
@@ -680,18 +693,30 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                   ),
                   FilledButton.tonalIcon(
                     key: const Key('connections-add'),
-                    onPressed: _operationBusy ? null : _openAdd,
+                    onPressed:
+                        _operationBusy || !app.repository.canEditProfileMetadata
+                        ? null
+                        : _openAdd,
                     icon: const Icon(Icons.add_rounded),
                     label: const Text('Add'),
                   ),
                 ],
               ),
+              if (app.repository.siteRenameUnconfirmed)
+                const MessageCard(
+                  title: 'Site rename not confirmed',
+                  text:
+                      'Fully restart VirtHelm before editing saved connections. No rename was retried.',
+                  tone: MessageTone.warning,
+                ),
               ConnectionSiteFilter(
+                labelsAvailable: app.repository.canEditProfileMetadata,
                 value: siteFilter,
                 groups: sites.groupsFor(profiles),
                 onChanged: (s) => setState(() => siteFilter = s),
               ),
-              if (siteFilter case final String site when site.isNotEmpty)
+              if (siteFilter case final String site
+                  when site.isNotEmpty && app.repository.canEditProfileMetadata)
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
@@ -705,6 +730,28 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                           ),
                     icon: const Icon(Icons.view_list_outlined),
                     label: const Text('Site overview'),
+                  ),
+                ),
+              if (rename != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _operationBusy
+                        ? null
+                        : () => openSiteGroupRename(
+                            context,
+                            app,
+                            rename,
+                            owner,
+                            () =>
+                                mounted &&
+                                !_operationBusy &&
+                                identical(widget.controller, app) &&
+                                identical(_overviewOwner, owner) &&
+                                siteFilter == site,
+                          ),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Rename group'),
                   ),
                 ),
               if (profiles.isNotEmpty && visible.isEmpty)

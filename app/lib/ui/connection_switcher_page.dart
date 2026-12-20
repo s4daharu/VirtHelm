@@ -52,7 +52,10 @@ class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
       appBar: AppBar(title: const Text('Connections')),
       body: SafeArea(
         child: AnimatedBuilder(
-          animation: controller,
+          animation: Listenable.merge([
+            controller,
+            controller.repository.siteOverviewChanges,
+          ]),
           builder: (context, _) {
             final active = controller.active;
             final query = _search.text.trim().toLowerCase();
@@ -129,6 +132,8 @@ class _ConnectionSwitcherPageState extends State<ConnectionSwitcherPage> {
                             ),
                           ),
                           ConnectionSiteFilter(
+                            labelsAvailable:
+                                controller.repository.canEditProfileMetadata,
                             value: siteFilter,
                             groups: sites.groupsFor(controller.profiles),
                             onChanged: (s) => setState(() => siteFilter = s),

@@ -125,6 +125,31 @@ class _SiteOverviewFence extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Profile CRUD may suspend at other storage (including before the metadata
+  // write). Serialize the entire relevant operation, not just setString.
+  Future<void> profileTail = Future.value();
+  int profileIntents = 0;
+  Object profileRevision = Object();
+  bool renaming = false;
+  // An unacknowledged write might have reached disk. Without a trusted
+  // independent read of this key, don't overwrite it or publish either label.
+  bool uncertainRename = false;
+  ConnectionSiteRoster? beforeSiteWrite;
+  String? unconfirmedSiteTarget;
+  Future<T> serializeProfile<T>(Future<T> Function() work) {
+    final result = profileTail.then((_) => work());
+    profileTail = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
+  void profileChanged() {
+    profileRevision = Object();
+    notifyListeners();
+  }
+
   Object revision = Object();
   int pending = 0;
   bool uncertain = false;
@@ -185,7 +210,7 @@ class ProfileRepository {
   final CredentialVault vault;
   late final pbsEndpointPresets = PbsPresetRepository.fromPreferences(
     _prefs,
-    serializeWithProfilePreferences: _mutate,
+    serializeWithProfilePreferences: _mutateWithProfileCache,
   );
 
   static const _profilesKey = 'profile_metadata_v1';
@@ -268,6 +293,12 @@ class ProfileRepository {
     );
     return result;
   }
+
+  // A legacy preference reload replaces the entire shared cache, even when
+  // its caller requested only display options or PBS presets. Keep such
+  // reloads from restoring a pre-rename snapshot after acknowledgement.
+  Future<T> _mutateWithProfileCache<T>(Future<T> Function() work) =>
+      _mutate(() => _siteFence.serializeProfile(work));
 
   String? _storedString(String key) {
     final value = _prefs.get(key);
@@ -415,7 +446,7 @@ class ProfileRepository {
       _mutate(_readDisplayPreferencesFromPlatform);
 
   Future<PortableUiPreferences> _readDisplayPreferencesFromPlatform() async {
-    await _prefs.reload();
+    await _siteFence.serializeProfile(_prefs.reload);
     return (
       theme: themePreference,
       highContrast: highContrast,
@@ -1958,16 +1989,86 @@ class ProfileRepository {
   static final _siteOverviewFences = Expando<_SiteOverviewFence>();
   _SiteOverviewFence get _siteFence =>
       _siteOverviewFences[_prefs] ??= _SiteOverviewFence();
-  Object? get stableSiteOverviewRevision => _siteFence.ready;
+  Object? get stableSiteOverviewRevision =>
+      _siteFence.renaming || _siteFence.uncertainRename
+      ? null
+      : _siteFence.ready;
+  bool get siteRenameUnconfirmed => _siteFence.uncertainRename;
+  bool get canEditProfileMetadata =>
+      !_siteFence.renaming && !siteRenameUnconfirmed;
+
+  /// Reserve before a user-driven Add/Edit/Remove preflight: it can touch a
+  /// scheduler, credential, session or gateway before the repository write.
+  /// Do not reorder those operations, and do not serialize other ordinary
+  /// commands; simply exclude a concurrent whole-roster rename.
+  Future<T> guardProfileEdit<T>(Future<T> Function() run) async {
+    final gate = _siteFence;
+    if (!canEditProfileMetadata) {
+      throw PveFailure(
+        siteRenameUnconfirmed
+            ? 'Site rename not confirmed. Fully restart VirtHelm before editing saved connections.'
+            : 'A local site rename is still being saved.',
+      );
+    }
+    gate.profileIntents++;
+    gate.profileChanged();
+    try {
+      return await run();
+    } finally {
+      gate.profileIntents--;
+      gate.profileChanged();
+    }
+  }
+
+  Object? get siteRenameRevision =>
+      _siteFence.profileIntents == 0 && stableSiteOverviewRevision != null
+      ? _siteFence.profileRevision
+      : null;
+
+  // Only operations affecting profile identity, active selection or metadata
+  // participate. Consent, saved views and other keys keep their own protocols.
+  Future<T> _profileMutation<T>(
+    Future<T> Function() work, {
+    bool writesMetadata = true,
+  }) {
+    final gate = _siteFence;
+    gate.profileIntents++;
+    gate.profileChanged();
+    return _mutate(
+      () => gate.serializeProfile(() {
+        if (writesMetadata && gate.uncertainRename) {
+          throw StateError(
+            'Site rename not confirmed. Restart VirtHelm before editing saved connections.',
+          );
+        }
+        return work();
+      }),
+    ).whenComplete(() {
+      gate.profileIntents--;
+      gate.profileChanged();
+    });
+  }
+
   Listenable get siteOverviewChanges => _siteFence;
 
   String? _siteSource;
   ConnectionSiteRoster _siteRoster = ConnectionSiteRoster.unavailable;
-  ConnectionSiteRoster? _beforeSiteWrite;
-  String? _unconfirmedSiteTarget;
+  ConnectionSiteRoster? get _beforeSiteWrite => _siteFence.beforeSiteWrite;
+  set _beforeSiteWrite(ConnectionSiteRoster? value) =>
+      _siteFence.beforeSiteWrite = value;
+  String? get _unconfirmedSiteTarget => _siteFence.unconfirmedSiteTarget;
+  set _unconfirmedSiteTarget(String? value) =>
+      _siteFence.unconfirmedSiteTarget = value;
   Object _siteRevision = Object();
   String? _siteRevisionSource;
   Object get siteGroupRevision {
+    // An ordinary one-row editor must not acquire a reusable revision from
+    // the optimistic cache while any owner is still awaiting acknowledgement.
+    if (_siteFence.renaming ||
+        _siteFence.pending != 0 ||
+        _siteFence.uncertainRename) {
+      return _siteFence.profileRevision;
+    }
     // The same preferences owner may be shared by more than one repository.
     // An intervening annotation/profile write must also retire our open editor.
     final raw = _storedString(_profilesKey);
@@ -1979,7 +2080,11 @@ class ProfileRepository {
   }
 
   ConnectionSiteRoster get connectionSites {
-    if (_unconfirmedSiteTarget != null) return ConnectionSiteRoster.unavailable;
+    if (_unconfirmedSiteTarget != null ||
+        _siteFence.renaming ||
+        _siteFence.uncertainRename) {
+      return ConnectionSiteRoster.unavailable;
+    }
     final pending = _beforeSiteWrite;
     if (pending != null) return pending;
     final raw = _storedString(_profilesKey);
@@ -1996,7 +2101,8 @@ class ProfileRepository {
     required Object expectedConfiguration,
     required Object expectedRevision,
     required bool Function() authorize,
-  }) => _mutate(() async {
+  }) => _profileMutation(() async {
+    if (_siteFence.uncertainRename) return SiteGroupChange.unavailable;
     if (label != null && !ConnectionSiteRoster.validLabel(label)) {
       return SiteGroupChange.invalid;
     }
@@ -2052,7 +2158,59 @@ class ProfileRepository {
       _siteRevision = Object();
       fence.end(confirmed: confirmed);
     }
-  });
+  }, writesMetadata: false);
+
+  Future<SiteGroupChange> renameSiteGroup({
+    required String source,
+    required String destination,
+    required List<ConnectionProfile> profiles,
+    required ConnectionSiteRoster reviewedRoster,
+    required Object revision,
+    required bool Function() authorize,
+  }) => _mutate(
+    () => _siteFence.serializeProfile(() async {
+      final gate = _siteFence, roster = connectionSites;
+      if (!identical(revision, siteRenameRevision) ||
+          !identical(roster, reviewedRoster) ||
+          !authorize()) {
+        return SiteGroupChange.stale;
+      }
+      final members = roster.renameMembers(source, profiles);
+      if (members == null || !roster.acceptsNewGroup(destination)) {
+        return SiteGroupChange.invalid;
+      }
+      final raw = _storedString(_profilesKey)!;
+      final rows = jsonDecode(raw) as List;
+      for (final p in members) {
+        final row = rows[roster.indexOf(p)!] as Map<String, dynamic>;
+        row[ConnectionSiteRoster.labelKey] = ConnectionSiteRoster.annotation(
+          p,
+          destination,
+        );
+      }
+      final next = jsonEncode(rows);
+      if (next.length > ConnectionSiteRoster.maxRawLength ||
+          (raw.length <= 64 * 1024 && next.length > 64 * 1024)) {
+        return SiteGroupChange.unavailable;
+      }
+      // Dispatch immediately after authorization, without yielding to a
+      // listener that might replace a route or configuration before setString.
+      gate.renaming = true;
+      var confirmed = false;
+      try {
+        final write = _prefs.setString(_profilesKey, next);
+        gate.profileChanged();
+        confirmed = await write && _storedString(_profilesKey) == next;
+      } catch (_) {
+        // A missing acknowledgement does not establish what is on disk.
+      } finally {
+        if (!confirmed) gate.uncertainRename = true;
+        gate.renaming = false;
+        gate.profileChanged();
+      }
+      return confirmed ? SiteGroupChange.saved : SiteGroupChange.unavailable;
+    }),
+  );
 
   Future<void> _writeProfiles(
     List<ConnectionProfile> profiles, {
@@ -2096,7 +2254,7 @@ class ProfileRepository {
   }
 
   Future<void> save(ConnectionProfile profile, ApiCredentials credentials) =>
-      _mutate(() async {
+      _profileMutation(() async {
         final profiles = readProfiles();
         if (profiles.any((item) => item.id == profile.id)) {
           throw StateError('Profile already exists');
@@ -2242,7 +2400,7 @@ class ProfileRepository {
   }) async {
     _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
     retireSavedOfflineCounts(profile.id);
-    return _mutate(() async {
+    return _profileMutation(() async {
       _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
       final profiles = readProfiles();
       final index = profiles.indexWhere((item) => item.id == profile.id);
@@ -2299,7 +2457,7 @@ class ProfileRepository {
     RejectedConnectionScope reviewed,
     ApiCredentials candidate,
     CredentialReplacementPermit permit,
-  ) => _mutate(() async {
+  ) => _profileMutation(() async {
     final id = reviewed.profileId;
     bool current() =>
         !hasUnconfirmedCredentialReplacement(id) &&
@@ -2343,14 +2501,14 @@ class ProfileRepository {
         return CredentialReplacementStoreOutcome.unconfirmed;
       }
     }
-  });
+  }, writesMetadata: false);
 
   /// A separate local inspection can release an uncertain-write fence only
   /// after a trustworthy read. It neither displays nor retains the token; a
   /// caller still needs a new scoped server rejection before another review.
   Future<CredentialSlotObservation> inspectReplacementCredentialSlot(
     RejectedConnectionScope expected,
-  ) => _mutate(() async {
+  ) => _profileMutation(() async {
     if (!_matchesReviewedCredentialIdentity(expected)) {
       return CredentialSlotObservation.stale;
     }
@@ -2373,7 +2531,7 @@ class ProfileRepository {
     } catch (_) {
       return CredentialSlotObservation.unavailable;
     }
-  });
+  }, writesMetadata: false);
 
   /// User edits invalidate offline observations without rewriting an
   /// unchanged token.
@@ -2383,7 +2541,7 @@ class ProfileRepository {
   }) async {
     _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
     retireSavedOfflineCounts(profile.id);
-    return _mutate(() async {
+    return _profileMutation(() async {
       _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
       final profiles = readProfiles();
       final index = profiles.indexWhere((item) => item.id == profile.id);
@@ -2418,7 +2576,7 @@ class ProfileRepository {
     Object? expectedCredentialScope,
   }) async {
     _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
-    return _mutate(() async {
+    return _profileMutation(() async {
       _checkOrdinaryCredentialMutation(profile.id, expectedCredentialScope);
       final profiles = readProfiles();
       final index = profiles.indexWhere((item) => item.id == profile.id);
@@ -2430,7 +2588,8 @@ class ProfileRepository {
     });
   }
 
-  Future<void> setActive(String? id) => _mutate(() => _setActive(id));
+  Future<void> setActive(String? id) =>
+      _profileMutation(() => _setActive(id), writesMetadata: false);
 
   Future<void> _setActive(String? id) async {
     final saved = id == null
@@ -2442,7 +2601,7 @@ class ProfileRepository {
   Future<void> delete(String id, {Object? expectedCredentialScope}) async {
     _checkOrdinaryCredentialMutation(id, expectedCredentialScope);
     retireSavedOfflineCounts(id);
-    return _mutate(() async {
+    return _profileMutation(() async {
       _checkOrdinaryCredentialMutation(id, expectedCredentialScope);
       final remaining = readProfiles()
           .where((profile) => profile.id != id)

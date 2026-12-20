@@ -146,6 +146,25 @@ final class SiteOverviewReview {
   bool _retired = false;
 }
 
+/// Bound to one controller and the complete local profile metadata revision.
+/// Uses the site roster evidence, never any saved counts or credentials.
+final class SiteGroupRenameReview {
+  SiteGroupRenameReview._(
+    this._scope,
+    this._revision,
+    this._activePreference,
+    this._activeIdentity,
+  );
+  final SiteOverviewReview _scope;
+  final Object _revision;
+  final String? _activePreference;
+  final (String, String, String, bool)? _activeIdentity;
+  String get source => _scope.site;
+  List<ConnectionProfile> get members => _scope.members;
+  bool accepts(String destination) =>
+      _scope._roster.acceptsNewGroup(destination);
+}
+
 typedef RecentResourceScope = ({ForegroundReadSession session, int revision});
 typedef ClusterObservationSession = ForegroundReadSession;
 typedef MaintenanceReviewScope = ({
@@ -5125,6 +5144,60 @@ class AppController extends ChangeNotifier {
     return false;
   }
 
+  (String, String, String, bool)? get _renameActiveIdentity {
+    final p = active;
+    return p == null
+        ? null
+        : (p.id, p.name, p.endpoint, p.allowInvalidCertificates);
+  }
+
+  SiteGroupRenameReview? beginSiteGroupRename(String site) {
+    final revision = repository.siteRenameRevision;
+    if (revision == null) return null;
+    final scope = beginSiteOverview(site);
+    if (scope == null ||
+        (active != null && scope._roster.indexOf(active!) == null) ||
+        scope._roster.renameMembers(site, profiles) == null) {
+      return null;
+    }
+    return SiteGroupRenameReview._(
+      scope,
+      revision,
+      repository.activeId,
+      _renameActiveIdentity,
+    );
+  }
+
+  // Remains meaningful after our own write has advanced the roster revision:
+  // never show a completion from another active settings session.
+  bool siteGroupRenameAccess(SiteGroupRenameReview review) =>
+      identical(review._scope._owner, this) &&
+      _siteCountsSession == review._scope._session &&
+      review._activeIdentity == _renameActiveIdentity &&
+      review._activePreference == repository.activeId;
+
+  bool siteGroupRenameCurrent(SiteGroupRenameReview review) =>
+      identical(review._revision, repository.siteRenameRevision) &&
+      siteGroupRenameAccess(review) &&
+      siteOverviewCurrent(review._scope);
+
+  Future<SiteGroupChange> renameConnectionSite(
+    SiteGroupRenameReview review,
+    String destination, {
+    required bool Function() routeCurrent,
+  }) async {
+    bool current() => routeCurrent() && siteGroupRenameCurrent(review);
+    if (!current()) return SiteGroupChange.stale;
+    return repository.renameSiteGroup(
+      source: review.source,
+      destination: destination,
+      profiles: profiles,
+      reviewedRoster: review._scope._roster,
+      revision: review._revision,
+      authorize: current,
+    );
+  }
+
   bool? siteCountConsent(ConnectionProfile p) =>
       _credentialRecoveryBlocksResume(p.id) || p.allowInvalidCertificates
       ? null
@@ -5897,7 +5970,7 @@ class AppController extends ChangeNotifier {
     required String tokenId,
     required String secret,
     bool allowInvalidCertificates = false,
-  }) async {
+  }) => repository.guardProfileEdit(() async {
     if (_disposed) throw const PveFailure('Connection setup canceled.');
     if (connecting) {
       throw const PveFailure('A connection is already being checked.');
@@ -5944,7 +6017,7 @@ class AppController extends ChangeNotifier {
       connecting = false;
       _notify();
     }
-  }
+  });
 
   Future<void> updateConnection({
     required String profileId,
@@ -5953,7 +6026,7 @@ class AppController extends ChangeNotifier {
     String tokenId = '',
     String secret = '',
     bool allowInvalidCertificates = false,
-  }) async {
+  }) => repository.guardProfileEdit(() async {
     if (_disposed) throw const PveFailure('Connection update canceled.');
     if (connecting) {
       throw const PveFailure('A connection is already being checked.');
@@ -6053,7 +6126,7 @@ class AppController extends ChangeNotifier {
       connecting = false;
       _notify();
     }
-  }
+  });
 
   void _checkConnectionSetup(int generation) {
     if (_disposed || generation != _generation) {
@@ -9549,7 +9622,10 @@ class AppController extends ChangeNotifier {
         isInventoryWriteSafe;
   }
 
-  Future<void> deleteProfile(String id) async {
+  Future<void> deleteProfile(String id) =>
+      repository.guardProfileEdit(() => _deleteProfile(id));
+
+  Future<void> _deleteProfile(String id) async {
     if (_disposed) return;
     final credentialScope = repository.offlineCacheScope(id);
     _checkSavedCredentialContext(id, credentialScope, _generation);

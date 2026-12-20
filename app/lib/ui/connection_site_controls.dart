@@ -10,13 +10,28 @@ class ConnectionSiteFilter extends StatelessWidget {
     required this.value,
     required this.groups,
     required this.onChanged,
+    this.labelsAvailable = true,
   });
   final String? value;
   final List<String> groups;
+  final bool labelsAvailable;
   final ValueChanged<String?> onChanged;
 
   @override
   Widget build(BuildContext context) {
+    if (!labelsAvailable) {
+      // Keep the exact filter without presenting its old name as a current
+      // assignment. Widening to all connections still needs an explicit tap.
+      return value == null
+          ? const SizedBox.shrink()
+          : Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => onChanged(null),
+                child: const Text('Clear site filter'),
+              ),
+            );
+    }
     // Keep an explicitly selected site even when its last profile is removed:
     // never silently broaden a filtered list.
     final choices = {
