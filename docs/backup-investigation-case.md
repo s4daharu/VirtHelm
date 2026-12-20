@@ -52,3 +52,14 @@ The workspace retires when covered, backgrounded, locked, or when its source
 or owner changes. Pending responses cannot supply evidence after retirement.
 The review is not saved and does not run a backup, restore, or any other
 server operation.
+
+**Preview handoff** prepares fixed fields from this exact case and, when
+accepted, the separately dated task status and first-page coverage. No
+confirmed inspection evidence does not mean a read was never attempted.
+The report includes no identities, raw replies, log clues, or log text.
+It does not check the cause, archive association, guest backup outcome,
+or recoverability. **Copy handoff** is available only after preview and
+copies exactly the reviewed text. The device may retain clipboard text.
+Starting a task check resets the preview; completing the check does not
+reopen it. Nothing is copied when preparing, reading, or closing the
+workspace.

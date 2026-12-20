@@ -251,3 +251,19 @@ extension BackupInvestigationRead on AppController {
     );
   }
 }
+
+extension BackupInvestigationHandoffClock on AppController {
+  /// Use the same UTC clock as the two read receipts. This does not establish
+  /// route ownership; the workspace still has to check it at activation.
+  DateTime? backupInvestigationHandoffTime(
+    BackupInvestigationCase investigation,
+  ) {
+    final scope = investigation._scope;
+    if (scope == null ||
+        investigation.current == null ||
+        !isBackupTaskFollowupCurrent(scope)) {
+      return null;
+    }
+    return _inventoryClock().toUtc();
+  }
+}

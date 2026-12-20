@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
@@ -197,6 +198,34 @@ class _EnabledLockPlatform implements AppLockPlatform {
 const _review = ValueKey('backup-followup-investigate-0');
 const _read = Key('backup-investigation-read');
 const _receipt = Key('backup-investigation-receipt');
+const _preview = Key('backup-investigation-preview');
+const _handoffText = Key('backup-investigation-handoff-text');
+const _copy = Key('backup-investigation-copy');
+
+Future<void> _reach(WidgetTester tester, Key key, {double step = 140}) async {
+  final target = find.byKey(key);
+  await tester.scrollUntilVisible(target, step);
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+}
+
+List<String> _recordClipboard(WidgetTester tester) {
+  final writes = <String>[];
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      final args = call.arguments as Map<Object?, Object?>;
+      writes.add(args['text']! as String);
+    } else if (call.method.startsWith('Clipboard.')) {
+      fail('Unexpected clipboard call: ${call.method}');
+    }
+    return null;
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  return writes;
+}
 
 Future<void> _openFollowup(
   WidgetTester tester,
@@ -981,4 +1010,262 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'handoff previews and copies exactly the current evidence at 320dp/200%',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final writes = _recordClipboard(tester);
+      final gateway = _Gateway()
+        ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+      final controller = await _open(gateway, autoDispose: false);
+      final navigator = GlobalKey<NavigatorState>();
+      try {
+        await _openFollowup(tester, controller, navigator, textScale: 2);
+        gateway.calls.clear();
+        await _openInvestigation(tester);
+        await _reach(tester, _preview);
+        expect(writes, isEmpty);
+        expect(find.byKey(_copy), findsNothing);
+        final preview = tester
+            .widget<OutlinedButton>(find.byKey(_preview))
+            .onPressed!;
+        await tester.tap(find.byKey(_preview));
+        await tester.pumpAndSettle();
+        final history = tester.widget<Text>(find.byKey(_handoffText)).data!;
+        expect(
+          history,
+          contains('Task log: no confirmed inspection evidence.'),
+        );
+        expect(
+          history,
+          contains(
+            'Selected backup worker: reported stopped with a non-OK result.',
+          ),
+        );
+        expect(
+          history,
+          contains('Task history observed: 2026-12-17T10:00:00.000Z'),
+        );
+        expect(writes, isEmpty);
+        expect(gateway.calls, isEmpty);
+        await _reach(tester, _copy);
+        final copy = tester.widget<FilledButton>(find.byKey(_copy)).onPressed!;
+        await tester.tap(find.byKey(_copy));
+        await tester.pumpAndSettle();
+        expect(writes, [history]);
+        expect(find.text('Copied to clipboard.'), findsOneWidget);
+
+        await _reach(tester, _read, step: -140);
+        final log = gateway.pendingLog = Completer<TaskLogResult>();
+        gateway.completedStatus = const ServerTaskStatus(
+          status: 'stopped',
+          exitStatus: 'OK',
+        );
+        await tester.tap(find.byKey(_read));
+        // These previously painted closures must be blocked without a rebuild.
+        copy();
+        preview();
+        await tester.pumpAndSettle();
+        expect(find.byKey(_copy), findsNothing);
+        expect(find.byKey(_handoffText), findsNothing);
+        expect(writes, [history]);
+        expect(gateway.calls, ['task status', 'task log']);
+        log.complete(
+          const TaskLogResult(
+            entries: [
+              TaskLogEntry(
+                number: 1,
+                text: 'ERROR: private path: Permission denied',
+              ),
+            ],
+            malformedRecords: 0,
+          ),
+        );
+        await tester.pumpAndSettle();
+        copy();
+        preview();
+        await tester.pumpAndSettle();
+        expect(find.byKey(_copy), findsNothing);
+        expect(writes, [history]);
+        await _reach(tester, _preview);
+        await tester.tap(find.byKey(_preview));
+        await tester.pumpAndSettle();
+        final after = tester.widget<Text>(find.byKey(_handoffText)).data!;
+        expect(after, isNot(history));
+        expect(
+          after,
+          contains(
+            'Selected backup worker: reported stopped with a non-OK result.',
+          ),
+        );
+        expect(
+          after,
+          contains(
+            'Later task check: worker reported stopped with an OK result.',
+          ),
+        );
+        expect(after, contains('First log page: numbered entries returned.'));
+        expect(after, contains('No log clue included.'));
+        for (final item in [
+          _upid,
+          'pve-a',
+          'fixture@pve',
+          'private path',
+          'Permission denied',
+        ]) {
+          expect(after, isNot(contains(item)));
+        }
+        expect(writes, [history]);
+        await _reach(tester, _copy);
+        copy();
+        expect(writes, [history]);
+        await tester.tap(find.byKey(_copy));
+        await tester.pumpAndSettle();
+        expect(writes, [history, after]);
+        expect(gateway.calls, ['task status', 'task log']);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'an unconfirmed read cannot revive same-looking pre-read evidence',
+    (tester) async {
+      final writes = _recordClipboard(tester);
+      final gateway = _Gateway()
+        ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+      final controller = await _open(gateway, autoDispose: false);
+      final navigator = GlobalKey<NavigatorState>();
+      try {
+        await _openFollowup(tester, controller, navigator);
+        await _openInvestigation(tester);
+        gateway.calls.clear();
+        await _reach(tester, _preview);
+        final oldPreview = tester
+            .widget<OutlinedButton>(find.byKey(_preview))
+            .onPressed!;
+        oldPreview();
+        await tester.pumpAndSettle();
+        final first = tester.widget<Text>(find.byKey(_handoffText)).data!;
+        await _reach(tester, _copy);
+        final oldCopy = tester
+            .widget<FilledButton>(find.byKey(_copy))
+            .onPressed!;
+        await _reach(tester, _read, step: -140);
+        final pending = gateway.pendingStatus = Completer<ServerTaskStatus>();
+        // Invoke the exact painted read first; the old copy is now invalid even
+        // before Flutter paints a progress indicator.
+        tester.widget<FilledButton>(find.byKey(_read)).onPressed!();
+        oldCopy();
+        pending.completeError(const PveFailure('PRIVATE READ FAILURE'));
+        await tester.pumpAndSettle();
+        oldPreview();
+        oldCopy();
+        await tester.pumpAndSettle();
+        expect(writes, isEmpty);
+        expect(find.byKey(_copy), findsNothing);
+        expect(gateway.calls, ['task status']);
+        await _reach(tester, _preview);
+        await tester.tap(find.byKey(_preview));
+        await tester.pumpAndSettle();
+        final next = tester.widget<Text>(find.byKey(_handoffText)).data!;
+        expect(next, first);
+        expect(next, contains('no confirmed inspection evidence'));
+        expect(next, isNot(contains('PRIVATE')));
+        await _reach(tester, _copy);
+        oldCopy();
+        expect(writes, isEmpty);
+        await tester.tap(find.byKey(_copy));
+        await tester.pumpAndSettle();
+        expect(writes, [next]);
+        expect(gateway.calls, ['task status']);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+      }
+    },
+  );
+
+  for (final loss in [
+    'same-frame popup',
+    'lock',
+    'background',
+    'refresh',
+    'source removal',
+    'expiry',
+    'clock rollback',
+  ]) {
+    testWidgets('a painted handoff cannot copy after $loss', (tester) async {
+      final writes = _recordClipboard(tester);
+      final gateway = _Gateway()
+        ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+      final controller = await _open(gateway, autoDispose: false);
+      final lock = AppLockController(_EnabledLockPlatform());
+      await lock.load();
+      await lock.authenticate(AppLockAction.open);
+      final navigator = GlobalKey<NavigatorState>();
+      try {
+        await _openFollowup(tester, controller, navigator, lock: lock);
+        final source = ModalRoute.of(tester.element(find.byKey(_review)))!;
+        await _openInvestigation(tester);
+        await _reach(tester, _preview);
+        final oldPreview = tester
+            .widget<OutlinedButton>(find.byKey(_preview))
+            .onPressed!;
+        gateway.now = _now.add(const Duration(seconds: 2));
+        oldPreview();
+        await tester.pumpAndSettle();
+        await _reach(tester, _copy);
+        final oldCopy = tester
+            .widget<FilledButton>(find.byKey(_copy))
+            .onPressed!;
+        switch (loss) {
+          case 'same-frame popup':
+            _coverAndUncover(navigator);
+          case 'lock':
+            lock.profileChanged();
+            await lock.authenticate(AppLockAction.open);
+          case 'background':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+          case 'refresh':
+            await controller.refresh();
+          case 'source removal':
+            navigator.currentState!.removeRoute(source);
+          case 'expiry':
+            await tester.pump(const Duration(minutes: 2));
+          case 'clock rollback':
+            gateway.now = _now.add(const Duration(seconds: 1));
+        }
+        oldCopy();
+        oldPreview();
+        await tester.pumpAndSettle();
+        oldCopy();
+        expect(writes, isEmpty);
+        expect(find.byKey(_handoffText), findsNothing);
+        expect(find.byKey(_copy), findsNothing);
+        if (loss == 'clock rollback') {
+          gateway.now = _now.add(const Duration(seconds: 2));
+          oldCopy();
+          oldPreview();
+          await tester.pumpAndSettle();
+          expect(writes, isEmpty);
+          expect(find.byKey(_copy), findsNothing);
+        }
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+        lock.dispose();
+      }
+    });
+  }
 }

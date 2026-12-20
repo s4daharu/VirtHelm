@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/app_controller.dart';
 import '../core/app_lock.dart';
+import '../core/backup_investigation_handoff.dart';
+import '../core/backup_task_followup.dart';
 import '../core/task_insights.dart';
 import 'app_lock_screen.dart';
 import 'components.dart';
@@ -19,6 +22,21 @@ class _InvestigationLifecycle with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) retire();
   }
+}
+
+typedef _HandoffSource = ({
+  BackupInvestigationObservation observation,
+  BackupInvestigationInspection? inspection,
+  Object revision,
+  Object? exposure,
+});
+
+final class _HandoffPreview {
+  const _HandoffPreview(this.source, this.preparedAt, this.text);
+
+  final _HandoffSource source;
+  final DateTime preparedAt;
+  final String text;
 }
 
 /// One local review. A covered/replaced route cannot regain this case.
@@ -48,6 +66,10 @@ final class BackupInvestigationRoute extends MaterialPageRoute<void> {
   bool _reading = false;
   bool _disposed = false;
   bool _changeScheduled = false;
+  Object _handoffRevision = Object();
+  _HandoffPreview? _handoff;
+  bool _copying = false;
+  String? _copyFeedback;
 
   // Listeners may run while Navigator is attaching this route. Activation
   // checks isCurrent separately.
@@ -100,6 +122,7 @@ final class BackupInvestigationRoute extends MaterialPageRoute<void> {
     _investigation.retire();
     _inspection = null;
     _reading = false;
+    _resetHandoff();
     _notifyAfterFrame();
   }
 
@@ -107,6 +130,7 @@ final class BackupInvestigationRoute extends MaterialPageRoute<void> {
     if (!usable || _requested) return;
     _requested = true;
     _reading = true;
+    _resetHandoff();
     _notifyAfterFrame();
     final result = await _controller.readBackupInvestigation(
       _investigation,
@@ -115,6 +139,108 @@ final class BackupInvestigationRoute extends MaterialPageRoute<void> {
     if (!usable) return;
     _inspection = result;
     _reading = false;
+    _resetHandoff();
+    _notifyAfterFrame();
+  }
+
+  // Bump even after an unconfirmed read. A null inspection before and
+  // after a request is not permission to revive a previous review.
+  void _resetHandoff() {
+    _handoffRevision = Object();
+    _handoff = null;
+    _copyFeedback = null;
+  }
+
+  _HandoffSource _captureHandoffSource(
+    BackupInvestigationObservation observation,
+    BackupInvestigationInspection? inspection,
+  ) => (
+    observation: observation,
+    inspection: inspection,
+    revision: _handoffRevision,
+    exposure: _topStamp?.value,
+  );
+
+  bool _handoffSourceCurrent(_HandoffSource source) =>
+      usable &&
+      !_reading &&
+      identical(source.revision, _handoffRevision) &&
+      identical(_topStamp, ForegroundRouteObserver.stampFor(this)) &&
+      identical(source.exposure, _topStamp?.value) &&
+      identical(source.observation, _investigation.current) &&
+      identical(source.inspection, _inspection);
+
+  void _prepareHandoff(_HandoffSource source) {
+    if (_handoff != null || !_handoffSourceCurrent(source)) return;
+    final now = _controller.backupInvestigationHandoffTime(_investigation);
+    if (now == null) return;
+    final evidence = source.observation;
+    final inspection = source.inspection;
+    final text = buildBackupInvestigationHandoff(
+      preparedAt: now,
+      inventoryObservedAt: evidence.inventoryObservedAt,
+      historyObservedAt: evidence.historyObservedAt,
+      workerStartedAt: evidence.workerStartedAt,
+      workerEndedAt: evidence.workerEndedAt,
+      workerOutcome: BackupWorkerOutcome.reportedNonOk,
+      deniedNodes: evidence.deniedNodes,
+      unavailableNodes: evidence.unavailableNodes,
+      logPage: inspection == null
+          ? null
+          : (
+              observedAt: inspection.readAt,
+              worker: inspection.worker,
+              coverage: inspection.logCoverage,
+              clue: null,
+            ),
+    );
+    if (text == null || !_handoffSourceCurrent(source)) return;
+    _handoff = _HandoffPreview(source, now, text);
+    _notifyAfterFrame();
+  }
+
+  bool _handoffCurrent(_HandoffPreview handoff) {
+    if (!identical(_handoff, handoff) ||
+        !_handoffSourceCurrent(handoff.source)) {
+      return false;
+    }
+    final now = _controller.backupInvestigationHandoffTime(_investigation);
+    if (now == null || now.isBefore(handoff.preparedAt)) {
+      // A corrected wall clock may permit a fresh preview, not this one.
+      _resetHandoff();
+      _notifyAfterFrame();
+      return false;
+    }
+    return true;
+  }
+
+  _HandoffPreview? get _currentHandoff {
+    final handoff = _handoff;
+    return handoff != null && _handoffCurrent(handoff) ? handoff : null;
+  }
+
+  Future<void> _copyHandoff(_HandoffPreview handoff) async {
+    if (_copying || !_handoffCurrent(handoff)) return;
+    _copying = true;
+    _copyFeedback = null;
+    _notifyAfterFrame();
+    var copied = false;
+    try {
+      // No asynchronous gap between the guards above and the invocation.
+      await Clipboard.setData(ClipboardData(text: handoff.text));
+      copied = true;
+    } on PlatformException {
+      // Do not present a raw platform error.
+    } on MissingPluginException {
+      // Some platforms do not implement clipboard writes.
+    }
+    if (_disposed) return;
+    _copying = false;
+    if (_handoffCurrent(handoff)) {
+      _copyFeedback = copied
+          ? 'Copied to clipboard.'
+          : 'Clipboard copy failed.';
+    }
     _notifyAfterFrame();
   }
 
@@ -167,6 +293,50 @@ class _InvestigationPage extends StatelessWidget {
     TaskLogCoverage.visiblePage =>
       'The first log page returned numbered entries. This does not establish complete log coverage.',
   };
+
+  Widget _handoffSection(
+    BackupInvestigationRoute route,
+    BackupInvestigationObservation observation,
+    BackupInvestigationInspection? receipt,
+  ) {
+    final handoff = route._currentHandoff;
+    final source = route._captureHandoffSource(observation, receipt);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SectionHeading(title: 'Handoff'),
+        if (handoff == null) ...[
+          const Text('Preview the redacted information before you copy it.'),
+          OutlinedButton(
+            key: const Key('backup-investigation-preview'),
+            onPressed: route._reading
+                ? null
+                : () => route._prepareHandoff(source),
+            child: const Text('Preview handoff'),
+          ),
+        ] else ...[
+          const Text(
+            'Review this text before copying. Your device may retain clipboard text.',
+          ),
+          const SizedBox(height: 8),
+          Text(
+            handoff.text,
+            key: const Key('backup-investigation-handoff-text'),
+          ),
+          const SizedBox(height: 8),
+          FilledButton.tonal(
+            key: const Key('backup-investigation-copy'),
+            onPressed: route._copying
+                ? null
+                : () => route._copyHandoff(handoff),
+            child: const Text('Copy handoff'),
+          ),
+          if (route._copyFeedback case final message?)
+            Semantics(liveRegion: true, child: Text(message)),
+        ],
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -254,6 +424,8 @@ class _InvestigationPage extends StatelessWidget {
                     'This does not identify a current guest or archive, explain the cause, '
                     'or verify recovery. Check the current guest or archive separately.',
                   ),
+                  const SizedBox(height: 16),
+                  _handoffSection(route, evidence, inspection),
                 ],
               );
             },
