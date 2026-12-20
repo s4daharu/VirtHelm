@@ -1,6 +1,14 @@
 import 'package:flutter/material.dart';
 import '../core/pbs_snapshot_contents.dart';
 
+String pbsContentCategoryLabel(PbsContentKind kind) => switch (kind) {
+  PbsContentKind.fixedIndex => 'Fixed indexes',
+  PbsContentKind.dynamicIndex => 'Dynamic indexes',
+  PbsContentKind.blob => 'Other blobs',
+  PbsContentKind.manifest => 'Manifest filename',
+  PbsContentKind.other => 'Other names',
+};
+
 class PbsSnapshotContentsPanel extends StatelessWidget {
   const PbsSnapshotContentsPanel({super.key, required this.contents});
   final PbsSnapshotContents contents;
@@ -36,15 +44,7 @@ class PbsSnapshotContentsPanel extends StatelessWidget {
               children: [
                 for (final entry in PbsContentKind.values)
                   if (items.containsKey(entry))
-                    Text(
-                      '${switch (entry) {
-                        PbsContentKind.fixedIndex => 'Fixed indexes',
-                        PbsContentKind.dynamicIndex => 'Dynamic indexes',
-                        PbsContentKind.blob => 'Other blobs',
-                        PbsContentKind.manifest => 'Manifest filename',
-                        PbsContentKind.other => 'Other names',
-                      }}: ${items[entry]}',
-                    ),
+                    Text('${pbsContentCategoryLabel(entry)}: ${items[entry]}'),
                 if (contents.recognized > 0)
                   Text(
                     'Entries with a reported size: ${contents.withSize} of ${contents.recognized}.',

@@ -1,4 +1,5 @@
 import 'pbs_browser.dart';
+import 'pbs_snapshot_contents.dart';
 
 /// In an accepted, loaded response, a disputed timestamp may be observed but
 /// its record cannot be used as evidence; a missing slot is different.
@@ -34,16 +35,85 @@ DateTime? parsePbsIncidentUtc(String raw) {
   return parsed.day == day && parsed.month == month ? parsed : null;
 }
 
+enum PbsEntryListState {
+  reported,
+  empty,
+  notReported,
+  unrecognized,
+  tooMany,
+  omitted,
+}
+
+typedef PbsEntryComparison = ({
+  PbsEntryListState earlier,
+  PbsEntryListState later,
+  Map<PbsContentKind, ({int earlier, int later})>? byKind,
+});
+
+PbsEntryListState _entryState(PbsSnapshotContents value) =>
+    switch (value.state) {
+      PbsContentsState.notReported => PbsEntryListState.notReported,
+      PbsContentsState.unrecognized => PbsEntryListState.unrecognized,
+      PbsContentsState.tooMany => PbsEntryListState.tooMany,
+      PbsContentsState.reported when value.omitted != 0 =>
+        PbsEntryListState.omitted,
+      PbsContentsState.reported when value.counts.isEmpty =>
+        PbsEntryListState.empty,
+      PbsContentsState.reported => PbsEntryListState.reported,
+    };
+
+PbsEntryComparison _compareEntries(
+  PbsSnapshotContents early,
+  PbsSnapshotContents late,
+) {
+  bool usable(PbsEntryListState state) =>
+      state == PbsEntryListState.reported || state == PbsEntryListState.empty;
+  final a = _entryState(early), b = _entryState(late);
+  // Missing size or encryption evidence does not invalidate a name category.
+  // Never turn an absent/invalid list, or omitted names, into zeroes.
+  return (
+    earlier: a,
+    later: b,
+    byKind: usable(a) && usable(b)
+        ? Map.unmodifiable({
+            for (final kind in PbsContentKind.values)
+              kind: (
+                earlier: early.counts[kind] ?? 0,
+                later: late.counts[kind] ?? 0,
+              ),
+          })
+        : null,
+  );
+}
+
 typedef PbsSnapshotPair = ({
   PbsSnapshot earlier,
   PbsSnapshot later,
   Duration gap,
+  PbsEntryComparison? entries,
 });
 
 /// A pure comparison of one accepted loaded list. The route must still
 /// own this window and check the selected datastore, namespace and group.
 final class PbsSnapshotPairWindow {
-  PbsSnapshotPairWindow(PbsSnapshotRows rows) : _items = _uniqueTimes(rows);
+  PbsSnapshotPairWindow(PbsSnapshotRows rows)
+    : _items = _uniqueTimes(rows),
+      reportedContents = rows.reportedContents.length <= pbsMaxVisibleRows
+          ? Map.unmodifiable(rows.reportedContents)
+          : const {} {
+    _canCompareEntries =
+        !rows.truncated &&
+        rows.malformed == 0 &&
+        rows.disputedEpochMicros.isEmpty &&
+        _items.length == rows.items.length &&
+        !_items.containsValue(null) &&
+        rows.reportedContents.length <= pbsMaxVisibleRows &&
+        reportedContents.keys.every(_items.containsKey);
+  }
+
+  /// The same bounded receipt is shared with the individual contents panel.
+  final Map<int, PbsSnapshotContents> reportedContents;
+  late final bool _canCompareEntries;
 
   final Map<int, PbsSnapshot?> _items;
 
@@ -60,6 +130,12 @@ final class PbsSnapshotPairWindow {
       earlier: earlier,
       later: later,
       gap: later.time.difference(earlier.time),
+      entries: _canCompareEntries
+          ? _compareEntries(
+              reportedContents[times.first] ?? PbsSnapshotContents.notReported,
+              reportedContents[times.last] ?? PbsSnapshotContents.notReported,
+            )
+          : null,
     );
   }
 

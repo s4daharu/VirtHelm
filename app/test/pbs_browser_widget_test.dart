@@ -550,6 +550,10 @@ void _pairedRecoveryPointTests() {
         findsOneWidget,
       );
       expect(find.textContaining('does not test a restore'), findsOneWidget);
+      expect(
+        find.textContaining('Counts withheld: the loaded snapshot response'),
+        findsOneWidget,
+      );
       expect(find.textContaining('audit@pbs'), findsNothing);
       expect(find.textContaining('example-secret'), findsNothing);
       expect(browser.calls, knownCalls);
@@ -558,6 +562,83 @@ void _pairedRecoveryPointTests() {
       await tester.pumpAndSettle();
       expect(pair, findsNothing);
       expect(browser.calls, knownCalls);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PBS pairs reported entry categories at 320dp/200% without a second read',
+    (tester) async {
+      final browser = _Browser()
+        ..snapshotRows = PbsSnapshotRows(
+          items: _samplePair().items,
+          reportedContents: {
+            _earlyPoint.microsecondsSinceEpoch:
+                PbsSnapshotContents.fromReported([]),
+            _latePoint.microsecondsSinceEpoch: PbsSnapshotContents.fromReported(
+              [
+                {'filename': 'private-disk.fidx'},
+                {'filename': 'index.json.blob'},
+              ],
+            ),
+          },
+        );
+      await _openRecoveryPoints(tester, browser);
+      final baseline = List.of(browser.calls);
+      await _selectPoint(tester, _latePoint);
+      await _selectPoint(tester, _earlyPoint);
+      tester.state<ScrollableState>(_scroll(snapshots)).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await _bring(tester, find.text('Later selected point'), snapshots);
+      expect(find.text('Reported entry categories'), findsOneWidget);
+      final count = find.text('Fixed indexes: earlier 0, later 1');
+      await _bring(tester, count, snapshots);
+      expect(
+        find.text('Manifest filename: earlier 0, later 1'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Earlier point: PBS reported an empty entry list.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('private-disk'), findsNothing);
+      expect(find.textContaining('index.json.blob'), findsNothing);
+      expect(browser.calls, baseline);
+      await _near(tester, clear, snapshots, -180);
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(count, findsNothing);
+      expect(browser.calls, baseline);
+      browser.snapshotRows = PbsSnapshotRows(
+        items: _samplePair().items,
+        reportedContents: {
+          _earlyPoint.microsecondsSinceEpoch: PbsSnapshotContents.fromReported(
+            [],
+          ),
+        },
+      );
+      await _near(tester, reload, snapshots, -180);
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      await _selectPoint(tester, _latePoint);
+      await _selectPoint(tester, _earlyPoint);
+      tester.state<ScrollableState>(_scroll(snapshots)).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await _bring(
+        tester,
+        find.text('Counts withheld for both points.'),
+        snapshots,
+      );
+      expect(count, findsNothing);
+      expect(
+        find.text('Earlier point: PBS reported an empty entry list.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Later point: PBS did not report an entry list.'),
+        findsOneWidget,
+      );
+      expect(browser.calls, [...baseline, baseline.last]);
       expect(tester.takeException(), isNull);
     },
   );

@@ -15,6 +15,23 @@ The bounded scan also withholds a timestamp disputed by a row past the
 display limit. An incomplete response stays labeled in the comparison;
 omitted or permission-hidden snapshots may exist.
 
+### Reported entry categories
+
+For the selected points, the comparison shows how many reported names fall
+in each category: fixed indexes, dynamic indexes, the manifest filename,
+other blobs, and other names. Earlier and later counts describe the two
+lists separately. VirtHelm does not match individual files, identify changes,
+or estimate changed or recoverable bytes. Equal counts do not establish equal
+contents. PBS may return directory names even when a manifest cannot be read;
+a manifest filename does not validate a manifest.
+
+Counts appear only for an unambiguous snapshot response and two reported
+entry lists of at most 128 entries each, with no malformed or repeated names
+omitted. An explicitly empty list can contribute zero; an absent or unreadable
+list cannot. When either list prevents a comparison, no category counts from
+either point are shown. Other reported snapshot fields remain visible.
+See [the entry parser and its pinned PBS sources](398-implementation-pbs-reported-contents.md).
+
 **Not reported** is not the same as explicitly unprotected, and an
 unrecognized verification is not a pass or failure. Reported size is not
 the amount of space a restore needs. A timestamp gap does not imply

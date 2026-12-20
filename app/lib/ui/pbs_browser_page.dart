@@ -127,7 +127,6 @@ final class _SnapshotComparisonScope {
     required this.namespace,
     required this.group,
     required this.window,
-    required this.contents,
   });
 
   final int sequence;
@@ -136,7 +135,7 @@ final class _SnapshotComparisonScope {
   final String namespace;
   final PbsGroup group;
   final PbsSnapshotPairWindow window;
-  final Map<int, PbsSnapshotContents> contents;
+  Map<int, PbsSnapshotContents> get contents => window.reportedContents;
 }
 
 const _pageSize = 40;
@@ -689,9 +688,6 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               namespace: namespace,
               group: group,
               window: PbsSnapshotPairWindow(result),
-              contents: result.reportedContents.length <= pbsMaxVisibleRows
-                  ? Map.unmodifiable(result.reportedContents)
-                  : const {},
             );
             _setRows(
               result,

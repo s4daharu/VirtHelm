@@ -4,6 +4,7 @@ import '../core/models.dart' show formatBytes;
 import '../core/pbs_browser.dart' show PbsSnapshot, PbsVerification;
 import '../core/pbs_snapshot_comparison.dart';
 import 'backup_ledger_row.dart';
+import 'pbs_snapshot_contents_panel.dart' show pbsContentCategoryLabel;
 
 class PbsSnapshotComparisonPanel extends StatelessWidget {
   const PbsSnapshotComparisonPanel({
@@ -62,6 +63,56 @@ class PbsSnapshotComparisonPanel extends StatelessWidget {
     ),
   );
 
+  Widget _entryCategories(BuildContext context) {
+    final entries = pair.entries;
+    String describe(PbsEntryListState state) => switch (state) {
+      PbsEntryListState.reported => 'PBS reported a usable entry list.',
+      PbsEntryListState.empty => 'PBS reported an empty entry list.',
+      PbsEntryListState.notReported => 'PBS did not report an entry list.',
+      PbsEntryListState.unrecognized =>
+        'The entry list could not be interpreted.',
+      PbsEntryListState.tooMany =>
+        'The entry list exceeds the 128-entry limit.',
+      PbsEntryListState.omitted =>
+        'The entry list contains unusable or repeated names.',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            'Reported entry categories',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+        ),
+        if (entries == null)
+          const Text(
+            'Counts withheld: the loaded snapshot response is partial or inconsistent.',
+          )
+        else ...[
+          if (entries.byKind == null ||
+              entries.earlier == PbsEntryListState.empty)
+            Text('Earlier point: ${describe(entries.earlier)}'),
+          if (entries.byKind == null ||
+              entries.later == PbsEntryListState.empty)
+            Text('Later point: ${describe(entries.later)}'),
+          if (entries.byKind case final counts?) ...[
+            for (final MapEntry(key: kind, value: count) in counts.entries)
+              if (count.earlier > 0 || count.later > 0)
+                Text(
+                  '${pbsContentCategoryLabel(kind)}: earlier ${count.earlier}, later ${count.later}',
+                ),
+            const Text(
+              'Only categories present in either list are shown. These counts do not identify changed files or show what can be restored.',
+            ),
+          ] else
+            const Text('Counts withheld for both points.'),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -95,6 +146,8 @@ class PbsSnapshotComparisonPanel extends StatelessWidget {
                 );
         },
       ),
+      const SizedBox(height: 8),
+      _entryCategories(context),
     ],
   );
 }

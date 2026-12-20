@@ -9,7 +9,10 @@ but does not total those sizes or show filenames. This contents panel does
 not display encryption evidence. The separate
 [reported encryption review](pbs-reported-encryption.md) counts allowlisted
 entry modes from the same list. Neither view retains checksums, notes, key
-metadata or owners. Two-point comparison remains a separate control.
+metadata or owners. The separate [two-point comparison](pbs-snapshot-comparison.md)
+uses the same reported categories, but withholds all paired counts when
+either entry list cannot be interpreted without omissions or the snapshot
+response is partial or ambiguous. It never matches names across snapshots.
 
 ## What the list means
 
