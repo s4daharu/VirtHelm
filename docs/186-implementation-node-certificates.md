@@ -1,6 +1,6 @@
 # Read-only node certificate dates
 
-VirtHelm 0.1.143 adds **Node → Overview → Certificates**. It shows the UTC
+VirtHelm 0.1.143 adds **Node → Inspect → Certificates**. It shows the UTC
 start and expiry dates reported for the cluster CA, node certificate, and
 custom proxy certificate if present. These are stored certificates reported
 by Proxmox, not proof of which certificate the app saw on its TLS connection.
@@ -32,3 +32,22 @@ Synthetic checks cover the exact GET, denied and invalid responses, expiry
 parsing and bounds, duplicates, and UI/session redaction at 320 dp / 200%
 text. Live PVE 8.4/9.2 certificate inventory and physical Android/TalkBack
 acceptance remain open.
+
+## Review a stored certificate's expiry window
+
+Choose **Node → Inspect → Certificates → Review expiry window**. Select
+7, 30, or 90 days to find which returned certificate roles have a reported
+end date before, inside, or after that window. The window starts when this
+particular foreground read was accepted, includes that instant, and excludes
+the displayed UTC end. Changing the window does not request another read.
+A missing end date stays unknown. A reported start after the read is called
+out independently; it does not cancel or move the reported end date.
+
+The review uses only complete, unambiguous certificate lists for the exact
+selected node. A partial list can still be inspected normally. Covering the
+page cancels the review; explicitly reload for a new observation. Changing
+the source node/tab or connection, losing access, or expiration of the
+foreground inventory invalidates the applicable review. System Back from the
+worksheet returns to the stored list. No background reminder is scheduled;
+no certificate, trust rule, profile, credential or server setting changes.
+This worksheet does not prove endpoint validity, TLS identity or renewal.

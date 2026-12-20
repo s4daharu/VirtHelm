@@ -1484,6 +1484,39 @@ class AppController extends ChangeNotifier {
             NodeCertificates.isNodeName(node),
       );
 
+  /// Stamp only an unambiguous node's stored-certificate review. The existing
+  /// inventory's one-shot deadline, not the certificate GET, owns its lifetime.
+  DateTime? nodeCertificateReviewTime(NodeObservationScope scope) {
+    final lifetime = _foregroundEvidenceLifetime;
+    final snapshot = scope.observation;
+    if (lifetime == null ||
+        _certificateClockInvalid ||
+        !identical(lifetime.inventory, snapshot) ||
+        !Node.isExactTargetName(scope.node) ||
+        !snapshot.haLocationIdentitiesConsistent ||
+        snapshot.malformedGuestRecords != 0 ||
+        snapshot.nodes.length > 1024 ||
+        nodeCertificatesScope(scope.node) != scope) {
+      return null;
+    }
+    final names = <String>{};
+    for (final row in snapshot.nodes) {
+      if (!Node.isExactTargetName(row.name) ||
+          !names.add(row.name.toLowerCase())) {
+        return null;
+      }
+    }
+    final now = _inventoryClock().toUtc();
+    final last = _certificateLastAt;
+    if (lifetime.remaining(now, _inventoryFreshFor) == null ||
+        (last != null && now.isBefore(last))) {
+      _certificateClockInvalid = true;
+      return null;
+    }
+    _certificateLastAt = now;
+    return now;
+  }
+
   NodeObservationScope? nodeDisksScope(String node) {
     final scope = _nodeObservationScope(
       node,
@@ -4236,6 +4269,8 @@ class AppController extends ChangeNotifier {
   _InventoryWindowLifetime? _foregroundEvidenceLifetime;
   Timer? _foregroundEvidenceExpiryTimer;
 
+  DateTime? _certificateLastAt;
+  bool _certificateClockInvalid = false;
   DateTime? _nodeServicesLastAt;
   bool _nodeServicesClockInvalid = false;
   DateTime? _nodeVersionsLastAt;
@@ -4244,6 +4279,8 @@ class AppController extends ChangeNotifier {
   bool _maintenanceBackupClockInvalid = false;
 
   void _retireForegroundEvidenceWindow() {
+    _certificateClockInvalid = false;
+    _certificateLastAt = null;
     _nodeServicesLastAt = null;
     _nodeServicesClockInvalid = false;
     _nodeVersionsClockInvalid = false;
@@ -4274,6 +4311,7 @@ class AppController extends ChangeNotifier {
       final accepted =
           _ruleEvidenceWindow != null ||
           _maintenanceBackupLastAt != null ||
+          _certificateLastAt != null ||
           _nodeServicesLastAt != null ||
           _nodeVersionsLastAt != null;
       _retireForegroundEvidenceWindow();

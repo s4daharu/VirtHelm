@@ -761,14 +761,30 @@ class _NodePageState extends State<NodePage> {
                 ),
                 route: (builder) => NodeVersionsRoute(builder: builder),
               ),
-              _inspectionTile(
-                id: 'open-node-certificates',
-                title: 'Certificates',
-                icon: Icons.verified_user_outlined,
-                readScope: () => controller.nodeCertificatesScope(name),
-                page: (scope) =>
-                    NodeCertificatesPage(controller: controller, scope: scope),
-              ),
+              if (sourceTabs != null)
+                _inspectionTile(
+                  id: 'open-node-certificates',
+                  title: 'Certificates',
+                  icon: Icons.verified_user_outlined,
+                  readScope: () => controller.nodeCertificatesScope(name),
+                  mayOpen: () =>
+                      inspectionOwner.isCurrent &&
+                      inspectionContext.mounted &&
+                      sourceTabs.index == sourceTabIndex &&
+                      identical(
+                        DefaultTabController.maybeOf(inspectionContext),
+                        sourceTabs,
+                      ) &&
+                      ModalRoute.of(context)?.isCurrent == true,
+                  page: (scope) => NodeCertificatesPage(
+                    controller: controller,
+                    scope: scope,
+                    owner: inspectionOwner,
+                    sourceTabs: sourceTabs,
+                    sourceTabIndex: sourceTabIndex,
+                  ),
+                  route: (builder) => NodeCertificatesRoute(builder: builder),
+                ),
               _inspectionTile(
                 id: 'open-node-maintenance-review',
                 title: 'Maintenance review',

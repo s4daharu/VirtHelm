@@ -71,3 +71,56 @@ final class NodeCertificates {
     );
   }
 }
+
+/// Where a stored certificate's reported notAfter falls relative to one read.
+/// This is not an evaluation of endpoint trust, validity or renewal.
+enum CertificateEndBand { before, inside, later, unknown }
+
+typedef CertificateWindowEntry = ({
+  NodeCertificate certificate,
+  CertificateEndBand band,
+  bool? startsAfterRead,
+});
+
+typedef CertificateExpiryWindow = ({
+  DateTime from,
+  DateTime until,
+  List<CertificateWindowEntry> entries,
+});
+
+extension CertificatePlanning on NodeCertificates {
+  static const allowedDays = [7, 30, 90];
+
+  CertificateExpiryWindow? expiryWindow({
+    required DateTime readAt,
+    required int days,
+  }) {
+    if (partial ||
+        rows.isEmpty ||
+        !readAt.isUtc ||
+        readAt.year < 1970 ||
+        readAt.year > 9999 ||
+        !allowedDays.contains(days)) {
+      return null;
+    }
+    final until = readAt.add(Duration(days: days));
+    if (until.year > 9999) return null;
+    return (
+      from: readAt,
+      until: until,
+      entries: List<CertificateWindowEntry>.unmodifiable([
+        for (final c in rows)
+          (
+            certificate: c,
+            band: switch (c.expires) {
+              null => CertificateEndBand.unknown,
+              final end when end.isBefore(readAt) => CertificateEndBand.before,
+              final end when end.isBefore(until) => CertificateEndBand.inside,
+              _ => CertificateEndBand.later,
+            },
+            startsAfterRead: c.starts?.isAfter(readAt),
+          ),
+      ]),
+    );
+  }
+}
