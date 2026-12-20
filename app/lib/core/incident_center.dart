@@ -194,6 +194,9 @@ class ForegroundThresholdAlertEngine {
   final _timelineTriggers =
       <String, ({_NodeCpuRuleEvidence rule, DateTime at})>{};
 
+  bool ownsActiveRuleIncident(CockpitIncident incident) =>
+      incident.ruleId != null && identical(_active[incident.ruleId], incident);
+
   /// A retained incident can follow an edited rule, but its original time
   /// identifies a timeline marker only for the unchanged triggering settings.
   bool hasOriginalNodeCpuTrigger(

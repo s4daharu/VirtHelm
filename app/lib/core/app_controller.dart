@@ -267,6 +267,19 @@ final class GuestPowerTimelineScope {
   final Guest guest;
 }
 
+/// Captured while rendering the exact incident card. No task rows are scanned
+/// until the operator opens the comparison.
+final class IncidentGuestPowerScope {
+  const IncidentGuestPowerScope._(
+    this._occurrence,
+    this.guestScope,
+    this.evidence,
+  );
+  final IncidentTriageRecord _occurrence;
+  final GuestPowerTimelineScope guestScope;
+  final ForegroundRuleEvidence evidence;
+}
+
 /// Opt-in review bound to the task window that rendered the Tasks entry point.
 final class TaskWorkerRepeatScope {
   TaskWorkerRepeatScope._(this._session, this._window);
@@ -1794,6 +1807,11 @@ class AppController extends ChangeNotifier {
         window.lifetime.remaining(now, _inventoryFreshFor) == null) {
       // A corrected or frozen wall clock cannot renew an accepted window.
       _retireBackupTaskWindow();
+      // A getter may discover the loss during build. Its expiry timer has
+      // just been cancelled; redraw other open viewers after this stack.
+      scheduleMicrotask(() {
+        if (!_disposed) notifyListeners();
+      });
       return null;
     }
     if (!_foreground ||
@@ -2047,6 +2065,106 @@ class AppController extends ChangeNotifier {
   bool isGuestPowerTimelineCurrent(GuestPowerTimelineScope scope) =>
       taskInspectionSession == scope._session &&
       identical(_currentServerTaskWindow, scope._window);
+
+  IncidentGuestPowerScope? incidentGuestPowerScope(
+    IncidentTriageRecord record,
+  ) {
+    final incident = record.incident, id = incident.ruleId;
+    if (incident.source != CockpitIncidentSource.rule ||
+        id == null ||
+        incident.key != 'rule:$id' ||
+        incident.guestVmid == null ||
+        incident.storageId != null ||
+        !_incidentTriage.isCurrentOccurrence(record, matchReviewState: true) ||
+        !_thresholdAlertEngine.ownsActiveRuleIncident(incident)) {
+      return null;
+    }
+
+    final window = _currentServerTaskWindow, session = incidentDetailSession;
+    if (session == null ||
+        window == null ||
+        window.inventory.guests.length > 10000 ||
+        thresholdAlertRules.length > maxForegroundThresholdRules) {
+      return null;
+    }
+    final rules = thresholdAlertRules.where((r) => r.id == id).take(2).toList();
+    if (rules.length != 1) return null;
+    final rule = rules.single;
+    if (!rule.enabled ||
+        rule.metric != ForegroundThresholdMetric.guestCpu ||
+        rule.storageId != null ||
+        rule.node != incident.node ||
+        rule.guestKind != incident.guestKind ||
+        rule.guestVmid != incident.guestVmid) {
+      return null;
+    }
+    final evidence = foregroundRuleEvidence(
+      rule,
+      profileId: session.connection.profileId,
+      generation: session.connection.generation,
+    );
+    if (evidence == null ||
+        (evidence.decision != RuleSampleDecision.triggered &&
+            evidence.decision != RuleSampleDecision.active) ||
+        evidence.trigger?.isAtSameMomentAs(incident.observedAt) != true ||
+        incident.observedAt.microsecondsSinceEpoch <= 0 ||
+        incident.observedAt.isAfter(evidence.at) ||
+        !evidence.at.isAtSameMomentAs(window.inventory.fetchedAt) ||
+        !GuestPowerTimeline.validSampleTime(evidence.at, window.readAt)) {
+      return null;
+    }
+    final fraction = evidence.fraction;
+    if (fraction == null ||
+        !fraction.isFinite ||
+        fraction < 0 ||
+        fraction > 1) {
+      return null;
+    }
+
+    final guests = window.inventory.guests
+        .where((g) => g.vmid == rule.guestVmid)
+        .take(2)
+        .toList();
+    if (guests.length != 1) return null;
+    final guest = guests.single;
+    if (guest.kind != rule.guestKind ||
+        guest.node != rule.node ||
+        guest.isTemplate ||
+        !guest.isRunning ||
+        guest.cpu != fraction) {
+      return null;
+    }
+    final target = guestPowerTimelineScope(guest);
+    return target == null
+        ? null
+        : IncidentGuestPowerScope._(record, target, evidence);
+  }
+
+  bool isIncidentGuestPowerCurrent(IncidentGuestPowerScope scope) {
+    final target = scope.guestScope, session = target._session.connection;
+    return incidentDetailSession == target._session &&
+        isGuestPowerTimelineCurrent(target) &&
+        _incidentTriage.isCurrentOccurrence(
+          scope._occurrence,
+          matchReviewState: true,
+        ) &&
+        _thresholdAlertEngine.ownsActiveRuleIncident(
+          scope._occurrence.incident,
+        ) &&
+        identical(
+          scope.evidence,
+          foregroundRuleEvidence(
+            scope.evidence.rule,
+            profileId: session.profileId,
+            generation: session.generation,
+          ),
+        );
+  }
+
+  GuestPowerTimeline? readIncidentGuestPower(IncidentGuestPowerScope scope) =>
+      !isIncidentGuestPowerCurrent(scope)
+      ? null
+      : readGuestPowerTimeline(scope.guestScope)?.nearSample(scope.evidence.at);
 
   TaskWorkerRepeatScope? get taskWorkerRepeatScope {
     final session = taskInspectionSession;

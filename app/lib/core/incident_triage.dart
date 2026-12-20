@@ -9,6 +9,7 @@ class IncidentTriageRecord {
     this.acknowledgedAt,
     this.noLongerObservedAt,
     this.occurrenceToken,
+    this.reviewRevision = 0,
   });
 
   final CockpitIncident incident;
@@ -17,6 +18,10 @@ class IncidentTriageRecord {
   final DateTime? acknowledgedAt;
   final DateTime? noLongerObservedAt;
   final Object? occurrenceToken;
+
+  /// RAM-only revision for controls owned by one uninterrupted review state.
+  /// Acknowledge → unacknowledge must not revive an older card callback.
+  final int reviewRevision;
 
   bool get isAcknowledged => acknowledgedAt != null;
   bool get isCurrent => noLongerObservedAt == null;
@@ -76,6 +81,7 @@ class IncidentTriageLedger {
           incident: incident,
           firstSeen: previous.firstSeen,
           occurrenceToken: previous.occurrenceToken,
+          reviewRevision: previous.reviewRevision,
           lastSeen: time,
           acknowledgedAt: previous.acknowledgedAt,
         );
@@ -90,6 +96,7 @@ class IncidentTriageLedger {
           incident: previous.incident,
           firstSeen: previous.firstSeen,
           occurrenceToken: previous.occurrenceToken,
+          reviewRevision: previous.reviewRevision,
           lastSeen: previous.lastSeen,
           acknowledgedAt: previous.acknowledgedAt,
           noLongerObservedAt: time,
@@ -106,11 +113,17 @@ class IncidentTriageLedger {
   }
 
   /// Distinguishes a later recurrence, even if the wall clock did not move.
-  bool isCurrentOccurrence(IncidentTriageRecord selected) {
+  bool isCurrentOccurrence(
+    IncidentTriageRecord selected, {
+    bool matchReviewState = false,
+  }) {
     final current = _records[selected.incident.key];
     return selected.isCurrent &&
         selected.occurrenceToken != null &&
         current?.isCurrent == true &&
+        (!matchReviewState ||
+            (selected.reviewRevision == current?.reviewRevision &&
+                selected.isAcknowledged == current?.isAcknowledged)) &&
         identical(current?.occurrenceToken, selected.occurrenceToken);
   }
 
@@ -131,6 +144,7 @@ class IncidentTriageLedger {
       incident: previous.incident,
       firstSeen: previous.firstSeen,
       occurrenceToken: previous.occurrenceToken,
+      reviewRevision: previous.reviewRevision + 1,
       lastSeen: previous.lastSeen,
       acknowledgedAt: value ? (now ?? DateTime.now()).toUtc() : null,
     );

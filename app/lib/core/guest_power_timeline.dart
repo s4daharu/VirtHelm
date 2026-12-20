@@ -16,6 +16,32 @@ final class GuestPowerTimeline {
   final bool limited;
   final bool unscannable;
 
+  static const sampleRadius = Duration(minutes: 15);
+
+  /// Filter *after* corroborating the complete loaded collection: even a row
+  /// outside this interval can dispute the identity of an in-window worker.
+  GuestPowerTimeline? nearSample(DateTime sampleAt) {
+    if (!validSampleTime(sampleAt, observedAt)) return null;
+    final from = sampleAt.subtract(sampleRadius),
+        to = sampleAt.add(sampleRadius);
+    return GuestPowerTimeline._(
+      observedAt,
+      List.unmodifiable(
+        workers.where(
+          (w) => !w.endedAt.isBefore(from) && !w.startedAt.isAfter(to),
+        ),
+      ),
+      limited,
+      unscannable: unscannable,
+    );
+  }
+
+  static bool validSampleTime(DateTime sampleAt, DateTime readAt) =>
+      sampleAt.microsecondsSinceEpoch > 0 &&
+      sampleAt.toUtc().year < 9999 &&
+      readAt.toUtc().year < 9999 &&
+      !sampleAt.isAfter(readAt);
+
   // PVE can return a warning or a failure to read the worker log instead
   // of the actual exit. Neither is a confirmed non-OK power outcome.
   static final _warnings = RegExp(r'^warnings\s*:');

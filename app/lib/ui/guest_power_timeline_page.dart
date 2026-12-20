@@ -43,7 +43,7 @@ class _EntryState extends State<GuestPowerTimelineEntry>
 
   TabController? _tabs;
   AppLockController? _lock;
-  _TimelineRoute? _open;
+  GuestPowerReviewRoute? _open;
   int _epoch = 0;
   void _invalidate() {
     _epoch++;
@@ -123,7 +123,7 @@ class _EntryState extends State<GuestPowerTimelineEntry>
               }
               final report = app.readGuestPowerTimeline(scope);
               if (report == null || _open != null) return;
-              final route = _TimelineRoute(app, scope, report, _lock);
+              final route = GuestPowerReviewRoute._(app, scope, report, _lock);
               _open = route;
               try {
                 await Navigator.of(context).push<void>(route);
@@ -135,18 +135,62 @@ class _EntryState extends State<GuestPowerTimelineEntry>
   }
 }
 
-final class _TimelineRoute extends MaterialPageRoute<void> {
-  _TimelineRoute(this.app, this.scope, this.report, this.lock)
-    : super(builder: (_) => const _TimelinePage()) {
+final class GuestPowerReviewRoute extends MaterialPageRoute<void> {
+  GuestPowerReviewRoute._(
+    this.app,
+    this.scope,
+    this.report,
+    this.lock, {
+    this.incident,
+    this.sourceCurrent,
+    this.origin,
+  }) : super(builder: (_) => const _TimelinePage()) {
     app.addListener(_check);
   }
+  static GuestPowerReviewRoute? fromIncident({
+    required AppController app,
+    required IncidentGuestPowerScope incident,
+    required AppLockController? lock,
+    required bool Function() sourceCurrent,
+    required ModalRoute<dynamic> origin,
+  }) {
+    final report = app.readIncidentGuestPower(incident);
+    return report == null
+        ? null
+        : GuestPowerReviewRoute._(
+            app,
+            incident.guestScope,
+            report,
+            lock,
+            incident: incident,
+            sourceCurrent: sourceCurrent,
+            origin: origin,
+          );
+  }
+
   final AppController app;
   final GuestPowerTimelineScope scope;
   final AppLockController? lock;
   final GuestPowerTimeline report;
+  final IncidentGuestPowerScope? incident;
+  final bool Function()? sourceCurrent;
+  final ModalRoute<dynamic>? origin;
   final changed = ValueNotifier(false);
   bool retired = false, disposed = false;
-  bool get current => !retired && app.isGuestPowerTimelineCurrent(scope);
+  bool get current {
+    if (disposed || retired || sourceCurrent?.call() == false) return false;
+    final sample = incident;
+    return sample == null
+        ? app.isGuestPowerTimelineCurrent(scope)
+        : app.isIncidentGuestPowerCurrent(sample);
+  }
+
+  @override
+  void didChangePrevious(Route<dynamic>? previousRoute) {
+    if (origin != null && !identical(origin, previousRoute)) retire();
+    super.didChangePrevious(previousRoute);
+  }
+
   void _check() {
     if (!current) retire();
   }
@@ -178,7 +222,7 @@ class _TimelinePage extends StatelessWidget {
   const _TimelinePage();
   @override
   Widget build(BuildContext context) {
-    final route = ModalRoute.of(context)! as _TimelineRoute;
+    final route = ModalRoute.of(context)! as GuestPowerReviewRoute;
     if (!identical(AppLockScope.maybeOf(context), route.lock) ||
         route.lock?.accessible == false) {
       route.retire();
@@ -197,12 +241,13 @@ class _TimelinePage extends StatelessWidget {
               return const EmptyState(
                 icon: Icons.link_off_rounded,
                 title: 'Timeline expired',
-                body: 'Go back to Overview and reopen the current history.',
+                body: 'Go back and reopen the current observation.',
               );
             }
             final guest = route.scope.guest;
             final report = route.report;
             final utc = IncidentNodeTimeline.utcLabel;
+            final sample = route.incident?.evidence;
             return ListView.separated(
               key: const Key('guest-power-timeline-report'),
               padding: const EdgeInsets.all(18),
@@ -217,6 +262,23 @@ class _TimelinePage extends StatelessWidget {
                         '${guest.kind == 'qemu' ? 'VM' : 'Container'} ${guest.vmid} on ${guest.node}',
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
+                      if (sample != null) ...[
+                        Text(
+                          'Guest CPU sample: ${(sample.fraction! * 100).toStringAsFixed(1)}% at ${utc(sample.at)}',
+                        ),
+                        Text(
+                          'Review window: ${utc(sample.at.subtract(GuestPowerTimeline.sampleRadius))} to ${utc(sample.at.add(GuestPowerTimeline.sampleRadius))} (inclusive)',
+                        ),
+                        const Text(
+                          'The review includes completed worker intervals that overlap any part of this window, including its endpoints. Its center is the latest usable foreground sample, not the original trigger. Hysteresis can keep the rule active below its trigger threshold.',
+                        ),
+                        if (sample.at
+                            .add(GuestPowerTimeline.sampleRadius)
+                            .isAfter(report.observedAt))
+                          const Text(
+                            'The window extends beyond the history read. Later activity was not observed.',
+                          ),
+                      ],
                       Text('History observed: ${utc(report.observedAt)}'),
                       const SizedBox(height: 8),
                       const Text(
@@ -224,7 +286,7 @@ class _TimelinePage extends StatelessWidget {
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                        'Only the loaded task window is shown. Running workers, HA requests and other operations are not included.',
+                        'Only loaded history is shown. Running workers, HA requests and other operations are not included. Missing or skipped activity is unknown.',
                       ),
                       if (report.limited)
                         const Text(

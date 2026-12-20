@@ -17,6 +17,8 @@ import 'incident_shift_handoff_page.dart';
 import 'foreground_rule_evidence_page.dart';
 import 'components.dart';
 import 'guest_page.dart';
+import 'guest_power_timeline_page.dart';
+import 'foreground_route_observer.dart';
 import 'incident_node_timeline_page.dart';
 import 'node_page.dart';
 import 'storage_page.dart';
@@ -76,33 +78,41 @@ class _IncidentCenterTabState extends State<IncidentCenterTab>
   var _ruleEvidenceOwner = ForegroundRuleEvidenceOwner();
 
   IncidentShiftHandoffRoute? _handoff;
-  int _historyViewEpoch = 0;
+  GuestPowerReviewRoute? _guestPower;
+  ModalRoute<dynamic>? _sourceRoute;
+  int _incidentViewEpoch = 0;
   AppLockController? _handoffLock;
-  void _retireHandoff() {
-    _historyViewEpoch++;
+  void _retireIncidentReviews() {
+    _incidentViewEpoch++;
     _handoff?.retire();
+    _guestPower?.retire();
   }
 
   void _changeView(VoidCallback change) {
-    _retireHandoff();
+    _retireIncidentReviews();
     setState(change);
   }
 
   void _checkLock() {
-    if (_handoffLock?.accessible == false) _retireHandoff();
+    if (_handoffLock?.accessible == false) _retireIncidentReviews();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _retireHandoff();
+    if (state != AppLifecycleState.resumed) _retireIncidentReviews();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final source = ModalRoute.of(context);
+    if (!identical(source, _sourceRoute)) {
+      _retireIncidentReviews();
+      _sourceRoute = source;
+    }
     final lock = AppLockScope.maybeOf(context);
     if (!identical(_handoffLock, lock)) {
-      _retireHandoff();
+      _retireIncidentReviews();
       _handoffLock?.removeListener(_checkLock);
       _handoffLock = lock;
       lock?.addListener(_checkLock);
@@ -125,7 +135,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab>
     if (!identical(widget.controller, oldWidget.controller) ||
         oldWidget.ownsHistory?.call() == false ||
         widget.notificationTargetHash != oldWidget.notificationTargetHash) {
-      _retireHandoff();
+      _retireIncidentReviews();
     }
     if (!identical(widget.controller, oldWidget.controller)) {
       _ruleEvidenceOwner.dispose();
@@ -179,7 +189,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _handoffLock?.removeListener(_checkLock);
-    _retireHandoff();
+    _retireIncidentReviews();
     _ruleEvidenceOwner.dispose();
     _searchController.dispose();
     super.dispose();
@@ -270,12 +280,75 @@ class _IncidentCenterTabState extends State<IncidentCenterTab>
       )
       .toList(growable: false);
 
+  Widget? _guestPowerEntry(IncidentTriageRecord record) {
+    if (widget.ownsHistory?.call() == false) return null;
+    final app = widget.controller;
+    final scope = app.incidentGuestPowerScope(record);
+    if (scope == null) return null;
+    final origin = ModalRoute.of(context),
+        stamp = ForegroundRouteObserver.stampFor(origin);
+    if (origin == null || stamp == null) return null;
+    final epoch = _incidentViewEpoch,
+        owns = widget.ownsHistory,
+        lock = _handoffLock;
+    bool ownerCurrent() =>
+        mounted &&
+        epoch == _incidentViewEpoch &&
+        owns?.call() != false &&
+        identical(app, widget.controller) &&
+        identical(lock, _handoffLock) &&
+        lock?.accessible != false &&
+        identical(_sourceRoute, origin) &&
+        origin.isActive &&
+        identical(ForegroundRouteObserver.stampFor(origin), stamp) &&
+        view ==
+            (record.isAcknowledged
+                ? _IncidentTriageView.acknowledged
+                : _IncidentTriageView.needsReview) &&
+        (WidgetsBinding.instance.lifecycleState == null ||
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed);
+
+    Widget button(Object? exposure) => TextButton.icon(
+      key: Key('incident-guest-power-${record.incident.key}'),
+      icon: const Icon(Icons.history_rounded),
+      label: const Text('Review nearby direct guest power workers'),
+      onPressed: () async {
+        if (_guestPower != null ||
+            !ownerCurrent() ||
+            !origin.isCurrent ||
+            !identical(ForegroundRouteObserver.stampFor(origin), stamp) ||
+            !identical(stamp.value, exposure)) {
+          return;
+        }
+        final route = GuestPowerReviewRoute.fromIncident(
+          app: app,
+          lock: lock,
+          incident: scope,
+          sourceCurrent: ownerCurrent,
+          origin: origin,
+        );
+        if (route == null) return;
+        _guestPower = route;
+        try {
+          await Navigator.of(context).push<void>(route);
+        } finally {
+          if (identical(_guestPower, route)) _guestPower = null;
+        }
+      },
+    );
+    return ValueListenableBuilder(
+      valueListenable: stamp,
+      builder: (_, exposure, _) => button(exposure),
+    );
+  }
+
   Widget _handoffEntry(
     List<IncidentHistoryEntry> history,
     List<IncidentHistoryEntry> shown,
   ) {
     final app = widget.controller, session = app.incidentHistoryHandoffSession;
-    final epoch = _historyViewEpoch,
+    final epoch = _incidentViewEpoch,
         ownsHistory = widget.ownsHistory,
         lock = _handoffLock;
     final all = history.length <= maxPersistedIncidentHistory
@@ -303,7 +376,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab>
     );
     bool current(DateTime now) =>
         mounted &&
-        epoch == _historyViewEpoch &&
+        epoch == _incidentViewEpoch &&
         ownsHistory?.call() != false &&
         view == _IncidentTriageView.history &&
         identical(widget.controller, app) &&
@@ -1128,6 +1201,7 @@ class _IncidentCenterTabState extends State<IncidentCenterTab>
                     record,
                     detailSession,
                   ),
+                  guestPower: _guestPowerEntry(record),
                   onTimeline: controller.canReviewIncidentNodeTimeline(record)
                       ? () => openIncidentNodeTimeline(
                           context,
@@ -1400,6 +1474,7 @@ class _IncidentCard extends StatelessWidget {
     required this.onTap,
     required this.onAcknowledge,
     required this.onTimeline,
+    this.guestPower,
     required this.acknowledged,
     this.nodeContext,
   });
@@ -1408,6 +1483,7 @@ class _IncidentCard extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onAcknowledge;
   final VoidCallback? onTimeline;
+  final Widget? guestPower;
   final bool acknowledged;
   final IncidentNodeContext? nodeContext;
 
@@ -1510,6 +1586,7 @@ class _IncidentCard extends StatelessWidget {
           spacing: 8,
           children: [
             Text('Acknowledgement is local.', style: text.bodySmall),
+            ?guestPower,
             if (onTimeline != null)
               TextButton.icon(
                 key: Key('incident-timeline-${incident.key}'),

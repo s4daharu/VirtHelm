@@ -5,7 +5,8 @@ timeline** on a current node-state signal or a node CPU rule signal. The
 review marks when inventory reported the node state, or when the foreground
 CPU rule originally triggered. Neither time identifies when an outage or
 resource problem began. Task, guest, storage, saved and scheduled signals are
-not anchors in this review.
+not anchors in this review. A current foreground guest CPU rule has a
+[separate comparison around its latest usable sample](guest-power-worker-timeline.md#compare-a-current-guest-cpu-sample), not its original trigger.
 
 Retargeting a rule or changing its detection settings withholds its old
 timeline marker, even if the incident remains in the inbox or the previous
