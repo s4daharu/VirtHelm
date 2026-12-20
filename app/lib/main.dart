@@ -13,6 +13,7 @@ import 'core/profile_repository.dart';
 import 'ui/app_lock_screen.dart';
 import 'ui/connect_page.dart';
 import 'ui/connections_page.dart';
+import 'ui/foreground_route_observer.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
@@ -66,6 +67,7 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
   late final AppController controller;
   late final AppLockController _lock;
   final _messenger = GlobalKey<ScaffoldMessengerState>();
+  final _foregroundRouteObserver = ForegroundRouteObserver();
   bool _started = false;
   bool _visible = false;
   bool _resumed = true;
@@ -255,6 +257,7 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
         valueListenable: _reduceMotion,
         builder: (context, reduceMotion, _) => _materialApp(
           messengerKey: _messenger,
+          navigatorObservers: [_foregroundRouteObserver],
           themePreference: themePreference,
           highContrast: highContrast,
           reduceMotion: reduceMotion,
@@ -272,6 +275,7 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
   MaterialApp _materialApp({
     Key? key,
     GlobalKey<ScaffoldMessengerState>? messengerKey,
+    List<NavigatorObserver> navigatorObservers = const [],
     required AppThemePreference themePreference,
     required bool highContrast,
     required bool reduceMotion,
@@ -282,6 +286,7 @@ class _VirtHelmAppState extends State<VirtHelmApp> with WidgetsBindingObserver {
       key: key,
       title: 'VirtHelm',
       scaffoldMessengerKey: messengerKey,
+      navigatorObservers: navigatorObservers,
       debugShowCheckedModeBanner: false,
       theme: virthelmTheme(Brightness.light, highContrast: highContrast),
       darkTheme: virthelmTheme(

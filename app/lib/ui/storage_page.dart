@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
 import '../core/models.dart';
+import '../core/storage_demand.dart';
 import 'backup_ledger_row.dart';
 import 'components.dart';
 import 'infrastructure_detail_frame.dart';
@@ -9,6 +10,7 @@ import 'inventory_presentation.dart';
 import 'storage_history_review_card.dart';
 import 'storage_node_comparison_page.dart';
 import 'storage_content_page.dart';
+import 'storage_demand_worksheet.dart';
 import 'theme.dart';
 
 class StoragePage extends StatefulWidget {
@@ -288,6 +290,25 @@ class _StoragePageState extends State<StoragePage> {
                 );
               },
             ),
+            if (widget.controller.inventory case final inventory?)
+              if (DemandObservation.fromAccepted(
+                    anchor: storage,
+                    inventory: inventory,
+                    pools: widget.controller.storages,
+                    complete:
+                        !comparison.report.partial &&
+                        widget.controller.hasCurrentCapacityStorage,
+                  )
+                  case final observation?) ...[
+                const SizedBox(height: 8),
+                StorageDemandEntry(
+                  app: widget.controller,
+                  window: comparison,
+                  inventory: inventory,
+                  pool: storage,
+                  observation: observation,
+                ),
+              ],
           ],
         if (storage != null)
           for (final installer in [true, false])

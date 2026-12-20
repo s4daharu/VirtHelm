@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'guest_storage_references.dart';
+
 /// Profile metadata is deliberately separate from encrypted API credentials.
 class ConnectionProfile {
   const ConnectionProfile({
@@ -449,6 +451,7 @@ class StoragePool {
     this.used,
     this.total,
     this.available,
+    this.demandFieldsExact = true,
   });
 
   final String node;
@@ -461,6 +464,10 @@ class StoragePool {
   final int? used;
   final int? total;
   final int? available;
+
+  /// Strict provenance only for the one-pool demand worksheet. Other views
+  /// retain their tolerant overview parsing and optional fields.
+  final bool demandFieldsExact;
 
   double? get usageFraction {
     if (used == null || used! < 0 || total == null || total! <= 0) return null;
@@ -491,7 +498,26 @@ class StoragePool {
               .map((item) => item.trim())
               .where((item) => item.isNotEmpty)
               .toList(growable: false);
+    bool exactBytes(Object? value) => value is int
+        ? value >= 0 && value <= 9007199254740991
+        : value is double &&
+              value.isFinite &&
+              value >= 0 &&
+              value <= 9007199254740991 &&
+              value == value.truncateToDouble();
+    bool exactFlag(Object? value) =>
+        value is bool ||
+        value == 0 ||
+        value == 1 ||
+        value == '0' ||
+        value == '1';
     return StoragePool(
+      demandFieldsExact:
+          exactBytes(json['avail']) &&
+          (!json.containsKey('total') || exactBytes(json['total'])) &&
+          exactFlag(json['active']) &&
+          (!json.containsKey('enabled') || exactFlag(json['enabled'])) &&
+          (!json.containsKey('node') || json['node'] == node),
       node: node,
       id: id,
       type: asText(json['type']) ?? 'unknown',
@@ -1424,6 +1450,7 @@ class GuestConfiguration {
     required this.withheldFields,
     required this.malformedFields,
     required this.truncated,
+    this.storageReferences,
   });
 
   final List<GuestConfigurationField> compute;
@@ -1433,6 +1460,7 @@ class GuestConfiguration {
   final int withheldFields;
   final int malformedFields;
   final bool truncated;
+  final GuestStorageReferences? storageReferences;
 
   int get visibleFieldCount =>
       compute.length + platform.length + storage.length + network.length;
@@ -1445,6 +1473,7 @@ class GuestConfiguration {
       throw const FormatException('Unsupported guest configuration kind.');
     }
 
+    final references = GuestStorageReferences.parse(json, kind);
     final compute = <GuestConfigurationField>[];
     final platform = <GuestConfigurationField>[];
     final storage = <GuestConfigurationField>[];
@@ -1533,6 +1562,7 @@ class GuestConfiguration {
       withheldFields: json.length - consumed.length,
       malformedFields: malformed,
       truncated: truncated,
+      storageReferences: truncated || malformed != 0 ? null : references,
     );
   }
 }

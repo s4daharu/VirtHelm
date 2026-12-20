@@ -23,6 +23,7 @@ import 'guest_filesystems_page.dart';
 import 'guest_os_page.dart';
 import 'guest_power_followup.dart';
 import 'guest_power_timeline_page.dart';
+import 'guest_storage_relationships.dart';
 import 'guest_network_page.dart';
 import 'guest_notes_page.dart';
 import 'guest_firewall_page.dart';
@@ -3490,27 +3491,33 @@ class _GuestPageState extends State<GuestPage> {
           style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 10),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: FilledButton.tonalIcon(
-            key: const Key('guest-load-configuration'),
-            onPressed: scope == null || _configuration.loading
-                ? null
-                : loadConfiguration,
-            icon: _configuration.loading
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.tune_rounded),
-            label: Text(
-              _configuration.loading
-                  ? 'Loading configuration…'
-                  : visibleConfiguration == null
-                  ? 'Load configuration'
-                  : 'Refresh configuration',
-            ),
-          ),
+        GuestStorageConfigurationControls(
+          app: widget.controller,
+          guest: guest,
+          currentScope: () =>
+              mounted ? _currentConfigurationScope(currentGuest()) : null,
+          loading: _configuration.loading,
+          previouslyLoaded: visibleConfiguration != null,
+          load: loadConfiguration,
+          accepted: () {
+            if (!mounted ||
+                _configuration.loading ||
+                _configuration.error != null) {
+              return null;
+            }
+            final s = _configuration.scope,
+                refs = _configuration.value?.storageReferences;
+            if (s == null ||
+                refs == null ||
+                s != _currentConfigurationScope(currentGuest())) {
+              return null;
+            }
+            return (
+              scope: s,
+              references: refs,
+              sequence: _configuration.sequence,
+            );
+          },
         ),
         if (guest != null) ...[
           const SizedBox(height: 8),
