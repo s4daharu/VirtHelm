@@ -1503,6 +1503,86 @@ void main() {
     },
   );
 
+  test(
+    'snapshot counts require exact optional group scope echoes without changing browse rows',
+    () async {
+      const ns = 'tenant/books', store = 'vault';
+      const group = (type: 'ct', id: '101', count: 0);
+      Map<String, Object?> echoes = {};
+      final adapter = _Adapter(
+        (request) => switch (request.uri.path) {
+          '/api2/json/version' => _response({'version': '4.2.11'}),
+          '/api2/json/admin/datastore' => _response([
+            {'store': store},
+          ]),
+          '/api2/json/admin/datastore/vault/groups' => _response([
+            {
+              'backup-type': 'ct',
+              'backup-id': '101',
+              'backup-count': 0,
+              ...echoes,
+            },
+          ]),
+          _ => throw StateError('Unexpected request'),
+        },
+      );
+      final browser = DioPbsBrowserGateway(_connection(), adapter: adapter);
+      addTearDown(browser.close);
+      await browser.open();
+      for (final (raw, accepts, visible)
+          in <(Map<String, Object?>, bool, bool)>[
+            ({}, true, true),
+            ({'store': store}, true, true),
+            ({'ns': ns}, true, true),
+            ({'store': store, 'ns': ns}, true, true),
+            ({'store': null}, false, true),
+            ({'store': 'other'}, false, true),
+            ({'ns': null}, false, true),
+            ({'ns': ''}, false, false),
+            ({'ns': 'tenant/elsewhere'}, false, false),
+            ({'store': 'VAULT', 'ns': ns}, false, true),
+          ]) {
+        echoes = raw;
+        final rows = await browser.groups(store, ns);
+        expect(rows.items, visible ? [group] : isEmpty, reason: '$raw');
+        expect(
+          PbsGroupCountSource.capture(
+                rows,
+                store: store,
+                namespace: ns,
+                group: group,
+              ) !=
+              null,
+          accepts,
+          reason: '$raw',
+        );
+        expect(
+          PbsGroupCountSource.capture(
+            rows,
+            store: 'other',
+            namespace: ns,
+            group: group,
+          ),
+          isNull,
+        );
+        expect(
+          PbsGroupCountSource.capture(
+            rows,
+            store: store,
+            namespace: 'tenant/elsewhere',
+            group: group,
+          ),
+          isNull,
+        );
+        expect(adapter.requests.last.uri.queryParameters, {'ns': ns});
+      }
+      expect(
+        adapter.requests.every((request) => request.method == 'GET'),
+        isTrue,
+      );
+    },
+  );
+
   test('later PBS rows invalidate conflicting visible metadata', () async {
     Map<String, Object> group(int id, int count) => {
       'backup-type': 'ct',

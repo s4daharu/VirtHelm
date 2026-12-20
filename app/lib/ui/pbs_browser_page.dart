@@ -16,6 +16,7 @@ import 'pbs_snapshot_comparison_panel.dart';
 import 'pbs_encryption_review_panel.dart';
 import 'pbs_incident_time_panel.dart';
 import 'pbs_snapshot_days_panel.dart';
+import 'pbs_snapshot_count_panel.dart';
 import 'pbs_job_window_panel.dart';
 import 'pbs_prune_rules_panel.dart';
 import 'pbs_sync_followup_panel.dart';
@@ -131,6 +132,7 @@ final class _SnapshotComparisonScope {
     required this.group,
     required this.window,
     required this.dayIndex,
+    required this.counts,
   });
 
   final int sequence;
@@ -140,6 +142,7 @@ final class _SnapshotComparisonScope {
   final PbsGroup group;
   final PbsSnapshotPairWindow window;
   final PbsSnapshotDayIndex? dayIndex;
+  final PbsSnapshotCounts? counts;
   Map<int, PbsSnapshotContents> get contents => window.reportedContents;
 }
 
@@ -571,6 +574,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   Future<void> _load({
     int visible = _pageSize,
     bool manualReload = false,
+    PbsGroupCountSource? groupCount,
   }) async {
     final gateway = _gateway;
     final route = _ownerRoute;
@@ -654,8 +658,27 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             );
           });
         case _PbsLevel.groups:
-          final result = await gateway.groups(_store!, _namespace!);
-          if (!current()) return;
+          final store = _store!, namespace = _namespace!;
+          final result = await gateway.groups(store, namespace);
+          if (!current() ||
+              _level != level ||
+              _store != store ||
+              _namespace != namespace) {
+            return;
+          }
+          final countRows =
+              result is PbsGroupRows &&
+                  result.countScopeUsable &&
+                  result.items.length <= pbsMaxVisibleRows
+              ? PbsGroupRows(
+                  items: List.unmodifiable(result.items),
+                  countScopeUsable: true,
+                  store: result.store,
+                  namespace: result.namespace,
+                  truncated: result.truncated,
+                  malformed: result.malformed,
+                )
+              : null;
           setState(
             () => _setRows(
               result,
@@ -669,7 +692,20 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 pruneRules: null,
                 snapshotEpochMicros: null,
                 verification: null,
-                open: () => _open(_PbsLevel.snapshots, group: value),
+                open: () => _open(
+                  _PbsLevel.snapshots,
+                  group: value,
+                  groupCount:
+                      countRows != null &&
+                          _rowVisible('${value.type}/${value.id}')
+                      ? PbsGroupCountSource.capture(
+                          countRows,
+                          store: store,
+                          namespace: namespace,
+                          group: value,
+                        )
+                      : null,
+                ),
               ),
               current,
             ),
@@ -811,6 +847,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               group: group,
               window: PbsSnapshotPairWindow(result),
               dayIndex: PbsSnapshotDayIndex.fromRows(result),
+              counts: groupCount?.compareChild(
+                result,
+                store: store,
+                namespace: namespace,
+                group: group,
+              ),
             );
             _setRows(
               result,
@@ -861,6 +903,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     String? store,
     String? namespace,
     PbsGroup? group,
+    PbsGroupCountSource? groupCount,
   }) {
     if (_busy ||
         _gateway == null ||
@@ -888,7 +931,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       if (namespace != null) _namespace = namespace;
       if (group != null) _group = group;
     });
-    unawaited(_load());
+    unawaited(_load(groupCount: groupCount));
   }
 
   void _up() {
@@ -1875,6 +1918,13 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               index: scope.dayIndex,
               isCurrent: () => _comparisonCurrent(scope),
             ),
+          if (scope != null)
+            if (scope.counts case final counts?)
+              PbsSnapshotCountPanel(
+                key: ValueKey(('pbs-snapshot-counts', scope)),
+                counts: counts,
+                isCurrent: () => _comparisonCurrent(scope),
+              ),
           if (comparison != null) ...[
             const SizedBox(height: 8),
             const SectionHeading(title: 'Compare recovery points'),

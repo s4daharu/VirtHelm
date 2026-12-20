@@ -18,6 +18,9 @@ class _Browser implements PbsBrowserGateway {
   PbsSnapshotRows? snapshotRows;
   PbsRows<String> stores = const PbsRows(items: ['lab-vault']);
   PbsRows<String> namespaceRows = const PbsRows(items: ['tenant/books']);
+  PbsRows<PbsGroup> groupRows = const PbsRows(
+    items: [(type: 'ct', id: '101', count: 1)],
+  );
   int cancellations = 0;
   bool closed = false;
 
@@ -36,7 +39,7 @@ class _Browser implements PbsBrowserGateway {
   @override
   Future<PbsRows<PbsGroup>> groups(String store, String ns) async {
     calls.add('groups/$store/$ns');
-    return const PbsRows(items: [(type: 'ct', id: '101', count: 1)]);
+    return groupRows;
   }
 
   @override
@@ -807,6 +810,75 @@ void _pairedRecoveryPointTests() {
 
 void main() {
   testWidgets(
+    'snapshot counts compare the full loaded group without I/O and retire on child Reload',
+    (tester) async {
+      const list = 'pbs-snapshots';
+      final a = DateTime.utc(2026, 12, 5);
+      final points = List<PbsSnapshot>.generate(
+        43,
+        (i) => (
+          time: a.add(Duration(seconds: i)),
+          protected: null,
+          verification: PbsVerification.notReported,
+          reportedSizeBytes: null,
+        ),
+      );
+      final browser = _Browser()
+        ..groupRows = const PbsGroupRows(
+          countScopeUsable: true,
+          store: 'lab-vault',
+          namespace: 'tenant/books',
+          items: [
+            (type: 'ct', id: '101', count: 9007199254740991),
+            (type: 'vm', id: '101', count: 2),
+          ],
+        )
+        ..snapshotRows = PbsSnapshotRows(items: points);
+      await _openRecoveryPoints(tester, browser);
+      final calls = List.of(browser.calls);
+      final filter = find.byKey(const Key('pbs-filter'));
+      await _bring(tester, filter, list);
+      await tester.enterText(filter, 'no results');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      final open = find.byKey(const Key('pbs-snapshot-counts-open'));
+      final panel = find.byKey(const Key('pbs-snapshot-counts-result'));
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await _bring(tester, panel, list);
+      expect(
+        find.text('Group list reported: 9007199254740991'),
+        findsOneWidget,
+      );
+      expect(find.text('Snapshot rows returned: 43'), findsOneWidget);
+      expect(find.text('The reported counts differ.'), findsOneWidget);
+      expect(browser.calls, calls);
+      final staleClose = tester.widget<TextButton>(open).onPressed!;
+      await _near(tester, find.byKey(const Key('pbs-reload')), list, -180);
+      browser.pendingSnapshots = Completer<PbsSnapshotRows>();
+      await tester.tap(find.byKey(const Key('pbs-reload')));
+      staleClose();
+      await tester.pump();
+      expect(panel, findsNothing);
+      browser.pendingSnapshots!.complete(PbsSnapshotRows(items: points));
+      await tester.pumpAndSettle();
+      scrollBack() =>
+          _near(tester, find.byKey(const Key('pbs-up')), list, -180);
+      expect(open, findsNothing);
+      expect(browser.calls, [...calls, calls.last]);
+      await scrollBack();
+      await tester.tap(find.byKey(const Key('pbs-up')));
+      await tester.pumpAndSettle();
+      browser.pendingSnapshots = null;
+      browser.snapshotRows = PbsSnapshotRows(items: points, truncated: true);
+      await _tapPbsRow(tester, 'ct/101', 'pbs-groups');
+      expect(open, findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'snapshot days edit and route changes retire the day and its callbacks',
     (tester) async {
       const list = 'pbs-snapshots';
@@ -922,6 +994,62 @@ void main() {
       await _bring(tester, find.byKey(const Key('pbs-days-withheld')), list);
       expect(input, findsNothing);
       expect(browser.calls.length, calls.length + 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'snapshot counts do not reuse stale groups, cover callbacks or partial parent results',
+    (tester) async {
+      const list = 'pbs-snapshots';
+      final browser = _Browser()
+        ..groupRows = const PbsGroupRows(
+          countScopeUsable: true,
+          store: 'lab-vault',
+          namespace: 'tenant/books',
+          items: [(type: 'ct', id: '101', count: 0)],
+        )
+        ..snapshotRows = const PbsSnapshotRows(items: []);
+      await _openRecoveryPoints(tester, browser);
+      final open = find.byKey(const Key('pbs-snapshot-counts-open'));
+      final panel = find.byKey(const Key('pbs-snapshot-counts-result'));
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await _bring(tester, panel, list);
+      expect(find.text('Group list reported: 0'), findsOneWidget);
+      expect(find.text('Snapshot rows returned: 0'), findsOneWidget);
+      expect(find.text('The reported counts match.'), findsOneWidget);
+      final before = List.of(browser.calls);
+      final stale = tester.widget<TextButton>(open).onPressed!;
+      final context = tester.element(open);
+      final navigator = Navigator.of(context);
+      unawaited(
+        showGeneralDialog<void>(
+          context: context,
+          transitionDuration: Duration.zero,
+          pageBuilder: (_, _, _) => const SizedBox(),
+        ),
+      );
+      navigator.pop();
+      stale();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pbs-connect-list')), findsOneWidget);
+      expect(panel, findsNothing);
+      expect(open, findsNothing);
+      expect(browser.closed, isTrue);
+      expect(browser.calls, before);
+      browser.groupRows = const PbsGroupRows(
+        countScopeUsable: false,
+        store: 'lab-vault',
+        namespace: 'tenant/books',
+        items: [(type: 'ct', id: '101', count: 0)],
+      );
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      await _tapPbsRow(tester, 'lab-vault', 'pbs-stores');
+      await _tapPbsRow(tester, 'tenant/books', 'pbs-namespaces');
+      await _tapPbsRow(tester, 'ct/101', 'pbs-groups');
+      expect(open, findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

@@ -9,6 +9,7 @@ import 'pbs_origin.dart';
 import 'pbs_snapshot_contents.dart';
 
 part 'pbs_prune_rules.dart';
+part 'pbs_snapshot_count_comparison.dart';
 part 'pbs_sync_followup.dart';
 part 'pbs_usage_history.dart';
 
@@ -496,16 +497,31 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
   @override
   Future<PbsRows<PbsGroup>> groups(String datastore, String namespace) async {
     final selected = _validatedVisibleStore(datastore);
-    return _rows(
+    var countScopeUsable = true;
+    final rows = _rows(
       await _get([
         'admin',
         'datastore',
         selected,
         'groups',
       ], query: _namespaceQuery(namespace)),
-      (row) => _matchesNamespace(row, namespace) ? _group(row) : null,
+      (row) {
+        if ((row.containsKey('store') && row['store'] != selected) ||
+            (row.containsKey('ns') && row['ns'] != namespace)) {
+          countScopeUsable = false;
+        }
+        return _matchesNamespace(row, namespace) ? _group(row) : null;
+      },
       (group) => (group.type, group.id),
       onDuplicate: (group) => (type: group.type, id: group.id, count: null),
+    );
+    return PbsGroupRows(
+      items: rows.items,
+      malformed: rows.malformed,
+      truncated: rows.truncated,
+      countScopeUsable: countScopeUsable,
+      store: selected,
+      namespace: namespace,
     );
   }
 
