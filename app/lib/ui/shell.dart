@@ -41,6 +41,7 @@ import 'resource_search_page.dart';
 import 'settings_page.dart';
 import 'search_workspace.dart';
 import 'storage_browser_page.dart';
+import 'starred_resources.dart';
 import 'storage_page.dart';
 import 'theme.dart';
 import 'task_details_page.dart';
@@ -761,6 +762,7 @@ class _OverviewTab extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
+          StarredResourcesEntry(controller: controller, ownsHome: ownsHome),
           if (profileId != null && inv != null && recent.isNotEmpty) ...[
             const SizedBox(height: 18),
             const SectionHeading(

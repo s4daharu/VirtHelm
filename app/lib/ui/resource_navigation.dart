@@ -22,6 +22,7 @@ void openCurrentResource(
   required Inventory inventory,
   required List<StoragePool> storageRows,
   required Object target,
+  MaterialPageRoute<void> Function(Widget page)? destinationRoute,
 }) {
   if (controller.active?.id != profileId ||
       controller.connectionGeneration != generation ||
@@ -63,5 +64,8 @@ void openCurrentResource(
     default:
       return;
   }
-  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  Navigator.of(context).push(
+    destinationRoute?.call(page) ??
+        MaterialPageRoute<void>(builder: (_) => page),
+  );
 }

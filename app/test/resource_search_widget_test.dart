@@ -11,6 +11,7 @@ import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
 import 'package:virthelm/ui/guest_page.dart';
+import 'package:virthelm/ui/foreground_route_observer.dart';
 import 'package:virthelm/ui/app_lock_screen.dart';
 import 'package:virthelm/ui/connections_page.dart';
 import 'package:virthelm/ui/node_page.dart';
@@ -119,6 +120,7 @@ void main() {
   Future<void> open(
     WidgetTester tester, {
     bool narrow = false,
+    bool stars = false,
     String guestName = 'Web',
     ValueNotifier<bool>? showShell,
     ValueNotifier<AppLockController?>? access,
@@ -130,6 +132,12 @@ void main() {
     );
     for (final profile in [_profile, _other]) {
       await repo.save(profile, _credentials);
+    }
+    if (stars) {
+      await repo.setNodeFavorite(_profile, 'west', true);
+      await repo.setGuestFavorite(_profile.id, 'lxc:west:202', true);
+      await repo.setGuestFavorite(_profile.id, 'qemu:west:101', true);
+      await repo.setGuestFavorite(_other.id, 'qemu:east:101', true);
     }
     gateway = _Gateway()..name = guestName;
     controller = AppController(
@@ -148,6 +156,7 @@ void main() {
     }
     await tester.pumpWidget(
       MaterialApp(
+        navigatorObservers: [ForegroundRouteObserver()],
         theme: virthelmTheme(Brightness.dark, highContrast: true),
         builder: (context, child) {
           final content = MediaQuery(
@@ -178,6 +187,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    if (stars) return;
     expect(search.hitTestable(), findsOneWidget);
     await tester.tap(search);
     await tester.pumpAndSettle();
@@ -194,6 +204,199 @@ void main() {
         find.ancestor(of: target, matching: find.byType(OutlinedButton)),
       )
       .onPressed!;
+
+  final starsEntry = find.byKey(const Key('home-stars'));
+  Future<void> revealStars(WidgetTester tester) async {
+    await tester.scrollUntilVisible(
+      starsEntry,
+      140,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('home-overview-list')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.ensureVisible(starsEntry);
+  }
+
+  Future<void> enterStars(WidgetTester tester) async {
+    await revealStars(tester);
+    await tester.tap(starsEntry);
+    await tester.pumpAndSettle();
+  }
+
+  for (final chooseNode in [true, false]) {
+    testWidgets(
+      'Home stars opens exact current target, narrow screen, node=$chooseNode',
+      (t) async {
+        await open(t, narrow: true, stars: true);
+        await enterStars(t);
+        expect(find.text('Starred resources'), findsOneWidget);
+        expect(
+          find.text('1 saved star is not available in this observation.'),
+          findsOneWidget,
+        );
+        expect(vm, findsNothing);
+        final target = chooseNode ? find.text('Node · west') : web;
+        await t.scrollUntilVisible(
+          target,
+          100,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const Key('stars-list')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await t.ensureVisible(target);
+        await t.tap(target);
+        await t.pumpAndSettle();
+        expect(find.byType(chooseNode ? NodePage : GuestPage), findsOneWidget);
+        expect(gateway.calls, initialCalls);
+        expect(t.takeException(), isNull);
+        controller.setForeground(false);
+      },
+    );
+  }
+
+  testWidgets('same-frame cover permanently retires held star selection', (
+    t,
+  ) async {
+    await open(t, stars: true);
+    await enterStars(t);
+    final held = capture(t, web);
+    final nav = Navigator.of(t.element(web));
+    unawaited(
+      nav.push<void>(MaterialPageRoute(builder: (_) => const SizedBox())),
+    );
+    nav.pop();
+    held();
+    await t.pumpAndSettle();
+    expect(find.text('Starred resources expired'), findsOneWidget);
+    expect(web, findsNothing);
+    expect(find.byType(GuestPage), findsNothing);
+    expect(gateway.calls, initialCalls);
+    controller.setForeground(false);
+  });
+
+  testWidgets(
+    'Home cover invalidates held opener but leaves a fresh button usable',
+    (t) async {
+      await open(t, stars: true);
+      await revealStars(t);
+      final held = t.widget<OutlinedButton>(starsEntry).onPressed!;
+      final nav = Navigator.of(t.element(starsEntry));
+      unawaited(
+        nav.push<void>(MaterialPageRoute(builder: (_) => const SizedBox())),
+      );
+      nav.pop();
+      held();
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('stars-list')), findsNothing);
+      await t.tap(starsEntry);
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('stars-list')), findsOneWidget);
+      expect(gateway.calls, initialCalls);
+      controller.setForeground(false);
+    },
+  );
+
+  testWidgets(
+    'a same-frame cover of Home after choosing a star cancels the pending detail handoff',
+    (t) async {
+      await open(t, stars: true);
+      await enterStars(t);
+      final nav = Navigator.of(t.element(web));
+      capture(t, web)();
+      unawaited(
+        nav.push<void>(MaterialPageRoute(builder: (_) => const SizedBox())),
+      );
+      nav.pop();
+      await t.pumpAndSettle();
+      expect(find.byType(GuestPage), findsNothing);
+      expect(gateway.calls, initialCalls);
+      controller.setForeground(false);
+    },
+  );
+
+  for (final reason in [
+    'expiry',
+    'refresh',
+    'favorites',
+    'profile',
+    'lock',
+    'home',
+  ]) {
+    testWidgets('held star cannot navigate after $reason changes', (t) async {
+      final lock = AppLockController(_LockPlatform());
+      final replacement = AppLockController(_LockPlatform());
+      await lock.load();
+      final access = ValueNotifier<AppLockController?>(lock);
+      addTearDown(() {
+        access.dispose();
+        lock.dispose();
+        replacement.dispose();
+      });
+      await open(t, stars: true, access: access);
+      await enterStars(t);
+      final held = capture(t, web);
+      switch (reason) {
+        case 'expiry':
+          await t.pump(const Duration(minutes: 2));
+        case 'refresh':
+          await controller.refresh();
+        case 'favorites':
+          await controller.setGuestFavorite(
+            controller.inventory!.guests.last,
+            false,
+          );
+        case 'profile':
+          await controller.activate(_other);
+        case 'lock':
+          access.value = replacement;
+          await t.pump();
+        case 'home':
+          controller.requestIncidentCenter();
+      }
+      final before = gateway.calls;
+      held();
+      await t.pumpAndSettle();
+      expect(find.byType(GuestPage), findsNothing);
+      expect(find.text('Starred resources expired'), findsOneWidget);
+      expect(web, findsNothing);
+      expect(gateway.calls, before);
+      expect(t.takeException(), isNull);
+      controller.setForeground(false);
+    });
+  }
+
+  for (final reason in ['refresh', 'cover']) {
+    testWidgets('detail first mount rejects $reason after Stars hands off', (
+      t,
+    ) async {
+      await open(t, stars: true);
+      await enterStars(t);
+      final nav = Navigator.of(t.element(web));
+      capture(t, web)();
+      await t.idle(); // complete pop and push; do not draw the destination yet
+      if (reason == 'refresh') {
+        await controller.refresh();
+      } else {
+        unawaited(
+          nav.push<void>(MaterialPageRoute(builder: (_) => const SizedBox())),
+        );
+        nav.pop();
+      }
+      final before = gateway.calls;
+      await t.pumpAndSettle();
+      expect(find.byType(GuestPage), findsNothing);
+      expect(find.text('Starred selection expired'), findsOneWidget);
+      expect(controller.recentResources, isEmpty);
+      expect(gateway.calls, before);
+      controller.setForeground(false);
+    });
+  }
 
   final taskSpace = find.byKey(const Key('workspace-tasks'));
   testWidgets(
