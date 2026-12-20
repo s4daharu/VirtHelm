@@ -933,6 +933,7 @@ class _Gateway
     String node,
     String upid, {
     int start = 0,
+    bool retryRead = true,
   }) async {
     taskLogCalls++;
     taskLogStarts.add(start);

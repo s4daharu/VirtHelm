@@ -255,6 +255,7 @@ class _BackupSchedulesPageState extends State<BackupSchedulesPage>
           builder: (reportContext) => BackupTaskFollowupPage(
             report: scope.report,
             changes: controller,
+            investigation: (controller: controller, scope: scope),
             isScopeCurrent: () => controller.isBackupTaskFollowupCurrent(scope),
             canInspect: (worker) =>
                 controller.currentBackupFollowupTask(scope, worker) != null,

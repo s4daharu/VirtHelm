@@ -112,6 +112,7 @@ final class _Gateway implements PveGateway, BackupScheduleGateway {
     String node,
     String upid, {
     int start = 0,
+    bool retryRead = true,
     int limit = 100,
   }) async {
     expect((node, upid), ('pve-a', _anchor.upid));

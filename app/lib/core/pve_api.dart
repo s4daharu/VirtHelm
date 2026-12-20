@@ -32,6 +32,7 @@ import 'restore_archive_config.dart';
 import 'sdn_inventory.dart';
 import 'storage_content.dart';
 import 'task_audit.dart';
+import 'task_temporal_context.dart' show workerProcessClaim;
 import 'zfs_pools.dart';
 
 abstract class ZfsPoolGateway {
@@ -385,7 +386,12 @@ abstract class PveGateway {
   Future<String> guestStatus(Guest guest);
   Future<String> submit(Guest guest, GuestAction action);
   Future<ServerTaskStatus> taskStatus(TrackedTask task);
-  Future<TaskLogResult> taskLog(String node, String upid, {int start = 0});
+  Future<TaskLogResult> taskLog(
+    String node,
+    String upid, {
+    int start = 0,
+    bool retryRead = true,
+  });
   Future<GuestSnapshotInventory> guestSnapshots(Guest guest);
   Future<GuestConfiguration> guestConfiguration(Guest guest);
   Future<GuestMetricSeries> guestMetrics(
@@ -1487,14 +1493,80 @@ class DioPveGateway
     return 'failed';
   }
 
+  static final _unsafeBackupReceiptText = RegExp(
+    r'[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cs}\p{Zl}\p{Zp}]',
+    unicode: true,
+  );
+  static final _backupReceiptVmid = RegExp(r'^[1-9][0-9]{0,8}$');
+
+  static ServerTaskStatus _backupInvestigationStatus(
+    TrackedTask task,
+    Object? value,
+  ) {
+    const unconfirmed = PveFailure(
+      'The task status did not confirm this backup worker.',
+    );
+    final process = workerProcessClaim(task.upid);
+    if (value is! Map ||
+        process == null ||
+        process.node != task.node ||
+        taskIdentity(task.node, task.upid) == null) {
+      throw unconfirmed;
+    }
+    final fields = task.upid.split(':');
+    final actor = fields[7].split('!');
+    if (fields[5] != 'vzdump' ||
+        !_backupReceiptVmid.hasMatch(fields[6]) ||
+        fields[4].length != 8 ||
+        actor.length > 2 ||
+        actor.any((part) => part.isEmpty || part.trim() != part) ||
+        _unsafeBackupReceiptText.hasMatch(fields[7]) ||
+        value['upid'] != task.upid ||
+        value['node'] != task.node ||
+        value['type'] != fields[5] ||
+        value['id'] != fields[6] ||
+        value['user'] != actor.first ||
+        value['tokenid'] != (actor.length == 2 ? actor.last : null)) {
+      throw unconfirmed;
+    }
+    for (final (name, expected) in [
+      ('pid', process.pid),
+      ('pstart', process.processStart),
+      ('starttime', int.parse(fields[4], radix: 16)),
+    ]) {
+      if (value.containsKey(name) &&
+          (value[name] is! int || value[name] != expected)) {
+        throw unconfirmed;
+      }
+    }
+    final status = value['status'];
+    final rawExit = value['exitstatus'];
+    if (status == 'running' && rawExit == null) {
+      return const ServerTaskStatus(status: 'running');
+    }
+    if (status == 'stopped' &&
+        rawExit is String &&
+        !_unsafeBackupReceiptText.hasMatch(rawExit)) {
+      final exit = _verifiedPowerExit(rawExit);
+      if (exit != null) {
+        return ServerTaskStatus(status: 'stopped', exitStatus: exit);
+      }
+    }
+    throw unconfirmed;
+  }
+
   @override
   Future<ServerTaskStatus> taskStatus(TrackedTask task) async {
     final value = await _request(
       '/nodes/${_segment(task.node)}/tasks/${_segment(task.upid)}/status',
+      retryRead: !task.requiresBackupInvestigationReceipt,
       malformedResponseFailure: task.requiresPowerReceipt
           ? const GuestPowerStatusUnverified()
           : null,
     );
+    if (task.requiresBackupInvestigationReceipt) {
+      return _backupInvestigationStatus(task, value);
+    }
     if (task.requiresPowerReceipt) {
       final fields = _powerReceiptFields(task.node, task.upid);
       final principal = _tokenId.split('!');
@@ -1541,6 +1613,7 @@ class DioPveGateway
     String node,
     String upid, {
     int start = 0,
+    bool retryRead = true,
   }) async {
     if (start < 0 || start > 400 || start % 100 != 0) {
       throw const FormatException('Invalid task log page.');
@@ -1551,6 +1624,7 @@ class DioPveGateway
     final raw = await _request(
       '/nodes/${_segment(node)}/tasks/${_segment(upid)}/log',
       queryParameters: {'start': start, 'limit': 100},
+      retryRead: retryRead,
     );
     if (raw is! List) {
       throw const PveFailure('Unexpected task log response.');

@@ -39,6 +39,7 @@ final class BackupInvestigationCase {
   bool Function()? _currentSource;
   BackupTaskFollowupScope? _scope;
   ObservedBackupWorker? _worker;
+  bool _inspectionRequested = false;
 
   /// Checks object identity, not just equal task IDs. Gives later read
   /// adapters an owner check without disclosing a raw UPID or actor.
@@ -192,6 +193,61 @@ extension BackupInvestigationAdmission on AppController {
       () => isBackupTaskFollowupCurrent(scope),
       scope,
       selected,
+    );
+  }
+}
+
+/// Result of one explicitly requested read of this exact task. Values describe
+/// the returned status and first log page only, not history or guest health.
+final class BackupInvestigationInspection {
+  const BackupInvestigationInspection._({
+    required this.readAt,
+    required this.worker,
+    required this.logCoverage,
+  });
+
+  final DateTime readAt;
+  final TaskWorkerObservation worker;
+  final TaskLogCoverage logCoverage;
+}
+
+extension BackupInvestigationRead on AppController {
+  /// The raw detail never leaves this adapter. The existing exact follow-up
+  /// reader rechecks authorization before, between, and after its two GETs.
+  Future<BackupInvestigationInspection?> readBackupInvestigation(
+    BackupInvestigationCase investigation, {
+    required bool Function() workspaceCurrent,
+  }) async {
+    final scope = investigation._scope;
+    final worker = investigation._worker;
+    if (scope == null || worker == null || investigation._inspectionRequested) {
+      return null;
+    }
+    bool current() =>
+        workspaceCurrent() &&
+        investigation.isCurrentFor(scope, worker) &&
+        isBackupTaskFollowupCurrent(scope);
+    if (!current()) return null;
+    investigation._inspectionRequested = true;
+    final requestedAt = _inventoryClock();
+    final detail = await inspectBackupFollowupTask(
+      scope,
+      worker,
+      reviewOpen: current,
+      requiresBackupInvestigationReceipt: true,
+    );
+    if (detail == null || !current()) return null;
+    final readAt = _inventoryClock().toUtc();
+    if (readAt.isBefore(requestedAt)) return null;
+    final observations = TaskInsights.fromInspection(
+      detail,
+      pageStart: 0,
+      haRequest: false,
+    );
+    return BackupInvestigationInspection._(
+      readAt: readAt,
+      worker: observations.worker,
+      logCoverage: observations.logCoverage,
     );
   }
 }

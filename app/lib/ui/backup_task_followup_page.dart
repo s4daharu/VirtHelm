@@ -1,8 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../core/app_controller.dart';
+import '../core/app_lock.dart';
 import '../core/backup_task_followup.dart';
+import 'app_lock_screen.dart';
+import 'backup_investigation_page.dart';
 import 'backup_ledger_row.dart';
 import 'components.dart';
+import 'foreground_route_observer.dart';
 
 /// An obsolete detail tap must stay obsolete even if a route covered and
 /// uncovered this page before the next frame.
@@ -14,10 +21,8 @@ class BackupTaskFollowupRoute extends MaterialPageRoute<void> {
 
   @override
   void didChangeNext(Route<dynamic>? nextRoute) {
-    if (nextRoute != null) {
-      _coverEpoch++;
-      _onCover?.call();
-    }
+    _coverEpoch++;
+    _onCover?.call();
     super.didChangeNext(nextRoute);
   }
 }
@@ -32,6 +37,7 @@ class BackupTaskFollowupPage extends StatefulWidget {
     required this.isScopeCurrent,
     required this.canInspect,
     required this.onInspect,
+    this.investigation,
   });
 
   final BackupTaskFollowupReport report;
@@ -39,6 +45,8 @@ class BackupTaskFollowupPage extends StatefulWidget {
   final bool Function() isScopeCurrent;
   final bool Function(ObservedBackupWorker) canInspect;
   final ValueChanged<ObservedBackupWorker> onInspect;
+  final ({AppController controller, BackupTaskFollowupScope scope})?
+  investigation;
 
   @override
   State<BackupTaskFollowupPage> createState() => _BackupTaskFollowupPageState();
@@ -48,6 +56,22 @@ class _BackupTaskFollowupPageState extends State<BackupTaskFollowupPage>
     with WidgetsBindingObserver {
   bool _retired = false;
   BackupTaskFollowupRoute? _owner;
+  BackupInvestigationRoute? _openInvestigation;
+  AppLockController? _lock;
+  int _accessEpoch = 0;
+
+  bool get _accessible =>
+      _lock?.accessible != false &&
+      (WidgetsBinding.instance.lifecycleState == null ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
+
+  void _accessChanged() {
+    if (!_accessible) {
+      _accessEpoch++;
+      _openInvestigation?.retire();
+    }
+    _refreshLocalControls();
+  }
 
   bool get _scopeCurrent => mounted && !_retired && widget.isScopeCurrent();
 
@@ -62,11 +86,22 @@ class _BackupTaskFollowupPageState extends State<BackupTaskFollowupPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final lock = AppLockScope.maybeOf(context);
+    if (!identical(_lock, lock)) {
+      _lock?.removeListener(_accessChanged);
+      _lock = lock;
+      _lock?.addListener(_accessChanged);
+      _accessEpoch++;
+      _openInvestigation?.retire();
+    }
     final route = ModalRoute.of(context);
     final owner = route is BackupTaskFollowupRoute ? route : null;
     if (!identical(owner, _owner)) {
       _owner?._onCover = null;
-      if (_owner != null) _retired = true;
+      if (_owner != null) {
+        _retired = true;
+        _openInvestigation?.retire();
+      }
       _owner = owner;
       owner?._onCover = _refreshLocalControls;
     }
@@ -81,9 +116,11 @@ class _BackupTaskFollowupPageState extends State<BackupTaskFollowupPage>
       _retired = true;
     }
     if (!identical(oldWidget.report, widget.report) ||
+        oldWidget.investigation != widget.investigation ||
         !widget.isScopeCurrent()) {
       _retired = true;
     }
+    if (_retired) _openInvestigation?.retire();
   }
 
   void _refreshLocalControls() {
@@ -96,18 +133,22 @@ class _BackupTaskFollowupPageState extends State<BackupTaskFollowupPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed && mounted && !_retired) {
+      _openInvestigation?.retire();
       setState(() => _retired = true);
     }
   }
 
   void _checkScope() {
     if (mounted && !_retired && !widget.isScopeCurrent()) {
+      _openInvestigation?.retire();
       setState(() => _retired = true);
     }
   }
 
   @override
   void dispose() {
+    _openInvestigation?.retire();
+    _lock?.removeListener(_accessChanged);
     _owner?._onCover = null;
     WidgetsBinding.instance.removeObserver(this);
     widget.changes.removeListener(_checkScope);
@@ -138,10 +179,54 @@ class _BackupTaskFollowupPageState extends State<BackupTaskFollowupPage>
     }
   }
 
+  void _investigate(
+    ObservedBackupWorker worker,
+    BackupTaskFollowupRoute owner,
+    int coverEpoch,
+    int accessEpoch,
+    Object? exposure,
+    ({AppController controller, BackupTaskFollowupScope scope}) source,
+  ) {
+    bool sourceOwnerCurrent() =>
+        _scopeCurrent &&
+        identical(owner, _owner) &&
+        owner.isActive &&
+        _accessible &&
+        _accessEpoch == accessEpoch &&
+        widget.investigation == source;
+    if (!sourceOwnerCurrent() ||
+        _openInvestigation != null ||
+        !owner.isCurrent ||
+        owner._coverEpoch != coverEpoch ||
+        !identical(ForegroundRouteObserver.stampFor(owner)?.value, exposure)) {
+      return;
+    }
+    final investigation = source.controller.beginBackupInvestigation(
+      source.scope,
+      worker,
+    );
+    if (investigation == null) return;
+    final route = BackupInvestigationRoute(
+      controller: source.controller,
+      investigation: investigation,
+      lock: _lock,
+      sourceOwnerCurrent: sourceOwnerCurrent,
+    );
+    _openInvestigation = route;
+    unawaited(
+      Navigator.of(context).push<void>(route).whenComplete(() {
+        if (identical(_openInvestigation, route)) _openInvestigation = null;
+      }),
+    );
+  }
+
   Widget _group(BackupWorkerFollowupGroup group, int index) {
     final owner = _owner;
     final epoch = owner?._coverEpoch;
     final worker = group.latestNonOk;
+    final source = widget.investigation;
+    final accessEpoch = _accessEpoch;
+    final exposure = ForegroundRouteObserver.stampFor(owner)?.value;
     final timestamp = group.mostRecentKnownNonOkAt;
     final later = group.laterOk?.endedAt;
     return BackupLedgerRow(
@@ -176,6 +261,29 @@ class _BackupTaskFollowupPageState extends State<BackupTaskFollowupPage>
                 key: ValueKey('backup-followup-open-$index'),
                 onPressed: () => _inspect(worker, owner, epoch),
                 child: const Text('Open non-OK task'),
+              ),
+            if (worker != null &&
+                owner != null &&
+                epoch != null &&
+                source != null &&
+                owner.isCurrent &&
+                _accessible &&
+                source.controller.beginBackupInvestigation(
+                      source.scope,
+                      worker,
+                    ) !=
+                    null)
+              OutlinedButton(
+                key: ValueKey('backup-followup-investigate-$index'),
+                onPressed: () => _investigate(
+                  worker,
+                  owner,
+                  epoch,
+                  accessEpoch,
+                  exposure,
+                  source,
+                ),
+                child: const Text('Investigate worker'),
               ),
           ],
         ),

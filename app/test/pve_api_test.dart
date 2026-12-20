@@ -1218,6 +1218,180 @@ void main() {
     },
   );
 
+  test(
+    'investigation worker receipt verifies the existing status GET identity',
+    () async {
+      const upid =
+          'UPID:pve1:00000001:00000002:68E77800:vzdump:101:other@pve!backup:';
+      final exact = <String, Object?>{
+        'upid': upid,
+        'node': 'pve1',
+        'type': 'vzdump',
+        'id': '101',
+        'user': 'other@pve',
+        'tokenid': 'backup',
+        'status': 'stopped',
+        'exitstatus': 'OK',
+      };
+      for (final (response, accepted) in <(Map<String, Object?>, bool)>[
+        (exact, true),
+        ({...exact, 'exitstatus': 'ERROR: private'}, true),
+        ({...exact, 'status': 'running', 'exitstatus': null}, true),
+        ({'status': 'stopped', 'exitstatus': 'OK'}, false),
+        ({...exact, 'upid': upid.replaceFirst(':101:', ':102:')}, false),
+        ({...exact, 'node': 'pve2'}, false),
+        ({...exact, 'type': 'qmstart'}, false),
+        ({...exact, 'id': '102'}, false),
+        ({...exact, 'user': 'different@pve'}, false),
+        ({...exact, 'tokenid': null}, false),
+        ({...exact, 'pid': 3}, false),
+        ({...exact, 'pstart': '2'}, false),
+        ({...exact, 'starttime': 0}, false),
+        ({...exact, 'status': 'running'}, false),
+        ({...exact, 'exitstatus': 'WARNINGS: 1'}, false),
+        ({...exact, 'exitstatus': 'unexpected\u200b status'}, false),
+      ]) {
+        final dio = Dio();
+        final requests = <RequestOptions>[];
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              requests.add(request);
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: request,
+                  statusCode: 200,
+                  data: {'data': response},
+                ),
+              );
+            },
+          ),
+        );
+        final gateway = DioPveGateway(profile, credentials, http: dio);
+        try {
+          for (final strict in [true, false]) {
+            final read = gateway.taskStatus(
+              TrackedTask(
+                upid: upid,
+                node: 'pve1',
+                title: 'Task inspection',
+                startedAt: DateTime.fromMillisecondsSinceEpoch(0),
+                outcome: OperationOutcome.unknown,
+                requiresBackupInvestigationReceipt: strict,
+              ),
+            );
+            if (strict && !accepted) {
+              await expectLater(read, throwsA(isA<PveFailure>()));
+            } else {
+              final status = await read;
+              if (strict && response['exitstatus'] == 'ERROR: private') {
+                expect(status.exitStatus, 'failed');
+              } else {
+                expect(status.exitStatus, response['exitstatus']);
+              }
+            }
+          }
+          expect(requests, hasLength(2)); // One GET for each explicit reader.
+          for (final request in requests) {
+            expect(request.method, 'GET');
+            expect(request.uri.pathSegments.sublist(2), [
+              'nodes',
+              'pve1',
+              'tasks',
+              upid,
+              'status',
+            ]);
+          }
+        } finally {
+          gateway.close();
+        }
+      }
+    },
+  );
+
+  test(
+    'one-shot investigation status and log never retry transient reads',
+    () async {
+      const upid =
+          'UPID:pve1:00000001:00000002:68E77800:vzdump:101:other@pve!backup:';
+      final dio = Dio();
+      final reads = <RequestOptions>[];
+      final waits = <Duration>[];
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            reads.add(request);
+            handler.reject(
+              DioException(
+                requestOptions: request,
+                type: DioExceptionType.badResponse,
+                response: Response<dynamic>(
+                  requestOptions: request,
+                  statusCode: 503,
+                ),
+              ),
+            );
+          },
+        ),
+      );
+      final gateway = DioPveGateway(
+        profile,
+        credentials,
+        http: dio,
+        retryWait: (wait) async => waits.add(wait),
+      );
+      addTearDown(gateway.close);
+      Future<ServerTaskStatus> status({required bool strict}) =>
+          gateway.taskStatus(
+            TrackedTask(
+              upid: upid,
+              node: 'pve1',
+              title: 'Task inspection',
+              startedAt: DateTime.fromMillisecondsSinceEpoch(0),
+              outcome: OperationOutcome.unknown,
+              requiresBackupInvestigationReceipt: strict,
+            ),
+          );
+      await expectLater(status(strict: true), throwsA(isA<PveFailure>()));
+      expect(reads.map((req) => (req.method, req.uri.pathSegments.last)), [
+        ('GET', 'status'),
+      ]);
+      expect(waits, isEmpty);
+      reads.clear();
+      await expectLater(status(strict: false), throwsA(isA<PveFailure>()));
+      expect(reads.map((req) => req.uri.pathSegments.last), [
+        'status',
+        'status',
+        'status',
+      ]);
+      expect(waits, hasLength(2));
+
+      reads.clear();
+      waits.clear();
+      await expectLater(
+        gateway.taskLog('pve1', upid, retryRead: false),
+        throwsA(isA<PveFailure>()),
+      );
+      expect(reads.map((req) => (req.method, req.uri.pathSegments.last)), [
+        ('GET', 'log'),
+      ]);
+      expect(reads.single.queryParameters, {'start': 0, 'limit': 100});
+      expect(waits, isEmpty);
+
+      reads.clear();
+      await expectLater(
+        gateway.taskLog('pve1', upid),
+        throwsA(isA<PveFailure>()),
+      );
+      expect(reads.map((req) => req.uri.pathSegments.last), [
+        'log',
+        'log',
+        'log',
+      ]);
+      expect(waits, hasLength(2));
+    },
+  );
+
   test('invalid map keys do not discard valid supplemental rows', () async {
     final dio = Dio();
     dio.interceptors.add(

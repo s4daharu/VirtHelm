@@ -56,6 +56,7 @@ import 'restore_archive_config.dart';
 import 'sdn_inventory.dart';
 import 'storage_content.dart';
 import 'storage_node_comparison.dart';
+import 'task_insights.dart';
 import 'task_audit.dart';
 import 'task_temporal_context.dart';
 import 'task_worker_repeats.dart';
@@ -2086,6 +2087,7 @@ class AppController extends ChangeNotifier {
     ObservedBackupWorker worker, {
     required bool Function() reviewOpen,
     int logStart = 0,
+    bool requiresBackupInvestigationReceipt = false,
   }) async {
     final task = currentBackupFollowupTask(scope, worker);
     if (task == null || !reviewOpen()) return null;
@@ -2095,6 +2097,7 @@ class AppController extends ChangeNotifier {
       node: task.node,
       upid: task.upid,
       logStart: logStart,
+      requiresBackupInvestigationReceipt: requiresBackupInvestigationReceipt,
       backupReviewCurrent: () =>
           reviewOpen() && currentBackupFollowupTask(scope, worker) == task,
     );
@@ -2107,6 +2110,7 @@ class AppController extends ChangeNotifier {
     required String upid,
     required int logStart,
     bool Function()? backupReviewCurrent,
+    bool requiresBackupInvestigationReceipt = false,
   }) async {
     final gateway = _gateway;
     final session = taskInspectionSession;
@@ -2144,7 +2148,11 @@ class AppController extends ChangeNotifier {
           outcome: OperationOutcome.unknown,
           // Keep this the same status contract as the tracker for an exact
           // local power receipt; history-only tasks remain inspectable.
-          requiresPowerReceipt: localTask?.requiresPowerReceipt ?? false,
+          requiresPowerReceipt:
+              !requiresBackupInvestigationReceipt &&
+              (localTask?.requiresPowerReceipt ?? false),
+          requiresBackupInvestigationReceipt:
+              requiresBackupInvestigationReceipt,
         ),
       );
     } on PveFailure catch (error) {
@@ -2156,8 +2164,24 @@ class AppController extends ChangeNotifier {
       statusError = 'Could not read task status.';
     }
     if (!current()) return null;
+    if (requiresBackupInvestigationReceipt &&
+        (statusError != null ||
+            status == null ||
+            switch ((status.status, status.exitStatus)) {
+              ('running', null) || ('stopped', 'OK' || 'failed') => false,
+              _ => true,
+            })) {
+      // The workspace does not read or represent log evidence for an
+      // unconfirmed worker. Legacy Task Details preserves independent reads.
+      return null;
+    }
     try {
-      log = await gateway.taskLog(node, upid, start: logStart);
+      log = await gateway.taskLog(
+        node,
+        upid,
+        start: logStart,
+        retryRead: !requiresBackupInvestigationReceipt,
+      );
     } on PveFailure catch (error) {
       logError = error.message;
       if (error.status == 401 && current()) {

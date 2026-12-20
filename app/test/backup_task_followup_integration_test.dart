@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
+import 'package:virthelm/core/app_lock.dart';
 import 'package:virthelm/core/backup_schedule.dart';
 import 'package:virthelm/core/models.dart';
 import 'package:virthelm/core/profile_repository.dart';
 import 'package:virthelm/core/pve_api.dart';
+import 'package:virthelm/ui/app_lock_screen.dart';
 import 'package:virthelm/ui/backup_schedules_page.dart';
+import 'package:virthelm/ui/foreground_route_observer.dart';
 
 const _profile = ConnectionProfile(
   id: 'fixture',
@@ -36,9 +39,14 @@ final class _Vault implements CredentialVault {
 
 final class _Gateway implements PveGateway, BackupScheduleGateway {
   final calls = <String>[];
+  final logReadRetryPolicies = <bool>[];
   Future<ReadCollection<RecentServerTask>> Function()? readTasks;
   Completer<void>? tasksStarted;
   Completer<ServerTaskStatus>? pendingStatus;
+  ServerTaskStatus completedStatus = const ServerTaskStatus(
+    status: 'stopped',
+    exitStatus: 'ERROR',
+  );
   Completer<TaskLogResult>? pendingLog;
   DateTime now = _now;
   bool exactNodeOnline = true;
@@ -109,7 +117,11 @@ final class _Gateway implements PveGateway, BackupScheduleGateway {
     expect(task.node, 'pve-a');
     calls.add('task status');
     if (pendingStatus case final pending?) return pending.future;
-    return const ServerTaskStatus(status: 'stopped', exitStatus: 'ERROR');
+    if (task.requiresBackupInvestigationReceipt &&
+        completedStatus.exitStatus == 'ERROR') {
+      return const ServerTaskStatus(status: 'stopped', exitStatus: 'failed');
+    }
+    return completedStatus;
   }
 
   @override
@@ -117,10 +129,13 @@ final class _Gateway implements PveGateway, BackupScheduleGateway {
     String node,
     String upid, {
     int start = 0,
+    bool retryRead = true,
     int limit = 100,
   }) async {
     expect((node, upid), ('pve-a', _upid));
+    expect((start, limit), (0, 100));
     calls.add('task log');
+    logReadRetryPolicies.add(retryRead);
     if (pendingLog case final pending?) return pending.future;
     return const TaskLogResult(entries: [], malformedRecords: 0);
   }
@@ -166,6 +181,74 @@ RecentServerTask _investigationRow([
   'endtime': _now.millisecondsSinceEpoch ~/ 1000 - 540,
   ...overrides,
 }, node: 'pve-a');
+
+class _EnabledLockPlatform implements AppLockPlatform {
+  @override
+  Future<bool> readAppLock() async => true;
+
+  @override
+  Future<AppLockProof> verifyAppLock(AppLockAction action) async =>
+      AppLockProof.verified;
+
+  @override
+  Future<void> commitPolicy(AppLockAction action) async {}
+}
+
+const _review = ValueKey('backup-followup-investigate-0');
+const _read = Key('backup-investigation-read');
+const _receipt = Key('backup-investigation-receipt');
+
+Future<void> _openFollowup(
+  WidgetTester tester,
+  AppController controller,
+  GlobalKey<NavigatorState> navigator, {
+  AppLockController? lock,
+  double textScale = 1,
+}) async {
+  final app = MaterialApp(
+    navigatorKey: navigator,
+    navigatorObservers: [ForegroundRouteObserver()],
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(
+        context,
+      ).copyWith(textScaler: TextScaler.linear(textScale)),
+      child: child!,
+    ),
+    home: BackupSchedulesPage(
+      controller: controller,
+      session: controller.backupScheduleSession!,
+    ),
+  );
+  await tester.pumpWidget(
+    lock == null ? app : AppLockScope(lock: lock, child: app),
+  );
+  await tester.pumpAndSettle();
+  final followup = find.byKey(const Key('open-backup-task-followup'));
+  await tester.scrollUntilVisible(followup, 200);
+  await tester.ensureVisible(followup);
+  await tester.pumpAndSettle();
+  await tester.tap(followup);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openInvestigation(WidgetTester tester) async {
+  final button = find.byKey(_review);
+  await tester.scrollUntilVisible(button, 200);
+  expect(button, findsOneWidget);
+  await tester.ensureVisible(button);
+  await tester.pumpAndSettle();
+  await tester.tap(button);
+  await tester.pumpAndSettle();
+}
+
+void _coverAndUncover(GlobalKey<NavigatorState> navigator) {
+  unawaited(
+    navigator.currentState!.push<void>(
+      RawDialogRoute<void>(pageBuilder: (_, _, _) => const SizedBox.shrink()),
+    ),
+  );
+  navigator.currentState!.pop();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -606,11 +689,292 @@ void main() {
         expect(find.text('Backup task follow-up'), findsOneWidget);
         expect(find.textContaining('hidden failure diagnostic'), findsNothing);
         expect(gateway.calls, isEmpty);
+        expect(find.byKey(_review), findsNothing); // Legacy route stays usable.
         final link = find.byKey(const ValueKey('backup-followup-open-0'));
         await tester.ensureVisible(link);
         await tester.tap(link);
         await tester.pumpAndSettle();
         expect(gateway.calls, ['task status', 'task log']);
+        expect(gateway.logReadRetryPolicies, [true]);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+      }
+    },
+  );
+
+  testWidgets('investigation loads no data on entry and presents only redacted '
+      'same-task read evidence at 320dp/200%', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final gateway = _Gateway()
+      ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+    final controller = await _open(gateway, autoDispose: false);
+    final navigator = GlobalKey<NavigatorState>();
+    try {
+      await _openFollowup(tester, controller, navigator, textScale: 2);
+      gateway.calls.clear();
+      await _openInvestigation(tester);
+      expect(gateway.calls, isEmpty);
+      expect(find.byKey(_receipt), findsNothing);
+      final read = find.byKey(_read);
+      await tester.scrollUntilVisible(read, 180);
+      await tester.ensureVisible(read);
+      await tester.pumpAndSettle();
+      final callback = tester.widget<FilledButton>(read).onPressed!;
+      gateway.completedStatus = const ServerTaskStatus(
+        status: 'stopped',
+        exitStatus: 'OK',
+      );
+      final log = gateway.pendingLog = Completer<TaskLogResult>();
+      await tester.tap(read);
+      callback();
+      await tester.pump();
+      expect(gateway.calls, ['task status', 'task log']);
+      expect(gateway.logReadRetryPolicies, [false]);
+      log.complete(
+        const TaskLogResult(
+          entries: [TaskLogEntry(number: 1, text: 'PRIVATE LOG LINE')],
+          malformedRecords: 0,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.calls, ['task status', 'task log']);
+      await tester.scrollUntilVisible(find.byKey(_receipt), 160);
+      expect(find.byKey(_receipt), findsOneWidget);
+      expect(find.textContaining('Later status reported OK'), findsOneWidget);
+      expect(find.textContaining('earlier non-OK'), findsOneWidget);
+      for (final private in [
+        _upid,
+        'fixture@pve',
+        'private synthetic diagnostic',
+        'PRIVATE LOG LINE',
+      ]) {
+        expect(find.textContaining(private, skipOffstage: true), findsNothing);
+      }
+      callback();
+      expect(gateway.calls, ['task status', 'task log']);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    }
+  });
+
+  testWidgets('same-frame cover revokes an already painted review entry', (
+    tester,
+  ) async {
+    final gateway = _Gateway()
+      ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+    final controller = await _open(gateway, autoDispose: false);
+    final navigator = GlobalKey<NavigatorState>();
+    try {
+      await _openFollowup(tester, controller, navigator);
+      final callback = tester
+          .widget<OutlinedButton>(find.byKey(_review))
+          .onPressed!;
+      gateway.calls.clear();
+      _coverAndUncover(navigator);
+      callback();
+      await tester.pumpAndSettle();
+      expect(find.byKey(_read), findsNothing);
+      expect(gateway.calls, isEmpty);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    }
+  });
+
+  testWidgets('a cover-painted case entry cannot become actionable on return', (
+    tester,
+  ) async {
+    final gateway = _Gateway()
+      ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+    final controller = await _open(gateway, autoDispose: false);
+    final navigator = GlobalKey<NavigatorState>();
+    try {
+      await _openFollowup(tester, controller, navigator);
+      gateway.calls.clear();
+      unawaited(
+        navigator.currentState!.push<void>(
+          RawDialogRoute<void>(
+            pageBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final covered = find.byKey(_review, skipOffstage: false);
+      final stale = covered.evaluate().isEmpty
+          ? null
+          : tester.widget<OutlinedButton>(covered).onPressed;
+      navigator.currentState!.pop();
+      stale?.call();
+      await tester.pumpAndSettle();
+      expect(find.byKey(_read), findsNothing);
+      expect(gateway.calls, isEmpty);
+      await _openInvestigation(tester);
+      expect(gateway.calls, isEmpty);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    }
+  });
+
+  testWidgets('unconfirmed status supplies no log read or receipt', (
+    tester,
+  ) async {
+    final gateway = _Gateway()
+      ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+    final controller = await _open(gateway, autoDispose: false);
+    final navigator = GlobalKey<NavigatorState>();
+    try {
+      await _openFollowup(tester, controller, navigator);
+      await _openInvestigation(tester);
+      final status = gateway.pendingStatus = Completer<ServerTaskStatus>();
+      gateway.calls.clear();
+      final read = find.byKey(_read);
+      await tester.ensureVisible(read);
+      await tester.tap(read);
+      await tester.pump();
+      status.completeError(const PveFailure('PRIVATE UNCONFIRMED STATUS'));
+      await tester.pumpAndSettle();
+      expect(gateway.calls, ['task status']);
+      expect(find.byKey(_receipt), findsNothing);
+      expect(find.textContaining('PRIVATE UNCONFIRMED STATUS'), findsNothing);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    }
+  });
+
+  for (final loss in [
+    'same-frame cover',
+    'lock',
+    'background',
+    'refresh',
+    'source removal',
+  ]) {
+    testWidgets('late status cannot read a log after investigation $loss', (
+      tester,
+    ) async {
+      final gateway = _Gateway()
+        ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+      final controller = await _open(gateway, autoDispose: false);
+      final lock = AppLockController(_EnabledLockPlatform());
+      await lock.load();
+      await lock.authenticate(AppLockAction.open);
+      final navigator = GlobalKey<NavigatorState>();
+      try {
+        await _openFollowup(tester, controller, navigator, lock: lock);
+        final source = ModalRoute.of(tester.element(find.byKey(_review)))!;
+        await _openInvestigation(tester);
+        gateway.calls.clear();
+        final status = gateway.pendingStatus = Completer<ServerTaskStatus>();
+        final read = find.byKey(_read);
+        await tester.ensureVisible(read);
+        final callback = tester.widget<FilledButton>(read).onPressed!;
+        callback();
+        expect(gateway.calls, ['task status']);
+        switch (loss) {
+          case 'same-frame cover':
+            _coverAndUncover(navigator);
+          case 'lock':
+            lock.profileChanged();
+            await lock.authenticate(AppLockAction.open);
+          case 'background':
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.inactive,
+            );
+            tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            );
+          case 'refresh':
+            await controller.refresh();
+          case 'source removal':
+            navigator.currentState!.removeRoute(source);
+          default:
+            fail('Unconfigured scope loss: $loss');
+        }
+        status.complete(
+          const ServerTaskStatus(
+            status: 'stopped',
+            exitStatus: 'PRIVATE LATE STATUS',
+          ),
+        );
+        await tester.pumpAndSettle();
+        callback();
+        expect(gateway.calls.where((call) => call.startsWith('task ')), [
+          'task status',
+        ]);
+        expect(find.byKey(_receipt), findsNothing);
+        expect(find.byKey(_read), findsNothing);
+        expect(find.textContaining('PRIVATE LATE STATUS'), findsNothing);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+        lock.dispose();
+      }
+    });
+  }
+
+  testWidgets('late log is discarded if the case was covered during the read', (
+    tester,
+  ) async {
+    final gateway = _Gateway()
+      ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+    final controller = await _open(gateway, autoDispose: false);
+    final navigator = GlobalKey<NavigatorState>();
+    try {
+      await _openFollowup(tester, controller, navigator);
+      await _openInvestigation(tester);
+      gateway.calls.clear();
+      final log = gateway.pendingLog = Completer<TaskLogResult>();
+      final read = find.byKey(_read);
+      await tester.ensureVisible(read);
+      await tester.tap(read);
+      await tester.pump();
+      expect(gateway.calls, ['task status', 'task log']);
+      _coverAndUncover(navigator);
+      log.complete(
+        const TaskLogResult(
+          entries: [TaskLogEntry(number: 1, text: 'PRIVATE LATE LOG')],
+          malformedRecords: 0,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(gateway.calls, ['task status', 'task log']);
+      expect(find.byKey(_receipt), findsNothing);
+      expect(find.byKey(_read), findsNothing);
+      expect(find.textContaining('PRIVATE LATE LOG'), findsNothing);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+    }
+  });
+
+  testWidgets(
+    'a 403 log read is unavailable, not an empty log; errors are redacted',
+    (tester) async {
+      final gateway = _Gateway()
+        ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+      final controller = await _open(gateway, autoDispose: false);
+      final navigator = GlobalKey<NavigatorState>();
+      try {
+        await _openFollowup(tester, controller, navigator);
+        await _openInvestigation(tester);
+        final log = gateway.pendingLog = Completer<TaskLogResult>();
+        final read = find.byKey(_read);
+        await tester.ensureVisible(read);
+        await tester.tap(read);
+        await tester.pump();
+        log.completeError(const PveFailure('PRIVATE DENIAL', status: 403));
+        await tester.pumpAndSettle();
+        expect(find.byKey(_receipt), findsOneWidget);
+        expect(
+          find.textContaining('First log page unavailable'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('PRIVATE DENIAL'), findsNothing);
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
         controller.dispose();

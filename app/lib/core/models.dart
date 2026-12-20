@@ -2304,6 +2304,7 @@ class TrackedTask {
     required this.outcome,
     this.detail,
     this.requiresPowerReceipt = false,
+    this.requiresBackupInvestigationReceipt = false,
   });
   final String upid;
   final String node;
@@ -2315,6 +2316,10 @@ class TrackedTask {
   /// Only local single-guest submissions can settle a held power action.
   /// On-demand inspection of server history is read-only, including other users' tasks.
   final bool requiresPowerReceipt;
+
+  /// Opt-in only for the guided read of the exact backup worker. Generic task
+  /// details are intentionally compatible with less specific status replies.
+  final bool requiresBackupInvestigationReceipt;
 
   String get outcomeLabel => outcome == OperationOutcome.verifyingPlacement
       ? 'Checking placement'
@@ -2329,6 +2334,7 @@ class TrackedTask {
         outcome: next,
         detail: detail,
         requiresPowerReceipt: requiresPowerReceipt,
+        requiresBackupInvestigationReceipt: requiresBackupInvestigationReceipt,
       );
 }
 
