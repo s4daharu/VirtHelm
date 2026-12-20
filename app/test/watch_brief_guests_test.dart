@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:virthelm/core/app_controller.dart';
@@ -123,6 +124,183 @@ Future<void> _select(WidgetTester tester, String label) async {
 }
 
 void main() {
+  Future<void> openTransfer(
+    WidgetTester t,
+    _Controller c, {
+    bool compact = false,
+  }) async {
+    await _mount(t, c, brightness: Brightness.light, compact: compact);
+    await _select(t, 'Guests');
+    final views = _guestKey('guest-views-button');
+    await t.ensureVisible(views);
+    await t.tap(views);
+    await t.pumpAndSettle();
+    final transfer = find.text('Transfer a filter preset');
+    await t.ensureVisible(transfer);
+    await t.pumpAndSettle();
+    await t.tap(transfer);
+    await t.pumpAndSettle();
+    expect(find.text('Filter transfer'), findsOneWidget);
+  }
+
+  Future<void> button(WidgetTester t, String title) async {
+    final f = find.text(title);
+    await t.ensureVisible(f);
+    await t.pumpAndSettle();
+    await t.tap(f);
+    await t.pumpAndSettle();
+  }
+
+  const code = 'virthelm:guest-filter:v1/stopped/lxc/name';
+  testWidgets(
+    'Guests transfer previews only the chosen record, copies only on demand and adds without applying at 320dp/200%',
+    (t) async {
+      final c = await _fixture();
+      final original = SavedGuestView.create(
+        name: 'Private alias',
+        status: 'stopped',
+        kind: GuestKindFilter.lxc,
+        sort: GuestSort.name,
+      );
+      await c.saveGuestView(original, expectedProfileId: _profile.id);
+      await c.saveGuestView(
+        SavedGuestView.create(
+          name: 'Local-only',
+          search: 'private search',
+          sort: GuestSort.name,
+        ),
+        expectedProfileId: _profile.id,
+      );
+      final clip = <String>[];
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method.startsWith('Clipboard.')) {
+            clip.add('${call.method}:${call.arguments}');
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await openTransfer(t, c, compact: true);
+      await button(t, 'Local-only');
+      expect(find.text('Copy preset'), findsNothing);
+      await button(t, 'Private alias');
+      expect(find.text(code), findsOneWidget);
+      expect(
+        clip.where(
+          (s) =>
+              s.startsWith('Clipboard.setData') ||
+              s.startsWith('Clipboard.getData'),
+        ),
+        isEmpty,
+      );
+      await button(t, 'Copy preset');
+      expect(
+        clip.where((s) => s.startsWith('Clipboard.setData')).single,
+        'Clipboard.setData:{text: $code}',
+      );
+      await button(t, 'Import');
+      await t.enterText(find.byKey(const Key('guest-preset-paste')), code);
+      await t.enterText(
+        find.byKey(const Key('guest-preset-name')),
+        'North local',
+      );
+      await button(t, 'Preview import');
+      expect(
+        find.text('Destination: North lab\nNew local view: North local'),
+        findsOneWidget,
+      );
+      expect(c.guestSavedViews.length, 2);
+      await button(t, 'Add saved view');
+      expect(c.guestSavedViews.length, 3);
+      expect(c.guestSavedViews.first.toJson(), original.toJson());
+      expect(c.guestSavedViews.last.name, 'North local');
+      expect(c.guestSavedViews.last.status, 'stopped');
+      expect(c.guestSavedViews.last.id, isNot(original.id));
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(_inGuests(find.text('2 workloads')), findsOneWidget);
+      expect(c.manualRefreshes, 0);
+      expect(t.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'a covered export and a backgrounded import cannot be revived by old callbacks',
+    (t) async {
+      final c = await _fixture();
+      await c.saveGuestView(
+        SavedGuestView.create(name: 'Portable', sort: GuestSort.name),
+        expectedProfileId: _profile.id,
+      );
+      await openTransfer(t, c);
+      await button(t, 'Portable');
+      final copy = t
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Copy preset'),
+          )
+          .onPressed!;
+      final navigator = t.state<NavigatorState>(find.byType(Navigator));
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('cover')),
+        ),
+      );
+      navigator.pop();
+      await t.pumpAndSettle();
+      expect(find.textContaining('Review expired.'), findsOneWidget);
+      copy();
+      await t.pumpAndSettle();
+      expect(find.text('Filter preset copied.'), findsNothing);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await t.tap(_guestKey('guest-views-button'));
+      await t.pumpAndSettle();
+      await button(t, 'Transfer a filter preset');
+      await button(t, 'Import');
+      await t.enterText(find.byKey(const Key('guest-preset-paste')), code);
+      await t.enterText(find.byKey(const Key('guest-preset-name')), 'New');
+      await button(t, 'Preview import');
+      final add = t
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Add saved view'),
+          )
+          .onPressed!;
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      add();
+      await t.pumpAndSettle();
+      expect(c.guestSavedViews.length, 1);
+      expect(c.manualRefreshes, 0);
+    },
+  );
+
+  testWidgets(
+    'transfer does not show or select unsafe or indistinguishable legacy labels',
+    (t) async {
+      final c = await _fixture();
+      for (final name in ['Portable', 'Ｐｏｒｔａｂｌｅ', 'Unsafe\u202ename']) {
+        await c.saveGuestView(
+          SavedGuestView.create(name: name, sort: GuestSort.name),
+          expectedProfileId: _profile.id,
+        );
+      }
+      expect(c.guestSavedViews.length, 3);
+      await openTransfer(t, c);
+      expect(find.text('Saved views could not be verified.'), findsOneWidget);
+      for (final name in ['Portable', 'Ｐｏｒｔａｂｌｅ', 'Unsafe\u202ename']) {
+        expect(find.text(name), findsNothing);
+      }
+      expect(find.text('Copy preset'), findsNothing);
+      expect(c.guestSavedViews.length, 3);
+    },
+  );
+
   for (final brightness in Brightness.values) {
     testWidgets(
       'Watch Brief is consistent as Guests switches tabs: ${brightness.name}',

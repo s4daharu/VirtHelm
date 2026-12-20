@@ -51,3 +51,5 @@ respective ABI:
 data, wrong digests and ABI, duplicate and incomplete layouts, limits, and
 corrupted component data. Full dependency attribution and independent
 release review remain open.
+
+For one split plus a separately scoped Dart source inventory, see the [partial release component report](partial-release-component-evidence.md).

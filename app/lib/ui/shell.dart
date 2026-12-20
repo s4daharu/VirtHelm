@@ -26,6 +26,7 @@ import 'connections_page.dart';
 import 'connection_switcher_page.dart';
 import 'inventory_presentation.dart';
 import 'guest_page.dart';
+import 'guest_preset_page.dart';
 import 'guest_placement_page.dart';
 import 'guest_power_review_page.dart';
 import 'home_workload_preview.dart';
@@ -1905,6 +1906,8 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
     final id = profileId;
     if (id == null) return;
     final generation = controller.connectionGeneration;
+    final ownsSelection = widget.ownsSelection;
+    final lock = AppLockScope.maybeOf(context);
     bool isCurrent() =>
         _isCurrentSession(id, generation) &&
         identical(widget.controller, controller);
@@ -1923,6 +1926,36 @@ class _GuestInventoryTabState extends State<GuestInventoryTab> {
     );
     if (!context.mounted || choice == null || !isCurrent()) return;
     switch (choice.kind) {
+      case _GuestViewActionKind.portable:
+        final access = controller.guestPresetAccess;
+        bool sourceCurrent() =>
+            isCurrent() &&
+            widget.selected &&
+            (ownsSelection?.call() ?? true) &&
+            identical(_placementLock, lock);
+        if (!sourceCurrent() ||
+            lock?.accessible == false ||
+            ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
+        if (access == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'The current connection could not be identified uniquely. Check its local name and reopen Guests.',
+              ),
+            ),
+          );
+          return;
+        }
+        await Navigator.of(context).push(
+          GuestPresetRoute(
+            app: controller,
+            access: access,
+            lock: lock,
+            ownsSource: sourceCurrent,
+          ),
+        );
       case _GuestViewActionKind.save:
         await _saveCurrentView(context);
       case _GuestViewActionKind.apply:
@@ -3682,7 +3715,7 @@ enum _GuestProvisioning {
   final IconData icon;
 }
 
-enum _GuestViewActionKind { save, apply, remove }
+enum _GuestViewActionKind { save, apply, remove, portable }
 
 class _GuestViewAction {
   const _GuestViewAction(this.kind, [this.view]);
@@ -3815,6 +3848,11 @@ class _GuestSavedViewsSheetState extends State<_GuestSavedViewsSheet> {
                     ),
                   ),
               ],
+              ListTile(
+                leading: const Icon(Icons.import_export),
+                title: const Text('Transfer a filter preset'),
+                onTap: () => _choose(_GuestViewActionKind.portable),
+              ),
             ],
           ],
         ),

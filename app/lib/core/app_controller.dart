@@ -30,6 +30,7 @@ import 'guest_power_timeline.dart';
 import 'guest_os.dart';
 import 'guest_notes.dart';
 import 'guest_saved_view.dart';
+import 'portable_guest_filter.dart';
 import 'incident_center.dart';
 import 'incident_history.dart';
 import 'incident_node_timeline.dart';
@@ -4245,6 +4246,44 @@ class AppController extends ChangeNotifier {
         !isGuestFavorite(guest),
         expectedProfileId: expectedProfileId,
       );
+
+  // Local review does not require a server, inventory read or credential.
+  (ConnectionProfile, int, int, Object)? get guestPresetAccess {
+    final profile = active;
+    if (_disposed || !_foreground || connecting || profile == null) return null;
+    if (!repository.guestPresetDestinationCurrent(profile)) return null;
+    return (
+      profile,
+      _generation,
+      _foregroundEpoch,
+      repository.offlineCacheScope(profile.id),
+    );
+  }
+
+  Future<bool> addGuestPreset(
+    PortableGuestFilter filter,
+    String name, {
+    required (ConnectionProfile, int, int, Object) access,
+    required Object revision,
+    required bool Function() authorize,
+  }) async {
+    bool current() => guestPresetAccess == access && authorize();
+    if (!current()) return false;
+    final saved = await repository.appendPortableGuestFilter(
+      profileId: access.$1.id,
+      filter: filter,
+      localName: name,
+      reviewedRevision: revision,
+      authorize: current,
+    );
+    // A previously authorized write belongs to the original profile. It may
+    // finish after cover/disconnect; never apply that view or pop a new route.
+    if (saved && guestPresetAccess == access) {
+      guestSavedViews = repository.readGuestViews(access.$1.id);
+      _notify();
+    }
+    return saved;
+  }
 
   Future<SavedGuestView?> saveGuestView(
     SavedGuestView view, {

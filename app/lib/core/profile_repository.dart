@@ -16,6 +16,7 @@ import 'offline_inventory.dart';
 import 'offline_overview.dart';
 import 'pbs_endpoint_presets.dart';
 import 'profile_portability.dart';
+import 'portable_guest_filter.dart';
 import 'rejected_connection_recovery.dart';
 import 'restore_test_record.dart';
 import 'saved_counts_pair_labels.dart';
@@ -148,6 +149,26 @@ class _AcknowledgedHomeOrder {
   HomePreviewOrder value;
   Object revision = Object();
   bool writing = false;
+}
+
+// A shared preference has a process-wide optimistic cache. Transfer reviews
+// require a settled revision and never use a failed optimistic write.
+final class _GuestViewWrites {
+  Object revision = Object();
+  int pending = 0;
+  bool uncertain = false;
+  // Pin the last acknowledged guest roster while an import is in flight or
+  // unconfirmed, without mutating the preference cache for any other key.
+  // Only a new acknowledged guest write or a process restart replaces it.
+  (String?,)? beforeImport;
+  String? observedRaw;
+  Future<void> tail = Future.value();
+
+  Future<T> serialize<T>(Future<T> Function() run) {
+    final result = tail.then((_) => run());
+    tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
 }
 
 class ProfileRepository {
@@ -1598,9 +1619,190 @@ class ProfileRepository {
     if (!saved) throw StateError('Could not update guest favorites.');
   });
 
+  static final _guestWriteStates = Expando<_GuestViewWrites>();
+  _GuestViewWrites get _guestWrites =>
+      _guestWriteStates[_prefs] ??= _GuestViewWrites();
+
+  Object? get _guestRaw {
+    final before = _guestWrites.beforeImport;
+    return before != null ? before.$1 : _prefs.get(_guestViewsKey);
+  }
+
+  static const _maxGuestPresetRootUnits = 2 * 1024 * 1024;
+
+  /// Transfer is stricter than the tolerant ordinary reader: never append to
+  /// a malformed/over-limit roster or erase a future version's unknown scope.
+  Map<String, dynamic>? _strictGuestRoot(String id) {
+    final raw = _guestRaw;
+    if (raw == null) return {};
+    if (raw is! String || raw.length > _maxGuestPresetRootUnits) return null;
+    try {
+      final root = jsonDecode(raw);
+      if (root is! Map<String, dynamic>) return null;
+      if (!root.containsKey(id)) return root;
+      final list = root[id];
+      if (list is! List || list.length > maxSavedGuestViews) return null;
+      final names = <String>{}, ids = <String>{};
+      for (final row in list) {
+        if (row is! Map<String, dynamic>) return null;
+        final view = SavedGuestView.fromJson(row);
+        final canonical = view.toJson();
+        // Legacy views may have arbitrary display labels. Never render an
+        // unsafe or indistinguishable choice in the transfer picker.
+        final name = PortableGuestFilter.localNameKey(view.name);
+        if (name == null ||
+            row.entries.any(
+              (e) =>
+                  !canonical.containsKey(e.key) || canonical[e.key] != e.value,
+            ) ||
+            !ids.add(view.id) ||
+            !names.add(name)) {
+          return null;
+        }
+      }
+      return root;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  bool guestPresetDestinationCurrent(ConnectionProfile profile) {
+    final raw = _storedString(_profilesKey);
+    final alias = savedCountsLabelKey(profile.name, selected: true);
+    if (raw == null ||
+        raw.length > 64 * 1024 ||
+        alias == null ||
+        alias.isEmpty) {
+      return false;
+    }
+    try {
+      final rows = jsonDecode(raw);
+      if (rows is! List || rows.length > maxSavedCountPairProfiles) {
+        return false;
+      }
+      var exact = 0;
+      for (final row in rows) {
+        if (row is! Map<String, dynamic> ||
+            row['name'] is! String ||
+            row['id'] is! String) {
+          return false;
+        }
+        if (row['id'] == profile.id) {
+          if (++exact != 1 ||
+              !mapEquals(
+                ConnectionProfile.fromJson(row).toJson(),
+                profile.toJson(),
+              )) {
+            return false;
+          }
+        } else {
+          final other = savedCountsLabelKey(row['name'] as String);
+          if (other == null || other == alias) return false;
+        }
+      }
+      return exact == 1;
+    } on Object {
+      return false;
+    }
+  }
+
+  Object? portableGuestRevision(String id) {
+    final writes = _guestWrites;
+    if (writes.pending != 0 ||
+        writes.uncertain ||
+        _strictGuestRoot(id) == null) {
+      return null;
+    }
+    final raw = _guestRaw as String?;
+    if (raw != writes.observedRaw) {
+      writes.revision = Object();
+      writes.observedRaw = raw;
+    }
+    return (writes.revision, id);
+  }
+
+  /// Invalidate open previews immediately on queueing. Preserve normal saved
+  /// view upserts; only the explicit import path below is add-only.
+  Future<T> _scheduleGuestWrite<T>(
+    Future<T> Function(Object ticket) work, {
+    bool inRepositoryQueue = false,
+  }) {
+    final gate = _guestWrites, ticket = Object();
+    gate.revision = ticket;
+    gate.pending++;
+    Future<T> run() => gate.serialize(() => work(ticket));
+    return (inRepositoryQueue ? run() : _mutate(run)).whenComplete(
+      () => gate.pending--,
+    );
+  }
+
+  Future<bool> appendPortableGuestFilter({
+    required String profileId,
+    required Object reviewedRevision,
+    required PortableGuestFilter filter,
+    required String localName,
+    required bool Function() authorize,
+  }) {
+    if (!authorize() || portableGuestRevision(profileId) != reviewedRevision) {
+      return Future.value(false);
+    }
+    final labelKey = PortableGuestFilter.localNameKey(localName);
+    if (labelKey == null) return Future.value(false);
+    final view = filter.localView(localName);
+    final approvedRaw = _guestRaw;
+    return _scheduleGuestWrite((ticket) async {
+      if (!identical(_guestWrites.revision, ticket) ||
+          _guestRaw != approvedRaw ||
+          _guestWrites.uncertain ||
+          !authorize() ||
+          !readProfiles().any((p) => p.id == profileId)) {
+        return false;
+      }
+      final root = _strictGuestRoot(profileId);
+      if (root == null) return false;
+      final rows = (root[profileId] as List?) ?? [];
+      if (rows.length >= maxSavedGuestViews ||
+          rows.any(
+            (row) =>
+                row['id'] == view.id ||
+                savedCountsLabelKey(row['name'] as String) == labelKey,
+          )) {
+        return false;
+      }
+      root[profileId] = [...rows, view.toJson()];
+      final encoded = jsonEncode(root);
+      if (encoded.length > _maxGuestPresetRootUnits) return false;
+      _guestWrites.beforeImport = (_guestRaw as String?,);
+      try {
+        if (await _writeGuestPreference(
+          () => _prefs.setString(_guestViewsKey, encoded),
+        )) {
+          return true;
+        }
+      } catch (_) {
+        // No retry: the platform may already have written the value.
+      }
+      // Legacy SharedPreferences writes optimistically. Keep the previous
+      // acknowledged guest roster pinned rather than globally reloading and
+      // risking loss of an unrelated write's cached value. Only another
+      // acknowledged ordinary guest write (or a fresh process) may recover.
+      return false;
+    });
+  }
+
+  Future<bool> _writeGuestPreference(Future<bool> Function() write) async {
+    _guestWrites.uncertain = true;
+    final confirmed = await write();
+    if (confirmed) {
+      _guestWrites.uncertain = false;
+      _guestWrites.beforeImport = null;
+    }
+    return confirmed;
+  }
+
   List<SavedGuestView> readGuestViews(String profileId) {
-    final raw = _storedString(_guestViewsKey);
-    if (raw == null) return [];
+    final raw = _guestRaw;
+    if (raw is! String) return [];
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) return [];
@@ -1628,7 +1830,7 @@ class ProfileRepository {
   }
 
   Future<void> saveGuestView(String profileId, SavedGuestView view) =>
-      _mutate(() async {
+      _scheduleGuestWrite((_) async {
         if (!readProfiles().any((profile) => profile.id == profileId)) {
           throw StateError('Connection no longer exists.');
         }
@@ -1655,12 +1857,14 @@ class ProfileRepository {
           views.add(replacement);
         }
         root[profileId] = views.map((item) => item.toJson()).toList();
-        final saved = await _prefs.setString(_guestViewsKey, jsonEncode(root));
+        final saved = await _writeGuestPreference(
+          () => _prefs.setString(_guestViewsKey, jsonEncode(root)),
+        );
         if (!saved) throw StateError('Could not save guest view.');
       });
 
   Future<void> deleteGuestView(String profileId, String viewId) =>
-      _mutate(() async {
+      _scheduleGuestWrite((_) async {
         if (!readProfiles().any((profile) => profile.id == profileId)) {
           throw StateError('Connection no longer exists.');
         }
@@ -1674,14 +1878,16 @@ class ProfileRepository {
           root[profileId] = views.map((item) => item.toJson()).toList();
         }
         final saved = root.isEmpty
-            ? await _prefs.remove(_guestViewsKey)
-            : await _prefs.setString(_guestViewsKey, jsonEncode(root));
+            ? await _writeGuestPreference(() => _prefs.remove(_guestViewsKey))
+            : await _writeGuestPreference(
+                () => _prefs.setString(_guestViewsKey, jsonEncode(root)),
+              );
         if (!saved) throw StateError('Could not delete guest view.');
       });
 
   Map<String, dynamic> _readGuestViewsRoot() {
-    final raw = _storedString(_guestViewsKey);
-    if (raw == null) return <String, dynamic>{};
+    final raw = _guestRaw;
+    if (raw is! String) return <String, dynamic>{};
     try {
       final decoded = jsonDecode(raw);
       return decoded is Map<String, dynamic>
@@ -1692,31 +1898,38 @@ class ProfileRepository {
     }
   }
 
-  Future<void> _clearGuestViews(String profileId) async {
-    final raw = _prefs.get(_guestViewsKey);
-    if (raw == null) return;
-    Map<String, dynamic> root;
-    try {
-      final decoded = raw is String ? jsonDecode(raw) : null;
-      if (decoded is! Map<String, dynamic>) {
-        final removed = await _prefs.remove(_guestViewsKey);
-        if (!removed) throw StateError('Could not clear guest views.');
-        return;
-      }
-      root = decoded;
-    } catch (error) {
-      if (error is StateError) rethrow;
-      final removed = await _prefs.remove(_guestViewsKey);
-      if (!removed) throw StateError('Could not clear guest views.');
-      return;
-    }
-    if (!root.containsKey(profileId)) return;
-    root.remove(profileId);
-    final saved = root.isEmpty
-        ? await _prefs.remove(_guestViewsKey)
-        : await _prefs.setString(_guestViewsKey, jsonEncode(root));
-    if (!saved) throw StateError('Could not clear guest views.');
-  }
+  Future<void> _clearGuestViews(String profileId) =>
+      _scheduleGuestWrite((_) async {
+        final raw = _guestRaw;
+        if (raw == null) return;
+        Map<String, dynamic> root;
+        try {
+          final decoded = raw is String ? jsonDecode(raw) : null;
+          if (decoded is! Map<String, dynamic>) {
+            final removed = await _writeGuestPreference(
+              () => _prefs.remove(_guestViewsKey),
+            );
+            if (!removed) throw StateError('Could not clear guest views.');
+            return;
+          }
+          root = decoded;
+        } catch (error) {
+          if (error is StateError) rethrow;
+          final removed = await _writeGuestPreference(
+            () => _prefs.remove(_guestViewsKey),
+          );
+          if (!removed) throw StateError('Could not clear guest views.');
+          return;
+        }
+        if (!root.containsKey(profileId)) return;
+        root.remove(profileId);
+        final saved = root.isEmpty
+            ? await _writeGuestPreference(() => _prefs.remove(_guestViewsKey))
+            : await _writeGuestPreference(
+                () => _prefs.setString(_guestViewsKey, jsonEncode(root)),
+              );
+        if (!saved) throw StateError('Could not clear guest views.');
+      }, inRepositoryQueue: true);
 
   Future<void> _clearGuestFavorites(String profileId) async {
     final raw = _prefs.get(_favoritesKey);

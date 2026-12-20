@@ -194,6 +194,63 @@ void main() {
     expect(find.text('Guest placement'), findsOneWidget);
   }
 
+  testWidgets(
+    'connected fixture: completed local transfer and replacement lock do not call the gateway',
+    (t) async {
+      final lock = AppLockController(_LockPlatform()),
+          replacement = AppLockController(_LockPlatform());
+      await lock.load();
+      await replacement.load();
+      final access = ValueNotifier<AppLockController?>(lock);
+      addTearDown(() {
+        access.dispose();
+        lock.dispose();
+        replacement.dispose();
+      });
+      await open(t, access: access);
+      final before = gateway.calls;
+      final views = find.byKey(const Key('guest-views-button'));
+      await t.tap(views);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Transfer a filter preset'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Import'));
+      await t.pumpAndSettle();
+      Future<void> preview(String name) async {
+        await t.enterText(
+          find.byKey(const Key('guest-preset-paste')),
+          'virthelm:guest-filter:v1/templates/qemu/memory',
+        );
+        await t.enterText(find.byKey(const Key('guest-preset-name')), name);
+        await t.ensureVisible(find.text('Preview import'));
+        await t.tap(find.text('Preview import'));
+        await t.pumpAndSettle();
+      }
+
+      await preview('Saved');
+      await t.ensureVisible(find.text('Add saved view'));
+      await t.tap(find.text('Add saved view'));
+      await t.pumpAndSettle();
+      expect(controller.guestSavedViews.single.name, 'Saved');
+      await preview('Revoked');
+      final stale = t
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Add saved view'),
+          )
+          .onPressed!;
+      access.value = replacement;
+      await t.pump();
+      access.value = lock;
+      await t.pump();
+      stale();
+      await t.pumpAndSettle();
+      expect(find.textContaining('Review expired.'), findsOneWidget);
+      expect(controller.guestSavedViews.length, 1);
+      expect(gateway.calls, before);
+      controller.setForeground(false);
+    },
+  );
+
   final row = find.byKey(const Key('placement-target-lxc-202'));
   for (final kind in ['lxc', 'qemu']) {
     testWidgets(

@@ -32,3 +32,10 @@ Compare remote inventory with direct PVE source, test unavailable site, stale PD
 ## Sources
 - PDM official docs: https://pdm.proxmox.com/docs/
 - PDM 1.1 announcement: https://proxmox.com/en/about/company-details/press-releases/proxmox-datacenter-manager-1-1
+
+### Implemented: transfer one guest filter between local saved-view lists
+In **Guests → Saved guest views → Transfer a filter preset**, choose a saved view to preview its status, guest type and sort. **Copy preset** explicitly copies only those three options and a format version. View names/IDs, connection aliases/addresses and workload data are not part of the code. Views containing search text, node/tag/pool restrictions, Favorites-only, or Favorites-first sorting are ineligible; change the ordinary view first if you want a different filter. Nothing is silently dropped.
+
+To import, manually paste the code and enter a unique name on this device. **Preview import** shows the exact options, destination connection, and new name. **Add saved view** adds to that connection only; it does not replace or activate a view. Unknown versions/options, extra data, duplicate names, a full or ambiguous roster, and stale reviews are refused. Lock, background, navigation cover and connection changes retire this review. A local platform write already dispatched before access changed may finish for its original destination only. If the local write is not confirmed, the last confirmed saved-view list stays visible and another transfer is blocked until a regular saved-view edit succeeds or the app is restarted. Transfer refuses legacy labels with invisible or layout-changing characters and labels that are indistinguishable after normalization; ordinary saved views are not edited.
+
+The v1 code has four slash-separated pieces: literal `virthelm:guest-filter:v1`, status (`all`, `running`, `stopped`, `templates`), guest type (`all`, `qemu`, `lxc`), and sort (`name`, `vmid`, `cpu`, `memory`). This feature makes no API, credential or automatic clipboard-read requests. It does not export other saved views, profile configuration, credentials, or the separate display-settings format.
