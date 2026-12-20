@@ -16,6 +16,7 @@ import 'pbs_encryption_review_panel.dart';
 import 'pbs_incident_time_panel.dart';
 import 'pbs_job_window_panel.dart';
 import 'pbs_prune_rules_panel.dart';
+import 'pbs_sync_followup_panel.dart';
 import 'pbs_usage_chart.dart';
 
 class OpenPbsBrowserButton extends StatelessWidget {
@@ -170,6 +171,14 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   PbsUsageHistory? _history;
   PbsJobWindowSource? _jobWindow;
   PbsPrunePairSource? _prunePair;
+  String? _followStore;
+  bool _followParentAccepted = false;
+  PbsSyncRead? _syncRead;
+  bool Function()? _syncReadLive;
+  PbsSyncObservation? _syncMark;
+  PbsSyncComparison? _syncPair;
+  bool _syncAttempted = false;
+  int _syncRevision = 0;
   _SnapshotComparisonScope? _snapshotComparison;
   final _selectedSnapshots = <int>{};
   int? _inspectedSnapshot;
@@ -223,6 +232,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _retireSnapshotComparison();
     _jobWindow = null;
     _prunePair = null;
+    _retireSyncRead();
     final gateway = _gateway;
     _gateway = null;
     gateway?.close();
@@ -255,6 +265,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _retireSnapshotComparison();
     _jobWindow = null;
     _prunePair = null;
+    _retireSyncRead();
     _gateway?.close();
     _address.dispose();
     _token.dispose();
@@ -296,6 +307,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _retireSnapshotComparison();
     _jobWindow = null;
     _prunePair = null;
+    _retireSyncRead();
+    _followStore = null;
+    _followParentAccepted = false;
     gateway?.close();
     if (clearAddress) _address.clear();
     _clearCredentialForm();
@@ -492,10 +506,76 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     }
   }
 
-  Future<void> _load({int visible = _pageSize}) async {
+  bool get _syncCurrent =>
+      _syncReadLive?.call() == true && !_busy && _error == null;
+
+  void _clearSyncChoice() {
+    _syncRevision++;
+    _syncMark = null;
+    _syncPair = null;
+    _syncAttempted = false;
+  }
+
+  void _retireSyncRead({bool retainMark = false}) {
+    final retained = retainMark ? _syncMark : null;
+    _clearSyncChoice();
+    _syncMark = retained;
+    _syncRead = null;
+    _syncReadLive = null;
+  }
+
+  bool _matchesJobFilter(_Row row, String query) =>
+      (_jobOutcome == null || row.jobOutcome == _jobOutcome) &&
+      (query.isEmpty ||
+          row.title.toLowerCase().contains(query) ||
+          (row.searchNamespace?.toLowerCase().contains(query) ?? false));
+
+  bool _rowVisible(String id) {
+    final query = _filter.text.trim().toLowerCase();
+    return _rows
+        .where((row) => _matchesJobFilter(row, query))
+        .take(_visible)
+        .any((row) => row.title == id);
+  }
+
+  Widget? _syncFollowButton(_Row row) {
+    final read = _syncRead, obs = read?.select(row.title);
+    if (obs == null || !_syncCurrent) return null;
+    final revision = _syncRevision;
+    final marked = identical(obs, _syncMark);
+    return Semantics(
+      label: 'Sync job ${row.title}',
+      child: TextButton(
+        key: ValueKey('pbs-sync-follow-${row.title}'),
+        onPressed: () {
+          if (!_syncCurrent ||
+              !identical(_syncRead, read) ||
+              _syncRevision != revision ||
+              !_rowVisible(row.title)) {
+            return;
+          }
+          setState(() {
+            _clearSyncChoice();
+            if (!marked) _syncMark = obs;
+          });
+        },
+        child: Text(marked ? 'Cancel follow-up' : 'Follow on next Reload'),
+      ),
+    );
+  }
+
+  Future<void> _load({
+    int visible = _pageSize,
+    bool manualReload = false,
+  }) async {
     final gateway = _gateway;
     final route = _ownerRoute;
     if (gateway == null || route == null || !_routeLive || _busy) return;
+    final retainSyncMark =
+        manualReload &&
+        _syncCurrent &&
+        _syncMark != null &&
+        _rowVisible(_syncMark!.id);
     final request = ++_sequence;
     final routeEpoch = route._coverEpoch;
     bool current() =>
@@ -509,6 +589,11 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _retireSnapshotComparison();
       _jobWindow = null;
       _prunePair = null;
+      _retireSyncRead(retainMark: retainSyncMark);
+      if (level == _PbsLevel.stores) _followStore = null;
+      if (level == _PbsLevel.stores || level == _PbsLevel.namespaces) {
+        _followParentAccepted = false;
+      }
       _busy = true;
       _error = null;
       _rows = const [];
@@ -516,7 +601,11 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _metrics = null;
       _history = null;
       _partial = false;
-      _visible = visible;
+      // A marked row may have required Show more. Keep the same bounded
+      // page depth for this single Reload, not for later ordinary reads.
+      _visible = retainSyncMark
+          ? _visible.clamp(_pageSize, pbsMaxVisibleRows)
+          : visible;
     });
     try {
       switch (level) {
@@ -543,8 +632,9 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         case _PbsLevel.namespaces:
           final result = await gateway.namespaces(_store!);
           if (!current()) return;
-          setState(
-            () => _setRows(
+          setState(() {
+            _followParentAccepted = PbsSyncRead.acceptsNamespaceList(result);
+            _setRows(
               result,
               (value) => (
                 title: _nsLabel(value),
@@ -557,8 +647,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 open: () => _open(_PbsLevel.groups, namespace: value),
               ),
               current,
-            ),
-          );
+            );
+          });
         case _PbsLevel.groups:
           final result = await gateway.groups(_store!, _namespace!);
           if (!current()) return;
@@ -607,10 +697,20 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             ),
           );
         case _PbsLevel.syncJobs:
-          final result = await gateway.syncJobs(_store!);
-          if (!current()) return;
-          setState(
-            () => _setRows(
+          final store = _store!;
+          final result = await gateway.syncJobs(store);
+          final receivedAt = DateTime.timestamp();
+          bool live() =>
+              current() &&
+              _level == level &&
+              _store == store &&
+              _followStore == store &&
+              _followParentAccepted;
+          if (!current() || _level != level || _store != store) return;
+          setState(() {
+            final marked = _syncMark;
+            _clearSyncChoice();
+            _setRows(
               result,
               (value) => (
                 title: value.id,
@@ -635,8 +735,17 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               current,
               projectJob: (value) =>
                   (id: value.id, nextAt: value.report.nextAt, scheduling: null),
-            ),
-          );
+            );
+            if (live()) {
+              final read = PbsSyncRead(store, receivedAt, result);
+              _syncRead = read;
+              _syncReadLive = live;
+              if (marked != null) {
+                _syncAttempted = true;
+                if (_rowVisible(marked.id)) _syncPair = read.compare(marked);
+              }
+            }
+          });
         case _PbsLevel.pruneJobs:
           final store = _store!;
           final result = await gateway.pruneJobs(store);
@@ -722,14 +831,20 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           error.kind == PbsFailureKind.redirect) {
         _disconnect(error: error.message);
       } else {
-        setState(() => _error = error.message);
+        setState(() {
+          _retireSyncRead();
+          _error = error.message;
+        });
       }
     } catch (_) {
       if (!current()) return;
       if (_version == null) {
         _disconnect(error: 'Could not open the PBS connection.');
       } else {
-        setState(() => _error = 'Could not read this item from PBS.');
+        setState(() {
+          _retireSyncRead();
+          _error = 'Could not read this item from PBS.';
+        });
       }
     } finally {
       if (current()) setState(() => _busy = false);
@@ -748,12 +863,23 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         level.parent != _level) {
       return;
     }
+    final allowFollowStore =
+        store != null &&
+        _level == _PbsLevel.stores &&
+        !_partial &&
+        _rowVisible(store) &&
+        PbsSyncRead.acceptsStore(_rows.map((row) => row.title), store);
     FocusScope.of(context).unfocus();
     _parentPositions.add((query: _filter.text, visible: _visible));
     _filter.clear();
     setState(() {
       _level = level;
-      if (store != null) _store = store;
+      if (store != null) {
+        _store = store;
+        // An uncertain parent roster cannot sponsor a follow-up. The
+        // existing browser and its scoped reads remain available unchanged.
+        _followStore = allowFollowStore ? store : null;
+      }
       if (namespace != null) _namespace = namespace;
       if (group != null) _group = group;
     });
@@ -775,6 +901,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _retireSnapshotComparison();
       _jobWindow = null;
       _prunePair = null;
+      _retireSyncRead();
       _busy = false;
       _level = previous;
       _verification = null;
@@ -1399,6 +1526,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
 
   Widget _browserPane() {
     final sequence = _sequence;
+    final syncRevision = _syncRevision;
     final jobWindow = _jobWindow;
     final prunePair = _prunePair;
     final jobLevel = _level,
@@ -1442,11 +1570,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
           (row) =>
               matchesEncryption(row) &&
               (_verification == null || row.verification == _verification) &&
-              (_jobOutcome == null || row.jobOutcome == _jobOutcome) &&
-              (query.isEmpty ||
-                  row.title.toLowerCase().contains(query) ||
-                  (row.searchNamespace?.toLowerCase().contains(query) ??
-                      false)),
+              _matchesJobFilter(row, query),
         )
         .toList(growable: false);
     return ListView(
@@ -1488,8 +1612,11 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               onPressed: _busy
                   ? null
                   : () {
-                      if (_routeLive && sequence == _sequence) {
-                        unawaited(_load());
+                      if (_routeLive &&
+                          sequence == _sequence &&
+                          (_level != _PbsLevel.syncJobs ||
+                              _syncRevision == syncRevision)) {
+                        unawaited(_load(manualReload: true));
                       }
                     },
               icon: const Icon(Icons.refresh_rounded),
@@ -1580,6 +1707,13 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             ),
             const SizedBox(height: 8),
           ],
+          if (_syncCurrent && (_syncMark != null || _syncAttempted))
+            PbsSyncFollowupPanel(
+              marked: _syncMark,
+              pair: _syncPair,
+              attempted: _syncAttempted,
+              outcomeLabel: _jobOutcomeLabel,
+            ),
           if (_level == _PbsLevel.pruneJobs) ...[
             const Text(
               'Read-only status. It does not predict which snapshots will be removed or how much space will be freed.',
@@ -1641,7 +1775,10 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               enableIMEPersonalizedLearning: false,
               maxLength: 128,
               textInputAction: TextInputAction.search,
-              onChanged: (_) => setState(() => _visible = _pageSize),
+              onChanged: (_) => setState(() {
+                _clearSyncChoice();
+                _visible = _pageSize;
+              }),
               decoration: InputDecoration(
                 labelText: jobView
                     ? 'Job ID or namespace'
@@ -1653,6 +1790,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                     : IconButton(
                         tooltip: 'Clear filter',
                         onPressed: () => setState(() {
+                          _clearSyncChoice();
                           _filter.clear();
                           _visible = _pageSize;
                         }),
@@ -1688,7 +1826,10 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               values: PbsJobOutcome.values,
               selected: _jobOutcome,
               label: _jobOutcomeLabel,
-              update: (value) => _jobOutcome = value,
+              update: (value) {
+                _clearSyncChoice();
+                _jobOutcome = value;
+              },
             ),
           if (scope != null && _rows.isNotEmpty)
             PbsEncryptionReviewPanel(
@@ -1822,7 +1963,14 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       );
     }
     if (!canInspect) {
-      return BackupLedgerRow(child: tile);
+      final follow = _syncFollowButton(row);
+      if (follow == null) return BackupLedgerRow(child: tile);
+      return BackupLedgerRow(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [tile, follow],
+        ),
+      );
     }
     final selected = _selectedSnapshots.contains(time);
     return BackupLedgerRow(
@@ -1871,6 +2019,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
         _pruneSecondMenu,
       ]) {
         if (menu.isOpen) {
+          if (_level == _PbsLevel.syncJobs) setState(_clearSyncChoice);
           menu.close();
           return;
         }

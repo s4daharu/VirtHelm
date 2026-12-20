@@ -9,6 +9,7 @@ import 'pbs_origin.dart';
 import 'pbs_snapshot_contents.dart';
 
 part 'pbs_prune_rules.dart';
+part 'pbs_sync_followup.dart';
 part 'pbs_usage_history.dart';
 
 final _credentialId = RegExp(

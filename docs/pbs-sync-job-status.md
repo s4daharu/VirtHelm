@@ -40,3 +40,23 @@ See also the official [sync configuration defaults](https://pbs.proxmox.com/docs
 [sync direction guide](https://pbs.proxmox.com/docs/managing-remotes.html#sync-direction-push),
 and [access control](https://pbs.proxmox.com/docs/user-management.html).
 Source and local fixtures are not live patch-level acceptance.
+
+### Follow one row across a Reload
+
+Under a visible job, **Follow on next Reload** marks that row without
+contacting PBS. Use the existing **Reload** once to compare the two reads.
+If you used **Show more**, that reload keeps the same page depth; a row
+that moves outside the shown results is not compared. The panel dates
+each local receipt and separately shows the completion
+time and outcome PBS reported. A later completion time is not a run
+count; the same time is not proof nothing happened between reads.
+Matching job ID, configured local namespace and direction do not establish
+continuity of a particular job instance, health, lag or copied backups.
+The configured namespace is not a check that the namespace exists.
+
+Incomplete lists, ambiguous identities, unusable selected rows, missing
+or changed scope, reversed or future completion times, or conflicting
+reported outcome categories for the same completion cannot produce a
+comparison. Denial removes the earlier evidence. A further reload, changed filter, leaving
+the view, route cover, backgrounding or disconnecting clears the choice
+and result. There is no polling, storage or extra request.

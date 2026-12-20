@@ -1808,6 +1808,289 @@ void main() {
     },
   );
 
+  for (final boundary in [
+    'reload',
+    'denied',
+    'back',
+    'cover',
+    'background',
+    'filter',
+    'changed namespace',
+  ]) {
+    testWidgets('sync follow-up is one manual reload only: $boundary', (
+      tester,
+    ) async {
+      const list = 'pbs-syncJobs';
+      PbsSyncJob row(String id, int hour) => (
+        id: id,
+        namespace: 'tenant/books',
+        direction: PbsSyncDirection.push,
+        report: (
+          outcome: PbsJobOutcome.completed,
+          endedAt: DateTime.utc(2023, 3, 1, hour),
+          nextAt: null,
+          incomplete: false,
+        ),
+      );
+      final before = PbsRows(items: [row('sync-one', 1), row('sync-two', 2)]);
+      final after = PbsRows(items: [row('sync-one', 3), row('sync-two', 2)]);
+      final browser = _Browser()..syncRows = before;
+      await _mount(
+        tester,
+        browser,
+        size: const Size(480, 1150),
+        textScale: 1.2,
+      );
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      await _tapPbsRow(tester, 'lab-vault', 'pbs-stores');
+      await _tapPbsRow(tester, 'Read sync jobs', 'pbs-namespaces');
+      final select = find.byKey(const Key('pbs-sync-follow-sync-one'));
+      final reload = find.byKey(const Key('pbs-reload'));
+      final result = find.byKey(const Key('pbs-sync-follow-result'));
+      final armed = find.textContaining('Marked for the next Reload:');
+      await _bring(tester, select, list);
+      final oldSelect = tester.widget<TextButton>(select).onPressed!;
+      await tester.tap(select);
+      await tester.pumpAndSettle();
+      oldSelect();
+      await tester.pumpAndSettle();
+      await _near(tester, armed, list, -200);
+      expect(browser.calls, ['open', 'namespace/lab-vault', 'sync/lab-vault']);
+
+      if (boundary == 'filter') {
+        final filter = find.byKey(const Key('pbs-filter'));
+        await _bring(tester, filter, list);
+        await tester.enterText(filter, 'sync-two');
+        await tester.pumpAndSettle();
+        await tester.enterText(filter, '');
+        await tester.pumpAndSettle();
+        oldSelect();
+      }
+      final pending = Completer<PbsRows<PbsSyncJob>>();
+      browser.pendingSync = pending;
+      await _near(tester, reload, list, -200);
+      final oldReload = tester.widget<TextButton>(reload).onPressed!;
+      await tester.tap(reload);
+      oldReload();
+      oldSelect();
+      await tester.pump();
+      expect(result, findsNothing);
+      expect(armed, findsNothing);
+      expect(browser.calls.where((c) => c == 'sync/lab-vault'), hasLength(2));
+      if (boundary == 'back') {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      } else if (boundary == 'cover') {
+        final context = tester.element(reload);
+        final nav = Navigator.of(context);
+        unawaited(
+          showGeneralDialog<void>(
+            context: context,
+            transitionDuration: Duration.zero,
+            pageBuilder: (_, _, _) => const SizedBox(),
+          ),
+        );
+        nav.pop();
+      } else if (boundary == 'background') {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+      }
+      if (boundary == 'denied') {
+        pending.completeError(const PbsFailure(PbsFailureKind.denied));
+      } else {
+        pending.complete(
+          boundary == 'changed namespace'
+              ? PbsRows(
+                  items: [
+                    (
+                      id: after.items.first.id,
+                      direction: after.items.first.direction,
+                      namespace: 'other',
+                      report: after.items.first.report,
+                    ),
+                  ],
+                )
+              : after,
+        );
+      }
+      await tester.pumpAndSettle();
+      oldReload();
+      oldSelect();
+      await tester.pumpAndSettle();
+      if (boundary == 'reload') {
+        await _bring(tester, result, list);
+        expect(
+          find.descendant(
+            of: result,
+            matching: find.text('Later reported completion time'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: result,
+            matching: find.textContaining('2023-03-01 01:00:00 UTC'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: result,
+            matching: find.textContaining('2023-03-01 03:00:00 UTC'),
+          ),
+          findsOneWidget,
+        );
+      } else {
+        expect(result, findsNothing);
+      }
+      if (boundary == 'changed namespace') {
+        await _bring(
+          tester,
+          find.textContaining('Cannot compare these reads'),
+          list,
+        );
+      }
+      if (boundary == 'denied' ||
+          boundary == 'reload' ||
+          boundary == 'changed namespace' ||
+          boundary == 'filter') {
+        if (boundary == 'denied') {
+          expect(
+            find.text('This PBS token cannot read the selected item.'),
+            findsOneWidget,
+          );
+        }
+        browser.pendingSync = null;
+        browser.syncRows = after;
+        await _near(tester, reload, list, -200);
+        await tester.tap(reload);
+        await tester.pumpAndSettle();
+        expect(result, findsNothing);
+        expect(armed, findsNothing);
+        expect(browser.calls.where((c) => c == 'sync/lab-vault'), hasLength(3));
+      } else {
+        expect(browser.calls.where((c) => c == 'sync/lab-vault'), hasLength(2));
+        expect(
+          find.byKey(
+            Key(boundary == 'back' ? 'pbs-namespaces' : 'pbs-connect-list'),
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'sync follow-up keeps the marked row on page two for one Reload',
+    (tester) async {
+      const list = 'pbs-syncJobs';
+      final browser = _Browser()
+        ..syncRows = PbsRows(
+          items: [
+            for (var n = 1; n <= 41; n++)
+              (
+                id: 'job-$n',
+                namespace: '',
+                direction: PbsSyncDirection.pull,
+                report: (
+                  outcome: PbsJobOutcome.completed,
+                  endedAt: DateTime.utc(2023, 3, 1),
+                  nextAt: null,
+                  incomplete: false,
+                ),
+              ),
+          ],
+        );
+      await _mount(tester, browser, size: const Size(480, 1150), textScale: 1);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      await _tapPbsRow(tester, 'lab-vault', 'pbs-stores');
+      await _tapPbsRow(tester, 'Read sync jobs', 'pbs-namespaces');
+      final more = find.text('Show more');
+      await _near(tester, more, list, 790);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      final mark = find.byKey(const Key('pbs-sync-follow-job-41'));
+      await _near(tester, mark, list, 450);
+      await tester.tap(mark);
+      await tester.pumpAndSettle();
+      final reload = find.byKey(const Key('pbs-reload'));
+      await _near(tester, reload, list, -790);
+      expect(
+        find.textContaining('Marked for the next Reload: job-41'),
+        findsOneWidget,
+      );
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      expect(browser.calls.where((c) => c == 'sync/lab-vault'), hasLength(2));
+      expect(find.textContaining('Cannot compare these reads'), findsNothing);
+      final result = find.byKey(const Key('pbs-sync-follow-result'));
+      expect(result, findsOneWidget);
+      expect(
+        find.descendant(
+          of: result,
+          matching: find.text('Same reported completion time'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: result,
+          matching: find.textContaining('Job: job-41'),
+        ),
+        findsOneWidget,
+      );
+      await _near(tester, reload, list, -300);
+      await tester.tap(reload);
+      await tester.pumpAndSettle();
+      expect(result, findsNothing);
+      await _near(tester, more, list, 790);
+      expect(mark, findsNothing);
+      expect(browser.calls.where((c) => c == 'sync/lab-vault'), hasLength(3));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final parent in ['aliased datastore', 'incomplete namespace list']) {
+    testWidgets('sync follow-up withholds selection after $parent', (
+      tester,
+    ) async {
+      final browser = _Browser()
+        ..syncRows = PbsRows(
+          items: [
+            (
+              id: 'sync-one',
+              namespace: 'tenant',
+              direction: PbsSyncDirection.pull,
+              report: (
+                outcome: PbsJobOutcome.warnings,
+                endedAt: DateTime.utc(2023, 4, 3),
+                nextAt: null,
+                incomplete: false,
+              ),
+            ),
+          ],
+        );
+      if (parent == 'aliased datastore') {
+        browser.stores = const PbsRows(items: ['lab-vault', 'LAB-VAULT']);
+      } else {
+        browser.namespaceRows = const PbsRows(items: ['tenant'], malformed: 1);
+      }
+      await _mount(tester, browser);
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      await _tapPbsRow(tester, 'lab-vault', 'pbs-stores');
+      await _tapPbsRow(tester, 'Read sync jobs', 'pbs-namespaces');
+      await _bring(tester, find.text('sync-one'), 'pbs-syncJobs');
+      expect(find.byKey(const Key('pbs-sync-follow-sync-one')), findsNothing);
+      expect(browser.calls, ['open', 'namespace/lab-vault', 'sync/lab-vault']);
+      expect(tester.takeException(), isNull);
+    });
+  }
   for (final (view, list, action) in [
     ('pbs-verification-jobs', 'pbs-verificationJobs', 'verify'),
     ('pbs-prune-jobs', 'pbs-pruneJobs', 'prune'),
