@@ -118,7 +118,11 @@ void main() {
     ]);
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: IncidentCenterTab(controller: controller)),
+        home: AnimatedBuilder(
+          animation: controller,
+          builder: (_, _) =>
+              Scaffold(body: IncidentCenterTab(controller: controller)),
+        ),
       ),
     );
     expect(controller.incidents, hasLength(2));
@@ -142,11 +146,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.incidents, hasLength(2));
     expect(
-      controller.currentIncidentTriage.where((record) => record.isAcknowledged),
-      hasLength(1),
+      controller.currentIncidentTriage
+          .where((record) => record.isAcknowledged)
+          .map((record) => record.incident.key),
+      ['node:pve1'],
     );
-    await tester.ensureVisible(find.byKey(const Key('incident-reset-filters')));
-    await tester.tap(find.byKey(const Key('incident-reset-filters')));
+    expect(find.text('No matching signals'), findsOneWidget);
+    expect(
+      find.text('Acknowledged 1 signals for this session'),
+      findsOneWidget,
+    );
+    // The confirmation covers the bottom of the viewport. Let it dismiss
+    // before tapping the now-centered reset in the filtered empty state.
+    final confirmation = find.byType(SnackBar);
+    await tester.pump(tester.widget<SnackBar>(confirmation).duration);
+    await tester.pumpAndSettle();
+    expect(confirmation, findsNothing);
+    final reset = find.byKey(const Key('incident-reset-filters'));
+    await tester.ensureVisible(reset);
+    await tester.pumpAndSettle();
+    expect(reset.hitTestable(), findsOneWidget);
+    await tester.tap(reset.hitTestable());
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Node pve2 is offline'),
