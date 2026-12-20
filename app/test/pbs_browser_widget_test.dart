@@ -1154,6 +1154,73 @@ void main() {
     expect(browser.calls.where((v) => v.startsWith('history/')), hasLength(2));
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'week usage chart places only observed UTC ranges, with accessible exact text',
+    (tester) async {
+      int epoch(int month, int day, [int h = 0, int m = 0]) =>
+          DateTime.utc(
+            month == 12 ? 2025 : 2026,
+            month,
+            day,
+            h,
+            m,
+          ).millisecondsSinceEpoch ~/
+          1000;
+      final browser = _Browser()
+        ..history = PbsUsageHistory.fromRows([
+          {'time': epoch(1, 8, 0, 5), 'used': 4},
+          {'time': epoch(1, 4), 'used': 0},
+          {'time': epoch(1, 4, 0, 30), 'used': 0},
+          {'time': epoch(1, 2), 'total': 42},
+          {'time': epoch(12, 31, 23, 50), 'used': 0.5},
+          {'time': epoch(12, 31, 23, 55), 'used': 2.5},
+        ], store: 'lab-vault');
+      await openWeek(tester, browser);
+      await tester.pumpAndSettle();
+      const list = 'pbs-usageHistory';
+      Finder mark(String iso) => find.byKey(ValueKey('pbs-usage-mark-$iso'));
+      final lastYear = mark('2025-12-31');
+      await _bring(tester, lastYear, list);
+      expect(find.text('Scale, left to right: 0 B to 4 B.'), findsOneWidget);
+      void Function(Canvas) drawing(Finder target) {
+        final painter = tester.widget<CustomPaint>(target).painter!;
+        return (canvas) => painter.paint(canvas, const Size(106, 16));
+      }
+
+      expect(
+        drawing(lastYear),
+        paints..line(p1: const Offset(15.5, 8), p2: const Offset(65.5, 8)),
+      );
+      final zero = mark('2026-01-04');
+      await _bring(tester, zero, list);
+      expect(drawing(zero), paints..circle(x: 3, y: 8, radius: 3));
+      expect(
+        find.bySemanticsLabel(
+          RegExp('No usable observations on 2026-01-01, 2026-01-02'),
+        ),
+        findsOneWidget,
+      );
+      final last = mark('2026-01-08');
+      await _bring(tester, last, list);
+      expect(drawing(last), paints..circle(x: 103, y: 8, radius: 3));
+      final weekTable = find.ancestor(of: last, matching: find.byType(Table));
+      expect(tester.widget<Table>(weekTable).children, hasLength(9));
+      expect(mark('2026-01-02'), findsNothing);
+      final details = find.text('In bytes: 0.5 to 2.5 B');
+      await _bring(tester, details, list);
+      expect(
+        tester.getSemantics(details).label,
+        contains('In bytes: 0.5 to 2.5 B'),
+      );
+      expect(tester.getSemantics(details).label, contains('2025-12-31'));
+      expect(browser.calls, [
+        'open',
+        'namespace/lab-vault',
+        'history/lab-vault',
+      ]);
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final background in [false, true]) {
     testWidgets(
       'late week history is discarded on ${background ? "background" : "Back"}',
@@ -1213,6 +1280,14 @@ void main() {
       await _bring(tester, zero, list);
       expect(zero.hitTestable(), findsOneWidget);
       expect(find.textContaining('Last observed:'), findsNothing);
+      final only = find.byKey(const ValueKey('pbs-usage-mark-1970-01-01'));
+      await _bring(tester, only, list);
+      final painter = tester.widget<CustomPaint>(only).painter!;
+      expect(
+        (Canvas canvas) => painter.paint(canvas, const Size(106, 16)),
+        paints..circle(x: 3, y: 8, radius: 3),
+      );
+      expect(find.text('All reported averages are 0 B.'), findsOneWidget);
       await _near(tester, reload, list, -180);
       final stale = tester.widget<TextButton>(reload).onPressed!;
       final staleUp = tester

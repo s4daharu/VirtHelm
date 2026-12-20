@@ -16,6 +16,7 @@ import 'pbs_encryption_review_panel.dart';
 import 'pbs_incident_time_panel.dart';
 import 'pbs_job_window_panel.dart';
 import 'pbs_prune_rules_panel.dart';
+import 'pbs_usage_chart.dart';
 
 class OpenPbsBrowserButton extends StatelessWidget {
   const OpenPbsBrowserButton({super.key, this.presetRepository});
@@ -1293,11 +1294,26 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       const Text(
         'Lowest and highest reported bucket averages, grouped by UTC date. Only returned observations are counted. Missing intervals may be absent altogether; no values are filled in.',
       ),
+      PbsUsageChart(history: history),
       for (final day in history.days.reversed)
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            '${day.date.toIso8601String().split("T").first}: ${formatBytes(day.low.round())} to ${formatBytes(day.high.round())} · ${day.count} ${day.count == 1 ? "observation" : "observations"}',
+          child: Semantics(
+            container: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${day.date.toIso8601String().split("T").first}: ${formatBytes(day.low.round())} to ${formatBytes(day.high.round())} · ${day.count} ${day.count == 1 ? "observation" : "observations"}',
+                ),
+                if (day.low != day.low.roundToDouble() ||
+                    day.high != day.high.roundToDouble() ||
+                    day.high >= 1024)
+                  Text(
+                    'In bytes: ${PbsUsageChart.bytes(day.low)} to ${PbsUsageChart.bytes(day.high)} B',
+                  ),
+              ],
+            ),
           ),
         ),
     ] else
