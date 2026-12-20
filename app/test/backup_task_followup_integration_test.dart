@@ -42,6 +42,7 @@ final class _Gateway implements PveGateway, BackupScheduleGateway {
   Completer<TaskLogResult>? pendingLog;
   DateTime now = _now;
   bool exactNodeOnline = true;
+  final extraNodes = <Map<String, Object?>>[];
   ReadCollection<RecentServerTask> get report => ReadCollection(
     values: [
       RecentServerTask(
@@ -74,6 +75,7 @@ final class _Gateway implements PveGateway, BackupScheduleGateway {
         'node': 'pve-a',
         'status': exactNodeOnline ? 'online' : 'offline',
       },
+      ...extraNodes,
     ], fetchedAt: now);
   }
 
@@ -147,10 +149,205 @@ Future<AppController> _open(_Gateway gateway, {bool autoDispose = true}) async {
   return current;
 }
 
+// Deliberately use the wire parser, including its tolerant legacy display
+// rules: evidence must be narrower than generic history and follow-up.
+RecentServerTask _investigationRow([
+  Map<String, Object?> overrides = const {},
+]) => RecentServerTask.fromApi({
+  'upid': _upid,
+  'node': 'pve-a',
+  'type': 'vzdump',
+  'id': '101',
+  'user': 'fixture@pve',
+  'tokenid': 'private',
+  'status': 'stopped',
+  'exitstatus': 'ERROR: private synthetic diagnostic',
+  'starttime': _now.millisecondsSinceEpoch ~/ 1000 - 600,
+  'endtime': _now.millisecondsSinceEpoch ~/ 1000 - 540,
+  ...overrides,
+}, node: 'pve-a');
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test(
+    'investigation admits only the selected worker; the two dated reads remain separate',
+    () async {
+      final gateway = _Gateway();
+      gateway.extraNodes.add({
+        'type': 'node',
+        'node': 'pve-b',
+        'status': 'online',
+      });
+      final row = _investigationRow();
+      gateway.readTasks = () async {
+        gateway.now = _now.add(const Duration(seconds: 3));
+        return ReadCollection(values: [row], permissionDeniedNodes: 1);
+      };
+      final controller = await _open(gateway);
+      gateway.calls.clear();
+      final scope = controller.backupTaskFollowupScope(
+        controller.backupScheduleSession!,
+      )!;
+      final worker = scope.report.groups.single.latestNonOk!;
+      final other = controller.backupTaskFollowupScope(
+        controller.backupScheduleSession!,
+      )!;
+      expect(controller.beginBackupInvestigation(other, worker), isNull);
+      final review = controller.beginBackupInvestigation(scope, worker)!;
+      final evidence = review.current!;
+      expect(review.isCurrentFor(scope, worker), isTrue);
+      expect(review.isCurrentFor(other, worker), isFalse);
+      expect(
+        review.isCurrentFor(scope, other.report.groups.single.latestNonOk!),
+        isFalse,
+      );
+      expect(review.stage, BackupInvestigationStage.workerSelected);
+      expect(evidence.inventoryObservedAt, _now);
+      expect(evidence.historyObservedAt, _now.add(const Duration(seconds: 3)));
+      expect(evidence.workerStartedAt, row.startedAt);
+      expect(evidence.workerEndedAt, row.endedAt);
+      expect(evidence.deniedNodes, 1);
+      expect(evidence.unavailableNodes, 0);
+      expect(gateway.calls, isEmpty);
+      review.retire();
+      expect(review.stage, BackupInvestigationStage.retired);
+      expect(review.isCurrentFor(scope, worker), isFalse);
+      expect(review.current, isNull);
+      expect(
+        controller.currentBackupFollowupTask(scope, worker),
+        worker.reference,
+      );
+    },
+  );
+
+  test(
+    'investigation retires at refresh start and never rebinds to equal replacement data',
+    () async {
+      final gateway = _Gateway()
+        ..readTasks = () async => ReadCollection(values: [_investigationRow()]);
+      final controller = await _open(gateway);
+      final session = controller.backupScheduleSession!;
+      final scope = controller.backupTaskFollowupScope(session)!;
+      final worker = scope.report.groups.single.latestNonOk!;
+      final review = controller.beginBackupInvestigation(scope, worker)!;
+      final started = gateway.tasksStarted = Completer<void>();
+      final delayed = Completer<ReadCollection<RecentServerTask>>();
+      gateway.readTasks = () => delayed.future;
+      final refresh = controller.refresh();
+      await started.future;
+      expect(review.current, isNull);
+      delayed.complete(ReadCollection(values: [_investigationRow()]));
+      await refresh;
+      expect(review.current, isNull);
+      expect(controller.beginBackupInvestigation(scope, worker), isNull);
+    },
+  );
+
+  for (final failure in <(String, Map<String, Object?>)>[
+    ('warning', {'exitstatus': 'WARNINGS: 1'}),
+    ('warning with whitespace', {'exitstatus': 'WARNINGS : 3'}),
+    (
+      'log sentinel',
+      {'exitstatus': 'unable to get last line from task log: fixture'},
+    ),
+    ('unexpected status', {'exitstatus': 'unexpected status'}),
+    ('unconfirmed parsed exit', {'exitstatus': ' error '}),
+    ('mismatched actor', {'user': 'another@pve'}),
+    ('missing actor', {'user': null}),
+    ('wrong ID wire type', {'id': 101.0}),
+    ('invisible exit', {'exitstatus': 'unexpected\u200b status'}),
+  ]) {
+    test(
+      'legacy result still visible, but investigation rejects ${failure.$1}',
+      () async {
+        final gateway = _Gateway()
+          ..readTasks = () async =>
+              ReadCollection(values: [_investigationRow(failure.$2)]);
+        final controller = await _open(gateway);
+        final scope = controller.backupTaskFollowupScope(
+          controller.backupScheduleSession!,
+        )!;
+        final worker = scope.report.groups.single.latestNonOk!;
+        expect(controller.currentBackupFollowupTask(scope, worker), isNotNull);
+        expect(controller.beginBackupInvestigation(scope, worker), isNull);
+      },
+    );
+  }
+
+  for (final problem in [
+    'process collision',
+    'short process claim',
+    'unobserved node',
+    'impossible coverage',
+    'omitted row',
+    'malformed row',
+    'roster alias',
+    'wire roster ID',
+  ]) {
+    test('investigation withholds ambiguous observation: $problem', () async {
+      final gateway = _Gateway();
+      if (problem == 'impossible coverage') {
+        gateway.extraNodes.add({
+          'type': 'node',
+          'node': 'pve-b',
+          'status': 'online',
+        });
+      }
+      if (problem == 'roster alias') {
+        gateway.extraNodes.add({
+          'type': 'node',
+          'node': 'PVE-A',
+          'status': 'online',
+        });
+      }
+      if (problem == 'wire roster ID') {
+        gateway.extraNodes.add({
+          'type': 'node',
+          'node': 'pve-b',
+          'id': 'node/other',
+          'status': 'online',
+        });
+      }
+      gateway.readTasks = () async => ReadCollection(
+        values: [
+          _investigationRow(),
+          if (problem == 'impossible coverage' || problem == 'unobserved node')
+            _investigationRow({
+              'upid': _upid
+                  .replaceFirst('pve-a', 'pve-b')
+                  .replaceFirst(':vzdump:', ':qmstart:'),
+              'node': 'pve-b',
+              'type': 'qmstart',
+            }),
+          if (problem == 'short process claim')
+            _investigationRow({
+              'upid': _upid
+                  .replaceFirst('00000001', '1')
+                  .replaceFirst(':vzdump:', ':qmstart:'),
+              'type': 'qmstart',
+            }),
+          if (problem == 'process collision')
+            _investigationRow({
+              'upid': _upid
+                  .replaceFirst('00000002', '000000002')
+                  .replaceFirst(':vzdump:', ':qmstart:'),
+              'type': 'qmstart',
+            }),
+        ],
+        permissionDeniedNodes: problem == 'impossible coverage' ? 1 : 0,
+        omittedRecords: problem == 'omitted row' ? 1 : 0,
+        malformedRecords: problem == 'malformed row' ? 1 : 0,
+      );
+      final controller = await _open(gateway);
+      final scope = controller.backupTaskFollowupScope(
+        controller.backupScheduleSession!,
+      )!;
+      final worker = scope.report.groups.single.latestNonOk!;
+      expect(controller.beginBackupInvestigation(scope, worker), isNull);
+    });
+  }
   test(
     'only an accepted current task observation can support the route and exact detail link',
     () async {

@@ -61,6 +61,8 @@ import 'task_temporal_context.dart';
 import 'task_worker_repeats.dart';
 import 'zfs_pools.dart';
 
+part 'backup_investigation_case.dart';
+
 typedef ReadConnectionSession = ({
   String profileId,
   int generation,
