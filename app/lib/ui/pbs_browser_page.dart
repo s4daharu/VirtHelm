@@ -8,12 +8,14 @@ import '../core/pbs_endpoint_presets.dart';
 import '../core/pbs_job_window.dart';
 import '../core/pbs_snapshot_comparison.dart';
 import '../core/pbs_snapshot_contents.dart';
+import '../core/pbs_snapshot_days.dart';
 import 'backup_ledger_row.dart';
 import 'pbs_snapshot_contents_panel.dart';
 import 'components.dart';
 import 'pbs_snapshot_comparison_panel.dart';
 import 'pbs_encryption_review_panel.dart';
 import 'pbs_incident_time_panel.dart';
+import 'pbs_snapshot_days_panel.dart';
 import 'pbs_job_window_panel.dart';
 import 'pbs_prune_rules_panel.dart';
 import 'pbs_sync_followup_panel.dart';
@@ -128,6 +130,7 @@ final class _SnapshotComparisonScope {
     required this.namespace,
     required this.group,
     required this.window,
+    required this.dayIndex,
   });
 
   final int sequence;
@@ -136,6 +139,7 @@ final class _SnapshotComparisonScope {
   final String namespace;
   final PbsGroup group;
   final PbsSnapshotPairWindow window;
+  final PbsSnapshotDayIndex? dayIndex;
   Map<int, PbsSnapshotContents> get contents => window.reportedContents;
 }
 
@@ -806,6 +810,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               namespace: namespace,
               group: group,
               window: PbsSnapshotPairWindow(result),
+              dayIndex: PbsSnapshotDayIndex.fromRows(result),
             );
             _setRows(
               result,
@@ -1862,6 +1867,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               key: ObjectKey(scope),
               window: scope.window,
               partial: _partial,
+              isCurrent: () => _comparisonCurrent(scope),
+            ),
+          if (scope != null)
+            PbsSnapshotDaysPanel(
+              key: ValueKey(('pbs-snapshot-days', scope)),
+              index: scope.dayIndex,
               isCurrent: () => _comparisonCurrent(scope),
             ),
           if (comparison != null) ...[

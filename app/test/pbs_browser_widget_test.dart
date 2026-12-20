@@ -806,6 +806,125 @@ void _pairedRecoveryPointTests() {
 }
 
 void main() {
+  testWidgets(
+    'snapshot days edit and route changes retire the day and its callbacks',
+    (tester) async {
+      const list = 'pbs-snapshots';
+      final browser = _Browser();
+      await _openRecoveryPoints(tester, browser);
+      final calls = List.of(browser.calls);
+      final open = find.byKey(const Key('pbs-days-open'));
+      final field = find.byKey(const Key('pbs-days-start'));
+      final submit = find.byKey(const Key('pbs-days-submit'));
+      final last = find.byKey(const Key('pbs-days-day-6'));
+      final week = find.byKey(const Key('pbs-days-week'));
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await _bring(tester, submit, list);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      await _bring(tester, last, list);
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+      await _bring(tester, find.text('12:00:00 UTC'), list);
+      final stale = tester.widget<TextButton>(last).onPressed!;
+      await _near(tester, field, list, -170);
+      await tester.enterText(field, '2026-02-30');
+      FocusManager.instance.primaryFocus?.unfocus();
+      stale();
+      await tester.pumpAndSettle();
+      expect(week, findsNothing);
+      await _bring(tester, submit, list);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Enter a valid start date'), findsOneWidget);
+      await _near(tester, field, list, -170);
+      await tester.enterText(field, '2026-12-05');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await _bring(tester, submit, list);
+      final retiredSubmit = tester.widget<OutlinedButton>(submit).onPressed!;
+      final navigator = Navigator.of(tester.element(submit));
+      unawaited(
+        showGeneralDialog<void>(
+          context: tester.element(submit),
+          transitionDuration: Duration.zero,
+          pageBuilder: (_, _, _) => const SizedBox(),
+        ),
+      );
+      navigator.pop();
+      retiredSubmit();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pbs-connect-list')), findsOneWidget);
+      expect(week, findsNothing);
+      expect(browser.closed, isTrue);
+      expect(browser.calls, calls);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'snapshot days browse dated observations and retire stale results on reload',
+    (tester) async {
+      const list = 'pbs-snapshots';
+      final a = DateTime.utc(2026, 12, 5);
+      final rows = List.generate(
+        43,
+        (i) => (
+          time: a.add(Duration(seconds: i)),
+          protected: null as bool?,
+          verification: PbsVerification.notReported,
+          reportedSizeBytes: null as int?,
+        ),
+      );
+      final browser = _Browser()..snapshotRows = PbsSnapshotRows(items: rows);
+      await _openRecoveryPoints(tester, browser);
+      final calls = List.of(browser.calls);
+      final open = find.byKey(const Key('pbs-days-open'));
+      final input = find.byKey(const Key('pbs-days-start'));
+      final submit = find.byKey(const Key('pbs-days-submit'));
+      final day = find.byKey(const Key('pbs-days-day-0'));
+      final more = find.byKey(const Key('pbs-days-more'));
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await _bring(tester, input, list);
+      await tester.enterText(input, '2026-12-05');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await _bring(tester, submit, list);
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      await _bring(tester, day, list);
+      expect(find.textContaining('43 reported points'), findsOneWidget);
+      await tester.tap(day);
+      await tester.pumpAndSettle();
+      await _bring(tester, more, list);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await _bring(tester, find.text('00:00:35 UTC'), list);
+      final stale = tester.widget<TextButton>(more).onPressed!;
+      expect(browser.calls, calls);
+      await _near(tester, find.byKey(const Key('pbs-reload')), list, -540);
+      browser.pendingSnapshots = Completer<PbsSnapshotRows>();
+      await tester.tap(find.byKey(const Key('pbs-reload')));
+      stale();
+      await tester.pump();
+      expect(find.byKey(const Key('pbs-days-week')), findsNothing);
+      browser.pendingSnapshots!.complete(
+        PbsSnapshotRows(items: rows, malformed: 1),
+      );
+      await tester.pumpAndSettle();
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await _bring(tester, find.byKey(const Key('pbs-days-withheld')), list);
+      expect(input, findsNothing);
+      expect(browser.calls.length, calls.length + 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final (button, list, family) in const [
     ('pbs-verification-jobs', 'pbs-verificationJobs', 'Verification jobs'),
     ('pbs-prune-jobs', 'pbs-pruneJobs', 'Prune jobs'),
