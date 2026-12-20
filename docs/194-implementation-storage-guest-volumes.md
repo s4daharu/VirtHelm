@@ -32,3 +32,22 @@ or metadata is stored or altered. Synthetic tests cover filters, naming,
 missing size, partial/denied states, scoped stale results and 320 dp at
 200% text. Live 8.4/9.2 restricted-ACL/backend and physical Android checks
 remain open.
+
+## Match reported guest IDs
+
+After a complete VM or container volume read, **Match reported guest IDs**
+compares an explicit integer guest ID in a returned volume row with the same
+kind and ID in the separately loaded guest inventory. The review names the
+exact storage and node, shows separate UTC observation times, and gives the
+inventory's reported node for a match. A template remains labeled as a
+template. A missing ID, an ID of another kind, and an ID not in the loaded
+inventory are different results. A name alone is not evidence of an ID.
+
+This uses the scoped volume read and original foreground inventory/storage
+deadline. The report is withheld if those observations or their identities
+are partial or ambiguous. A cover, parent-tab or owner change, lock,
+backgrounding, reload, clock regression or scope expiry retires the review.
+Explicitly reload the volume list to re-arm in a valid scope. System Back
+returns to the catalog. This is not attachment, ownership, storage access
+across nodes, orphan detection, deletion eligibility, or a live acceptance
+check. No additional request, operation, copy, export or save is introduced.

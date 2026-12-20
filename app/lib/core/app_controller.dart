@@ -4109,6 +4109,48 @@ class AppController extends ChangeNotifier {
     return (node: scope, storage: storage);
   }
 
+  /// Local guest-ID matching uses only this original accepted node/storage
+  /// observation. Reading volume content never renews the inventory deadline.
+  ({DateTime at, Duration remaining})? storageVolumeEvidence(
+    StorageContentScope scope,
+  ) {
+    final foreground = _foregroundEvidenceLifetime;
+    final storageLifetime = _storageComparisonLifetime;
+    if (foreground == null ||
+        storageLifetime == null ||
+        !identical(foreground.inventory, scope.node.observation) ||
+        !identical(storageLifetime.inventory, scope.node.observation) ||
+        _storageComparisonCoverage != null ||
+        storages.length > 4096 ||
+        storageContentScope(
+              scope.storage.node,
+              scope.storage.id,
+              installer: false,
+            ) !=
+            scope) {
+      return null;
+    }
+    // Same-named storage on a different node is legitimate. On the selected
+    // node no lookalike/invalid ID or case alias may supply matching evidence.
+    final node = scope.storage.node;
+    final ids = <String>{};
+    for (final pool in storages) {
+      if (!StorageContent.validLocation(pool.node, scope.storage.id)) {
+        return null;
+      }
+      if (pool.node.toLowerCase() != node.toLowerCase()) continue;
+      if (pool.node != node ||
+          !StorageContent.validLocation(pool.node, pool.id) ||
+          !ids.add(pool.id.toLowerCase())) {
+        return null;
+      }
+    }
+    final at = _inventoryClock().toUtc();
+    final a = foreground.remaining(at, _inventoryFreshFor);
+    final b = storageLifetime.remaining(at, _inventoryFreshFor);
+    return a == null || b == null ? null : (at: at, remaining: a < b ? a : b);
+  }
+
   Future<StorageContent?> inspectStorageContent(
     StorageContentScope scope,
     StorageContentKind kind,

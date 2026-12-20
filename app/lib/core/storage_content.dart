@@ -14,7 +14,15 @@ enum StorageContentKind {
 typedef StorageContentEntry = ({String name, int? sizeBytes});
 
 final class StorageContent {
-  const StorageContent._(this.entries, this.partial, {this.overLimit = false});
+  const StorageContent._(
+    this.entries,
+    this.partial, {
+    this.overLimit = false,
+    this.storage,
+    this.kind,
+    this.reportedGuestIds = const {},
+    this.guestIdsMalformed = false,
+  });
 
   static const maxRows = 256;
   static const maxScanRows = 1024;
@@ -29,6 +37,15 @@ final class StorageContent {
   final List<StorageContentEntry> entries;
   final bool partial;
   final bool overLimit;
+  final String? storage;
+  final StorageContentKind? kind;
+
+  /// Only IDs Proxmox actually reported, not IDs inferred from a basename.
+  /// Installer media and incomplete lists never carry matching evidence.
+  final Map<String, int> reportedGuestIds;
+
+  /// Keep legacy catalog tolerance out of derived identity evidence.
+  final bool guestIdsMalformed;
 
   static bool validLocation(String node, String storage) =>
       _node.hasMatch(node) && _storage.hasMatch(storage);
@@ -44,7 +61,9 @@ final class StorageContent {
     }
     final byName = <String, StorageContentEntry>{};
     final seen = <String>{};
+    final guestIds = <String, int>{};
     var partial = rows.length > maxRows;
+    var guestIdsMalformed = false;
     final prefix = kind.installer ? '$storage:${kind.content}/' : '$storage:';
     for (final row in rows) {
       final id = row is Map ? row['volid'] : null;
@@ -65,7 +84,10 @@ final class StorageContent {
         continue;
       }
       final duplicate = !seen.add(name);
-      if (duplicate) byName.remove(name);
+      if (duplicate) {
+        byName.remove(name);
+        guestIds.remove(name);
+      }
       if (duplicate ||
           (row['content'] != null && row['content'] != kind.content) ||
           (volume != null &&
@@ -76,6 +98,18 @@ final class StorageContent {
                   (row['vtype'] != null && row['vtype'] != kind.volumeType)))) {
         partial = true;
         continue;
+      }
+      final reported = row['vmid'];
+      if (volume != null &&
+          (volume.end != suffix.length ||
+              (reported != null && reported is! int))) {
+        guestIdsMalformed = true;
+      }
+      if (volume != null &&
+          volume.end == suffix.length &&
+          reported is int &&
+          reported == int.parse(volume.group(3)!)) {
+        guestIds[name] = reported;
       }
       final bytes = row['size'];
       byName[name] = (
@@ -90,6 +124,12 @@ final class StorageContent {
         ),
       ),
       partial,
+      storage: storage,
+      kind: kind,
+      guestIdsMalformed: guestIdsMalformed,
+      reportedGuestIds: partial || guestIdsMalformed
+          ? const {}
+          : Map.unmodifiable(guestIds),
     );
   }
 }

@@ -40,6 +40,7 @@ class _StoragePageState extends State<StoragePage> {
 
   ForegroundReadSession? _historySession;
   Object? _historyRequest;
+  final _volumeOwner = ValueNotifier<Object>(Object());
 
   ForegroundReadSession? get _currentHistorySession =>
       widget.controller.storageHistorySession(
@@ -72,6 +73,7 @@ class _StoragePageState extends State<StoragePage> {
         oldWidget.generation != widget.generation ||
         oldWidget.storage.node != widget.storage.node ||
         oldWidget.storage.id != widget.storage.id) {
+      _volumeOwner.value = Object();
       _clearHistory();
     }
   }
@@ -79,6 +81,8 @@ class _StoragePageState extends State<StoragePage> {
   @override
   void dispose() {
     widget.controller.removeListener(_checkHistoryScope);
+    _volumeOwner.value = Object();
+    _volumeOwner.dispose();
     super.dispose();
   }
 
@@ -319,34 +323,60 @@ class _StoragePageState extends State<StoragePage> {
                 )
                 case final scope?) ...[
               const SizedBox(height: 12),
-              OutlinedButton.icon(
-                key: Key(
-                  installer ? 'open-storage-media' : 'open-storage-volumes',
-                ),
-                icon: Icon(
-                  installer
-                      ? Icons.folder_open_outlined
-                      : Icons.storage_outlined,
-                ),
-                label: Text(installer ? 'Installer media' : 'Guest volumes'),
-                onPressed: () {
-                  if (!_currentSession ||
-                      widget.controller.storageContentScope(
-                            storage.node,
-                            storage.id,
-                            installer: installer,
-                          ) !=
-                          scope) {
-                    return;
-                  }
-                  Navigator.of(context).push<void>(
-                    MaterialPageRoute<void>(
-                      builder: (_) => StorageContentPage(
-                        controller: widget.controller,
+              Builder(
+                builder: (sourceContext) {
+                  final sourceTabs = DefaultTabController.maybeOf(
+                    sourceContext,
+                  );
+                  final ownerStamp = _volumeOwner.value;
+                  final controller = widget.controller;
+                  return OutlinedButton.icon(
+                    key: Key(
+                      installer ? 'open-storage-media' : 'open-storage-volumes',
+                    ),
+                    icon: Icon(
+                      installer
+                          ? Icons.folder_open_outlined
+                          : Icons.storage_outlined,
+                    ),
+                    label: Text(
+                      installer ? 'Installer media' : 'Guest volumes',
+                    ),
+                    onPressed: () {
+                      if (!mounted ||
+                          !sourceContext.mounted ||
+                          ModalRoute.of(sourceContext)?.isCurrent != true ||
+                          sourceTabs == null ||
+                          sourceTabs.index != 0 ||
+                          !identical(_volumeOwner.value, ownerStamp) ||
+                          !_currentSession ||
+                          !identical(controller, widget.controller) ||
+                          controller.storageContentScope(
+                                storage.node,
+                                storage.id,
+                                installer: installer,
+                              ) !=
+                              scope) {
+                        return;
+                      }
+                      Widget builder(BuildContext _) => StorageContentPage(
+                        controller: controller,
                         scope: scope,
                         installer: installer,
-                      ),
-                    ),
+                        volumeOrigin: installer
+                            ? null
+                            : (
+                                tabs: sourceTabs,
+                                owner: _volumeOwner,
+                                stamp: ownerStamp,
+                              ),
+                      );
+                      Navigator.of(sourceContext).push<void>(
+                        installer
+                            ? MaterialPageRoute<void>(builder: builder)
+                            : StorageVolumeRoute(builder: builder),
+                      );
+                    },
                   );
                 },
               ),

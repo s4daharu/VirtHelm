@@ -1,12 +1,35 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../core/app_controller.dart';
+import '../core/app_lock.dart';
 import '../core/models.dart';
 import '../core/storage_content.dart';
+import '../core/storage_volume_match.dart';
+import 'app_lock_screen.dart';
 import 'backup_ledger_row.dart';
 import 'components.dart';
+import 'storage_volume_match_view.dart';
+
+typedef StorageVolumeOrigin = ({
+  TabController tabs,
+  ValueListenable<Object> owner,
+  Object stamp,
+});
+
+/// Covers invalidate a pairing even when pushed and popped in one frame.
+final class StorageVolumeRoute extends MaterialPageRoute<void> {
+  StorageVolumeRoute({required super.builder});
+  VoidCallback? _onCover;
+
+  @override
+  void didChangeNext(Route<dynamic>? nextRoute) {
+    if (nextRoute != null) _onCover?.call();
+    super.didChangeNext(nextRoute);
+  }
+}
 
 class StorageContentPage extends StatefulWidget {
   const StorageContentPage({
@@ -14,11 +37,13 @@ class StorageContentPage extends StatefulWidget {
     required this.controller,
     required this.scope,
     this.installer = true,
+    this.volumeOrigin,
   });
 
   final AppController controller;
   final StorageContentScope scope;
   final bool installer;
+  final StorageVolumeOrigin? volumeOrigin;
 
   @override
   State<StorageContentPage> createState() => _StorageContentPageState();
@@ -32,6 +57,108 @@ class _StorageContentPageState extends State<StorageContentPage> {
   bool _expired = false;
   final _pending = <StorageContentKind>{};
   final _filter = TextEditingController();
+
+  StorageVolumeRoute? _volumeRoute;
+  AppLockController? _lock;
+  Timer? _volumeExpiry;
+  StorageVolumeMatch? _report;
+  DateTime? _checkedAt;
+  bool _showReport = false;
+  int _reportEpoch = 0;
+
+  bool get _canReview {
+    final origin = widget.volumeOrigin;
+    return origin != null &&
+        identical(origin.owner.value, origin.stamp) &&
+        origin.tabs.index == 0 &&
+        _volumeRoute?.isCurrent == true &&
+        _lock?.accessible != false;
+  }
+
+  void _forgetReport() {
+    _reportEpoch++;
+    _volumeExpiry?.cancel();
+    _volumeExpiry = null;
+    _report = null;
+    _checkedAt = null;
+    _showReport = false;
+  }
+
+  void _hideReport() {
+    _forgetReport();
+    // Cover, tab and owner changes may arrive during Navigator mutation.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _reviewSourceChanged() {
+    if (!_canReview) _hideReport();
+  }
+
+  bool _reviewCurrent() {
+    final report = _report, last = _checkedAt;
+    if (report == null) return false;
+    final checked = _canReview
+        ? widget.controller.storageVolumeEvidence(widget.scope)
+        : null;
+    if (checked == null || last == null || checked.at.isBefore(last)) {
+      _hideReport();
+      return false;
+    }
+    _checkedAt = checked.at;
+    return true;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.volumeOrigin == null) return;
+    final route = ModalRoute.of(context);
+    final volume = route is StorageVolumeRoute ? route : null;
+    if (!identical(_volumeRoute, volume)) {
+      _volumeRoute?._onCover = null;
+      _forgetReport();
+      _volumeRoute = volume;
+      volume?._onCover = _hideReport;
+    }
+    final lock = AppLockScope.maybeOf(context);
+    if (!identical(lock, _lock)) {
+      _lock?.removeListener(_reviewSourceChanged);
+      _forgetReport();
+      _lock = lock;
+      lock?.addListener(_reviewSourceChanged);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant StorageContentPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.removeListener(_checkScope);
+      widget.controller.addListener(_checkScope);
+    }
+    if (oldWidget.volumeOrigin != widget.volumeOrigin) {
+      _listenOrigin(oldWidget.volumeOrigin, listen: false);
+      _listenOrigin(widget.volumeOrigin, listen: true);
+    }
+    if (!identical(oldWidget.controller, widget.controller) ||
+        oldWidget.scope != widget.scope ||
+        oldWidget.volumeOrigin != widget.volumeOrigin) {
+      _forgetReport();
+    }
+  }
+
+  void _listenOrigin(StorageVolumeOrigin? origin, {required bool listen}) {
+    if (listen) {
+      origin?.owner.addListener(_reviewSourceChanged);
+      origin?.tabs.addListener(_reviewSourceChanged);
+    } else {
+      origin?.owner.removeListener(_reviewSourceChanged);
+      origin?.tabs.removeListener(_reviewSourceChanged);
+    }
+  }
 
   String get _title => widget.installer ? 'Installer media' : 'Guest volumes';
 
@@ -48,11 +175,16 @@ class _StorageContentPageState extends State<StorageContentPage> {
   void initState() {
     super.initState();
     widget.controller.addListener(_checkScope);
+    _listenOrigin(widget.volumeOrigin, listen: true);
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_checkScope);
+    _listenOrigin(widget.volumeOrigin, listen: false);
+    _lock?.removeListener(_reviewSourceChanged);
+    _volumeRoute?._onCover = null;
+    _forgetReport();
     _filter.dispose();
     super.dispose();
   }
@@ -64,9 +196,14 @@ class _StorageContentPageState extends State<StorageContentPage> {
   }
 
   void _checkScope() {
-    if (_expired || _current) return;
+    if (_expired) return;
+    if (_current) {
+      _reviewCurrent();
+      return;
+    }
     setState(() {
       _expired = true;
+      _forgetReport();
       _loading = false;
       _clearResult();
     });
@@ -76,13 +213,19 @@ class _StorageContentPageState extends State<StorageContentPage> {
     if (!_current || !_pending.add(kind)) return;
     setState(() {
       _selection = kind;
+      _forgetReport();
       _loading = true;
       _clearResult();
     });
+    final epoch = _reportEpoch;
+    final controller = widget.controller, scope = widget.scope;
+    final start = !kind.installer && _canReview
+        ? controller.storageVolumeEvidence(scope)?.at
+        : null;
     StorageContent? media;
     String? error;
     try {
-      media = await widget.controller.inspectStorageContent(widget.scope, kind);
+      media = await controller.inspectStorageContent(scope, kind);
       if (media == null) error = 'No current result.';
     } on PveFailure catch (failure) {
       error = failure.status == 403
@@ -91,13 +234,39 @@ class _StorageContentPageState extends State<StorageContentPage> {
     } catch (_) {
       error = 'Could not read this storage content.';
     }
-    if (!mounted || !_current) return;
+    if (!mounted ||
+        !_current ||
+        !identical(controller, widget.controller) ||
+        scope != widget.scope) {
+      return;
+    }
     setState(() {
       _pending.remove(kind);
       if (_selection != kind) return;
       _media = media;
       _error = error;
       _loading = false;
+      if (start != null &&
+          media != null &&
+          media.reportedGuestIds.isNotEmpty &&
+          epoch == _reportEpoch &&
+          _canReview) {
+        final receipt = controller.storageVolumeEvidence(scope);
+        if (receipt != null && !receipt.at.isBefore(start)) {
+          _report = StorageVolumeMatch.evaluate(
+            volumeList: media,
+            inventory: scope.node.observation,
+            storage: scope.storage.id,
+            node: scope.storage.node,
+            kind: kind,
+            volumeReadAt: receipt.at,
+          );
+          if (_report != null) {
+            _checkedAt = receipt.at;
+            _volumeExpiry = Timer(receipt.remaining, _hideReport);
+          }
+        }
+      }
     });
   }
 
@@ -114,6 +283,43 @@ class _StorageContentPageState extends State<StorageContentPage> {
               .where((entry) => entry.name.toLowerCase().contains(query))
               .toList();
     final partial = media?.partial ?? false;
+    final report = current && _reviewCurrent() ? _report : null;
+    final epoch = _reportEpoch;
+    void request(StorageContentKind kind) {
+      if (!mounted ||
+          (!widget.installer && (_reportEpoch != epoch || !_canReview))) {
+        return;
+      }
+      unawaited(_read(kind));
+    }
+
+    void showReview(bool show) {
+      if (!mounted ||
+          _reportEpoch != epoch ||
+          report == null ||
+          !identical(_report, report) ||
+          !_reviewCurrent()) {
+        return;
+      }
+      setState(() {
+        _reportEpoch++;
+        _showReport = show;
+      });
+    }
+
+    if (report != null && _showReport) {
+      return PopScope<void>(
+        canPop: false,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) showReview(false);
+        },
+        child: StorageVolumeMatchView(
+          report: report,
+          storage: widget.scope.storage,
+          close: () => showReview(false),
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -121,7 +327,7 @@ class _StorageContentPageState extends State<StorageContentPage> {
           IconButton(
             tooltip: 'Reload ${_title.toLowerCase()}',
             onPressed: current && !_loading && selection != null
-                ? () => unawaited(_read(selection))
+                ? () => request(selection)
                 : null,
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -171,7 +377,7 @@ class _StorageContentPageState extends State<StorageContentPage> {
                                 onSelected: _pending.contains(kind)
                                     ? null
                                     : (selected) {
-                                        if (selected) unawaited(_read(kind));
+                                        if (selected) request(kind);
                                       },
                               ),
                         ],
@@ -189,6 +395,13 @@ class _StorageContentPageState extends State<StorageContentPage> {
                               'Too many entries to check for duplicates. No entries shown.',
                         )
                       else if (selection != null) ...[
+                        if (report != null)
+                          OutlinedButton.icon(
+                            key: const Key('match-reported-volume-guest-ids'),
+                            onPressed: () => showReview(true),
+                            icon: const Icon(Icons.compare_arrows_outlined),
+                            label: const Text('Match reported guest IDs'),
+                          ),
                         if (entries.length > 1) ...[
                           TextField(
                             key: const Key('storage-content-filter'),
