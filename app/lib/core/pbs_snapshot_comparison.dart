@@ -118,7 +118,8 @@ final class PbsSnapshotPairWindow {
   final Map<int, PbsSnapshot?> _items;
 
   int get comparableCount => _items.values.whereType<PbsSnapshot>().length;
-  bool canSelect(int epochMicros) => _items[epochMicros] != null;
+  PbsSnapshot? snapshotAt(int epochMicros) => _items[epochMicros];
+  bool canSelect(int epochMicros) => snapshotAt(epochMicros) != null;
 
   PbsSnapshotPair? compare(Set<int> selected) {
     if (selected.length != 2) return null;

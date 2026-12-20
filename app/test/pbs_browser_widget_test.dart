@@ -1,15 +1,29 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, PlatformException, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:virthelm/core/app_lock.dart';
 import 'package:virthelm/core/pbs_browser.dart';
 import 'package:virthelm/core/pbs_snapshot_contents.dart';
 import 'package:virthelm/core/pbs_endpoint_presets.dart';
+import 'package:virthelm/ui/app_lock_screen.dart';
 import 'package:virthelm/ui/pbs_browser_page.dart';
 import 'package:virthelm/ui/theme.dart';
 
 typedef _Session = ({String version, PbsRows<String> stores});
+
+final class _PbsLockPlatform implements AppLockPlatform {
+  @override
+  Future<bool> readAppLock() async => true;
+  @override
+  Future<AppLockProof> verifyAppLock(AppLockAction action) async =>
+      AppLockProof.verified;
+  @override
+  Future<void> commitPolicy(AppLockAction action) async =>
+      throw StateError('Only local unlock checks are expected.');
+}
 
 class _Browser implements PbsBrowserGateway {
   final calls = <String>[];
@@ -194,6 +208,7 @@ Future<void> _mount(
   Size size = const Size(320, 680),
   double textScale = 2,
   void Function(PbsConnection)? onConnect,
+  AppLockController? appLock,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -202,12 +217,17 @@ Future<void> _mount(
   await tester.pumpWidget(
     MaterialApp(
       theme: virthelmTheme(brightness, highContrast: true),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(textScale)),
-        child: child!,
-      ),
+      builder: (context, child) {
+        final content = MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        );
+        return appLock == null
+            ? content
+            : AppLockScope(lock: appLock, child: content);
+      },
       onGenerateRoute: (_) => PbsBrowserRoute(
         builder: (_) => PbsBrowserPage(
           presetRepository: presets,
@@ -345,8 +365,12 @@ Future<void> _tapPbsRow(WidgetTester tester, String label, String list) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _openRecoveryPoints(WidgetTester tester, _Browser browser) async {
-  await _mount(tester, browser);
+Future<void> _openRecoveryPoints(
+  WidgetTester tester,
+  _Browser browser, {
+  AppLockController? appLock,
+}) async {
+  await _mount(tester, browser, appLock: appLock);
   await _fill(tester);
   await tester.pumpAndSettle();
   await _tapPbsRow(tester, 'lab-vault', 'pbs-stores');
@@ -809,6 +833,217 @@ void _pairedRecoveryPointTests() {
 }
 
 void main() {
+  testWidgets(
+    'PBS handoff copies only its reviewed text and filters retire stale callbacks',
+    (tester) async {
+      const list = 'pbs-snapshots';
+      final browser = _Browser()
+        ..snapshotRows = PbsSnapshotRows(items: _samplePair().items);
+      await _openRecoveryPoints(tester, browser);
+      final calls = List.of(browser.calls);
+      final writes = <String>[];
+      final reads = <String>[];
+      var clipboardDenied = false;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          if (clipboardDenied) {
+            throw PlatformException(code: 'denied', message: 'private detail');
+          }
+          writes.add((call.arguments as Map)['text']! as String);
+        } else if (call.method == 'Clipboard.getData') {
+          reads.add(call.method);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final time = _samplePair().items.first.time;
+      final row = find.byKey(
+        ValueKey('pbs-inspect-snapshot-${time.microsecondsSinceEpoch}'),
+      );
+      await _bring(tester, row, list);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      final open = find.byKey(const Key('pbs-handoff-preview'));
+      final text = find.byKey(const Key('pbs-handoff-text'));
+      final copy = find.byKey(const Key('pbs-handoff-copy'));
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await _bring(tester, copy, list);
+      expect(writes, isEmpty);
+      final expected = tester.widget<Text>(text).data!;
+      expect(
+        expected,
+        contains('Reported snapshot time: 2026-12-07 14:00:00 UTC'),
+      );
+      for (final id in [
+        'lab-vault',
+        'tenant/books',
+        'ct/101',
+        'pbs.invalid',
+        'example-secret',
+        'audit@pbs',
+        'UPID',
+      ]) {
+        expect(expected, isNot(contains(id)));
+      }
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(writes, [expected]);
+      clipboardDenied = true;
+      await _bring(tester, copy, list);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(find.text('Clipboard copy failed.'), findsOneWidget);
+      expect(find.text('private detail'), findsNothing);
+      clipboardDenied = false; // A stale attempt must be observable.
+      final stale = tester.widget<FilledButton>(copy).onPressed!;
+      final filter = find.byKey(const Key('pbs-filter'));
+      await _near(tester, filter, list, -280);
+      await tester.enterText(filter, 'hidden');
+      await tester.enterText(filter, '');
+      stale(); // Same-frame filter ABA must not resurrect the old preview.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      expect(writes, [expected]);
+      expect(reads, isEmpty);
+      expect(text, findsNothing);
+      expect(browser.calls, calls);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PBS handoff retires pending feedback on cover and withholds partial observations',
+    (tester) async {
+      const list = 'pbs-snapshots';
+      final browser = _Browser()
+        ..snapshotRows = PbsSnapshotRows(items: _samplePair().items);
+      await _openRecoveryPoints(tester, browser);
+      final reply = Completer<void>();
+      var writes = 0;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          writes++;
+          await reply.future;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final time = _samplePair().items.first.time;
+      final row = find.byKey(
+        ValueKey('pbs-inspect-snapshot-${time.microsecondsSinceEpoch}'),
+      );
+      await _bring(tester, row, list);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      final open = find.byKey(const Key('pbs-handoff-preview'));
+      final copy = find.byKey(const Key('pbs-handoff-copy'));
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await _bring(tester, copy, list);
+      final stale = tester.widget<FilledButton>(copy).onPressed!;
+      stale();
+      await tester.pump();
+      expect(writes, 1);
+      final newPoint = find.byKey(
+        ValueKey('pbs-inspect-snapshot-${_earlyPoint.microsecondsSinceEpoch}'),
+      );
+      await _bring(tester, newPoint, list);
+      await tester.tap(newPoint);
+      await tester.pumpAndSettle();
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await _bring(tester, copy, list);
+      expect(tester.widget<FilledButton>(copy).onPressed, isNull);
+      final context = tester.element(copy);
+      final navigator = Navigator.of(context);
+      unawaited(
+        showGeneralDialog<void>(
+          context: context,
+          transitionDuration: Duration.zero,
+          pageBuilder: (_, _, _) => const SizedBox(),
+        ),
+      );
+      navigator.pop();
+      stale();
+      reply.complete();
+      await tester.pumpAndSettle();
+      expect(writes, 1);
+      expect(find.byKey(const Key('pbs-connect-list')), findsOneWidget);
+      expect(find.text('Copied to clipboard.'), findsNothing);
+      expect(browser.closed, isTrue);
+      browser.snapshotRows = _samplePair();
+      await _fill(tester);
+      await tester.pumpAndSettle();
+      await _tapPbsRow(tester, 'lab-vault', 'pbs-stores');
+      await _tapPbsRow(tester, 'tenant/books', 'pbs-namespaces');
+      await _tapPbsRow(tester, 'ct/101', 'pbs-groups');
+      await _bring(tester, row, list);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(open, findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PBS handoff held copy cannot cross a same-frame app lock and unlock',
+    (tester) async {
+      const list = 'pbs-snapshots';
+      final lock = AppLockController(_PbsLockPlatform());
+      addTearDown(lock.dispose);
+      await lock.load();
+      await lock.authenticate(AppLockAction.open);
+      expect(lock.accessible, isTrue);
+      final browser = _Browser()
+        ..snapshotRows = PbsSnapshotRows(items: _samplePair().items);
+      await _openRecoveryPoints(tester, browser, appLock: lock);
+      final calls = List.of(browser.calls);
+      var writes = 0;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') writes++;
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final row = find.byKey(
+        ValueKey('pbs-inspect-snapshot-${_latePoint.microsecondsSinceEpoch}'),
+      );
+      final open = find.byKey(const Key('pbs-handoff-preview'));
+      final copy = find.byKey(const Key('pbs-handoff-copy'));
+      await _bring(tester, row, list);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      await _bring(tester, open, list);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await _bring(tester, copy, list);
+      final stale = tester.widget<FilledButton>(copy).onPressed!;
+      lock.profileChanged();
+      expect(lock.accessible, isFalse);
+      stale();
+      await lock.authenticate(AppLockAction.open);
+      expect(lock.accessible, isTrue);
+      stale(); // No render frame between lock loss and this callback.
+      await tester.pumpAndSettle();
+      expect(writes, 0);
+      expect(copy, findsNothing);
+      expect(browser.calls, calls);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'snapshot counts compare the full loaded group without I/O and retire on child Reload',
     (tester) async {

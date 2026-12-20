@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../core/app_lock.dart';
 import '../core/models.dart' show formatBytes;
 import '../core/pbs_browser.dart';
 import '../core/pbs_endpoint_presets.dart';
@@ -9,6 +11,8 @@ import '../core/pbs_job_window.dart';
 import '../core/pbs_snapshot_comparison.dart';
 import '../core/pbs_snapshot_contents.dart';
 import '../core/pbs_snapshot_days.dart';
+import '../core/pbs_snapshot_handoff.dart';
+import 'app_lock_screen.dart';
 import 'backup_ledger_row.dart';
 import 'pbs_snapshot_contents_panel.dart';
 import 'components.dart';
@@ -16,6 +20,7 @@ import 'pbs_snapshot_comparison_panel.dart';
 import 'pbs_encryption_review_panel.dart';
 import 'pbs_incident_time_panel.dart';
 import 'pbs_snapshot_days_panel.dart';
+import 'pbs_snapshot_handoff_panel.dart';
 import 'pbs_snapshot_count_panel.dart';
 import 'pbs_job_window_panel.dart';
 import 'pbs_prune_rules_panel.dart';
@@ -190,6 +195,11 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   final _selectedSnapshots = <int>{};
   int? _inspectedSnapshot;
   int _comparisonEpoch = 0;
+  int _handoffEpoch = 0;
+  bool _handoffCopying = false;
+  bool _handoffAttached = true;
+  InheritedElement? _handoffLockOwner;
+  AppLockController? _handoffLock;
   bool _encryptionReviewOpen = false;
   PbsEncryptionFilter _encryptionFilter = PbsEncryptionFilter.all;
   int _encryptionReviewEpoch = 0;
@@ -216,6 +226,19 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // Register for owner replacement and observe access loss synchronously;
+    // the lock can revoke and grant again before this widget rebuilds.
+    final lock = AppLockScope.maybeOf(context);
+    final lockOwner = context
+        .getElementForInheritedWidgetOfExactType<AppLockScope>();
+    if (!identical(_handoffLockOwner, lockOwner) ||
+        !identical(_handoffLock, lock)) {
+      _handoffEpoch++;
+      _handoffLock?.removeListener(_handoffAccessChanged);
+      _handoffLockOwner = lockOwner;
+      _handoffLock = lock;
+      _handoffLock?.addListener(_handoffAccessChanged);
+    }
     final route = ModalRoute.of(context);
     final owner = route is PbsBrowserRoute ? route : null;
     if (!identical(owner, _ownerRoute)) {
@@ -265,8 +288,22 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   }
 
   @override
+  void activate() {
+    super.activate();
+    _handoffAttached = true;
+  }
+
+  @override
+  void deactivate() {
+    _handoffAttached = false;
+    _handoffEpoch++;
+    super.deactivate();
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _handoffLock?.removeListener(_handoffAccessChanged);
     _ownerRoute?._onRetire = null;
     _sequence++;
     _retireSnapshotComparison();
@@ -347,6 +384,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
 
   void _retireSnapshotComparison() {
     _comparisonEpoch++;
+    _handoffEpoch++;
     _snapshotComparison = null;
     _inspectedSnapshot = null;
     _selectedSnapshots.clear();
@@ -367,6 +405,59 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       _store == comparison.store &&
       _namespace == comparison.namespace &&
       _group == comparison.group;
+
+  void _handoffAccessChanged() {
+    if (_handoffLock?.accessible == false) _handoffEpoch++;
+  }
+
+  bool _handoffAccessCurrent() {
+    if (!mounted || !_handoffAttached || _handoffLock?.accessible == false) {
+      return false;
+    }
+    // Also check the current ancestor, not only the last dependency build.
+    final owner = context
+        .getElementForInheritedWidgetOfExactType<AppLockScope>();
+    final lock = context
+        .getInheritedWidgetOfExactType<AppLockScope>()
+        ?.notifier;
+    return identical(_handoffLockOwner, owner) && identical(_handoffLock, lock);
+  }
+
+  bool _handoffCurrent(
+    _SnapshotComparisonScope scope,
+    int time,
+    int handoffEpoch,
+  ) =>
+      _comparisonCurrent(scope) &&
+      _handoffAccessCurrent() &&
+      _handoffEpoch == handoffEpoch &&
+      _inspectedSnapshot == time &&
+      scope.dayIndex != null &&
+      scope.window.canSelect(time);
+
+  Future<bool> _copySnapshotHandoff(
+    _SnapshotComparisonScope scope,
+    int time,
+    int handoffEpoch,
+    String text,
+  ) async {
+    if (_handoffCopying || !_handoffCurrent(scope, time, handoffEpoch)) {
+      return false;
+    }
+    // A native write already sent cannot be recalled on navigation. No other
+    // handoff in this browser may issue a copy while it is still pending.
+    setState(() => _handoffCopying = true);
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      return true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    } finally {
+      if (mounted) setState(() => _handoffCopying = false);
+    }
+  }
 
   PbsSnapshotContents? _encryptionEvidence(
     _SnapshotComparisonScope scope,
@@ -392,6 +483,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     setState(() {
       final previous = _encryptionFilter;
       _encryptionReviewEpoch++;
+      _handoffEpoch++;
       if (filter == null) {
         _encryptionReviewOpen = !_encryptionReviewOpen;
         _encryptionFilter = PbsEncryptionFilter.all;
@@ -1825,6 +1917,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               textInputAction: TextInputAction.search,
               onChanged: (_) => setState(() {
                 _clearSyncChoice();
+                _handoffEpoch++;
                 _visible = _pageSize;
               }),
               decoration: InputDecoration(
@@ -1839,6 +1932,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                         tooltip: 'Clear filter',
                         onPressed: () => setState(() {
                           _clearSyncChoice();
+                          _handoffEpoch++;
                           _filter.clear();
                           _visible = _pageSize;
                         }),
@@ -1863,7 +1957,10 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 PbsVerification.notReported => 'Not reported',
                 PbsVerification.unrecognized => 'Unrecognized',
               },
-              update: (value) => _verification = value,
+              update: (value) {
+                _handoffEpoch++;
+                _verification = value;
+              },
             ),
           if (jobView && (_rows.length > 1 || _jobOutcome != null))
             _reportFilter<PbsJobOutcome>(
@@ -1980,6 +2077,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       }
       setState(() {
         _comparisonEpoch++;
+        _handoffEpoch++;
         _inspectedSnapshot = expanded ? null : time;
       });
     }
@@ -2034,6 +2132,17 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
       );
     }
     final selected = _selectedSnapshots.contains(time);
+    final handoffEpoch = _handoffEpoch;
+    final point = expanded && _handoffCurrent(comparison, time, handoffEpoch)
+        ? comparison.window.snapshotAt(time)
+        : null;
+    final handoff = point == null
+        ? null
+        : buildPbsSnapshotHandoff(
+            reportedAt: point.time,
+            verification: point.verification,
+            protection: point.protected,
+          );
     return BackupLedgerRow(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2045,6 +2154,15 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
               key: ValueKey('pbs-snapshot-contents-$time'),
               contents:
                   comparison.contents[time] ?? PbsSnapshotContents.notReported,
+            ),
+          if (handoff != null)
+            PbsSnapshotHandoffPanel(
+              key: ValueKey(('pbs-handoff', comparison, time, handoffEpoch)),
+              text: handoff,
+              isCurrent: () => _handoffCurrent(comparison, time, handoffEpoch),
+              copyBusy: _handoffCopying,
+              copy: () =>
+                  _copySnapshotHandoff(comparison, time, handoffEpoch, handoff),
             ),
           if (comparison.window.comparableCount >= 2)
             Padding(
