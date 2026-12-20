@@ -36,7 +36,7 @@ IDs are withheld, even across the display limit. The scanner and
 response remain bounded. Reload clears previous evidence, Back cancels
 pending reads, and disconnection, authentication loss or backgrounding
 clears the session. No job is started, nothing is deleted, retention
-cannot be edited or previewed, and raw task logs, UPIDs, comments,
+cannot be edited or simulated, and raw task logs, UPIDs, comments,
 configuration text and raw results are discarded. The summaries stay in
 memory only.
 
@@ -54,3 +54,5 @@ GET, version gate, wrong-store and duplicate jobs, disabled schedules,
 configuration without a reported next time, status redaction, denial
 and late replies. Live PBS 4.2 ACL and physical Android accessibility
 remain separate checks.
+
+Individual configuration inspection and two-job comparison use this same filtered response. See [configured prune rules](pbs-prune-retention-rules.md) for the exact 4.2 contract and missing-field behavior.

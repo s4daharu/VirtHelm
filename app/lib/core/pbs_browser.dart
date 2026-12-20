@@ -266,23 +266,6 @@ typedef PbsPruneJob = ({
   PbsJobReport report,
 });
 
-// PBS omits a false disable flag. A contradictory or malformed scheduler
-// reply must not advertise a next run. Do not retain schedule text.
-PbsPruneScheduling _pruneScheduling(Map row) {
-  if (row['disable'] == true) return PbsPruneScheduling.disabled;
-  if (row.containsKey('disable') && row['disable'] != false) {
-    return PbsPruneScheduling.unconfirmed;
-  }
-  final schedule = row['schedule'];
-  return schedule is String &&
-          schedule.isNotEmpty &&
-          schedule.length <= 256 &&
-          schedule == schedule.trim() &&
-          !_jobControlText.hasMatch(schedule)
-      ? PbsPruneScheduling.enabled
-      : PbsPruneScheduling.unconfirmed;
-}
-
 // These fields are scheduler observations, not a live job check.
 // Ignore counters, configuration text, UPIDs and raw result/error strings.
 PbsJobReport _jobReport(Map data, {bool allowNext = true}) {
@@ -493,12 +476,13 @@ class DioPbsBrowserGateway implements PbsBrowserGateway {
       await _get(['admin', 'prune'], query: {'store': selected}),
       selected,
       (row, id, namespace) {
-        final scheduling = _pruneScheduling(row);
+        final rules = PbsPruneRules.fromRow(row, namespace: namespace);
+        final scheduling = rules.scheduling;
         return (
           id: id,
           namespace: namespace,
           scheduling: scheduling,
-          rules: PbsPruneRules.fromRow(row, namespace: namespace),
+          rules: rules,
           report: _jobReport(
             row,
             allowNext: scheduling == PbsPruneScheduling.enabled,

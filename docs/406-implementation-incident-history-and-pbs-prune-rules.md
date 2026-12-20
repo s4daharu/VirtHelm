@@ -18,7 +18,7 @@ and invalid configuration instead of filling in defaults. The display
 uses the existing scoped read. See [configured PBS prune retention](pbs-prune-retention-rules.md)
 for source, limits and the difference between the namespace anchor and
 additional namespace levels. This workflow does not run a prune or
-predict deletions.
+predict deletions. A later [two-job comparison](pbs-prune-retention-rules.md#compare-two-visible-policies) compares reported settings from the same read, not the resulting retention.
 
 These changes do not establish recovery, effective retention, archive
 integrity, or readiness for a production server. There is no new endpoint,

@@ -20,6 +20,26 @@ assess integrity, change a policy, or start a prune. No credentials, comments,
 raw configuration, or rules are saved. Permissions and read bounds are unchanged
 from [the prune job list](358-implementation-pbs-prune-job-summaries.md).
 
+## Compare two visible policies
+
+In **Read prune jobs → Compare two prune policies**, explicitly select a
+different job for A and B. The picker uses the complete, unambiguous bounded
+list already loaded for the selected datastore; a denied, truncated, malformed
+or duplicate response cannot be compared. “Complete” here refers only to the
+returned list: PBS filters by the token’s namespace privileges. No second GET,
+policy mutation, additional ACL, or persistent storage is involved.
+
+The displayed UTC observation time is when the app received this list, not when PBS last edited either job. Each job keeps its own namespace anchor, schedule presence (not its expression
+or next execution), and enable flag. An omitted disable flag uses the documented
+PBS default, distinct from an explicit false, true, or malformed flag.
+Only valid reported keep numbers are compared. Missing or unconfirmed values
+are shown separately, never equated. Additional depth is compared only from
+identical anchors; two zeroes in different namespaces do not establish the
+same scope. Back dismisses an open job picker before navigating and preserves the current pair. Closing the comparison clears the selections; refreshing, leaving
+the scope, covering the route, or disconnecting invalidates the old read.
+The two configurations do not determine schedule equivalence, actual kept or
+deleted backups, effective coverage, or the outcome of any job.
+
 ## Source and acceptance boundary
 
 PBS [4.2.8-1 source tree](https://git.proxmox.com/?p=proxmox-backup.git;a=tree;hb=78f77d53718b351bebacfa4f56f85134616e0b02):

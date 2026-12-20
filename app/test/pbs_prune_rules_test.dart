@@ -1,6 +1,23 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:virthelm/core/pbs_browser.dart';
 
+PbsPruneJob _job(
+  String id,
+  String ns, [
+  Map<String, Object?> input = const {},
+]) => (
+  id: id,
+  namespace: ns,
+  scheduling: PbsPruneScheduling.unconfirmed,
+  rules: PbsPruneRules.fromRow(input, namespace: ns),
+  report: (
+    outcome: PbsJobOutcome.notReported,
+    endedAt: null,
+    nextAt: null,
+    incomplete: false,
+  ),
+);
+
 void main() {
   test('accepts only the six positive integer keep counts; no defaults', () {
     final fields = PbsPruneRules.fromRow({
@@ -45,4 +62,102 @@ void main() {
     expect(depth(null, ''), {PbsPruneField.depth: null});
     expect(PbsPruneRules.fromRow({}, namespace: '').fields, isEmpty);
   });
+
+  test(
+    'only explicit valid fields compare; depth requires the same anchor',
+    () {
+      final first = _job('policy-A', 'team', {
+        'keep-last': 3,
+        'keep-hourly': 2,
+        'keep-daily': 0,
+        'keep-monthly': null,
+        'max-depth': 0,
+        'disable': true,
+        'schedule': 'private-expression',
+      });
+      final second = _job('policy-B', 'other', {
+        'keep-last': 3,
+        'keep-hourly': 4,
+        'keep-daily': 0,
+        'keep-weekly': 8,
+        'max-depth': 0,
+        'disable': false,
+        'schedule': 42,
+      });
+      final mutable = [first, second];
+      final source = PbsPrunePairSource(PbsRows(items: mutable));
+      mutable.clear();
+      expect(source.compare(first.id, first.id), isNull);
+      expect(source.compare(first.id, 'policy-b'), isNull);
+      expect(source.compare(null, second.id), isNull);
+      final pair = source.compare(first.id, second.id)!;
+      expect(pair.first.id, first.id);
+      expect(pair.second.id, second.id);
+      expect(first.rules.enableFlag, PbsPruneEnableFlag.disabled);
+      expect(first.rules.schedule, PbsPruneSchedule.configured);
+      expect(second.rules.enableFlag, PbsPruneEnableFlag.enabled);
+      expect(second.rules.schedule, PbsPruneSchedule.invalid);
+      expect(source.compare(second.id, first.id)!.first.id, second.id);
+      expect(
+        [for (final field in PbsPruneField.values) pair.compareField(field)],
+        [
+          PbsPruneComparison.same,
+          PbsPruneComparison.different,
+          PbsPruneComparison.unknown,
+          PbsPruneComparison.unknown,
+          PbsPruneComparison.unknown,
+          PbsPruneComparison.unknown,
+          PbsPruneComparison.differentAnchors,
+        ],
+      );
+      expect(
+        pbsPruneReading(first.rules, PbsPruneField.monthly),
+        'Could not confirm',
+      );
+      expect(
+        pbsPruneReading(second.rules, PbsPruneField.monthly),
+        'Not reported',
+      );
+      final other = _job('policy-C', 'team', {'max-depth': 0});
+      expect(other.rules.enableFlag, PbsPruneEnableFlag.byDefault);
+      expect(other.rules.schedule, PbsPruneSchedule.absent);
+      expect(
+        _job('job', '', {'disable': null}).rules.enableFlag,
+        PbsPruneEnableFlag.unknown,
+      );
+      final same = PbsPrunePairSource(PbsRows(items: [first, other]));
+      expect(
+        same.compare(first.id, other.id)!.compareField(PbsPruneField.depth),
+        PbsPruneComparison.same,
+      );
+      expect(() => source.jobs.clear(), throwsUnsupportedError);
+    },
+  );
+
+  test(
+    'partial, oversized, malformed or duplicate typed reads withhold the pair',
+    () {
+      final a = _job('job-a', '');
+      final b = _job('job-b', 'tenant');
+      for (final rows in [
+        PbsRows(items: [a, b], truncated: true),
+        PbsRows(items: [a, b], malformed: 1),
+        PbsRows(items: [a, b, a]),
+        PbsRows(items: [a, b, _job(' nope', '')]),
+        PbsRows(items: [a, b, _job('job-c', 'bad//tenant')]),
+        PbsRows(items: [a, b, _job('job-c', 'a/b/c/d/e/f/g/h')]),
+        PbsRows(
+          items: List.generate(
+            pbsMaxVisibleRows + 1,
+            (i) => _job('job-$i', ''),
+          ),
+        ),
+      ]) {
+        final source = PbsPrunePairSource(rows);
+        expect(source.incomplete, isTrue);
+        expect(source.jobs, isEmpty);
+        expect(source.compare(a.id, b.id), isNull);
+      }
+    },
+  );
 }

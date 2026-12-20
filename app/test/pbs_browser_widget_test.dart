@@ -2184,6 +2184,198 @@ void main() {
     },
   );
 
+  for (final cover in [false, true]) {
+    testWidgets(
+      'two prune policies are local-only and retire on ${cover ? 'same-frame cover' : 'permission loss'}',
+      (tester) async {
+        PbsPruneJob job(String id, String ns, Map<String, Object?> raw) => (
+          id: id,
+          namespace: ns,
+          scheduling: PbsPruneScheduling.unconfirmed,
+          rules: PbsPruneRules.fromRow(raw, namespace: ns),
+          report: (
+            outcome: PbsJobOutcome.notReported,
+            endedAt: null,
+            nextAt: null,
+            incomplete: false,
+          ),
+        );
+        final a = job('alpha-prune', '', {
+          'keep-last': 3,
+          'keep-daily': 0,
+          'schedule': 'private-schedule',
+          'max-depth': 0,
+        });
+        final b = job('bravo-prune', 'tenant', {
+          'keep-last': 6,
+          'disable': true,
+          'max-depth': 0,
+        });
+        final c = job('charlie-prune', '', {'keep-last': 9});
+        final browser = _Browser()..pruneRows = PbsRows(items: [a, b, c]);
+        await _mount(tester, browser);
+        await _fill(tester);
+        await tester.pumpAndSettle();
+        await _tapPbsRow(tester, 'lab-vault', 'pbs-stores');
+        final openJobs = find.byKey(const Key('pbs-prune-jobs'));
+        await _bring(tester, openJobs, 'pbs-namespaces');
+        await tester.tap(openJobs);
+        await tester.pumpAndSettle();
+        const list = 'pbs-pruneJobs';
+        final open = find.byKey(const Key('pbs-policy-pair-open'));
+        await _bring(tester, open, list);
+        await tester.tap(open);
+        await tester.pumpAndSettle();
+        final result = find.byKey(const Key('pbs-policy-pair-result'));
+        expect(result, findsNothing);
+        Future<VoidCallback> select(String side, String id) async {
+          final picker = find.byKey(ValueKey('pbs-policy-picker-$side'));
+          await _bring(tester, picker, list);
+          await tester.tap(picker);
+          await tester.pumpAndSettle();
+          if (side == 'B') {
+            final duplicate = find.byKey(const Key('pbs-policy-B-alpha-prune'));
+            expect(tester.widget<MenuItemButton>(duplicate).onPressed, isNull);
+          }
+          final choice = find.byKey(ValueKey('pbs-policy-$side-$id'));
+          final callback = tester.widget<MenuItemButton>(choice).onPressed!;
+          await tester.ensureVisible(choice);
+          await tester.tap(choice);
+          await tester.pumpAndSettle();
+          return callback;
+        }
+
+        final firstPicker = find.byKey(const Key('pbs-policy-picker-A'));
+        await _bring(tester, firstPicker, list);
+        await tester.tap(firstPicker);
+        await tester.pumpAndSettle();
+        final staleItem = tester
+            .widget<MenuItemButton>(
+              find.byKey(const Key('pbs-policy-A-bravo-prune')),
+            )
+            .onPressed!;
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pbs-policy-A-bravo-prune')), findsNothing);
+        staleItem();
+        await tester.pumpAndSettle();
+        expect(find.text('Job A: Choose job'), findsOneWidget);
+        final oldFirst = await select('A', a.id);
+        expect(result, findsNothing);
+        final oldSecond = await select('B', b.id);
+        expect(result, findsOneWidget);
+        Finder inside(String text) =>
+            find.descendant(of: result, matching: find.text(text));
+        expect(inside('Namespace anchor: Root namespace'), findsOneWidget);
+        expect(inside('Namespace anchor: tenant'), findsOneWidget);
+        expect(inside('Schedule: Reported, not validated'), findsOneWidget);
+        expect(inside('Enable status: Disabled'), findsOneWidget);
+        expect(
+          inside('Last: Different reported values\nA: 3\nB: 6'),
+          findsOneWidget,
+        );
+        expect(
+          inside(
+            'Daily: Not comparable\nA: Reported 0 (outside valid range)\nB: Not reported',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          inside(
+            'Additional namespace levels: Not compared across different namespace anchors\nA: 0 (starting namespace only)\nB: 0 (starting namespace only)',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('private-schedule'), findsNothing);
+        expect(browser.calls, [
+          'open',
+          'namespace/lab-vault',
+          'prune/lab-vault',
+        ]);
+        if (!cover) {
+          final callsBeforeBack = List<String>.of(browser.calls);
+          for (final side in ['A', 'B']) {
+            final picker = find.byKey(ValueKey('pbs-policy-picker-$side'));
+            await _near(tester, picker, list, -160);
+            await tester.tap(picker);
+            await tester.pumpAndSettle();
+            final choice = find.byKey(ValueKey('pbs-policy-$side-${c.id}'));
+            final dismissed = tester.widget<MenuItemButton>(choice).onPressed!;
+            await tester.binding.handlePopRoute();
+            await tester.pumpAndSettle();
+            expect(choice, findsNothing);
+            expect(find.byKey(const ValueKey(list)), findsOneWidget);
+            expect(browser.calls, callsBeforeBack);
+            dismissed();
+            await tester.pumpAndSettle();
+            expect(inside('Job A: ${a.id}'), findsOneWidget);
+            expect(inside('Job B: ${b.id}'), findsOneWidget);
+
+            await tester.tap(picker);
+            await tester.pumpAndSettle();
+            expect(choice, findsOneWidget);
+            dismissed();
+            await tester.pumpAndSettle();
+            expect(choice, findsOneWidget);
+            expect(inside('Job A: ${a.id}'), findsOneWidget);
+            expect(inside('Job B: ${b.id}'), findsOneWidget);
+            await tester.binding.handlePopRoute();
+            await tester.pumpAndSettle();
+            expect(choice, findsNothing);
+            expect(browser.calls, callsBeforeBack);
+          }
+        }
+        expect(tester.takeException(), isNull);
+        if (cover) {
+          final context = tester.element(result);
+          final nav = Navigator.of(context);
+          unawaited(
+            showGeneralDialog<void>(
+              context: context,
+              transitionDuration: Duration.zero,
+              pageBuilder: (_, _, _) => const SizedBox(),
+            ),
+          );
+          nav.pop();
+          oldFirst();
+          oldSecond();
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('pbs-connect-list')), findsOneWidget);
+          expect(browser.closed, isTrue);
+          expect(browser.calls.length, 3);
+        } else {
+          final reload = find.byKey(const Key('pbs-reload'));
+          await _near(tester, reload, list, -180);
+          browser.pruneFailure = const PbsFailure(PbsFailureKind.denied);
+          await tester.tap(reload);
+          oldFirst();
+          oldSecond();
+          await tester.pumpAndSettle();
+          expect(
+            find.text('This PBS token cannot read the selected item.'),
+            findsOneWidget,
+          );
+          browser.pruneFailure = null;
+          browser.pruneRows = PbsRows(items: [a, b], truncated: true);
+          await tester.tap(reload);
+          await tester.pumpAndSettle();
+          oldFirst();
+          oldSecond();
+          await tester.pumpAndSettle();
+          final incomplete = find.textContaining(
+            'Policy comparison unavailable',
+          );
+          await _bring(tester, incomplete, list);
+          expect(incomplete, findsOneWidget);
+          expect(open, findsNothing);
+          expect(browser.calls.length, 5);
+        }
+        expect(result, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets('a configured prune schedule is not evidence of a next run', (
     tester,
   ) async {

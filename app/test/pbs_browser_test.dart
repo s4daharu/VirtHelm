@@ -695,6 +695,20 @@ void main() {
           ('offline-job', '', PbsPruneScheduling.disabled),
         ],
       );
+      expect(
+        report.items.map((job) => (job.rules.schedule, job.rules.enableFlag)),
+        [
+          (PbsPruneSchedule.configured, PbsPruneEnableFlag.byDefault),
+          (PbsPruneSchedule.configured, PbsPruneEnableFlag.disabled),
+          (PbsPruneSchedule.configured, PbsPruneEnableFlag.unknown),
+          (PbsPruneSchedule.absent, PbsPruneEnableFlag.enabled),
+          (PbsPruneSchedule.configured, PbsPruneEnableFlag.disabled),
+        ],
+      );
+      expect(
+        PbsPrunePairSource(report).compare('root-job', 'child-job'),
+        isNull,
+      );
       expect(report.items.first.rules.fields, {
         PbsPruneField.last: 87654,
         PbsPruneField.hourly: 0,
@@ -785,6 +799,7 @@ void main() {
       expect(report.truncated, isTrue);
       expect(report.items, hasLength(247));
       expect(report.items.first.id, 'retained');
+      expect(PbsPrunePairSource(report).incomplete, isTrue);
       expect(report.malformed, 6);
       rows = List.filled(4097, valid('duplicate'));
       await expectLater(

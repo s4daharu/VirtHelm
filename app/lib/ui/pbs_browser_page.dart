@@ -149,6 +149,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   final _presetLabel = TextEditingController();
   final _verificationMenu = MenuController();
   final _jobOutcomeMenu = MenuController();
+  final _pruneFirstMenu = MenuController();
+  final _pruneSecondMenu = MenuController();
   final _form = GlobalKey<FormState>();
   final _parentPositions = <_BrowsePosition>[];
 
@@ -167,6 +169,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   PbsStorageMetrics? _metrics;
   PbsUsageHistory? _history;
   PbsJobWindowSource? _jobWindow;
+  PbsPrunePairSource? _prunePair;
   _SnapshotComparisonScope? _snapshotComparison;
   final _selectedSnapshots = <int>{};
   int? _inspectedSnapshot;
@@ -219,6 +222,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _formEpoch++;
     _retireSnapshotComparison();
     _jobWindow = null;
+    _prunePair = null;
     final gateway = _gateway;
     _gateway = null;
     gateway?.close();
@@ -250,6 +254,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _sequence++;
     _retireSnapshotComparison();
     _jobWindow = null;
+    _prunePair = null;
     _gateway?.close();
     _address.dispose();
     _token.dispose();
@@ -290,6 +295,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     _sequence++;
     _retireSnapshotComparison();
     _jobWindow = null;
+    _prunePair = null;
     gateway?.close();
     if (clearAddress) _address.clear();
     _clearCredentialForm();
@@ -502,6 +508,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     setState(() {
       _retireSnapshotComparison();
       _jobWindow = null;
+      _prunePair = null;
       _busy = true;
       _error = null;
       _rows = const [];
@@ -631,10 +638,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             ),
           );
         case _PbsLevel.pruneJobs:
-          final result = await gateway.pruneJobs(_store!);
-          if (!current()) return;
-          setState(
-            () => _setRows(
+          final store = _store!;
+          final result = await gateway.pruneJobs(store);
+          if (!current() || _store != store || _level != level) return;
+          setState(() {
+            _prunePair = PbsPrunePairSource(result);
+            _setRows(
               result,
               (value) => (
                 title: value.id,
@@ -652,8 +661,8 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
                 nextAt: value.report.nextAt,
                 scheduling: value.scheduling,
               ),
-            ),
-          );
+            );
+          });
         case _PbsLevel.usageHistory:
           final store = _store!;
           final result = await gateway.usageHistory(store);
@@ -765,6 +774,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     setState(() {
       _retireSnapshotComparison();
       _jobWindow = null;
+      _prunePair = null;
       _busy = false;
       _level = previous;
       _verification = null;
@@ -1390,6 +1400,7 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
   Widget _browserPane() {
     final sequence = _sequence;
     final jobWindow = _jobWindow;
+    final prunePair = _prunePair;
     final jobLevel = _level,
         jobStore = _store,
         jobRoute = _ownerRoute,
@@ -1575,6 +1586,28 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
             ),
             const SizedBox(height: 8),
           ],
+          if (prunePair != null &&
+              jobStore != null &&
+              jobLevel == _PbsLevel.pruneJobs)
+            PbsPrunePairPanel(
+              key: ObjectKey(prunePair),
+              source: prunePair,
+              store: jobStore,
+              firstMenu: _pruneFirstMenu,
+              secondMenu: _pruneSecondMenu,
+              isCurrent: () =>
+                  _routeLive &&
+                  !_busy &&
+                  _error == null &&
+                  sequence == _sequence &&
+                  identical(prunePair, _prunePair) &&
+                  identical(jobRoute, _ownerRoute) &&
+                  jobEpoch == _ownerRoute?._coverEpoch &&
+                  identical(jobGateway, _gateway) &&
+                  jobGateway != null &&
+                  _level == _PbsLevel.pruneJobs &&
+                  _store == jobStore,
+            ),
           if (showResults && jobView && jobWindow != null && jobStore != null)
             PbsJobWindowPanel(
               key: ObjectKey(jobWindow),
@@ -1831,7 +1864,12 @@ class _PbsBrowserPageState extends State<PbsBrowserPage>
     canPop: _version == null || _level == _PbsLevel.stores,
     onPopInvokedWithResult: (popped, _) {
       if (popped) return;
-      for (final menu in [_verificationMenu, _jobOutcomeMenu]) {
+      for (final menu in [
+        _verificationMenu,
+        _jobOutcomeMenu,
+        _pruneFirstMenu,
+        _pruneSecondMenu,
+      ]) {
         if (menu.isOpen) {
           menu.close();
           return;
