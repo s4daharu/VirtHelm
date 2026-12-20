@@ -1,14 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/task_clue_review.dart';
+import '../core/task_insights.dart';
 import '../core/task_log_find.dart';
+import 'task_clue_review_body.dart';
 import 'theme.dart';
 import 'watch_brief_theme.dart';
 
 /// The source revokes this on a new read/owner/session. A second route above
 /// the review also revokes it, even when pushed and popped in the same frame.
 final class TaskLogFindLease extends ChangeNotifier {
-  TaskLogFindLease(this._page, this._ownerCurrent);
+  TaskLogFindLease(this._page, this._ownerCurrent) : forClues = false;
+  TaskLogFindLease.clues(TaskClueReview review, this._ownerCurrent)
+    : forClues = true,
+      _page = review.page,
+      _families = review.byFamily;
+  final bool forClues;
+  Map<TaskLogClue, List<int>>? _families;
   TaskLogFindPage? _page;
   bool Function()? _ownerCurrent;
   bool _disposed = false;
@@ -18,6 +27,7 @@ final class TaskLogFindLease extends ChangeNotifier {
   void retire() {
     if (_page == null) return;
     _page = null;
+    _families = null;
     _ownerCurrent = null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_disposed) notifyListeners();
@@ -30,16 +40,19 @@ final class TaskLogFindLease extends ChangeNotifier {
     _disposed = true;
     _ownerCurrent = null;
     _page = null;
+    _families = null;
     super.dispose();
   }
 }
 
-void openTaskLogFind(BuildContext context, TaskLogFindLease lease) {
-  Navigator.of(context).push<void>(_FindRoute(lease));
+/// The route holds only its lease. The source can discard both the raw page
+/// and its matching positions, even while the review is still in the stack.
+void openTaskLogReview(BuildContext context, TaskLogFindLease lease) {
+  Navigator.of(context).push<void>(_LogReviewRoute(lease));
 }
 
-final class _FindRoute extends MaterialPageRoute<void> {
-  _FindRoute(this.lease) : super(builder: (_) => _FindPage(lease));
+final class _LogReviewRoute extends MaterialPageRoute<void> {
+  _LogReviewRoute(this.lease) : super(builder: (_) => _LogReviewPage(lease));
   final TaskLogFindLease lease;
   @override
   void didChangeNext(Route<dynamic>? nextRoute) {
@@ -54,8 +67,8 @@ final class _FindRoute extends MaterialPageRoute<void> {
   }
 }
 
-class _FindPage extends StatelessWidget {
-  const _FindPage(this.lease);
+class _LogReviewPage extends StatelessWidget {
+  const _LogReviewPage(this.lease);
   final TaskLogFindLease lease;
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -63,21 +76,32 @@ class _FindPage extends StatelessWidget {
     builder: (context, _) {
       final route = ModalRoute.of(context);
       final page = route?.isCurrent == true ? lease.current : null;
+      final clues = lease._families;
+      bool mayRead() =>
+          route?.isCurrent == true &&
+          page != null &&
+          identical(lease.current, page);
       return WatchBriefTheme(
         child: Scaffold(
-          appBar: AppBar(title: const Text('Find in log')),
-          body: page == null
-              ? const EmptyState(
+          appBar: AppBar(
+            title: Text(lease.forClues ? 'Review clue lines' : 'Find in log'),
+          ),
+          body: page == null || (lease.forClues && clues == null)
+              ? EmptyState(
                   icon: Icons.link_off_rounded,
-                  title: 'Log search expired.',
-                  body:
-                      'Go back and reopen Find from the current task log page.',
+                  title: !lease.forClues
+                      ? 'Log search expired.'
+                      : 'Clue review expired.',
+                  body: !lease.forClues
+                      ? 'Go back and reopen Find from the current task log page.'
+                      : 'Go back and reopen the review from the current task log page.',
                 )
-              : _SearchBody(
+              : clues == null
+              ? _SearchBody(page: page, maySearch: mayRead)
+              : TaskClueReviewBody(
                   page: page,
-                  maySearch: () =>
-                      route?.isCurrent == true &&
-                      identical(lease.current, page),
+                  families: clues,
+                  mayRead: mayRead,
                 ),
         ),
       );

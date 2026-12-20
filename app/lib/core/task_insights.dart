@@ -165,19 +165,27 @@ final _lock = RegExp(
   r"(?:^|: | - )(?:unable to acquire lock|can't lock file|failed to acquire lock)(?: |$)",
 );
 
+/// Closed evidence families for one literal displayed error line. Callers must
+/// establish worker outcome and page coverage before interpreting any match.
+/// One line can match more than one family; that does not select a cause.
+Iterable<TaskLogClue> recognizedTaskLogClues(String text) sync* {
+  final prefix = _error.firstMatch(text);
+  if (prefix == null) return;
+  final message = text.substring(prefix.end).trimRight().toLowerCase();
+  for (final (pattern, clue) in [
+    (_space, TaskLogClue.storageSpace),
+    (_permission, TaskLogClue.permission),
+    (_connection, TaskLogClue.connection),
+    (_lock, TaskLogClue.lock),
+  ]) {
+    if (pattern.hasMatch(message)) yield clue;
+  }
+}
+
 TaskLogClue _findClue(List<TaskLogEntry> entries) {
   var found = TaskLogClue.noneRecognized;
   for (final entry in entries) {
-    final prefix = _error.firstMatch(entry.text);
-    if (prefix == null) continue;
-    final message = entry.text.substring(prefix.end).trimRight().toLowerCase();
-    for (final (pattern, clue) in [
-      (_space, TaskLogClue.storageSpace),
-      (_permission, TaskLogClue.permission),
-      (_connection, TaskLogClue.connection),
-      (_lock, TaskLogClue.lock),
-    ]) {
-      if (!pattern.hasMatch(message)) continue;
+    for (final clue in recognizedTaskLogClues(entry.text)) {
       if (found != TaskLogClue.noneRecognized && found != clue) {
         return TaskLogClue.multiple;
       }

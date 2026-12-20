@@ -5,6 +5,7 @@ import '../core/app_controller.dart';
 import '../core/backup_task_followup.dart';
 import '../core/models.dart';
 import '../core/task_audit.dart';
+import '../core/task_clue_review.dart';
 import '../core/task_insight_text.dart';
 import '../core/task_insights.dart';
 import '../core/task_log_find.dart';
@@ -274,7 +275,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
             _findLease?.retire();
             final lease = TaskLogFindLease(page, ownerCurrent);
             _findLease = lease;
-            openTaskLogFind(context, lease);
+            openTaskLogReview(context, lease);
           }
 
           return _scaffold(
@@ -336,6 +337,31 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
       pageStart: pageStart,
       haRequest: haRequest,
     );
+    late final review = TaskClueReview.fromInspection(
+      detail,
+      pageStart: pageStart,
+      haRequest: haRequest,
+    );
+    bool reviewOwnerCurrent() =>
+        mounted &&
+        revision == _inspectionRevision &&
+        _current &&
+        !_findOwnerLost &&
+        _knownFindOwner &&
+        route?.isActive == true;
+    VoidCallback? prepareClueReview() {
+      if (!reviewOwnerCurrent() || route?.isCurrent != true) return null;
+      final source = review;
+      if (source == null) return null;
+      return () {
+        if (!reviewOwnerCurrent() || route?.isCurrent != true) return;
+        _findLease?.retire();
+        final lease = TaskLogFindLease.clues(source, reviewOwnerCurrent);
+        _findLease = lease;
+        openTaskLogReview(context, lease);
+      };
+    }
+
     final isTerminalHaWorker =
         worker == TaskWorkerObservation.haAccepted ||
         worker == TaskWorkerObservation.haUnconfirmed;
@@ -458,6 +484,7 @@ class _TaskDetailsPageState extends State<TaskDetailsPage> {
                 _TaskInsightsSection(
                   key: ValueKey(revision),
                   getInsights: getInsights,
+                  prepareClueReview: prepareClueReview,
                   isCurrent: () =>
                       mounted &&
                       _inspectionRevision == revision &&
@@ -739,10 +766,12 @@ class _TaskInsightsSection extends StatefulWidget {
   const _TaskInsightsSection({
     super.key,
     required this.getInsights,
+    required this.prepareClueReview,
     required this.isCurrent,
   });
 
   final TaskInsights Function() getInsights;
+  final VoidCallback? Function() prepareClueReview;
   final bool Function() isCurrent;
 
   @override
@@ -775,6 +804,20 @@ class _TaskInsightsSectionState extends State<_TaskInsightsSection> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _TaskInsightsEvidence(insight: insight),
+                if ((_expanded ? widget.prepareClueReview() : null)
+                    case final open?)
+                  TextButton(
+                    key: const Key('task-clue-review-open'),
+                    onPressed: () {
+                      if (mounted &&
+                          _expanded &&
+                          _expansionRevision == revision &&
+                          widget.isCurrent()) {
+                        open();
+                      }
+                    },
+                    child: const Text('Review clue lines'),
+                  ),
                 _TaskHandoffPreview(
                   key: ValueKey(revision),
                   insight: insight,

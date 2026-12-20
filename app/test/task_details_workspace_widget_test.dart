@@ -177,7 +177,183 @@ Future<void> _showTaskHandoff(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+TaskInspection _cluePage() => const TaskInspection(
+  status: ServerTaskStatus(status: 'stopped', exitStatus: 'fixture failure'),
+  log: TaskLogResult(
+    malformedRecords: 0,
+    entries: [
+      TaskLogEntry(number: 1, text: 'Fixture context A'),
+      TaskLogEntry(number: 2, text: 'TASK ERROR: Permission denied'),
+      TaskLogEntry(number: 3, text: 'ERROR: No space left on device'),
+      TaskLogEntry(number: 4, text: 'Fixture context B'),
+      TaskLogEntry(number: 5, text: 'ERROR: transfer: Permission denied'),
+    ],
+  ),
+);
+
+Future<void> _tapVisible(WidgetTester tester, String title) async {
+  final target = find.text(title);
+  expect(target, findsOneWidget);
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+  if (target.hitTestable().evaluate().isEmpty) {
+    final dy = tester.getCenter(target).dy;
+    await tester.scrollUntilVisible(
+      target.hitTestable(),
+      dy < 0 ? -120 : 120,
+      scrollable: find
+          .ancestor(of: target, matching: find.byType(Scrollable))
+          .first,
+    );
+  }
+  expect(target.hitTestable(), findsOneWidget);
+  await tester.tap(target.hitTestable());
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets(
+    'clue review follows matching source lines without reads or implicit copies',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final copies = _observeClipboard();
+      final controller = await _knownTaskController();
+      await tester.pumpWidget(_workspace(controller, 'preview-1', scale: 2));
+      controller.replies.single.complete(_cluePage());
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, 'Task insights');
+      await _tapVisible(tester, 'Review clue lines');
+      expect(find.text('Review clue lines'), findsOneWidget);
+      expect(find.text('Access or permissions · 2 lines'), findsOneWidget);
+      expect(find.text('Storage space · 1 line'), findsOneWidget);
+      expect(find.text('TASK ERROR: Permission denied'), findsNothing);
+      await _tapVisible(tester, 'Access or permissions · 2 lines');
+      expect(find.text('Reported line 2 · clue'), findsOneWidget);
+      expect(find.text('Fixture context A'), findsOneWidget);
+      expect(find.text('TASK ERROR: Permission denied'), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('Next clue line'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Next clue line').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('Next clue line'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reported line 5 · clue'), findsOneWidget);
+      expect(find.text('Fixture context A'), findsNothing);
+      await _tapVisible(tester, 'Storage space · 1 line');
+      expect(find.text('Reported line 3 · clue'), findsOneWidget);
+      expect(controller.reads, [(upid: 'preview-1', start: 0)]);
+      expect(copies, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('clue review retires on same-frame cover and exact owner loss', (
+    tester,
+  ) async {
+    final controller = await _knownTaskController();
+    await tester.pumpWidget(_workspace(controller, 'preview-1'));
+    controller.replies.single.complete(_cluePage());
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, 'Task insights');
+    await _tapVisible(tester, 'Review clue lines');
+    await _tapVisible(tester, 'Access or permissions · 2 lines');
+    final nav = Navigator.of(
+      tester.element(find.text('Reported line 2 · clue')),
+    );
+    nav.push<void>(MaterialPageRoute(builder: (_) => const Scaffold()));
+    nav.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Clue review expired.'), findsOneWidget);
+    expect(find.text('Access or permissions · 2 lines'), findsNothing);
+    nav.pop();
+    await tester.pumpAndSettle();
+    await _tapVisible(tester, 'Review clue lines');
+    await _tapVisible(tester, 'Storage space · 1 line');
+    final task = controller.tasks.removeLast();
+    controller.notifyListeners();
+    controller.tasks.add(task);
+    controller.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Clue review expired.'), findsOneWidget);
+    expect(find.text('Reported line 3 · clue'), findsNothing);
+    expect(controller.reads.length, 1);
+  });
+
+  testWidgets(
+    'clue review rejects old callbacks after closing insights or reloading a denied page',
+    (tester) async {
+      final controller = await _knownTaskController();
+      await tester.pumpWidget(_workspace(controller, 'preview-1'));
+      controller.replies.single.complete(_cluePage());
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, 'Task insights');
+      final button = find.byKey(const Key('task-clue-review-open'));
+      final open = tester.widget<TextButton>(button).onPressed!;
+      await _tapVisible(tester, 'Task insights');
+      open();
+      await tester.pumpAndSettle();
+      expect(find.text('Access or permissions · 2 lines'), findsNothing);
+      await _tapVisible(tester, 'Task insights');
+      open();
+      await tester.pumpAndSettle();
+      expect(find.text('Access or permissions · 2 lines'), findsNothing);
+      final newOpen = tester.widget<TextButton>(button).onPressed!;
+      await tester.tap(find.byKey(const Key('task-detail-refresh')));
+      newOpen();
+      controller.replies.last.complete(
+        const TaskInspection(logError: 'denied'),
+      );
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, 'Task insights');
+      expect(find.text('Review clue lines'), findsNothing);
+      expect(controller.reads.length, 2);
+    },
+  );
+
+  testWidgets(
+    'clue review uses second-page reported numbers and hides them after lock',
+    (tester) async {
+      final controller = await _knownTaskController();
+      await tester.pumpWidget(_workspace(controller, 'preview-1'));
+      controller.replies.single.complete(_page(0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Next 100'));
+      await tester.pump();
+      controller.replies.last.complete(
+        const TaskInspection(
+          status: ServerTaskStatus(
+            status: 'stopped',
+            exitStatus: 'stopped with fixture error',
+          ),
+          log: TaskLogResult(
+            malformedRecords: 0,
+            entries: [
+              TaskLogEntry(number: 101, text: 'TASK ERROR: Connection refused'),
+              TaskLogEntry(number: 102, text: 'second page only'),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, 'Task insights');
+      await _tapVisible(tester, 'Review clue lines');
+      await _tapVisible(tester, 'Connection failure · 1 line');
+      expect(find.text('Reported line 101 · clue'), findsOneWidget);
+      expect(find.text('second page only'), findsOneWidget);
+      controller.changeForeground(false);
+      controller.changeForeground(true);
+      await tester.pumpAndSettle();
+      expect(find.text('Clue review expired.'), findsOneWidget);
+      expect(find.text('second page only'), findsNothing);
+      expect(controller.reads, [
+        (upid: 'preview-1', start: 0),
+        (upid: 'preview-1', start: 100),
+      ]);
+    },
+  );
+
   testWidgets(
     'find in loaded log revokes a vanished exact owner even if restored in one frame',
     (tester) async {
